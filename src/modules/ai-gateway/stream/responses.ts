@@ -1,4 +1,5 @@
 import { readSseRawBlocks } from '../../../shared/ai/protocol/index.js';
+import { isPlainObject } from '../../../shared/object.js';
 import { AiUpstreamError } from '../errors.js';
 import { abortUpstreamResponse, readResponseText, releaseUpstreamDeadline } from '../http.js';
 import type { createUsageMetrics } from '../protocol/metrics.js';
@@ -7,6 +8,7 @@ import { writeWithBackpressure } from './backpressure.js';
 import {
   beginSseResponse,
   isEventStreamResponse,
+  overrideExistingModel,
   parseUpstreamJsonText,
   readUpstreamJson,
   resolveStreamIdle,
@@ -46,6 +48,7 @@ interface ResponsesSseEvent extends ResponsesBodyView {
 }
 
 interface ResponsesPumpContext {
+  model?: unknown;
   signal?: AbortSignal;
   redactValues: ReadonlyArray<unknown>;
   secrets: ReadonlyArray<unknown>;
@@ -55,6 +58,7 @@ interface ResponsesPumpContext {
 }
 
 interface StreamResponsesOptions {
+  model?: unknown;
   signal?: AbortSignal;
   redactValues?: ReadonlyArray<unknown>;
   secrets?: ReadonlyArray<unknown>;
@@ -68,6 +72,7 @@ interface ResponsesBlockInfo {
 }
 
 interface SendResponsesNonStreamingOptions {
+  model?: unknown;
   redactValues?: ReadonlyArray<unknown>;
   secrets?: ReadonlyArray<unknown>;
   metrics?: UsageMetrics | null;
@@ -97,6 +102,29 @@ function responsesErrorFrame() {
     type: 'error',
     error: { type: 'api_error', message: '上游流式响应中断' },
   })}\n\n`;
+}
+
+/**
+ * 改写 Responses 事件块内 response.model（缺失 response 时回落到顶层 model）为对外名；
+ * 保留 event 行与块内其它行原样，解析失败或缺少 model 字段时原样返回。
+ */
+function rewriteResponsesModelBlock(block: string, model: unknown): string {
+  if (typeof model !== 'string' || !model) return block;
+  const lines = block.split('\n');
+  const dataIndex = lines.findIndex((line) => line.startsWith('data:'));
+  if (dataIndex < 0) return block;
+  let event: unknown;
+  try {
+    event = JSON.parse(lines[dataIndex].slice(5).trim());
+  } catch {
+    return block;
+  }
+  if (!isPlainObject(event)) return block;
+  const target = isPlainObject(event.response) ? event.response : event;
+  if (!Object.hasOwn(target, 'model')) return block;
+  target.model = model;
+  lines[dataIndex] = `data: ${JSON.stringify(event)}`;
+  return lines.join('\n');
 }
 
 function parseBlockInfo(block: string): ResponsesBlockInfo {
@@ -151,7 +179,8 @@ async function pumpResponsesPassthrough(
     }
     if (info.completed) completed = true;
     const safe = sanitizeSseErrorBlock(block, ctx.redactValues, ctx.secrets);
-    if (!(await writeWithBackpressure(res, safe || `${block}\n\n`))) return;
+    const out = rewriteResponsesModelBlock(safe || `${block}\n\n`, ctx.model);
+    if (!(await writeWithBackpressure(res, out))) return;
   }
   if (ctx.signal?.aborted || res.destroyed) return;
   if (!sawFrame || !completed) {
@@ -162,18 +191,28 @@ async function pumpResponsesPassthrough(
 }
 
 /**
- * Responses 直通：非流式原样返回 JSON；流式原样转发 SSE，只做错误帧脱敏。
+ * Responses 直通：流式逐块转发 SSE，只做错误帧脱敏与 response.model 回写为对外名。
+ * 非流式解析后仅把 model 回写为对外名再序列化（键序保留，空白归一）；解析失败沿用既有错误路径。
  * 上游忽略 stream=true 直接返回 JSON 时，合成一个 response.completed 帧。
  */
 export async function streamResponsesPassthrough(
   response: Response,
   res: ResponseWriter,
-  { signal, redactValues = [], secrets = [], metrics = null, idleMs }: StreamResponsesOptions = {},
+  {
+    model,
+    signal,
+    redactValues = [],
+    secrets = [],
+    metrics = null,
+    idleMs,
+  }: StreamResponsesOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
     metrics?.captureResponsesUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
+    // 合成 response.completed 帧前把 model 回写为对外名（采集上游回显之后）。
+    overrideExistingModel(data, model);
     await writeSyntheticSse(
       res,
       `event: response.completed\ndata: ${JSON.stringify({
@@ -192,6 +231,7 @@ export async function streamResponsesPassthrough(
 
   try {
     await pumpResponsesPassthrough(response.body, res, {
+      model,
       signal,
       redactValues,
       secrets,
@@ -213,17 +253,18 @@ export async function streamResponsesPassthrough(
 export async function sendResponsesNonStreaming(
   response: Response,
   res: ResponseWriter,
-  { redactValues = [], secrets = [], metrics = null }: SendResponsesNonStreamingOptions = {},
+  { model, redactValues = [], secrets = [], metrics = null }: SendResponsesNonStreamingOptions = {},
 ) {
   const text = await readResponseText(response);
   metrics?.markFirstByte();
   const data = parseUpstreamJsonText(text, { secrets, redactValues });
   metrics?.captureResponsesUsage(data?.usage);
   metrics?.captureUpstreamModel(data?.model);
+  // 保留 Responses 全部字段，仅把 model 回写为命中条目对外名；键序保留、空白归一。
+  overrideExistingModel(data, model);
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
   });
-  // 直通原样返回，保留 Responses 的全部字段，避免网关改写带来兼容风险。
-  res.end(text);
+  res.end(JSON.stringify(data));
 }

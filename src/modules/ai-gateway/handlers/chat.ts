@@ -97,6 +97,7 @@ interface FailoverOptions {
 }
 
 interface StreamPassthroughOptions {
+  model?: string;
   signal?: AbortSignal;
   redactValues?: string[];
   secrets?: string[];
@@ -183,6 +184,7 @@ async function streamChatResponse(context: ChatStreamContext) {
   } = context;
   if (context.wire === 'openai') {
     await streamOpenAiPassthroughSeam(response, res, {
+      model,
       signal,
       redactValues,
       secrets,

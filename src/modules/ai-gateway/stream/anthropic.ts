@@ -7,6 +7,7 @@ import {
   sseEvent,
 } from '../../../shared/ai/protocol/index.js';
 import type { AiSseEvent } from '../../../types/ai.js';
+import { isPlainObject } from '../../../shared/object.js';
 import { AiUpstreamError } from '../errors.js';
 import { abortUpstreamResponse, releaseUpstreamDeadline } from '../http.js';
 import { captureAnthropicSseBlock } from '../protocol/metrics.js';
@@ -18,6 +19,7 @@ import {
 } from '../sanitize.js';
 import { writeWithBackpressure } from './backpressure.js';
 import {
+  applySyntheticModel,
   beginSseResponse,
   isEventStreamResponse,
   markOpenAiChunkMetrics,
@@ -41,6 +43,7 @@ interface ResponseWriter {
 type UsageMetrics = ReturnType<typeof createUsageMetrics>;
 
 interface AnthropicStreamOptions {
+  model?: unknown;
   signal?: AbortSignal;
   redactValues?: ReadonlyArray<unknown>;
   secrets?: ReadonlyArray<unknown>;
@@ -55,6 +58,7 @@ interface StreamOpenAiUpstreamOptions extends AnthropicStreamOptions {
 }
 
 interface AnthropicPumpContext {
+  model?: unknown;
   signal?: AbortSignal;
   redactValues: ReadonlyArray<unknown>;
   secrets: ReadonlyArray<unknown>;
@@ -73,14 +77,38 @@ async function writeAnthropicStreamError(res: ResponseWriter, message: string) {
 }
 
 /**
- * 逐块转发 Anthropic 原始 SSE：只对错误块脱敏，正常块保持原始字节形态。
+ * 仅把 Anthropic message_start 帧的 message.model 改写为对外名，其余行与事件保持原样。
+ * data 解析失败、非 message_start 或缺少 message/model 时原样返回（不得当作错误）。
+ */
+function rewriteAnthropicStartModel(text: string, model: unknown): string {
+  if (typeof model !== 'string' || !model) return text;
+  const lines = text.split('\n');
+  const dataIndex = lines.findIndex((line) => line.startsWith('data:'));
+  if (dataIndex < 0) return text;
+  let event: unknown;
+  try {
+    event = JSON.parse(lines[dataIndex].slice(5).trim());
+  } catch {
+    return text;
+  }
+  if (!isPlainObject(event) || event.type !== 'message_start') return text;
+  const message = event.message;
+  if (!isPlainObject(message) || !Object.hasOwn(message, 'model')) return text;
+  message.model = model;
+  lines[dataIndex] = `data: ${JSON.stringify(event)}`;
+  return lines.join('\n');
+}
+
+/**
+ * 逐块转发 Anthropic 原始 SSE：只对错误块脱敏，正常块保持原始字节形态；
+ * 唯一例外是 message_start 帧的 message.model 回写为命中条目的对外名。
  * 中途 error 帧打标（detail.stream_error，只记布尔不记报文）：sanitize 降级
  * 错误的输出必带 `event: error` 行；正常块的未知行剔除/注释脱敏改写不带。
  */
 async function pumpAnthropicRawSse(
   body: ReadableStream<Uint8Array>,
   res: ResponseWriter,
-  { signal, redactValues, secrets, metrics, idleMs, onAbort }: AnthropicPumpContext,
+  { model, signal, redactValues, secrets, metrics, idleMs, onAbort }: AnthropicPumpContext,
 ) {
   try {
     for await (const block of readSseRawBlocks(body, { idleMs })) {
@@ -90,7 +118,7 @@ async function pumpAnthropicRawSse(
       if (safe && metrics && /^event:[ \t]*error[ \t]*$/im.test(safe)) {
         metrics.streamError = true;
       }
-      const out = safe || `${block}\n\n`;
+      const out = rewriteAnthropicStartModel(safe || `${block}\n\n`, model);
       if (!(await writeWithBackpressure(res, out))) break;
     }
     if (!res.writableEnded && !res.destroyed) res.end();
@@ -107,7 +135,14 @@ async function pumpAnthropicRawSse(
 export async function streamAnthropicUpstream(
   response: Response,
   res: ResponseWriter,
-  { signal, redactValues = [], secrets = [], metrics = null, idleMs }: AnthropicStreamOptions = {},
+  {
+    model,
+    signal,
+    redactValues = [],
+    secrets = [],
+    metrics = null,
+    idleMs,
+  }: AnthropicStreamOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     // 上游忽略了 stream=true，返回了普通 JSON：合成 SSE。
@@ -115,6 +150,8 @@ export async function streamAnthropicUpstream(
     metrics?.captureAnthropicUsage(message?.usage);
     metrics?.captureUpstreamModel(message?.model);
     metrics?.captureStopReason(message?.stop_reason);
+    // 合成 SSE 前把 model 回写为对外名（采集上游回显之后）。
+    applySyntheticModel(message, model);
     await writeSyntheticSse(res, anthropicMessageToSse(message));
     return;
   }
@@ -127,6 +164,7 @@ export async function streamAnthropicUpstream(
     return;
   }
   await pumpAnthropicRawSse(response.body, res, {
+    model,
     signal,
     redactValues,
     secrets,
