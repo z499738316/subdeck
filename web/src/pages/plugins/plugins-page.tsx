@@ -288,7 +288,12 @@ export default function PluginsPage() {
           onAdd={openAdd}
         />
       )}
-      <PluginsDialogLayer dialog={dialog} setDialog={setDialog} items={items} />
+      <PluginsDialogLayer
+        dialog={dialog}
+        setDialog={setDialog}
+        items={items}
+        onAction={actions.run}
+      />
     </div>
   );
 }

@@ -1,10 +1,8 @@
-import { Link } from 'react-router-dom';
-import { Download, FileText, Play, RefreshCw, Settings, Square } from 'lucide-react';
+import { Download, Info, Play, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import type { PluginHostSummary } from '@/lib/contracts/generated';
 import { Button } from '@/components/ui/button';
 import { CardIconAction } from '@/components/common/card-frame';
 import { stageLabel } from './plugin-ui-model';
-import { MoreMenu } from './plugin-card-menu';
 import type { PluginCardProps } from './plugin-card';
 
 function actionLoadingLabel(pendingAction?: string): string {
@@ -14,15 +12,6 @@ function actionLoadingLabel(pendingAction?: string): string {
   if (pendingAction === 'enable') return '启用中';
   if (pendingAction === 'disable') return '禁用中';
   return '处理中';
-}
-
-function CardOpenButton({ item }: { item: PluginHostSummary }) {
-  if (!(item.status === 'running' && item.hasUi)) return null;
-  return (
-    <Button asChild size="sm" variant="primary" data-testid={`plugin-open-${item.id}`}>
-      <Link to={`/plugins/${encodeURIComponent(item.id)}`}>打开</Link>
-    </Button>
-  );
 }
 
 function CardStartButton({
@@ -54,31 +43,6 @@ function CardStartButton({
   );
 }
 
-function CardUpdateButton({
-  item,
-  disabled,
-  onAction,
-}: {
-  item: PluginHostSummary;
-  disabled: boolean;
-  onAction: PluginCardProps['onAction'];
-}) {
-  if (!(item.updateAvailable && item.sourceKind === 'git')) return null;
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      data-testid={`plugin-update-${item.id}`}
-      title={item.updateTargetVersion ? `更新到 v${item.updateTargetVersion}` : '更新到新版本'}
-      disabled={disabled}
-      onClick={() => onAction(item, 'upgrade')}
-    >
-      <Download aria-hidden className="size-3.5" />
-      更新
-    </Button>
-  );
-}
-
 function CardConfigButton({
   item,
   disabled,
@@ -102,6 +66,11 @@ function CardConfigButton({
   );
 }
 
+/**
+ * 卡片底部操作（启停只保留右上角开关与停止态的「启动」，不设「停止」入口）：
+ * 左侧为启动/配置文字按钮；右侧固定图标位为重启/详情/更新/卸载。
+ * 日志、检查更新、上传新包升级与回滚收进「详情」弹窗页脚。
+ */
 function CardActionButtons({
   item,
   pendingAction,
@@ -124,14 +93,12 @@ function CardActionButtons({
   }
   return (
     <>
-      <CardOpenButton item={item} />
       <CardStartButton
         item={item}
         pendingAction={pendingAction}
         disabled={disabled}
         onAction={onAction}
       />
-      <CardUpdateButton item={item} disabled={disabled} onAction={onAction} />
       <CardConfigButton item={item} disabled={disabled} onAction={onAction} />
     </>
   );
@@ -152,16 +119,6 @@ function CardIconButtons({
     <>
       {item.status === 'running' ? (
         <CardIconAction
-          label={`停止 ${item.name}`}
-          icon={Square}
-          testId={`plugin-stop-${item.id}`}
-          loading={pendingAction === 'stop'}
-          disabled={disabled}
-          onClick={() => onAction(item, 'stop')}
-        />
-      ) : null}
-      {item.status === 'running' ? (
-        <CardIconAction
           label={`重启 ${item.name}`}
           icon={RefreshCw}
           testId={`plugin-restart-${item.id}`}
@@ -170,16 +127,30 @@ function CardIconButtons({
           onClick={() => onAction(item, 'restart')}
         />
       ) : null}
-      {item.status !== 'running' ? (
+      <CardIconAction
+        label={`详情 ${item.name}`}
+        icon={Info}
+        testId={`plugin-detail-${item.id}`}
+        disabled={disabled}
+        onClick={() => onAction(item, 'detail')}
+      />
+      {item.updateAvailable && item.sourceKind === 'git' ? (
         <CardIconAction
-          label={`日志 ${item.name}`}
-          icon={FileText}
-          testId={`plugin-logs-${item.id}`}
+          label={item.updateTargetVersion ? `更新到 v${item.updateTargetVersion}` : '更新到新版本'}
+          icon={Download}
+          testId={`plugin-update-${item.id}`}
           disabled={disabled}
-          onClick={() => onAction(item, 'logs')}
+          onClick={() => onAction(item, 'upgrade')}
         />
       ) : null}
-      <MoreMenu item={item} disabled={disabled} onAction={onAction} />
+      <CardIconAction
+        label={`卸载插件 ${item.name}`}
+        icon={Trash2}
+        danger
+        testId={`plugin-uninstall-${item.id}`}
+        disabled={disabled}
+        onClick={() => onAction(item, 'uninstall')}
+      />
     </>
   );
 }

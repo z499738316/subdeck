@@ -73,7 +73,7 @@ test('管理页：空态/分组、上传预览安装、侧栏菜单、iframe 主
   await expect(page.getByTestId(`plugin-status-${id}`)).toHaveText('运行中');
   await expect(page.getByTestId(`sidebar-plugin-${id}`)).toContainText('E2E 界面菜单');
   await page.context().setExtraHTTPHeaders({});
-  await page.getByTestId(`plugin-open-${id}`).click();
+  await page.getByTestId(`sidebar-plugin-${id}`).click();
   await expect(page).toHaveURL(new RegExp(`#/plugins/${id}$`));
   const frameLocator = page.locator(`iframe[data-testid="plugin-frame-${id}"]`);
   await expect(frameLocator).toBeVisible();
@@ -106,8 +106,8 @@ test('插件管理：配置密钥不回显、日志脱敏与下载、详情展�
   await configDialog.getByTestId('plugin-config-secret').fill('E2E-SECRET-VALUE');
   await configDialog.getByTestId('plugin-config-save').click();
   await expect(configDialog).toBeHidden();
-  await page.getByTestId(`plugin-more-${id}`).click();
-  await page.getByTestId(`plugin-menu-logs-${id}`).click();
+  await page.getByTestId(`plugin-detail-${id}`).click();
+  await page.getByTestId('plugin-detail-logs').click();
   const logsDialog = page.getByTestId('dialog-plugin-logs');
   await expect(logsDialog).toBeVisible();
   await expect(logsDialog).toContainText('e2e-plugin-activated');
@@ -119,8 +119,7 @@ test('插件管理：配置密钥不回显、日志脱敏与下载、详情展�
   expect(download.suggestedFilename()).toContain(`${id}-logs-`);
   await page.keyboard.press('Escape');
   await expect(logsDialog).toBeHidden();
-  await page.getByTestId(`plugin-more-${id}`).click();
-  await page.getByTestId(`plugin-menu-detail-${id}`).click();
+  await page.getByTestId(`plugin-detail-${id}`).click();
   const detail = page.getByTestId('dialog-plugin-detail');
   await expect(detail).toBeVisible();
   await expect(detail).toContainText(id);
@@ -140,8 +139,7 @@ test('卸载：名称不匹配拒绝并保留插件；正确名称 + 删除数�
   expect(installed.status).toBe(201);
   await openManager(page);
   await expect(page.getByTestId(`plugin-card-${id}`)).toBeVisible();
-  await page.getByTestId(`plugin-more-${id}`).click();
-  await page.getByTestId(`plugin-menu-uninstall-${id}`).click();
+  await page.getByTestId(`plugin-uninstall-${id}`).click();
   const dialog = page.getByTestId('dialog-plugin-uninstall');
   await expect(dialog).toBeVisible();
   await dialog.getByTestId('plugin-uninstall-name').fill('错误名称');

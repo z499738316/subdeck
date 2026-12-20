@@ -121,6 +121,20 @@ function isPluginUiRequest(rawRequest: RawRequestLike | null | undefined) {
   return url.split('?')[0].startsWith('/plugin-ui/');
 }
 
+/**
+ * /plugin-ui 静态资源对沙箱 iframe（opaque origin）的 CORS 头。
+ * 插件页面以 `<script type="module">` 加载 ui/ 资源，属 CORS 模式请求；仅反射 Origin:null，
+ * 不放行真实来源、不带凭据头，与 /plugin-api 同一口径。
+ */
+export function applyPluginUiCors(
+  reply: HeaderReply,
+  rawRequest: RawRequestLike | null | undefined,
+) {
+  const origin = firstRawHeader(rawRequest, 'origin');
+  reply.header('Vary', 'Origin');
+  if (origin === 'null') reply.header('Access-Control-Allow-Origin', 'null');
+}
+
 function applyHtmlCsp(reply: SecurityReply) {
   const contentType = String(reply.getHeader('content-type') || '').toLowerCase();
   if (!contentType.startsWith('text/html')) return;
@@ -152,6 +166,7 @@ export async function registerSecurityHeaders(app: SecurityApp) {
     const pluginUi = isPluginUiRequest(request.raw);
     applySecurityHeaders(reply, request.raw, { pluginUi });
     if (isPluginApiRequest(request.raw)) applyPluginApiCors(reply, request.raw);
+    if (pluginUi) applyPluginUiCors(reply, request.raw);
     if (!pluginUi) applyHtmlCsp(reply);
     return payload;
   });

@@ -41,15 +41,15 @@ async function setupPlugin(page: Page, prefix: string) {
   return { id, name };
 }
 
-test('生命周期与菜单/页面状态：停止/禁用/启用/启动，禁用隐藏菜单与页面不可用态', async ({
-  page,
-}) => {
+test('生命周期与菜单/页面状态：禁用/启用/启动，禁用隐藏菜单与页面不可用态', async ({ page }) => {
   const { id } = await setupPlugin(page, 'life');
   await expect(page.getByTestId(`plugin-status-${id}`)).toHaveText('运行中');
   await expect(page.getByTestId(`sidebar-plugin-${id}`)).toContainText('菜单 life');
-  await page.getByTestId(`plugin-stop-${id}`).click();
+  // 卡片不再有「停止」入口：禁用（停进程并隐藏菜单）→ 启用（不自动启动，回到已停止态）。
+  await page.getByTestId(`plugin-toggle-${id}`).click();
+  await expect(page.getByTestId(`sidebar-plugin-${id}`)).toHaveCount(0);
+  await page.getByTestId(`plugin-toggle-${id}`).click();
   await expect(page.getByTestId(`plugin-status-${id}`)).toHaveText('已停止');
-  await expect(page.getByTestId(`plugin-open-${id}`)).toHaveCount(0);
   await expect(page.getByTestId(`sidebar-plugin-${id}`)).toBeVisible();
   await gotoHash(page, `#/plugins/${id}`);
   await expect(page.getByTestId('plugin-page-stopped')).toBeVisible();
@@ -65,7 +65,6 @@ test('生命周期与菜单/页面状态：停止/禁用/启用/启动，禁用�
   await expect(page.getByTestId(`sidebar-plugin-${id}`)).toBeVisible();
   await page.getByTestId(`plugin-start-${id}`).click();
   await expect(page.getByTestId(`plugin-status-${id}`)).toHaveText('运行中');
-  await expect(page.getByTestId(`plugin-open-${id}`)).toBeVisible();
   await gotoHash(page, '#/plugins/zz-not-installed');
   await expect(page.getByTestId('plugin-page-missing')).toBeVisible();
   await page.getByRole('link', { name: '去插件管理' }).click();
@@ -163,7 +162,7 @@ function externalUiHtml(id: string): string {
 <body>
 <h1 id="plugin-title">External UI</h1>
 <div id="plugin-theme">boot</div>
-<script src="/plugin-ui/${id}/ui/app.js"></script>
+<script type="module" src="/plugin-ui/${id}/ui/app.js"></script>
 <script>
 var nonce = new URLSearchParams(window.location.search).get('nonce') || '';
 window.addEventListener('message', function (event) {
@@ -239,7 +238,7 @@ document.body.dataset.appScript = 'loaded';`;
   const frame = page.frameLocator(`iframe[data-testid="plugin-frame-${id}"]`);
   await expect(frame.locator('#plugin-theme')).toHaveText('theme=dark');
   await expect(frame.locator('#plugin-title')).toHaveCSS('color', 'rgb(1, 2, 3)');
-  expect(await frame.locator('body').getAttribute('data-app-script')).toBe('loaded');
+  await expect(frame.locator('body')).toHaveAttribute('data-app-script', 'loaded');
   await assertOpaqueOriginIsolation(page, id);
 });
 

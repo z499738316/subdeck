@@ -191,7 +191,7 @@ it('数据态：统计/筛选/搜索/无结果与纯文本 XSS', async () => {
   await waitFor(() => expect(screen.getByTestId('plugin-card-run')).toBeInTheDocument());
 });
 
-it('数据态：键盘可达（焦点与 Tab 顺序）与更多操作按钮名称', async () => {
+it('数据态：键盘可达（焦点与 Tab 顺序）与卡片操作按钮名称', async () => {
   mockFixtureList();
   renderPage();
   await screen.findByTestId('plugins-grid');
@@ -203,8 +203,8 @@ it('数据态：键盘可达（焦点与 Tab 顺序）与更多操作按钮名�
   const configButton = screen.getByTestId('plugin-config-run');
   configButton.focus();
   expect(configButton).toHaveFocus();
-  const menuButton = screen.getByTestId('plugin-more-run');
-  expect(menuButton).toHaveAttribute('aria-label', expect.stringContaining('更多操作'));
+  const uninstallButton = screen.getByTestId('plugin-uninstall-run');
+  expect(uninstallButton).toHaveAttribute('aria-label', expect.stringContaining('卸载插件'));
 });
 
 it('卡片操作 loading/disabled：启动中禁用按钮与开关，完成后恢复', async () => {
@@ -228,7 +228,7 @@ it('卡片操作 loading/disabled：启动中禁用按钮与开关，完成后�
   expect(pendingStart).toBeDisabled();
   expect(pendingStart).toHaveAttribute('aria-busy', 'true');
   expect(screen.getByTestId('plugin-toggle-zz-act')).toBeDisabled();
-  expect(screen.getByTestId('plugin-config-zz-act')).toBeDisabled();
+  expect(screen.getByTestId('plugin-uninstall-zz-act')).toBeDisabled();
   resolveStart({ data: makeDetail({ id: 'zz-act' }) });
   await waitFor(() => expect(screen.getByTestId('plugin-start-zz-act')).not.toBeDisabled());
 });

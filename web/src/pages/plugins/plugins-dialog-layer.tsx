@@ -6,6 +6,7 @@ import { PluginLogsDialog } from './plugin-logs-dialog';
 import { PluginRollbackDialog } from './plugin-rollback-dialog';
 import { PluginUninstallDialog } from './plugin-uninstall-dialog';
 import { PluginUpgradeDialog } from './plugin-upgrade-dialog';
+import type { PluginActionKind } from './plugin-card';
 import type { DialogState } from './plugins-page-actions';
 
 type DialogSetter = (next: DialogState) => void;
@@ -69,7 +70,15 @@ function LogsDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: Clo
   );
 }
 
-function DetailDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: CloseHandler }) {
+function DetailDialogSlot({
+  dialog,
+  onClose,
+  onAction,
+}: {
+  dialog: DialogState;
+  onClose: CloseHandler;
+  onAction: (item: PluginHostSummary, action: PluginActionKind) => void;
+}) {
   if (dialog?.kind !== 'detail') return null;
   return (
     <PluginDetailDialog
@@ -79,6 +88,8 @@ function DetailDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: C
       }}
       pluginId={dialog.plugin.id}
       pluginName={dialog.plugin.name}
+      plugin={dialog.plugin}
+      onVersionAction={(action) => onAction(dialog.plugin, action)}
     />
   );
 }
@@ -128,10 +139,12 @@ function PluginsDialogLayer({
   dialog,
   setDialog,
   items,
+  onAction,
 }: {
   dialog: DialogState;
   setDialog: DialogSetter;
   items: PluginHostSummary[];
+  onAction: (item: PluginHostSummary, action: PluginActionKind) => void;
 }) {
   const close = () => setDialog(null);
   return (
@@ -139,7 +152,7 @@ function PluginsDialogLayer({
       <AddDialogSlot dialog={dialog} setDialog={setDialog} items={items} onClose={close} />
       <ConfigDialogSlot dialog={dialog} onClose={close} />
       <LogsDialogSlot dialog={dialog} onClose={close} />
-      <DetailDialogSlot dialog={dialog} onClose={close} />
+      <DetailDialogSlot dialog={dialog} onClose={close} onAction={onAction} />
       <UninstallDialogSlot dialog={dialog} onClose={close} />
       <RollbackDialogSlot dialog={dialog} onClose={close} />
       <UpgradeDialogSlot dialog={dialog} onClose={close} />

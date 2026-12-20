@@ -11,7 +11,7 @@
 export const AGENT_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 
 /** 采集器产物版本：严格 x.y.z；正式版与 package.json 一致，预发布保持最近正式版。 */
-export const AGENT_VERSION = '4.26.1';
+export const AGENT_VERSION = '4.26.2';
 
 /** 是否为严格三段 x.y.z 版本字符串。 */
 export function isAgentVersion(version: unknown): boolean {

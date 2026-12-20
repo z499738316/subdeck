@@ -79,6 +79,35 @@ test('plugin-ui 静态文件：启用即可访问、CSP sandbox/SAMEORIGIN、no-
   assert.equal(disabledUi.statusCode, 404);
 });
 
+test('plugin-ui CORS：仅 Origin:null 反射 ACAO:null（沙箱 iframe 的 ES module 资源可加载），真实来源不放行', async (t) => {
+  const ctx = await createPluginHostContext(t);
+  await installUiPlugin(ctx, 'zz-ui-cors');
+  // 沙箱 iframe（无 allow-same-origin）发来的模块脚本请求带 Origin: null，必须反射才能加载。
+  const opaque = await ctx.request('GET', '/plugin-ui/zz-ui-cors/ui/app.js', {
+    noCookie: true,
+    headers: { origin: 'null' },
+  });
+  assert.equal(opaque.statusCode, 200, opaque.payload);
+  assert.equal(opaque.headers['access-control-allow-origin'], 'null');
+  assert.match(String(opaque.headers['vary']), /Origin/i);
+  const opaqueHtml = await ctx.request('GET', '/plugin-ui/zz-ui-cors/ui/index.html', {
+    noCookie: true,
+    headers: { origin: 'null' },
+  });
+  assert.equal(opaqueHtml.headers['access-control-allow-origin'], 'null');
+  // 无 Origin（同源 iframe 导航/直接打开）与真实来源不放行 ACAO。
+  const plain = await ctx.request('GET', '/plugin-ui/zz-ui-cors/ui/app.js', { noCookie: true });
+  assert.equal(plain.statusCode, 200);
+  assert.equal(plain.headers['access-control-allow-origin'], undefined);
+  assert.match(String(plain.headers['vary']), /Origin/i);
+  const evil = await ctx.request('GET', '/plugin-ui/zz-ui-cors/ui/app.js', {
+    noCookie: true,
+    headers: { origin: 'https://evil.example' },
+  });
+  assert.equal(evil.statusCode, 200);
+  assert.equal(evil.headers['access-control-allow-origin'], undefined);
+});
+
 test('plugin-ui 路径安全：..、隐藏文件、非 ui/、目录、缺失与越界均为 404', async (t) => {
   const ctx = await createPluginHostContext(t);
   await installUiPlugin(ctx, 'zz-ui-safe', {
