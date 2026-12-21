@@ -84,6 +84,17 @@ async function runCombo(browser: Browser, theme: 'light' | 'dark'): Promise<stri
       for (const hit of hits) {
         problems.push(`${theme} ${width}: ${hit.type} ${hit.selector} ${hit.size}`);
       }
+      // 编辑显示名对话框打开态：同样扫描溢出/触控/重叠/竖排。
+      await page.getByTestId(`plugin-display-name-${pluginIdValue}`).click();
+      const dialog = page.getByTestId('dialog-plugin-display-name');
+      await expect(dialog).toBeVisible();
+      await page.waitForTimeout(120);
+      const dialogHits = await scanPluginPage(page, width);
+      for (const hit of dialogHits) {
+        problems.push(`${theme} ${width} dialog: ${hit.type} ${hit.selector} ${hit.size}`);
+      }
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
     }
   } finally {
     await context.close();

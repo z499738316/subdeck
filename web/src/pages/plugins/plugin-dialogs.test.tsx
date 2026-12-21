@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   savePluginHostConfig: vi.fn(),
   rollbackPluginHost: vi.fn(),
   updatePluginHostSettings: vi.fn(),
+  updatePluginHostDisplayName: vi.fn(),
   uninstallPluginHost: vi.fn(),
   pluginHostLogs: vi.fn(),
   downloadPluginHostLogs: vi.fn(),
@@ -60,6 +61,7 @@ vi.mock('./plugin-config-fields', async (importOriginal) => {
 import type * as ConfigFieldsModule from './plugin-config-fields';
 import { PluginAddDialog } from './plugin-add-dialog';
 import { PluginConfigDialog } from './plugin-config-dialog';
+import { PluginDetailDialog } from './plugin-detail-dialog';
 import { PluginRollbackDialog } from './plugin-rollback-dialog';
 import { PluginUninstallDialog } from './plugin-uninstall-dialog';
 import { PluginUpgradeDialog } from './plugin-upgrade-dialog';
@@ -385,6 +387,17 @@ it('卸载：名称不匹配显示字段错误；勾选删除数据提示不可�
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
 });
 
+it('卸载确认提示名以当前显示名为准（AC-10 组件层）', () => {
+  const plugin = makeSummary({
+    id: 'zz-uninstall-named',
+    name: 'manifest 原名',
+    displayName: '改名后的插件',
+  });
+  renderWithProviders(<PluginUninstallDialog open onOpenChange={vi.fn()} plugin={plugin} />);
+  expect(screen.getByText('请输入 改名后的插件')).toBeInTheDocument();
+  expect(screen.getByText(/插件「改名后的插件」v/)).toBeInTheDocument();
+});
+
 it('回滚：dataVersion 降低需二次确认数据丢失，确认后携带 acknowledgeDataLoss', async () => {
   mocks.extensionPlugin.mockResolvedValue({
     data: makeDetail({
@@ -426,4 +439,44 @@ it('回滚：dataVersion 降低需二次确认数据丢失，确认后携带 ack
     acknowledgeRisk: true,
   });
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+});
+
+it('详情「概况」显示名行：未设为 manifest 名 +「默认」、已设为显示名 +「原名 …」，均带「编辑」入口（AC-02/AC-12）', async () => {
+  const onEditDisplayName = vi.fn();
+  mocks.extensionPlugin.mockResolvedValue({
+    data: makeDetail({ id: 'zz-detail-dn', name: '原名插件', displayName: null }),
+  });
+  const first = renderWithProviders(
+    <PluginDetailDialog
+      open
+      onOpenChange={vi.fn()}
+      pluginId="zz-detail-dn"
+      pluginName="原名插件"
+      onEditDisplayName={onEditDisplayName}
+    />,
+  );
+  const row = await screen.findByTestId('plugin-detail-display-name');
+  expect(row).toHaveTextContent('原名插件');
+  expect(row).toHaveTextContent('默认');
+  const edit = screen.getByTestId('plugin-detail-display-name-edit');
+  expect(edit).toHaveAttribute('aria-label', '编辑显示名');
+  fireEvent.click(edit);
+  expect(onEditDisplayName).toHaveBeenCalled();
+  first.unmount();
+
+  mocks.extensionPlugin.mockResolvedValue({
+    data: makeDetail({ id: 'zz-detail-dn2', name: '原名插件', displayName: '自定义显示名' }),
+  });
+  renderWithProviders(
+    <PluginDetailDialog
+      open
+      onOpenChange={vi.fn()}
+      pluginId="zz-detail-dn2"
+      pluginName="自定义显示名"
+      onEditDisplayName={onEditDisplayName}
+    />,
+  );
+  const row2 = await screen.findByTestId('plugin-detail-display-name');
+  expect(row2).toHaveTextContent('自定义显示名');
+  expect(row2).toHaveTextContent('原名 原名插件');
 });

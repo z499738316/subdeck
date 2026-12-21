@@ -1,6 +1,8 @@
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Pencil } from 'lucide-react';
 import type { PluginHostSummary } from '@/lib/contracts/generated';
+import { pluginMenuLabel, pluginTitle } from '@/lib/plugin-name';
 import { Switch } from '@/components/ui/switch';
+import { Button } from '@/components/ui/button';
 import {
   CardActions,
   CardDesc,
@@ -39,6 +41,7 @@ export type PluginActionKind =
   | 'detail'
   | 'uninstall'
   | 'config'
+  | 'display-name'
   | 'upload-upgrade';
 
 export interface PluginCardProps {
@@ -86,6 +89,7 @@ function CardHeadSlot({
 }) {
   const transition =
     Boolean(item.operation) || ['starting', 'stopping', 'updating'].includes(item.status);
+  const title = pluginTitle(item);
   return (
     <CardHead
       left={
@@ -100,7 +104,7 @@ function CardHeadSlot({
         <Switch
           hitArea="card"
           checked={item.enabled}
-          aria-label={item.enabled ? `禁用 ${item.name}` : `启用 ${item.name}`}
+          aria-label={item.enabled ? `禁用 ${title}` : `启用 ${title}`}
           data-testid={`plugin-toggle-${item.id}`}
           disabled={busy || transition}
           aria-busy={busy || undefined}
@@ -143,15 +147,41 @@ function CardMetaSlot({ item }: { item: PluginHostSummary }) {
   );
 }
 
+/** 标题行右侧铅笔：编辑显示名入口（卡片名称处直接可见，02-ui §2.2）；与进程状态无关，始终可用。 */
+function CardDisplayNameButton({
+  item,
+  onAction,
+}: {
+  item: PluginHostSummary;
+  onAction: PluginCardProps['onAction'];
+}) {
+  const label = `编辑显示名 ${pluginTitle(item)}`;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={label}
+      title={label}
+      data-testid={`plugin-display-name-${item.id}`}
+      className="-mb-4 -ml-4 size-10 rounded-xs text-muted hover:bg-surface-hover hover:text-text"
+      onClick={() => onAction(item, 'display-name')}
+    >
+      <Pencil aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
 export function PluginCard({ item, pendingAction, onAction, onToggle }: PluginCardProps) {
   const busy = Boolean(pendingAction);
   const transition =
     Boolean(item.operation) || ['starting', 'stopping', 'updating'].includes(item.status);
   const Icon = pluginIcon(item.menu?.icon);
   const permissions = fullPermissionSummary(item.permissions);
+  const title = pluginTitle(item);
+  const menuText = item.menu ? pluginMenuLabel(item) : '无';
   return (
     <CardShell
-      label={`${item.name} 插件`}
+      label={`${title} 插件`}
       testId={`plugin-card-${item.id}`}
       kind="plugin"
       className={busy || transition ? 'aria-busy:true' : undefined}
@@ -159,14 +189,15 @@ export function PluginCard({ item, pendingAction, onAction, onToggle }: PluginCa
       <CardHeadSlot item={item} busy={busy} onToggle={onToggle} />
       <CardIdentity
         icon={<IconPod kind="generic" size={40} icon={Icon} tone={POD_TONE[item.type]} />}
-        title={item.name}
+        title={title}
         path={`/plugins/${item.id}`}
+        action={<CardDisplayNameButton item={item} onAction={onAction} />}
       />
       <CardDesc title={item.description || '暂无说明'}>{item.description || '暂无说明'}</CardDesc>
       <CardFacts
         items={[
           { label: '版本', value: `v${item.version}`, title: `v${item.version}` },
-          { label: '菜单', value: item.menu?.label || '无', title: item.menu?.label || '无' },
+          { label: '菜单', value: menuText, title: menuText },
           {
             label: '权限',
             value: shortPermissionSummary(item.permissions),

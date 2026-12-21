@@ -76,7 +76,7 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['rule-formats', 1],
     ['proxy', 1],
     ['mcp-server', 1],
-    ['plugin-host', 83],
+    ['plugin-host', 84],
   ] as Array<[string, number]>) {
     const moduleTs = [...scannedRels]
       .filter(

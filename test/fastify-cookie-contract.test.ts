@@ -80,7 +80,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['rule-formats', 1],
     ['proxy', 1],
     ['mcp-server', 1],
-    ['plugin-host', 83],
+    ['plugin-host', 84],
   ] as Array<[string, number]>) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

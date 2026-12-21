@@ -61,10 +61,13 @@ export function CardHead({ left, right }: { left?: ReactNode; right?: ReactNode 
   );
 }
 
-/** ② 标题：单行截断，title 保留全文。 */
+/** ② 标题：单行截断，title 保留全文；标题列 min-w-0 flex-1 让位右侧可选插槽。 */
 export function CardTitle({ children, title }: { children: ReactNode; title: string }) {
   return (
-    <h2 className="truncate text-title-sm font-semibold leading-6 text-text" title={title}>
+    <h2
+      className="min-w-0 flex-1 truncate text-title-sm font-semibold leading-6 text-text"
+      title={title}
+    >
       {children}
     </h2>
   );
@@ -79,17 +82,19 @@ export function CardPath({ children, title }: { children: ReactNode; title: stri
   );
 }
 
-/** ② 标识行（44）：图标 40 + 标题 24 + 路径 18，纵向 gap 2。 */
+/** ② 标识行（44）：图标 40 + 标题 24 + 路径 18，纵向 gap 2；action 为标题行右侧可选插槽（插件卡铅笔），默认不渲染。 */
 export function CardIdentity({
   icon,
   title,
   path,
   pathTitle,
+  action,
 }: {
   icon: ReactNode;
   title: string;
   path: string;
   pathTitle?: string;
+  action?: ReactNode;
 }) {
   return (
     <div
@@ -98,7 +103,10 @@ export function CardIdentity({
     >
       {icon}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <CardTitle title={title}>{title}</CardTitle>
+        <div className="flex min-w-0 items-center gap-1">
+          <CardTitle title={title}>{title}</CardTitle>
+          {action ? <span className="shrink-0">{action}</span> : null}
+        </div>
         <CardPath title={pathTitle ?? path}>{path}</CardPath>
       </div>
     </div>

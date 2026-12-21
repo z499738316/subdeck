@@ -23,7 +23,16 @@ export {
   getPluginConfig,
   savePluginConfig,
   updatePluginSettings,
+  updatePluginDisplayName,
 } from './service-lifecycle-config.js';
+
+/** 卸载确认名称（AC-10）：当前显示名优先，无显示名时为 manifest 名（行为不变）。 */
+export function uninstallConfirmNameOf(record: {
+  displayName: string | null;
+  manifest: { name: string };
+}): string {
+  return record.displayName || record.manifest.name;
+}
 
 function requireEnabled(record: HostPluginRecord): void {
   if (!record.enabled) throw pluginError('invalid_state', { message: '先启用插件' });
@@ -312,7 +321,7 @@ export async function uninstallPlugin(
   const parsed = validateUninstallBody(body);
   await ctx.runtime.runExclusive(id, async () => {
     const record = requireRecord(ctx, id);
-    if (parsed.confirmName !== record.manifest.name) {
+    if (parsed.confirmName !== uninstallConfirmNameOf(record)) {
       throw pluginError('invalid_params', {
         message: '插件名称不匹配',
         fieldErrors: [fieldError('body.confirmName', '插件名称不匹配')],

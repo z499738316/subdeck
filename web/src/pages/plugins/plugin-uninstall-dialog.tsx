@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
+import { pluginTitle } from '@/lib/plugin-name';
 import { errorLabel } from './plugin-ui-model';
 
 export interface PluginUninstallDialogProps {
@@ -88,8 +89,14 @@ function UninstallNameField({
   onName: (value: string) => void;
   error: string | null;
 }) {
+  // 名称确认以服务端为准；提示名 = 当前显示名（未设置时为 manifest 名）。
   return (
-    <FormField label="输入插件名称以确认" required hint={`请输入 ${plugin.name}`} error={error}>
+    <FormField
+      label="输入插件名称以确认"
+      required
+      hint={`请输入 ${pluginTitle(plugin)}`}
+      error={error}
+    >
       <Input
         autoComplete="off"
         spellCheck={false}
@@ -225,7 +232,7 @@ export function PluginUninstallDialog({ open, onOpenChange, plugin }: PluginUnin
         <DialogHeader>
           <DialogTitle>卸载插件</DialogTitle>
           <DialogDescription>
-            插件「{plugin.name}」v{plugin.version}{' '}
+            插件「{pluginTitle(plugin)}」v{plugin.version}{' '}
             的代码、版本目录、配置与快照将被删除；此操作不可撤销。
           </DialogDescription>
         </DialogHeader>

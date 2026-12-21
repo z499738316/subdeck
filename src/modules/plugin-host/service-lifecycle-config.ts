@@ -7,6 +7,7 @@ import { getDetail, requireRecord } from './query.js';
 import type { buildDetail } from './query.js';
 import type { ServiceContext } from './service-context.js';
 import { buildConfigDiff } from './lifecycle-config.js';
+import { normalizeDisplayNameInput } from './display-name.js';
 import { nowIso, versionOf } from './lifecycle-util.js';
 
 export function getPluginConfig(ctx: ServiceContext, id: string) {
@@ -152,6 +153,41 @@ export async function updatePluginSettings(
     }
     updateHostPlugin(ctx.db, id, changes);
     ctx.audit.write('plugin_host.settings_update', id, detail, meta);
+    return getDetail(ctx, id);
+  });
+}
+
+/**
+ * 设置插件自定义显示名（AC-01/03/04/07）：null/去空白空串 = 清空恢复默认；
+ * 仅在值实际变化时写库并写一条 `plugin_host.display_name_update` 审计（旧/新值留痕）；
+ * 同值提交返回成功且不写审计、不改行。改名不触碰进程与运行状态。
+ */
+export async function updatePluginDisplayName(
+  ctx: ServiceContext,
+  id: string,
+  body: unknown,
+  meta: AuditMeta = {},
+): Promise<ReturnType<typeof buildDetail>> {
+  const parsed = normalizeDisplayNameInput(body);
+  return ctx.runtime.runExclusive(id, async () => {
+    const record = requireRecord(ctx, id);
+    if (parsed.value === record.displayName) return getDetail(ctx, id);
+    const changes: Record<string, unknown> = { displayName: parsed.value };
+    if (parsed.value !== null) changes.updatedAt = nowIso(ctx);
+    updateHostPlugin(ctx.db, id, changes);
+    ctx.audit.write(
+      'plugin_host.display_name_update',
+      id,
+      {
+        pluginId: id,
+        version: versionOf(record),
+        cleared: parsed.value === null,
+        ...(record.displayName !== null ? { previousDisplayName: record.displayName } : {}),
+        ...(parsed.value !== null ? { displayName: parsed.value } : {}),
+        result: 'ok',
+      },
+      meta,
+    );
     return getDetail(ctx, id);
   });
 }

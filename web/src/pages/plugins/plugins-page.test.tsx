@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   savePluginHostConfig: vi.fn(),
   rollbackPluginHost: vi.fn(),
   updatePluginHostSettings: vi.fn(),
+  updatePluginHostDisplayName: vi.fn(),
   uninstallPluginHost: vi.fn(),
   pluginHostLogs: vi.fn(),
   downloadPluginHostLogs: vi.fn(),
@@ -248,4 +249,93 @@ it('操作失败 toast 提示并刷新列表；上传来源检查更新提示不
   await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
   const list = within(screen.getByTestId('plugins-grid'));
   expect(list.getByTestId('plugin-card-zz-err-act')).toBeInTheDocument();
+});
+
+it('卡片名称处铅笔入口直接可见并打开编辑显示名对话框（AC-01/AC-12）', async () => {
+  mocks.extensionsPlugins.mockResolvedValue({
+    data: {
+      items: [makeSummary({ id: 'zz-pen', name: '铅笔插件', version: '1.0.0' })],
+      stats: { installed: 1, running: 0, stopped: 1, updatable: 0, error: 0, needsConfig: 0 },
+    },
+  });
+  mocks.updatePluginHostDisplayName.mockResolvedValue({ data: makeDetail({ id: 'zz-pen' }) });
+  renderPage();
+  const pencil = await screen.findByTestId('plugin-display-name-zz-pen');
+  expect(pencil).toHaveAttribute('aria-label', '编辑显示名 铅笔插件');
+  // 键盘可达：聚焦铅笔 → Enter 打开。
+  pencil.focus();
+  await userEvent.keyboard('{Enter}');
+  const dialog = await screen.findByTestId('dialog-plugin-display-name');
+  expect(dialog).toBeInTheDocument();
+  const input = screen.getByTestId('plugin-display-name-input');
+  expect(input).toHaveFocus();
+  expect(input).toHaveAttribute('placeholder', '铅笔插件');
+  expect(input).toHaveAttribute('maxlength', '60');
+  // 未变化时保存禁用；输入新名后可用。
+  expect(screen.getByTestId('plugin-display-name-submit')).toBeDisabled();
+  fireEvent.change(input, { target: { value: '新显示名' } });
+  const submit = screen.getByTestId('plugin-display-name-submit');
+  expect(submit).toBeEnabled();
+  expect(submit).toHaveTextContent('保存');
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(mocks.updatePluginHostDisplayName).toHaveBeenCalledWith('zz-pen', {
+      displayName: '新显示名',
+    }),
+  );
+  await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('显示名更新'));
+  // 对话框关闭（无回详情）。
+  await waitFor(() => expect(screen.queryByTestId('dialog-plugin-display-name')).toBeNull());
+});
+
+it('已设显示名时清空输入 → 按钮变「恢复默认」并提交 null（AC-03 组件层）', async () => {
+  mocks.extensionsPlugins.mockResolvedValue({
+    data: {
+      items: [makeSummary({ id: 'zz-clear', name: '默认名插件', displayName: '当前显示名' })],
+      stats: { installed: 1, running: 0, stopped: 1, updatable: 0, error: 0, needsConfig: 0 },
+    },
+  });
+  mocks.updatePluginHostDisplayName.mockResolvedValue({ data: makeDetail({ id: 'zz-clear' }) });
+  renderPage();
+  fireEvent.click(await screen.findByTestId('plugin-display-name-zz-clear'));
+  const input = await screen.findByTestId('plugin-display-name-input');
+  await waitFor(() => expect(input).toHaveValue('当前显示名'));
+  fireEvent.change(input, { target: { value: '' } });
+  const submit = screen.getByTestId('plugin-display-name-submit');
+  expect(submit).toHaveTextContent('恢复默认');
+  expect(submit).toBeEnabled();
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(mocks.updatePluginHostDisplayName).toHaveBeenCalledWith('zz-clear', {
+      displayName: null,
+    }),
+  );
+  await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('恢复默认名称'));
+});
+
+it('卡片标题与操作 aria-label 跟随显示名（AC-02 组件层）', async () => {
+  mocks.extensionsPlugins.mockResolvedValue({
+    data: {
+      items: [makeSummary({ id: 'zz-follow', name: '原名插件', displayName: '改名后插件' })],
+      stats: { installed: 1, running: 0, stopped: 1, updatable: 0, error: 0, needsConfig: 0 },
+    },
+  });
+  renderPage();
+  await screen.findByTestId('plugins-grid');
+  const card = screen.getByTestId('plugin-card-zz-follow');
+  expect(within(card).getByRole('heading', { name: '改名后插件' })).toBeInTheDocument();
+  expect(within(card).getByTestId('plugin-toggle-zz-follow')).toHaveAttribute(
+    'aria-label',
+    '启用 改名后插件',
+  );
+  expect(within(card).getByTestId('plugin-uninstall-zz-follow')).toHaveAttribute(
+    'aria-label',
+    '卸载插件 改名后插件',
+  );
+  // 显示名参与搜索匹配；原名也可命中。
+  const search = screen.getByLabelText('搜索插件名称或描述');
+  fireEvent.change(search, { target: { value: '改名后' } });
+  expect(screen.getByTestId('plugin-card-zz-follow')).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: '原名插件' } });
+  expect(screen.getByTestId('plugin-card-zz-follow')).toBeInTheDocument();
 });

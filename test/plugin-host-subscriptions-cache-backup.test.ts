@@ -436,7 +436,7 @@ async function assertOnlineRestoreEmpty(
     .prepare('SELECT version FROM schema_migrations ORDER BY version')
     .all()
     .map((row) => String((row as { version?: unknown }).version));
-  assert.equal(migrations.at(-1), '012');
+  assert.equal(migrations.at(-1), '013');
   assert.equal(fs.existsSync(path.join(target, 'substore')), false);
 }
 
@@ -542,7 +542,7 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
   generateSecretKey(path.join(dataDir, 'secret.key'));
   const source = initDb({ dataDir });
   source.db.exec(
-    "DROP TABLE host_plugin_configs; DROP TABLE host_plugin_versions; DROP TABLE host_plugins; DELETE FROM schema_migrations WHERE version IN ('011', '012');",
+    "DROP TABLE host_plugin_configs; DROP TABLE host_plugin_versions; DROP TABLE host_plugins; DELETE FROM schema_migrations WHERE version IN ('011', '012', '013');",
   );
   source.db.close();
   const backupRoot = tempDir(t, 'zz-ps-old4-bak-');
@@ -563,13 +563,13 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
   try {
     assert.deepEqual(
       applied.map((item) => item.version),
-      ['011', '012'],
+      ['011', '012', '013'],
     );
     const versions = db
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all()
       .map((row) => String((row as { version?: unknown }).version));
-    assert.equal(versions.at(-1), '012');
+    assert.equal(versions.at(-1), '013');
     assert.equal(versions.includes('011'), true);
   } finally {
     db.close();

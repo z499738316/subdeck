@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { pluginIcon } from '@/lib/plugin-icons';
+import { pluginMenuLabel } from '@/lib/plugin-name';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { NAV_GROUPS, currentNavKey, type NavItem } from './navigation';
 import { cn } from '@/lib/utils';
@@ -96,6 +97,7 @@ function NavEntry({
           aria-current={active ? 'page' : undefined}
           aria-label={expanded ? undefined : item.label}
           data-active={active || undefined}
+          title={item.title}
           className={cn('sd-nav-item', !expanded && 'justify-center px-0')}
           data-testid={item.testId ?? `sidebar-${item.key}`}
         >
@@ -169,26 +171,31 @@ function usePluginMenuItems(): NavItem[] {
     retry: false,
   });
   const items = query.data?.data?.items ?? [];
-  return items
-    .filter((item) => item.enabled && item.menu?.label && item.hasUi)
-    .slice()
-    .sort(
-      (left, right) =>
-        left.name.localeCompare(right.name, 'zh-CN') || left.id.localeCompare(right.id),
-    )
-    .map((item) => {
-      const label = String(item.menu?.label || item.name);
-      const to = `/plugins/${encodeURIComponent(item.id)}`;
-      return {
-        key: `plugin:${item.id}`,
-        label,
-        shortLabel: label,
-        to,
-        icon: pluginIcon(item.menu?.icon),
-        match: (pathname: string) => pathname === `/plugins/${item.id}` || pathname === to,
-        testId: `sidebar-plugin-${item.id}`,
-      };
-    });
+  return (
+    items
+      .filter((item) => item.enabled && item.menu?.label && item.hasUi)
+      .slice()
+      // 排序键为当前显示名（displayName || menu.label || name），同名按 id（02-ui §2.6）。
+      .sort(
+        (left, right) =>
+          pluginMenuLabel(left).localeCompare(pluginMenuLabel(right), 'zh-CN') ||
+          left.id.localeCompare(right.id),
+      )
+      .map((item) => {
+        const label = pluginMenuLabel(item);
+        const to = `/plugins/${encodeURIComponent(item.id)}`;
+        return {
+          key: `plugin:${item.id}`,
+          label,
+          shortLabel: label,
+          to,
+          title: label,
+          icon: pluginIcon(item.menu?.icon),
+          match: (pathname: string) => pathname === `/plugins/${item.id}` || pathname === to,
+          testId: `sidebar-plugin-${item.id}`,
+        };
+      })
+  );
 }
 
 function activeKeyOf(pathname: string, pluginItems: NavItem[]): string | null {

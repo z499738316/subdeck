@@ -5,6 +5,7 @@ import { BrandLogo, BrandWordmark } from '@/components/common/brand';
 import { shouldInterceptBackClick } from '@/components/common/page-header-model';
 import { useEditorBack } from './use-editor-back';
 import { currentPageLabel } from './navigation';
+import { usePluginPageLabel } from './plugin-page-label';
 import { AccountMenu } from './account-menu';
 import { ShellBreadcrumb } from './breadcrumb';
 import { ThemeMenu } from './theme-menu';
@@ -97,7 +98,8 @@ function mobileBackTarget(pathname: string): string {
 export function MobileTopBar({ username }: { username: string }) {
   const { pathname } = useLocation();
   const detail = isDetailRoute(pathname);
-  const label = currentPageLabel(pathname);
+  // /plugins/:id 时顶栏页名跟随显示名（数据未到达回退「插件」）；其余路由用静态页名。
+  const label = usePluginPageLabel(pathname) ?? currentPageLabel(pathname);
   const fallback = mobileBackTarget(pathname);
   const back = useEditorBack(fallback);
   return (

@@ -1,5 +1,5 @@
 /*
- * L2 插件管理路由（/api/v1/extensions/plugins*，16 路径 / 19 操作）。
+ * L2 插件管理路由（/api/v1/extensions/plugins*，17 路径 / 20 操作）。
  * - 仅管理员 Cookie 会话 + 全局 CSRF；所有 PAT 一律 403（路由表 + handler 二次断言）；
  * - 重接口 10/60s/IP；其他写 30/60s/IP；ui-token 60/60s/IP；GET 不额外限流；
  * - multipart 上传路由显式 config.multipart=true 通过请求准入（不走 external）；
@@ -261,10 +261,38 @@ function registerConfigAndUpgradeRoutes(app: RouteApp, context: RouteContext) {
   );
 }
 
+/** 显示名写入口（01 §2.1）：与 settings 同为其他写限流档（30/60s/IP）。 */
+function registerDisplayNameRoute(app: RouteApp, context: RouteContext) {
+  app.put(
+    `${BASE}/:id/display-name`,
+    {
+      config: { rateLimit: RATE_WRITE },
+      schema: {
+        params: ID_PARAMS,
+        querystring: EMPTY_QUERY,
+        body: schemaOf('PluginHostDisplayNameRequest'),
+        response: { 200: schemaOf('PluginHostDetailResponse') },
+      },
+    },
+    async (request, reply) => {
+      await denyPatRequest(context, request);
+      return sendData(
+        reply,
+        await serviceOf(context).updateDisplayName(
+          request.params.id,
+          request.body,
+          await auditMetaOf(context, request),
+        ),
+      );
+    },
+  );
+}
+
 export function registerPluginHostRoutes(app: RouteApp, context: RouteContext): void {
   registerFixedRoutes(app, context);
   registerDetailCoreRoutes(app, context);
   registerDetailLogTokenRoutes(app, context);
   registerConfigAndUpgradeRoutes(app, context);
+  registerDisplayNameRoute(app, context);
   registerActionRoutes(app, context);
 }

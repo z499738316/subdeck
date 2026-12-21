@@ -51,6 +51,7 @@ const HOST_COLUMNS = [
   'last_error_message',
   'last_status',
   'revision',
+  'display_name',
 ];
 const VERSION_COLUMNS = [
   'plugin_id',
@@ -108,8 +109,8 @@ test('迁移 011：新建库只新增 L2 三表/索引，L1 表保留，初始 L
   try {
     const versions = first.applied.map((item) => String(item.version));
     assert.ok(versions.includes('011'));
-    // 4.26.0 起迁移链末位为 012（drop L1 两表）；本用例关注 011 的 L2 表 schema。
-    assert.equal(first.applied.at(-1)?.version, '012');
+    // 4.26.0 起迁移链末位为 012（drop L1 两表）；显示名任务起末位为 013（加 display_name 列）；本用例关注 011 的 L2 表 schema。
+    assert.equal(first.applied.at(-1)?.version, '013');
     assertSchemaShape(first.db);
   } finally {
     first.db.close();
@@ -146,7 +147,7 @@ test('迁移 011 幂等：二次打开不重跑迁移且保留已有数据与可
   const second = initDb({ dataDir });
   try {
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skipped.length, 12);
+    assert.equal(second.skipped.length, 13);
     assert.equal(
       Number(
         (second.db.prepare('SELECT COUNT(*) AS n FROM host_plugins').get() as { n: number }).n,

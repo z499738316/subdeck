@@ -4,6 +4,7 @@ import type {
   PluginHostConfigRequest,
   PluginHostConfigResponse,
   PluginHostDetailResponse,
+  PluginHostDisplayNameRequest,
   PluginHostListResponse,
   PluginHostLogsResponse,
   PluginHostPreviewRequest,
@@ -145,6 +146,12 @@ export const extensionsPluginsApi = {
     }),
   updatePluginHostSettings: (id: string, input: PluginHostSettingsRequest) =>
     request<PluginHostDetailResponse>('pluginHostSettingsUpdate', {
+      method: 'PUT',
+      params: { id },
+      body: input,
+    }),
+  updatePluginHostDisplayName: (id: string, input: PluginHostDisplayNameRequest) =>
+    request<PluginHostDetailResponse>('pluginHostDisplayNameUpdate', {
       method: 'PUT',
       params: { id },
       body: input,

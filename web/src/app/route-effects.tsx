@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 import { currentPageLabel } from './navigation';
+import { usePluginPageLabel } from './plugin-page-label';
 
 const scrollPositions = new Map<string, number>();
 const SCROLL_CACHE_LIMIT = 20;
@@ -85,9 +86,37 @@ function applyScrollTarget(
 }
 
 /**
+ * 插件详情窗口标题跟随显示名：仅在 /plugins/:id 路由挂载（宿主必有 QueryClient）。
+ * 静态回退标题由 RouteEffects 写入；数据到达后这里覆盖为显示名并随名称变化同步。
+ */
+function PluginTitleBridge({ pathname }: { pathname: string }) {
+  const label = usePluginPageLabel(pathname);
+  useEffect(() => {
+    if (label === undefined) return;
+    const next = `${label} · subdeck`;
+    if (document.title !== next) document.title = next;
+  }, [label]);
+  return null;
+}
+
+/**
  * 2.6.3 固定内容框：滚动位置来源从 `window.scrollY` 改为框内唯一滚动容器
  * `scrollRef.current.scrollTop`；缓存 key、20 条上限与 POP 恢复语义不变。
+ * 显示名标签查询需要 QueryClient；测试宿主可能无 Provider，仅插件详情路由才挂载
+ * 取标签的子组件，其余路由行为与 4.26.2 完全一致。
  */
+function RouteProgress({ progressKey }: { progressKey: string | null }) {
+  if (!progressKey) return null;
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none fixed inset-x-0 top-0 z-[var(--z-tooltip)] h-0.5 overflow-hidden"
+    >
+      <div key={progressKey} className="sd-route-progress h-full w-1/3 bg-accent" />
+    </div>
+  );
+}
+
 export function RouteEffects({
   mainRef,
   scrollRef,
@@ -97,6 +126,7 @@ export function RouteEffects({
 }) {
   const location = useLocation();
   const navigationType = useNavigationType();
+  const isPluginDetail = /^\/plugins\/[^/]+$/.test(location.pathname);
   const previousKey = useRef<string | null>(null);
   const previousPathname = useRef<string | null>(null);
   const scrollState = useRef<ScrollState>({ top: 0, height: 0, restoreFrame: null }).current;
@@ -119,6 +149,7 @@ export function RouteEffects({
     previousPathname.current = location.pathname;
     previousKey.current = key;
 
+    // /plugins/:id 下窗口标题跟随显示名（PluginTitleBridge）；其余路由用静态页名。
     const label = currentPageLabel(location.pathname);
     document.title = `${label} · subdeck`;
     setProgressKey(location.key);
@@ -135,12 +166,12 @@ export function RouteEffects({
     scrollState,
   ]);
 
-  return progressKey ? (
-    <div
-      aria-hidden
-      className="pointer-events-none fixed inset-x-0 top-0 z-[var(--z-tooltip)] h-0.5 overflow-hidden"
-    >
-      <div key={progressKey} className="sd-route-progress h-full w-1/3 bg-accent" />
-    </div>
-  ) : null;
+  return (
+    <>
+      {isPluginDetail ? (
+        <PluginTitleBridge key={location.pathname} pathname={location.pathname} />
+      ) : null}
+      <RouteProgress progressKey={progressKey} />
+    </>
+  );
 }

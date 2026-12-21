@@ -13,6 +13,22 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.27.0（2026-12-21）
+
+新增插件自定义显示名：管理员在插件管理页给已安装插件设置显示名后，侧栏「扩展」菜单名与排序、卡片与各对话框标题、插件内容页标题、面包屑末级、移动顶栏页名与窗口标题处处跟随，清空即恢复 manifest 默认名；升级/回滚/启停/宿主重启保留，卸载清除、重装为默认名。
+
+- **新增（插件显示名）**：`host_plugins` 加可空列 `display_name`（迁移 013，无默认值、不回填、表数不变）；新端点 `PUT /api/v1/extensions/plugins/:id/display-name`（管理员 Cookie + CSRF，PAT 一律 403，写限流 30/60s/IP），`null` 或去空白空串=清空恢复默认；去首尾空白后按 Unicode 码点 1–60 字符，禁止换行/制表等控制字符与零宽/双向控制字符，不要求唯一；仅在值实际变化时写库并写一条 `plugin_host.display_name_update` 审计（第 20 个 `plugin_host.*` 动作，detail 含插件 id/版本/是否清空/旧值/新值），同值提交返回成功且不写审计。卡片标识槽标题行右侧新增铅笔「编辑显示名」入口（命中区 40×40），详情「概况」首格新增「显示名」行（「默认 / 原名 …」弱标注 +「编辑」）。
+- **行为变化（旧 → 新）**：
+  - 侧栏插件菜单项文字：`menu.label || name` → `displayName || menu.label || name`；排序键由 manifest 名改为当前显示名（zh-CN），同名按插件 id；展开态长名省略号 + `title` 全名。
+  - 卡片标题/可访问名/操作无障碍名、卡片「菜单」事实格与详情「菜单」行、各对话框标题对象名：manifest 名（打开时快照）→ `displayName || name`（按 id 从最新列表派生）；「菜单」格无 `menu` 时仍显示「无」。
+  - 插件页面包屑末级、移动顶栏页名与窗口标题：固定「插件」→ 当前显示名（数据未到达回退「插件」）；插件内容页 `h1` 与 iframe `title` 同步跟随。
+  - 卸载确认名：manifest `name` → 当前显示名（未设置显示名时仍为 manifest 名，行为不变）；输入不一致仍 422 无副作用。
+  - 管理页搜索匹配：`name`、`description` → `displayName`、`name`、`description`。
+  - 卡片标识槽：标题行右侧新增铅笔按钮（槽位高度不变）；详情「概况」首格新增「显示名」行。
+  - 契约：`contracts/openapi.json` 170 路径 / 220 操作 → 171 路径 / 221 操作（插件宿主 16/19 → 17/20，列表与详情响应新增可空键 `displayName`）；管理接口路径与既有端点行为不变。
+- **不兼容变更（旧 → 新）**：无破坏性变更（新增可空字段、新端点、新审计动作、迁移 013 仅加可空列，均为增量；插件包与公开路由不变）。注意：卸载确认框需输入的名称由 manifest 名改为当前显示名（未设置显示名时行为不变）；已设置显示名的插件，卸载时请输入显示名。
+- **版本**：`package.json`、`package-lock.json`、`src/shared/agent-version.ts` 采集器版本、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.27.0；支持线 `4.26.x` → `4.27.x`（`SECURITY.md`、`docs/en/security.md`、`docs/release-policy.md`）；迁移链 001–013；`/health` 返回 `{"status":"ok","version":"4.27.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.26.3（2026-12-20）
 
 修复 4.26.2 卡片重排后平板/手机宽度无法进入插件界面的问题。

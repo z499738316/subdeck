@@ -65,6 +65,7 @@ export function buildSummary(ctx: ServiceContext, record: HostPluginRecord): Plu
   return {
     id: record.id,
     name: record.manifest.name,
+    displayName: record.displayName,
     version: record.manifest.version,
     type: record.manifest.type,
     description: record.manifest.description || '',

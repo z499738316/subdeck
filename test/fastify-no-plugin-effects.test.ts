@@ -120,7 +120,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['rule-formats', 1],
     ['proxy', 1],
     ['mcp-server', 1],
-    ['plugin-host', 83],
+    ['plugin-host', 84], // 013 显示名：+display-name.ts
   ]) {
     const moduleTs = [...scanned]
       .filter(

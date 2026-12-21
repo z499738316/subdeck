@@ -28,6 +28,28 @@ describe('代理订阅编辑页导航', () => {
   });
 });
 
+describe('插件内容页面包屑', () => {
+  it('末级跟随显示名；未传或无数据回退「插件」，/plugins 管理页不变', () => {
+    expect(breadcrumbFor('/plugins/demo', '', '自定义显示名')).toEqual([
+      { label: '首页', to: '/' },
+      { label: '扩展' },
+      { label: '插件管理', to: '/plugins' },
+      { label: '自定义显示名' },
+    ]);
+    expect(breadcrumbFor('/plugins/demo', '')).toEqual([
+      { label: '首页', to: '/' },
+      { label: '扩展' },
+      { label: '插件管理', to: '/plugins' },
+      { label: '插件' },
+    ]);
+    expect(breadcrumbFor('/plugins', '')).toEqual([
+      { label: '首页', to: '/' },
+      { label: '扩展' },
+      { label: '插件管理' },
+    ]);
+  });
+});
+
 describe('主菜单导航项', () => {
   it('每项只有名称，不再保留 description 字段', () => {
     for (const group of NAV_GROUPS) {

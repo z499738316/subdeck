@@ -147,6 +147,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'ai_usage.export': '导出 AI 用量',
   'ai_sampling.update': '更新 AI 采样配置',
   'ai_sampling.clear': '清空 AI 采样数据',
+  'plugin_host.display_name_update': '更新插件显示名',
 };
 
 export function auditActionLabel(action: string): string {

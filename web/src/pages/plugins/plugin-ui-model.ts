@@ -218,6 +218,7 @@ export function filterPlugins(
       return false;
     if (!keyword) return true;
     return (
+      (item.displayName || '').toLowerCase().includes(keyword) ||
       item.name.toLowerCase().includes(keyword) ||
       (item.description || '').toLowerCase().includes(keyword)
     );

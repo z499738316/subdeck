@@ -1,5 +1,5 @@
 /*
- * L2 插件宿主管理 API 契约路由（/api/v1/extensions/plugins*，16 路径 / 19 操作）。
+ * L2 插件宿主管理 API 契约路由（/api/v1/extensions/plugins*，17 路径 / 20 操作）。
  * 纯常量：不 import Fastify/db/service/环境。
  */
 import { PLUGIN_HOST_SCHEMAS } from './plugin-host-schemas.js';
@@ -182,6 +182,17 @@ export const ROUTES = Object.freeze([
     params: 'PluginHostIdParams',
     query: 'EmptyQuery',
     body: 'PluginHostSettingsRequest',
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'PUT',
+    path: `${BASE}/:id/display-name`,
+    operationId: 'pluginHostDisplayNameUpdate',
+    summary: '设置插件自定义显示名（null 或空串清空恢复默认；不改 id/路由）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: 'PluginHostDisplayNameRequest',
     success: { status: 200, schema: 'PluginHostDetailResponse' },
     errors: WRITE_ERRORS,
   },

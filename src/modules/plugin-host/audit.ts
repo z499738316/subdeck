@@ -1,4 +1,4 @@
-/* L2 审计：19 个 plugin_host.* 动作白名单 detail 清洗与安全写入（失败不影响业务并记录宿主告警）。 */
+/* L2 审计：20 个 plugin_host.* 动作白名单 detail 清洗与安全写入（失败不影响业务并记录宿主告警）。 */
 import { pluginLog } from './log-util.js';
 export const PLUGIN_HOST_AUDIT_ACTIONS = Object.freeze([
   'plugin_host.install',
@@ -12,6 +12,7 @@ export const PLUGIN_HOST_AUDIT_ACTIONS = Object.freeze([
   'plugin_host.disable',
   'plugin_host.config_update',
   'plugin_host.settings_update',
+  'plugin_host.display_name_update',
   'plugin_host.uninstall',
   'plugin_host.data_delete',
   'plugin_host.auto_update',
@@ -54,6 +55,8 @@ const STRING_FIELDS = new Set([
   'targetType',
   'snapshot',
   'setting',
+  'previousDisplayName',
+  'displayName',
 ]);
 const BOOLEAN_FIELDS = new Set([
   'deleteData',
@@ -63,6 +66,7 @@ const BOOLEAN_FIELDS = new Set([
   'rolledBack',
   'migrated',
   'streamed',
+  'cleared',
 ]);
 const NUMERIC_FIELD_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   permissionCount: 1_000_000_000,

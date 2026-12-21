@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Download, Info, Play, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import type { PluginHostSummary } from '@/lib/contracts/generated';
+import { pluginTitle } from '@/lib/plugin-name';
 import { Button } from '@/components/ui/button';
 import { CardIconAction } from '@/components/common/card-frame';
 import { stageLabel } from './plugin-ui-model';
@@ -130,11 +131,12 @@ function CardIconButtons({
   disabled: boolean;
   onAction: PluginCardProps['onAction'];
 }) {
+  const title = pluginTitle(item);
   return (
     <>
       {item.status === 'running' ? (
         <CardIconAction
-          label={`重启 ${item.name}`}
+          label={`重启 ${title}`}
           icon={RefreshCw}
           testId={`plugin-restart-${item.id}`}
           loading={pendingAction === 'restart'}
@@ -143,7 +145,7 @@ function CardIconButtons({
         />
       ) : null}
       <CardIconAction
-        label={`详情 ${item.name}`}
+        label={`详情 ${title}`}
         icon={Info}
         testId={`plugin-detail-${item.id}`}
         disabled={disabled}
@@ -159,7 +161,7 @@ function CardIconButtons({
         />
       ) : null}
       <CardIconAction
-        label={`卸载插件 ${item.name}`}
+        label={`卸载插件 ${title}`}
         icon={Trash2}
         danger
         testId={`plugin-uninstall-${item.id}`}

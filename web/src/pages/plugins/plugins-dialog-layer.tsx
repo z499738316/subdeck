@@ -1,7 +1,9 @@
 import type { PluginHostSummary } from '@/lib/contracts/generated';
+import { pluginTitle } from '@/lib/plugin-name';
 import { PluginAddDialog } from './plugin-add-dialog';
 import { PluginConfigDialog } from './plugin-config-dialog';
 import { PluginDetailDialog } from './plugin-detail-dialog';
+import { PluginDisplayNameDialog } from './plugin-display-name-dialog';
 import { PluginLogsDialog } from './plugin-logs-dialog';
 import { PluginRollbackDialog } from './plugin-rollback-dialog';
 import { PluginUninstallDialog } from './plugin-uninstall-dialog';
@@ -15,12 +17,10 @@ type CloseHandler = () => void;
 function AddDialogSlot({
   dialog,
   setDialog,
-  items,
   onClose,
 }: {
   dialog: DialogState;
   setDialog: DialogSetter;
-  items: PluginHostSummary[];
   onClose: CloseHandler;
 }) {
   const upgradeId = dialog?.kind === 'add' ? dialog.upgradeId || null : null;
@@ -33,104 +33,201 @@ function AddDialogSlot({
       upgradeId={upgradeId}
       onResult={(result) => {
         if (result.kind !== 'closed' && result.pluginId) {
-          const plugin = items.find((item) => item.id === result.pluginId) || null;
-          if (plugin) setDialog({ kind: result.kind, plugin });
+          setDialog({ kind: result.kind, pluginId: result.pluginId });
         }
       }}
     />
   );
 }
 
-function ConfigDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: CloseHandler }) {
+/**
+ * 各对话框的对象名一律按 id 从最新列表派生（items.find），不再用打开时的快照；
+ * 改名后已打开的各对话框标题随之更新。找不到时列表对象缺失，卸载/编辑走「插件不存在」。
+ */
+function pluginOf(items: PluginHostSummary[], pluginId: string | undefined) {
+  if (!pluginId) return null;
+  return items.find((item) => item.id === pluginId) || null;
+}
+
+function ConfigDialogSlot({
+  dialog,
+  items,
+  onClose,
+}: {
+  dialog: DialogState;
+  items: PluginHostSummary[];
+  onClose: CloseHandler;
+}) {
   if (dialog?.kind !== 'config') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
   return (
     <PluginConfigDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      pluginId={dialog.plugin.id}
-      pluginName={dialog.plugin.name}
-      enabled={dialog.plugin.enabled}
+      pluginId={dialog.pluginId}
+      pluginName={plugin ? pluginTitle(plugin) : '插件'}
+      enabled={plugin?.enabled ?? false}
     />
   );
 }
 
-function LogsDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: CloseHandler }) {
+function LogsDialogSlot({
+  dialog,
+  items,
+  onClose,
+}: {
+  dialog: DialogState;
+  items: PluginHostSummary[];
+  onClose: CloseHandler;
+}) {
   if (dialog?.kind !== 'logs') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
   return (
     <PluginLogsDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      pluginId={dialog.plugin.id}
-      pluginName={dialog.plugin.name}
+      pluginId={dialog.pluginId}
+      pluginName={plugin ? pluginTitle(plugin) : '插件'}
     />
   );
 }
 
 function DetailDialogSlot({
   dialog,
+  items,
   onClose,
   onAction,
+  onEditDisplayName,
 }: {
   dialog: DialogState;
+  items: PluginHostSummary[];
   onClose: CloseHandler;
   onAction: (item: PluginHostSummary, action: PluginActionKind) => void;
+  onEditDisplayName: (pluginId: string) => void;
 }) {
   if (dialog?.kind !== 'detail') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
   return (
     <PluginDetailDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      pluginId={dialog.plugin.id}
-      pluginName={dialog.plugin.name}
-      plugin={dialog.plugin}
-      onVersionAction={(action) => onAction(dialog.plugin, action)}
+      pluginId={dialog.pluginId}
+      pluginName={plugin ? pluginTitle(plugin) : '插件'}
+      plugin={plugin}
+      onVersionAction={(action) => {
+        if (!plugin) return;
+        onAction(plugin, action);
+      }}
+      onEditDisplayName={() => onEditDisplayName(dialog.pluginId)}
     />
   );
 }
 
-function UninstallDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: CloseHandler }) {
+function UninstallDialogSlot({
+  dialog,
+  items,
+  onClose,
+}: {
+  dialog: DialogState;
+  items: PluginHostSummary[];
+  onClose: CloseHandler;
+}) {
   if (dialog?.kind !== 'uninstall') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
   return (
     <PluginUninstallDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      plugin={dialog.plugin}
+      plugin={plugin}
     />
   );
 }
 
-function RollbackDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: CloseHandler }) {
+function RollbackDialogSlot({
+  dialog,
+  items,
+  onClose,
+}: {
+  dialog: DialogState;
+  items: PluginHostSummary[];
+  onClose: CloseHandler;
+}) {
   if (dialog?.kind !== 'rollback') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
   return (
     <PluginRollbackDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      pluginId={dialog.plugin.id}
-      pluginName={dialog.plugin.name}
+      pluginId={dialog.pluginId}
+      pluginName={plugin ? pluginTitle(plugin) : '插件'}
     />
   );
 }
 
-function UpgradeDialogSlot({ dialog, onClose }: { dialog: DialogState; onClose: CloseHandler }) {
+function UpgradeDialogSlot({
+  dialog,
+  items,
+  onClose,
+}: {
+  dialog: DialogState;
+  items: PluginHostSummary[];
+  onClose: CloseHandler;
+}) {
   if (dialog?.kind !== 'upgrade') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
   return (
     <PluginUpgradeDialog
       open
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      pluginId={dialog.plugin.id}
-      pluginName={dialog.plugin.name}
+      pluginId={dialog.pluginId}
+      pluginName={plugin ? pluginTitle(plugin) : '插件'}
+    />
+  );
+}
+
+function DisplayNameDialogSlot({
+  dialog,
+  items,
+  setDialog,
+  onClose,
+}: {
+  dialog: DialogState;
+  items: PluginHostSummary[];
+  setDialog: DialogSetter;
+  onClose: CloseHandler;
+}) {
+  if (dialog?.kind !== 'display-name') return null;
+  const plugin = pluginOf(items, dialog.pluginId);
+  const finish = () => {
+    // 保存成功/取消后的收尾：from=detail 回详情（标题与显示名行已刷新），from=card 直接关。
+    if (dialog.from === 'detail') setDialog({ kind: 'detail', pluginId: dialog.pluginId });
+    else onClose();
+  };
+  return (
+    <PluginDisplayNameDialog
+      open
+      onOpenChange={(open) => {
+        if (open) return;
+        if (!plugin) {
+          onClose();
+          return;
+        }
+        finish();
+      }}
+      plugin={plugin}
+      onClose={finish}
     />
   );
 }
@@ -147,15 +244,24 @@ function PluginsDialogLayer({
   onAction: (item: PluginHostSummary, action: PluginActionKind) => void;
 }) {
   const close = () => setDialog(null);
+  const openDisplayName = (pluginId: string) =>
+    setDialog({ kind: 'display-name', pluginId, from: 'detail' });
   return (
     <>
-      <AddDialogSlot dialog={dialog} setDialog={setDialog} items={items} onClose={close} />
-      <ConfigDialogSlot dialog={dialog} onClose={close} />
-      <LogsDialogSlot dialog={dialog} onClose={close} />
-      <DetailDialogSlot dialog={dialog} onClose={close} onAction={onAction} />
-      <UninstallDialogSlot dialog={dialog} onClose={close} />
-      <RollbackDialogSlot dialog={dialog} onClose={close} />
-      <UpgradeDialogSlot dialog={dialog} onClose={close} />
+      <AddDialogSlot dialog={dialog} setDialog={setDialog} onClose={close} />
+      <ConfigDialogSlot dialog={dialog} items={items} onClose={close} />
+      <LogsDialogSlot dialog={dialog} items={items} onClose={close} />
+      <DetailDialogSlot
+        dialog={dialog}
+        items={items}
+        onClose={close}
+        onAction={onAction}
+        onEditDisplayName={openDisplayName}
+      />
+      <UninstallDialogSlot dialog={dialog} items={items} onClose={close} />
+      <RollbackDialogSlot dialog={dialog} items={items} onClose={close} />
+      <UpgradeDialogSlot dialog={dialog} items={items} onClose={close} />
+      <DisplayNameDialogSlot dialog={dialog} items={items} setDialog={setDialog} onClose={close} />
     </>
   );
 }

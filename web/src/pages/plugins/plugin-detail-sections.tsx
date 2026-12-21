@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { PluginHostDetail } from '@/lib/contracts/generated';
+import { pluginMenuLabel } from '@/lib/plugin-name';
 import { formatBytes, formatDateTime, formatDuration, formatRelative } from '@/lib/format';
 import { Switch } from '@/components/ui/switch';
+import { Button } from '@/components/ui/button';
 import { StatusChip } from '@/components/common/status-chip';
 import {
   detailSourceText,
@@ -33,10 +35,46 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function OverviewSection({ detail }: { detail: PluginHostDetail }) {
+/** 「显示名」行：主值 + 「默认 / 原名 …」弱标注 + 「编辑」入口（同一入口不藏二级菜单）。 */
+function DisplayNameRow({ detail, onEdit }: { detail: PluginHostDetail; onEdit?: () => void }) {
+  const isCustom = detail.displayName !== null && detail.displayName !== '';
+  return (
+    <Fact label="显示名">
+      <span
+        className="flex flex-wrap items-center gap-x-2 gap-y-1"
+        data-testid="plugin-detail-display-name"
+      >
+        <span className="break-words text-text">{isCustom ? detail.displayName : detail.name}</span>
+        <span className={isCustom ? 'text-hint text-dim' : 'text-hint text-dim'}>
+          {isCustom ? `原名 ${detail.name}` : '默认'}
+        </span>
+        {onEdit ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="编辑显示名"
+            data-testid="plugin-detail-display-name-edit"
+            onClick={onEdit}
+          >
+            编辑
+          </Button>
+        ) : null}
+      </span>
+    </Fact>
+  );
+}
+
+function OverviewSection({
+  detail,
+  onEditDisplayName,
+}: {
+  detail: PluginHostDetail;
+  onEditDisplayName?: () => void;
+}) {
   return (
     <DetailSection title="概况">
       <div className="grid gap-3 md:grid-cols-2">
+        <DisplayNameRow detail={detail} onEdit={onEditDisplayName} />
         <Fact label="状态">
           <StatusChip tone={statusTone(detail.status)}>{statusLabel(detail.status)}</StatusChip>
         </Fact>
@@ -54,7 +92,7 @@ function OverviewSection({ detail }: { detail: PluginHostDetail }) {
         <Fact label="安装时间">{formatDateTime(detail.installedAt)}</Fact>
         <Fact label="更新时间">{formatDateTime(detail.updatedAt)}</Fact>
         <Fact label="菜单">
-          {detail.menu ? `${detail.menu.label} · /plugins/${detail.id}` : '无'}
+          {detail.menu ? `${pluginMenuLabel(detail)} · /plugins/${detail.id}` : '无'}
         </Fact>
         <Fact label="配置生效方式">{detail.configReload === 'live' ? '立即生效' : '需要重启'}</Fact>
         <Fact label="配置完成度">

@@ -221,7 +221,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
   const result = initDb({ dataDir });
   const dbPath = path.join(dataDir, 'subdeck.db');
   try {
-    assert.equal(result.applied.length, 12);
+    assert.equal(result.applied.length, 13);
     assert.equal(result.applied[0].version, '001');
     assert.equal(result.applied[1].version, '002');
     assert.equal(result.applied[2].version, '003');
@@ -234,7 +234,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
     const record = result.db
       .prepare('SELECT version, name, checksum, applied_at FROM schema_migrations')
       .all();
-    assert.equal(record.length, 12);
+    assert.equal(record.length, 13);
     assert.equal(record[0].version, '001');
     assert.equal(record[0].name, 'baseline_3_0');
     assert.equal(record[1].version, '002');

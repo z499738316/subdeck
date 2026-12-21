@@ -95,6 +95,12 @@ export const PLUGIN_HOST_ROLLBACK_REQUEST = obj(
 
 export const PLUGIN_HOST_SETTINGS_REQUEST = obj({ autoUpdate: bool(), autoRestart: bool() }, []);
 
+/** 显示名请求（01 §2.1）：null 或去空白空串 = 清空恢复默认；服务端按码点校验 1–60。 */
+export const PLUGIN_HOST_DISPLAY_NAME_REQUEST = obj(
+  { displayName: { type: ['string', 'null'], minLength: 0, maxLength: 120 } },
+  ['displayName'],
+);
+
 export const PLUGIN_HOST_CONFIG_REQUEST = obj(
   {
     values: { type: 'object', additionalProperties: true },

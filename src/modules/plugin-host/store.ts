@@ -32,6 +32,7 @@ export interface HostPluginRow extends SqlRow {
   last_error_message: SqlValue;
   last_status: string;
   revision: number;
+  display_name: SqlValue;
 }
 
 export interface HostVersionRow extends SqlRow {
@@ -72,6 +73,7 @@ export interface HostPluginRecord {
   lastError: { category: string; at: string; message: string } | null;
   lastStatus: 'stopped' | 'running' | 'error';
   revision: number;
+  displayName: string | null;
 }
 
 export function transaction<T>(db: PlatformDatabase, fn: () => T): T {
@@ -187,6 +189,7 @@ export function toRecord(row: HostPluginRow): HostPluginRecord {
     lastStatus:
       row.last_status === 'running' ? 'running' : row.last_status === 'error' ? 'error' : 'stopped',
     revision: Number(row.revision),
+    displayName: nullableString(row.display_name),
   };
 }
 
@@ -303,6 +306,7 @@ const COLUMN_MAP: Readonly<Record<string, string>> = Object.freeze({
   lastErrorAt: 'last_error_at',
   lastErrorMessage: 'last_error_message',
   lastStatus: 'last_status',
+  displayName: 'display_name',
 });
 
 function columnValue(value: unknown): SqlValue {

@@ -46,8 +46,8 @@ test('AC-16 契约同步：11 token、maxItems=11、错误类别、OpenAPI/生�
   const pluginPaths = Object.keys(openapi.paths).filter((item) =>
     item.startsWith('/api/v1/extensions/plugins'),
   );
-  assert.equal(pluginPaths.length, 16);
-  assert.equal(pluginPaths.flatMap((item) => Object.keys(openapi.paths[item])).length, 19);
+  assert.equal(pluginPaths.length, 17);
+  assert.equal(pluginPaths.flatMap((item) => Object.keys(openapi.paths[item])).length, 20);
   const schemas = openapi.components.schemas;
   const permissionSchema = schemas.PluginHostPermissions as {
     properties: { hostApi: { maxItems: number; items: { enum: string[] } } };
@@ -146,7 +146,7 @@ test('AC-17 分层/接线/迁移：plugin-host 不直接 import b3b，compositio
     .readdirSync(path.join(ROOT, 'src/platform/migrations/sql'))
     .filter((name) => /^\d+_.*\.sql$/.test(name))
     .sort();
-  assert.equal(migrations.at(-1), '012_drop_l1_plugins.sql');
+  assert.equal(migrations.at(-1), '013_plugin_display_name.sql');
   assert.equal(migrations.includes('011_plugin_host.sql'), true);
   for (const rel of [
     'src/modules/b3b/subscriptions/host-input.ts',

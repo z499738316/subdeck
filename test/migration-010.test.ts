@@ -1,7 +1,7 @@
 /*
  * 迁移 010/011/012 链（D-AC-12 + 4.26.0）：
  * - 010 建表 schema（临时旧链库上断言，010 字节不变）；
- * - 全链 001–012：012 drop L1 两表，净结果 59 表、L2 三表保留、幂等；
+ * - 全链 001–013：012 drop L1 两表、013 加显示名列，净结果 59 表、L2 三表保留、幂等；
  * - schema 文档同步；旧迁移集 fail-fast 与 checksum 漂移阻断。
  */
 import assert from 'node:assert/strict';
@@ -172,7 +172,7 @@ test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外�
   }
 });
 
-test('全链 001–012：011/012 顺次应用、012 drop L1 两表、净 59 表且 L2 三表保留、幂等', (t) => {
+test('全链 001–013：011/012/013 顺次应用、012 drop L1 两表、净 59 表且 L2 三表保留、幂等', (t) => {
   const dataDir = tempDir('m012');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -189,7 +189,7 @@ test('全链 001–012：011/012 顺次应用、012 drop L1 两表、净 59 表�
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['010', '011', '012'],
+      ['010', '011', '012', '013'],
     );
     assert.deepEqual(
       upgraded.skipped.map((item) => item.version),
@@ -209,7 +209,7 @@ test('全链 001–012：011/012 顺次应用、012 drop L1 两表、净 59 表�
   const again = initDb({ dataDir });
   try {
     assert.deepEqual(again.applied, []);
-    assert.equal(again.skipped.length, 12);
+    assert.equal(again.skipped.length, 13);
   } finally {
     again.db.close();
   }
@@ -258,18 +258,23 @@ function assertUpgradedTables(db: NonNullable<ReturnType<typeof initDb>['db']>) 
   const rows = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
     version: string;
   }>;
-  assert.equal(rows.length, 12);
-  assert.equal(rows[rows.length - 1].version, '012');
+  assert.equal(rows.length, 13);
+  assert.equal(rows[rows.length - 1].version, '013');
 }
 
-test('schema 文档登记迁移链 001–012 与 L2 表（012 drop）', () => {
+test('schema 文档登记迁移链 001–013 与 L2 表（012 drop、013 显示名列）', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'schema-3.0.md'), 'utf8');
-  for (const term of ['012_drop_l1_plugins.sql', '001–012', '### host_plugins']) {
+  for (const term of [
+    '012_drop_l1_plugins.sql',
+    '013_plugin_display_name.sql',
+    '001–013',
+    '### host_plugins',
+  ]) {
     assert.ok(doc.includes(term), term);
   }
 });
 
-test('旧迁移集（001–009）面对现行库 fail-fast 不改库；010 checksum 漂移阻断；迁移集 12 个', (t) => {
+test('旧迁移集（001–009）面对现行库 fail-fast 不改库；010 checksum 漂移阻断；迁移集 13 个', (t) => {
   const dataDir = tempDir('m010-fail');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const created = initDb({ dataDir });
@@ -292,23 +297,24 @@ test('旧迁移集（001–009）面对现行库 fail-fast 不改库；010 check
   );
   assert.equal(sha256File(dbPath), before);
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 12);
+  assert.equal(migrations.length, 13);
   assert.equal(migrations[9].version, '010');
   assert.equal(migrations[9].name, 'plugins');
   assert.equal(migrations[11].version, '012');
   assert.equal(migrations[11].name, 'drop_l1_plugins');
   assert.equal(migrations[11].file, '012_drop_l1_plugins.sql');
   assertSql012Shape(migrations[11].sql);
+  assert.equal(migrations[12].file, '013_plugin_display_name.sql');
   const cliDir = tempDir('m010-cli');
   t.after(() => fs.rmSync(cliDir, { recursive: true, force: true }));
   const applied = applyMigrations({
     databasePath: path.join(cliDir, 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 12);
+  assert.equal(applied.applied.length, 13);
 });
 
-test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 010–012 得到 59 表，公开输出回原文', async (t) => {
+test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 010–013 得到 59 表，公开输出回原文', async (t) => {
   const dataDir = tempDir('m012-restore');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -341,7 +347,7 @@ test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 01
   try {
     assert.deepEqual(
       restored.applied.map((item) => item.version),
-      ['010', '011', '012'],
+      ['010', '011', '012', '013'],
     );
     assert.equal(restored.skipped.length, 9);
     assertUpgradedTables(restored.db as never);

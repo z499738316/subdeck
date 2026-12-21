@@ -80,7 +80,7 @@ test('L2 文档：README 索引与契约/安全/架构/用法/schema 覆盖，�
     assert.ok(usageDoc.includes(keyword), `docs/usage.md 缺少 ${keyword}`);
   }
   assert.ok(read('docs/architecture.md').includes('/plugin-http/<id>/*'));
-  assert.ok(read('docs/en/security.md').includes('19 `plugin_host.*`'));
+  assert.ok(read('docs/en/security.md').includes('20 `plugin_host.*`'));
   assert.ok(read('SECURITY.md').includes('/plugin-http/<id>/*'));
   const schemaDoc = read('docs/schema-3.0.md');
   assert.ok(schemaDoc.includes('插件宿主订阅本地元数据'));
@@ -98,16 +98,16 @@ test('L2 文档：README 索引与契约/安全/架构/用法/schema 覆盖，�
   assert.ok(enSecurity.includes('plugin-host.md'));
 });
 
-test('L2 契约与生成类型：16 路径/19 操作、生成类型与 API 参考一致，无市场入口', () => {
+test('L2 契约与生成类型：17 路径/20 操作、生成类型与 API 参考一致，无市场入口', () => {
   const openapi = JSON.parse(read('contracts/openapi.json')) as {
     paths: Record<string, Record<string, unknown>>;
   };
   const pluginPaths = Object.keys(openapi.paths).filter((p) =>
     p.startsWith('/api/v1/extensions/plugins'),
   );
-  assert.equal(pluginPaths.length, 16);
+  assert.equal(pluginPaths.length, 17);
   const ops = pluginPaths.flatMap((p) => Object.keys(openapi.paths[p]));
-  assert.equal(ops.length, 19);
+  assert.equal(ops.length, 20);
   const forbidden = new Set(['market', 'marketplace', 'store', 'rating', 'rank', 'recommend']);
   assert.equal(
     Object.keys(openapi.paths).some((p) =>
@@ -141,6 +141,7 @@ test('L2 契约与生成类型：16 路径/19 操作、生成类型与 API 参�
     'pluginHostPreview',
     'pluginHostUpgrade',
     'pluginHostRollback',
+    'pluginHostDisplayNameUpdate',
     'pluginHostUiToken',
   ]) {
     assert.ok(apiRef.includes(op), `API 参考缺少 ${op}`);

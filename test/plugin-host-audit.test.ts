@@ -15,8 +15,8 @@ import {
   pluginFiles,
 } from './helpers/plugin-host-fixtures.ts';
 
-test('审计动作清单：19 个 plugin_host.* 精确集合，独立于 L1 plugin.*', () => {
-  assert.equal(PLUGIN_HOST_AUDIT_ACTIONS.length, 19);
+test('审计动作清单：20 个 plugin_host.* 精确集合，独立于 L1 plugin.*', () => {
+  assert.equal(PLUGIN_HOST_AUDIT_ACTIONS.length, 20);
   assert.deepEqual([...PLUGIN_HOST_AUDIT_ACTIONS].sort(), [
     'plugin_host.api_denied',
     'plugin_host.api_write',
@@ -24,6 +24,7 @@ test('审计动作清单：19 个 plugin_host.* 精确集合，独立于 L1 plug
     'plugin_host.config_update',
     'plugin_host.data_delete',
     'plugin_host.disable',
+    'plugin_host.display_name_update',
     'plugin_host.enable',
     'plugin_host.http_request',
     'plugin_host.http_stream',

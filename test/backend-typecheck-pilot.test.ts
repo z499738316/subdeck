@@ -908,6 +908,7 @@ const PLUGIN_HOST_FILES = [
   'src/modules/plugin-host/archive.ts',
   'src/modules/plugin-host/audit.ts',
   'src/modules/plugin-host/config.ts',
+  'src/modules/plugin-host/display-name.ts',
   'src/modules/plugin-host/errors.ts',
   'src/modules/plugin-host/git-source.ts',
   'src/modules/plugin-host/host-api-helpers.ts',
@@ -1596,7 +1597,7 @@ function assertInfraCompositionEntryCoverage() {
   assert.equal(
     INFRA_COMPOSITION_ENTRY_FILES.length,
     21,
-    'infra/composition/entry 必须恰为 21（11 + 9 + 1），不得并入 modules 634 或 http 121',
+    'infra/composition/entry 必须恰为 21（11 + 9 + 1），不得并入 modules 635 或 http 121',
   );
 }
 
@@ -1753,11 +1754,11 @@ function assertModuleFileCounts() {
   assert.equal(RULE_FORMATS_FILES.length, 1, 'rule-formats 受检 TS 必须恰为 1（批次 10h：收口）');
   assert.equal(PROXY_FILES.length, 1, 'proxy 受检 TS 必须恰为 1（批次 10h：收口）');
   assert.equal(MCP_SERVER_FILES.length, 1, 'mcp-server 受检 TS 必须恰为 1（批次 10h：收口）');
-  assert.equal(PLUGIN_HOST_FILES.length, 83, 'plugin-host 受检 TS 必须恰为 83');
+  assert.equal(PLUGIN_HOST_FILES.length, 84, 'plugin-host 受检 TS 必须恰为 84');
   assert.deepEqual(
     listModuleSourceFiles('plugin-host'),
     [...PLUGIN_HOST_FILES].sort(),
-    'plugin-host 83 个 .ts 必须与磁盘一致',
+    'plugin-host 84 个 .ts 必须与磁盘一致',
   );
   assert.equal(LOGS_FILES.length, 14, 'logs 受检 TS 必须恰为 14');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
@@ -1971,7 +1972,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assertScriptsTypecheckProgram(scriptsList.stdout, scriptsConfig);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 75 shared TS + 18 platform TS + 634 modules TS + 121 http TS + 21 infra/composition/entry TS + 本地声明 + src/types 骨架 = 876', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 75 shared TS + 18 platform TS + 635 modules TS + 121 http TS + 21 infra/composition/entry TS + 本地声明 + src/types 骨架 = 877', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1997,22 +1998,22 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    876,
-    'include 必须恰为 876 = 870 受检 TS（根入口 server.ts + 75 shared + 18 platform + 634 modules + 121 http = 54 contracts + 45 routes + 22 fastify 顶层 + 21 infra/composition/entry = 11 + 9 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）',
+    877,
+    'include 必须恰为 877 = 871 受检 TS（根入口 server.ts + 75 shared + 18 platform + 635 modules + 121 http = 54 contracts + 45 routes + 22 fastify 顶层 + 21 infra/composition/entry = 11 + 9 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）',
   );
 });
 
-test('受检计数冻结：870 受检 TS = 根入口 server.ts + 75 shared + 18 platform + 634 modules + 121 http（54 contracts + 45 routes + 22 fastify 顶层）+ 21 infra/composition/entry（11 + 9 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/mcp-server/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除）；0 个传递 JS', () => {
+test('受检计数冻结：871 受检 TS = 根入口 server.ts + 75 shared + 18 platform + 635 modules + 121 http（54 contracts + 45 routes + 22 fastify 顶层）+ 21 infra/composition/entry（11 + 9 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/mcp-server/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除）；0 个传递 JS', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    870,
-    '受检 TS 必须恰为 888（根入口 server.ts + 75 + 18 + 634 + 121 + 21 = 54 contracts + 45 routes + 22 fastify 顶层 + 11 infra + 9 composition + 1 entry）',
+    871,
+    '受检 TS 必须恰为 889（根入口 server.ts + 75 + 18 + 635 + 121 + 21 = 54 contracts + 45 routes + 22 fastify 顶层 + 11 infra + 9 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
-    634,
-    'modules 受检 TS 必须恰为 634（含 plugin-host 83；L1 plugins 17 个已于 4.26.0 移除，新增 b3b/resources/sync-reason.ts）',
+    635,
+    'modules 受检 TS 必须恰为 635（含 plugin-host 84；L1 plugins 17 个已于 4.26.0 移除，新增 b3b/resources/sync-reason.ts 与 plugin-host/display-name.ts）',
   );
   assertModuleFileCounts();
   assertContractsCoverage();
@@ -2266,7 +2267,7 @@ function assertIncluded(repoFiles: string[], files: string[]): void {
   }
 }
 
-test('受检范围冻结：--listFiles = 870 受检 TS（根入口 server.ts + 75 shared + 18 platform + 634 modules + 121 http + 21 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 876 项', () => {
+test('受检范围冻结：--listFiles = 871 受检 TS（根入口 server.ts + 75 shared + 18 platform + 635 modules + 121 http + 21 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 877 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = listRepoFilesFromTsc(result.stdout);
@@ -2282,8 +2283,8 @@ test('受检范围冻结：--listFiles = 870 受检 TS（根入口 server.ts + 7
   );
   assert.equal(
     repoFiles.length,
-    876,
-    '受检范围必须恰 894 项（870 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
+    877,
+    '受检范围必须恰 895 项（871 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
   );
   // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
   assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
@@ -2343,7 +2344,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 530);
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 532);
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

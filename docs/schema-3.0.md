@@ -1381,7 +1381,7 @@ supersedes: []
 
 ### host_plugins
 
-> 领域：asset；011 新增。L2 受控插件元数据（当前版本 manifest JSON、来源摘要、启用/自动更新/自动重启、运行意图与最近错误）；当前版本由元数据唯一记录，无 `current` 符号链接；不存密码明文（配置在 `host_plugin_configs` 加密）。
+> 领域：asset；011 新增，013 加 `display_name` 可空列。L2 受控插件元数据（当前版本 manifest JSON、来源摘要、启用/自动更新/自动重启、运行意图、最近错误与自定义显示名）；当前版本由元数据唯一记录，无 `current` 符号链接；不存密码明文（配置在 `host_plugin_configs` 加密）。
 
 | 列 | 类型 | 非空 | 默认 | 键/备注 |
 | --- | --- | --- | --- | --- |
@@ -1414,6 +1414,7 @@ supersedes: []
 | last_error_message | TEXT | 否 | — | — |
 | last_status | TEXT | 是 | 'stopped' | — |
 | revision | INTEGER | 是 | 1 | — |
+| display_name | TEXT | 否 | — | 自定义显示名（013 新增；去首尾空白 1–60 码点；null=未设置；仅展示，不参与路由/ID/权限匹配） |
 
 索引：`idx_host_plugins_status` (last_status ASC)；PK 自动索引。
 外键：无
@@ -1466,7 +1467,7 @@ supersedes: []
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
 
-### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–012）
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–013）
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1476,7 +1477,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–012）
+### 迁移清单（001–013）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1492,3 +1493,4 @@ supersedes: []
 | 010 | `plugins`（`010_plugins.sql`） | 新增插件表 `plugins` 与规则聚合绑定表 `plugin_aggregate_bindings`（`aggregate_id` 唯一、FK `aggregates`/`plugins` 级联删除；只增不删；4.26.0 起两表由迁移 012 删除） |
 | 011 | `plugin_host`（`011_plugin_host.sql`） | 新增 L2 插件宿主三张表 `host_plugins`、`host_plugin_versions`、`host_plugin_configs`（含 `config_cipher` 密文列；只增不删；旧备份恢复后自动应用 011 为空列表） |
 | 012 | `drop_l1_plugins`（`012_drop_l1_plugins.sql`） | 4.26.0 移除 L1 受限转换插件：`DROP TABLE IF EXISTS plugin_aggregate_bindings`（先子表，持两外键与索引）、`DROP TABLE IF EXISTS plugins`（后父表）；生产两表 0 行零数据损失；幂等、无事务/PRAGMA；回滚需成对恢复发布前备份（旧 4.25.0 遇 012 fail-fast） |
+| 013 | `plugin_display_name`（`013_plugin_display_name.sql`） | 插件自定义显示名：`host_plugins` 加可空列 `display_name`（无默认值、不回填、不改既有列）；升级/回滚/启停/重启/宿主重启保留，卸载随行删除；回退到不含 013 的旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast，禁止仅退镜像或手工删列） |

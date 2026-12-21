@@ -20,6 +20,7 @@ import {
 const baseItem: PluginHostSummary = {
   id: 'demo',
   name: '演示插件',
+  displayName: null,
   version: '1.0.0',
   type: 'utility',
   description: 'demo desc',

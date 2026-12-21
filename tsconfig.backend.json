@@ -799,6 +799,7 @@
     "src/modules/plugin-host/archive.ts",
     "src/modules/plugin-host/audit.ts",
     "src/modules/plugin-host/config.ts",
+    "src/modules/plugin-host/display-name.ts",
     "src/modules/plugin-host/errors.ts",
     "src/modules/plugin-host/git-source.ts",
     "src/modules/plugin-host/host-api-helpers.ts",

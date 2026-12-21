@@ -344,3 +344,30 @@ test('恢复安全：篡改插件文件、符号链接、多余条目与目标�
   assert.equal(forced.restored, true);
   assert.ok(forced.pre_restore);
 });
+
+test('显示名随数据库备份与恢复保留（AC-08）', async (t) => {
+  const ctx = await createPluginHostContext(t);
+  const manifest = baseManifest({ id: 'zz-bak-disp' });
+  assert.equal((await installUpload(ctx, filesToZip(pluginFiles({ manifest })))).statusCode, 201);
+  const set = await ctx.request('PUT', '/api/v1/extensions/plugins/zz-bak-disp/display-name', {
+    body: { displayName: '备份显示名' },
+    remoteAddress: '203.0.113.95',
+  });
+  assert.equal(set.statusCode, 200, set.payload);
+  const backupRoot = tempRoot(t, 'subdeck-backup-dn-');
+  const backupDir = path.join(backupRoot, 'bundle');
+  createBackup({ dataDir: ctx.dataDir, backupDir, appVersion: '4.24.0' });
+  const targetParent = tempRoot(t, 'subdeck-restore-dn-');
+  const target = path.join(targetParent, 'data');
+  fs.mkdirSync(target, { mode: 0o700 });
+  const restored = restoreBackup({ backupDir, dataDir: target });
+  assert.equal(restored.restored, true);
+  const host = await openTargetHost(target);
+  try {
+    const detail = host.service.get('zz-bak-disp');
+    assert.equal(detail.displayName, '备份显示名');
+    assert.equal(detail.name, '测试插件');
+  } finally {
+    await host.close();
+  }
+});

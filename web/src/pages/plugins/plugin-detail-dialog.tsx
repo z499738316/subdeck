@@ -39,6 +39,8 @@ export interface PluginDetailDialogProps {
   plugin?: PluginHostSummary | null;
   /** 版本维护动作回调（由插件页统一分发：日志/回滚/升级会切换到对应弹窗）。 */
   onVersionAction?: (action: PluginDetailVersionAction) => void;
+  /** 「显示名」行「编辑」→ 关详情并打开编辑显示名对话框（替换式，不嵌套）。 */
+  onEditDisplayName?: () => void;
 }
 
 /** 详情页脚左侧版本维护动作：日志 + 检查更新/上传新包升级 + 回滚（低频操作）。 */
@@ -97,10 +99,12 @@ function DetailBody({
   query,
   detail,
   onSetting,
+  onEditDisplayName,
 }: {
   query: ReturnType<typeof useDetailData>['query'];
   detail: PluginHostDetail | undefined;
   onSetting: (key: 'autoUpdate' | 'autoRestart', value: boolean) => void;
+  onEditDisplayName?: () => void;
 }) {
   return (
     <DialogBody className="space-y-6">
@@ -110,7 +114,7 @@ function DetailBody({
       ) : null}
       {detail ? (
         <>
-          <OverviewSection detail={detail} />
+          <OverviewSection detail={detail} onEditDisplayName={onEditDisplayName} />
           <SourceAndPermissions detail={detail} />
           <DataAndBehavior detail={detail} onSetting={onSetting} />
         </>
@@ -126,6 +130,7 @@ export function PluginDetailDialog({
   pluginName,
   plugin,
   onVersionAction,
+  onEditDisplayName,
 }: PluginDetailDialogProps) {
   const queryClient = useQueryClient();
   const { query, detail } = useDetailData(open, pluginId);
@@ -154,6 +159,7 @@ export function PluginDetailDialog({
           query={query}
           detail={detail}
           onSetting={(key, value) => settings.mutate({ key, value })}
+          onEditDisplayName={onEditDisplayName}
         />
         <DialogFooter>
           {plugin && onVersionAction ? (

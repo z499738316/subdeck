@@ -145,7 +145,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['rule-formats', 1],
   ['proxy', 1],
   ['mcp-server', 1],
-  ['plugin-host', 83],
+  ['plugin-host', 84],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {

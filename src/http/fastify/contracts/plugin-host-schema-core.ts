@@ -175,6 +175,7 @@ export const PLUGIN_HOST_SUMMARY = obj(
   {
     id: str(),
     name: str(),
+    displayName: nullable(str()),
     version: str(),
     type: str({ enum: PLUGIN_TYPES }),
     description: str(),
@@ -201,6 +202,7 @@ export const PLUGIN_HOST_SUMMARY = obj(
   [
     'id',
     'name',
+    'displayName',
     'version',
     'type',
     'description',

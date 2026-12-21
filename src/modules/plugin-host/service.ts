@@ -27,6 +27,7 @@ import {
   getPluginConfig,
   savePluginConfig,
   updatePluginSettings,
+  updatePluginDisplayName,
   uninstallPlugin,
   logsQuery,
   logsDownload,
@@ -71,6 +72,7 @@ export interface PluginHostService {
     meta?: AuditMeta,
   ): Promise<Awaited<ReturnType<typeof savePluginConfig>>>;
   updateSettings(id: string, body: unknown, meta?: AuditMeta): Promise<PluginDetailView>;
+  updateDisplayName(id: string, body: unknown, meta?: AuditMeta): Promise<PluginDetailView>;
   uninstall(id: string, body: unknown, meta?: AuditMeta): Promise<void>;
   logs(
     id: string,
@@ -215,6 +217,7 @@ function buildPluginHostService(
     getConfig: (id) => getPluginConfig(ctx, id),
     saveConfig: (id, body, meta) => savePluginConfig(ctx, id, body, meta || {}),
     updateSettings: (id, body, meta) => updatePluginSettings(ctx, id, body, meta || {}),
+    updateDisplayName: (id, body, meta) => updatePluginDisplayName(ctx, id, body, meta || {}),
     uninstall: (id, body, meta) => uninstallPlugin(ctx, id, body, meta || {}),
     logs: (id, query) => logsQuery(ctx, id, query),
     downloadLogs: (id) => logsDownload(ctx, id),

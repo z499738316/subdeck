@@ -452,7 +452,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['rule-formats', 1],
   ['proxy', 1],
   ['mcp-server', 1],
-  ['plugin-host', 83],
+  ['plugin-host', 84],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -615,7 +615,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...EXTRA_NODE_IMPORTS,
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 634, '634 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 635, '635 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('依赖治理负向自测：未声明/devDependency 运行时 import 与 lockfile 不一致必须拒绝', () => {

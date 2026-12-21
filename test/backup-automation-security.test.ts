@@ -138,6 +138,7 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
     '010_plugins.sql',
     '011_plugin_host.sql',
     '012_drop_l1_plugins.sql',
+    '013_plugin_display_name.sql',
   ]);
 });
 

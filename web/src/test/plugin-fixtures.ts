@@ -9,6 +9,7 @@ export function makeSummary(overrides: Partial<PluginHostSummary> = {}): PluginH
   return {
     id,
     name: '演示插件',
+    displayName: null,
     version: '1.0.0',
     type: 'utility',
     description: '演示描述',

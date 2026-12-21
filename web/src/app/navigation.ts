@@ -17,6 +17,8 @@ export interface NavItem {
   icon: LucideIcon;
   match: (pathname: string) => boolean;
   testId?: string;
+  /** 悬停全名（02-ui §2.6）；仅插件项设置，纯展示，不参与路由匹配。 */
+  title?: string;
 }
 
 export interface NavGroup {
@@ -173,15 +175,15 @@ const RULE_TYPE_CRUMBS: Record<string, string> = {
   toc: '书源目录',
 };
 
-/** 全局面包屑：祖先可点，当前页最后且不可点（02-ui §3.2）。 */
-export function breadcrumbFor(pathname: string, search: string): Crumb[] {
+/** 全局面包屑：祖先可点，当前页最后且不可点（02-ui §3.2）；插件详情末级可传显示名。 */
+export function breadcrumbFor(pathname: string, search: string, pluginLabel?: string): Crumb[] {
   const home: Crumb = { label: '首页', to: '/' };
   if (pathname === '/') return [home, { label: '资源' }];
   return (
     resourceCrumbs(home, pathname) ??
     aggregateCrumbs(home, pathname, search) ??
     runtimeCrumbs(home, pathname) ??
-    pluginsCrumbs(home, pathname) ?? [home, { label: currentPageLabel(pathname) }]
+    pluginsCrumbs(home, pathname, pluginLabel) ?? [home, { label: currentPageLabel(pathname) }]
   );
 }
 
@@ -244,10 +246,15 @@ function aggregateCrumbs(home: Crumb, pathname: string, search: string): Crumb[]
   return null;
 }
 
-function pluginsCrumbs(home: Crumb, pathname: string): Crumb[] | null {
+function pluginsCrumbs(home: Crumb, pathname: string, pluginLabel?: string): Crumb[] | null {
   if (pathname === '/plugins') return [home, { label: '扩展' }, { label: '插件管理' }];
   if (pathname.startsWith('/plugins/')) {
-    return [home, { label: '扩展' }, { label: '插件管理', to: '/plugins' }, { label: '插件' }];
+    return [
+      home,
+      { label: '扩展' },
+      { label: '插件管理', to: '/plugins' },
+      { label: pluginLabel ?? '插件' },
+    ];
   }
   return null;
 }

@@ -8,10 +8,8 @@ import type { PluginActionKind } from './plugin-card';
 
 export type DialogState =
   | { kind: 'add'; upgradeId?: string }
-  | {
-      kind: 'config' | 'logs' | 'detail' | 'uninstall' | 'rollback' | 'upgrade';
-      plugin: PluginHostSummary;
-    }
+  | { kind: 'config' | 'logs' | 'detail' | 'uninstall' | 'rollback' | 'upgrade'; pluginId: string }
+  | { kind: 'display-name'; pluginId: string; from: 'card' | 'detail' }
   | null;
 
 type PendingSetter = Dispatch<SetStateAction<Record<string, string>>>;
@@ -61,9 +59,14 @@ function openPluginDialog(
     action === 'config' ||
     action === 'uninstall' ||
     action === 'rollback' ||
-    action === 'upgrade'
+    action === 'upgrade' ||
+    action === 'display-name'
   ) {
-    setDialog({ kind: action, plugin: item });
+    if (action === 'display-name') {
+      setDialog({ kind: 'display-name', pluginId: item.id, from: 'card' });
+      return true;
+    }
+    setDialog({ kind: action, pluginId: item.id });
     return true;
   }
   if (action === 'upload-upgrade') {
@@ -89,7 +92,7 @@ function handleCheckAction(
   }
   if (item.needsConfig && (action === 'start' || action === 'enable')) {
     toast.warn('请先完成必填配置', '保存必填项后才能启动插件');
-    if (action === 'start') setDialog({ kind: 'config', plugin: item });
+    if (action === 'start') setDialog({ kind: 'config', pluginId: item.id });
     return true;
   }
   return false;

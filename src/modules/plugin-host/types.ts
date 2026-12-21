@@ -259,6 +259,7 @@ export interface LastErrorView {
 export interface PluginSummaryView {
   id: string;
   name: string;
+  displayName: string | null;
   version: string;
   type: string;
   description: string;

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.26.3",
+    "version": "4.27.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -25441,6 +25441,157 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PluginHostSettingsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/display-name": {
+      "put": {
+        "operationId": "pluginHostDisplayNameUpdate",
+        "summary": "设置插件自定义显示名（null 或空串清空恢复默认；不改 id/路由）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostDisplayNameRequest"
               }
             }
           }
@@ -54479,6 +54630,7 @@
         "required": [
           "id",
           "name",
+          "displayName",
           "version",
           "type",
           "description",
@@ -54507,6 +54659,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "displayName": {
+            "type": ["string", "null"]
           },
           "version": {
             "type": "string"
@@ -54735,6 +54890,7 @@
                   "required": [
                     "id",
                     "name",
+                    "displayName",
                     "version",
                     "type",
                     "description",
@@ -54763,6 +54919,9 @@
                     },
                     "name": {
                       "type": "string"
+                    },
+                    "displayName": {
+                      "type": ["string", "null"]
                     },
                     "version": {
                       "type": "string"
@@ -54991,6 +55150,7 @@
         "required": [
           "id",
           "name",
+          "displayName",
           "version",
           "type",
           "description",
@@ -55031,6 +55191,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "displayName": {
+            "type": ["string", "null"]
           },
           "version": {
             "type": "string"
@@ -55350,6 +55513,7 @@
             "required": [
               "id",
               "name",
+              "displayName",
               "version",
               "type",
               "description",
@@ -55390,6 +55554,9 @@
               },
               "name": {
                 "type": "string"
+              },
+              "displayName": {
+                "type": ["string", "null"]
               },
               "version": {
                 "type": "string"
@@ -57203,6 +57370,18 @@
           },
           "autoRestart": {
             "type": "boolean"
+          }
+        }
+      },
+      "PluginHostDisplayNameRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["displayName"],
+        "properties": {
+          "displayName": {
+            "type": ["string", "null"],
+            "minLength": 0,
+            "maxLength": 120
           }
         }
       },

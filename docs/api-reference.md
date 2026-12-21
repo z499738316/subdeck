@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.26.3`（跟随 `package.json`）
+- 契约版本：`4.27.0`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 170 条路径、220 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 171 条路径、221 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -1150,6 +1150,25 @@ supersedes: []
 - 请求体：`PluginHostConfigRequest`（`application/json`，必填）
 - 响应：
   - `200`：`PluginHostConfigResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PUT /api/v1/extensions/plugins/{id}/display-name` — `pluginHostDisplayNameUpdate`
+
+- 摘要：设置插件自定义显示名（null 或空串清空恢复默认；不改 id/路由）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`PluginHostDisplayNameRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
   - `400`：`ApiError`（请求格式错误）
   - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
@@ -3683,7 +3702,7 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 360 个组件 schema（`*` 表示必填字段）：
+共 361 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
@@ -3944,8 +3963,9 @@ supersedes: []
 - `PluginHostConfigField`（object{default, help, key, label, max, min, options, pattern, …}）：`default`: string；`help`: string；`key*`: string；`label*`: string；`max`: number；`min`: number；`options`: array<object{label, value}>；`pattern`: string；`placeholder`: string；`required`: boolean；`type*`: enum("string" | "password" | "url" | "number" | "boolean" | "select" | "list")
 - `PluginHostConfigRequest`（object{restart, values}）：`restart`: boolean；`values*`: object
 - `PluginHostConfigResponse`（object{data}）：`data*`: object{configReload, restartError, schema, secrets, values}
-- `PluginHostDetail`（object{autoRestart, autoUpdate, configComplete, configFields, configReload, currentVersion, dataBytes, dataVersion, …}）：`autoRestart*`: boolean；`autoUpdate*`: boolean；`configComplete*`: boolean；`configFields*`: array<object{key, label, required, type}>；`configReload*`: enum("restart" | "live")；`currentVersion*`: string；`dataBytes*`: integer；`dataVersion*`: integer；`description*`: string；`enabled*`: boolean；`hasUi*`: boolean；`healthAt*`: string；…共 36 个字段
+- `PluginHostDetail`（object{autoRestart, autoUpdate, configComplete, configFields, configReload, currentVersion, dataBytes, dataVersion, …}）：`autoRestart*`: boolean；`autoUpdate*`: boolean；`configComplete*`: boolean；`configFields*`: array<object{key, label, required, type}>；`configReload*`: enum("restart" | "live")；`currentVersion*`: string；`dataBytes*`: integer；`dataVersion*`: integer；`description*`: string；`displayName*`: string；`enabled*`: boolean；`hasUi*`: boolean；…共 37 个字段
 - `PluginHostDetailResponse`（object{data}）：`data*`: object{autoRestart, autoUpdate, configComplete, configFields, configReload, currentVersion, dataBytes, dataVersion, …}
+- `PluginHostDisplayNameRequest`（object{displayName}）：`displayName*`: string
 - `PluginHostError`（object{code, message}）：`code*`: string；`message*`: string
 - `PluginHostIdParams`（object{id}）：`id*`: string
 - `PluginHostInstallRequest`（object{acknowledgeRisk, expectedCommit, expectedSha256, path, ref, repoUrl, sourceKind}）：`acknowledgeRisk*`: boolean；`expectedCommit`: string；`expectedSha256`: string；`path`: string；`ref`: string；`repoUrl`: string；`sourceKind*`: enum("git")
@@ -3963,7 +3983,7 @@ supersedes: []
 - `PluginHostSettingsRequest`（object{autoRestart, autoUpdate}）：`autoRestart`: boolean；`autoUpdate`: boolean
 - `PluginHostSource`（object{archiveSha256, commit, lockfileSha256, path, ref, refKind, repoUrl, resolvedCommit, …}）：`archiveSha256`: string；`commit`: string；`lockfileSha256`: string；`path`: string；`ref`: string；`refKind`: enum("branch" | "tag" | "commit" | "default")；`repoUrl`: string；`resolvedCommit`: string；`sourceKind*`: enum("git" | "upload")
 - `PluginHostStats`（object{error, installed, needsConfig, running, stopped, updatable}）：`error*`: integer；`installed*`: integer；`needsConfig*`: integer；`running*`: integer；`stopped*`: integer；`updatable*`: integer
-- `PluginHostSummary`（object{autoRestart, autoUpdate, configReload, dataVersion, description, enabled, hasUi, healthAt, …}）：`autoRestart*`: boolean；`autoUpdate*`: boolean；`configReload*`: enum("restart" | "live")；`dataVersion*`: integer；`description*`: string；`enabled*`: boolean；`hasUi*`: boolean；`healthAt*`: string；`id*`: string；`installedAt*`: string；`lastError*`: object{at, category, message}；`menu*`: object{icon, label, path}；…共 24 个字段
+- `PluginHostSummary`（object{autoRestart, autoUpdate, configReload, dataVersion, description, displayName, enabled, hasUi, …}）：`autoRestart*`: boolean；`autoUpdate*`: boolean；`configReload*`: enum("restart" | "live")；`dataVersion*`: integer；`description*`: string；`displayName*`: string；`enabled*`: boolean；`hasUi*`: boolean；`healthAt*`: string；`id*`: string；`installedAt*`: string；`lastError*`: object{at, category, message}；…共 25 个字段
 - `PluginHostTokenResponse`（object{data}）：`data*`: object{expiresAt, token}
 - `PluginHostUninstallRequest`（object{confirmName, deleteData}）：`confirmName*`: string；`deleteData`: boolean
 - `PluginHostUpgradeRequest`（object{acknowledgePermissions, acknowledgeRisk, expectedCommit, expectedSha256, path, preUpgradeBackup, ref, repoUrl, …}）：`acknowledgePermissions`: boolean；`acknowledgeRisk*`: boolean；`expectedCommit`: string；`expectedSha256`: string；`path`: string；`preUpgradeBackup`: boolean；`ref`: string；`repoUrl`: string；`sourceKind`: enum("git")

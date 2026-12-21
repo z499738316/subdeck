@@ -7,6 +7,8 @@ export interface FormFieldProps {
   required?: boolean;
   hint?: React.ReactNode;
   error?: string | null;
+  /** 错误行测试 id（可选；用于新组件稳定 testid，既有调用不变）。 */
+  errorTestId?: string;
   counter?: string;
   disabledReason?: string;
   children: React.ReactNode;
@@ -51,6 +53,7 @@ export function FormField({
   required,
   hint,
   error,
+  errorTestId,
   counter,
   disabledReason,
   children,
@@ -88,7 +91,7 @@ export function FormField({
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} role="alert" className="text-meta text-danger">
+        <p id={errorId} role="alert" data-testid={errorTestId} className="text-meta text-danger">
           {error}
         </p>
       ) : null}

@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
+import { pluginTitle } from '@/lib/plugin-name';
 import { useTheme } from '@/lib/theme';
 import { PluginFrame } from './plugin-frame';
 import {
@@ -36,7 +37,7 @@ function renderState(
   return (
     <PluginFrame
       pluginId={detail.id}
-      pluginName={detail.name}
+      pluginName={pluginTitle(detail)}
       uiEntry={detail.uiEntry}
       theme={theme}
       onNotReady={onNotReady}
@@ -89,7 +90,7 @@ export default function PluginPage() {
   else content = <PluginPageMissing />;
   return (
     <div data-testid="page-plugin" className="flex min-h-0 flex-1 flex-col">
-      <h1 className="sr-only">{detail?.name || '插件页面'}</h1>
+      <h1 className="sr-only">{detail ? pluginTitle(detail) : '插件页面'}</h1>
       {content}
     </div>
   );

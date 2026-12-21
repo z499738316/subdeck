@@ -188,7 +188,7 @@ test('空库无密文：无 key 初始化成功且不生成 key', () => {
   try {
     const result = initDb({ dataDir });
     try {
-      assert.equal(result.applied.length, 12);
+      assert.equal(result.applied.length, 13);
       assert.equal(result.skipped.length, 0);
     } finally {
       result.db.close();
@@ -228,7 +228,7 @@ test('全部密文位置 + 正确 key：初始化成功（baseline 幂等跳过�
     const result = initDb({ dataDir });
     try {
       assert.equal(result.applied.length, 0);
-      assert.equal(result.skipped.length, 12);
+      assert.equal(result.skipped.length, 13);
     } finally {
       result.db.close();
     }

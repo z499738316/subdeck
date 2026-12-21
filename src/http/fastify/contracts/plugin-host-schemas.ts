@@ -35,6 +35,7 @@ import {
   PLUGIN_HOST_SETTINGS_REQUEST,
   PLUGIN_HOST_TOKEN_RESPONSE,
   PLUGIN_HOST_UPGRADE_REQUEST,
+  PLUGIN_HOST_DISPLAY_NAME_REQUEST,
 } from './plugin-host-schema-request.js';
 
 export {
@@ -66,6 +67,7 @@ export {
   PLUGIN_HOST_SETTINGS_REQUEST,
   PLUGIN_HOST_TOKEN_RESPONSE,
   PLUGIN_HOST_UPGRADE_REQUEST,
+  PLUGIN_HOST_DISPLAY_NAME_REQUEST,
 };
 
 export const PLUGIN_HOST_SCHEMAS = Object.freeze({
@@ -93,6 +95,7 @@ export const PLUGIN_HOST_SCHEMAS = Object.freeze({
   PluginHostUpgradeRequest: PLUGIN_HOST_UPGRADE_REQUEST,
   PluginHostRollbackRequest: PLUGIN_HOST_ROLLBACK_REQUEST,
   PluginHostSettingsRequest: PLUGIN_HOST_SETTINGS_REQUEST,
+  PluginHostDisplayNameRequest: PLUGIN_HOST_DISPLAY_NAME_REQUEST,
   PluginHostConfigRequest: PLUGIN_HOST_CONFIG_REQUEST,
   PluginHostCheckUpdatesRequest: PLUGIN_HOST_CHECK_UPDATES_REQUEST,
   PluginHostLogsQuery: PLUGIN_HOST_LOGS_QUERY,
