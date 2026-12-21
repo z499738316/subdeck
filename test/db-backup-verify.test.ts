@@ -195,7 +195,15 @@ function canRunAsNobody(): boolean {
     gid: NOBODY_UID,
     encoding: 'utf8',
   });
-  return probe.status === 0;
+  if (probe.status !== 0) return false;
+  // nobody 还必须能 traverse 到仓库根并读取 dist 入口（CI runner 的 HOME 对 nobody 不可遍历，
+  // 该环境前置不成立时跳过，EACCES 语义已在其他用例覆盖——见 prep/security-threats.md T-05）。
+  const entry = spawnSync(process.execPath, ['-e', `require(${JSON.stringify(VERIFY_CLI)})`], {
+    uid: NOBODY_UID,
+    gid: NOBODY_UID,
+    encoding: 'utf8',
+  });
+  return entry.status === 0;
 }
 
 function runCliAsNobody(args: string[]) {
