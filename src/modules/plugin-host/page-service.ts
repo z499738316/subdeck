@@ -34,7 +34,7 @@ function contentTypeFor(file: string): string {
   return CONTENT_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
 }
 
-interface UiFileResult {
+interface StaticFileResult {
   buffer: Buffer;
   contentType: string;
   cacheControl: string;
@@ -49,7 +49,10 @@ function lstatNoSymlink(target: string): fs.Stats | null {
   }
 }
 
-function splitUiPath(rawWildcard: string): string[] | null {
+/** 可服务静态根（包根约定）：`ui/` 浏览器页面、`lib/` 前后端共享同构纯逻辑；URL 首段即根名。 */
+const STATIC_ROOTS: readonly string[] = Object.freeze(['ui', 'lib']);
+
+function splitStaticPath(rawWildcard: string): string[] | null {
   if (rawWildcard.length > 500) return null;
   let decoded: string;
   try {
@@ -70,11 +73,11 @@ function splitUiPath(rawWildcard: string): string[] | null {
   return segments;
 }
 
-export function readPluginUiFile(
+export function readPluginStaticFile(
   ctx: ServiceContext,
   id: string,
   rawWildcard: string,
-): UiFileResult | null {
+): StaticFileResult | null {
   const record = getHostRecord(ctx.db, id);
   if (!record || !record.enabled || !record.manifest.ui?.entry) return null;
   // 畸形 DB 行（非法 id/版本）按未找到处理，不抛出 422 或暴露内部校验信息。
@@ -84,42 +87,30 @@ export function readPluginUiFile(
   ) {
     return null;
   }
-  const segments = splitUiPath(String(rawWildcard || ''));
+  const segments = splitStaticPath(String(rawWildcard || ''));
   if (!segments) return null;
-  if (segments[0] !== 'ui') return null;
+  // 首段决定服务根：ui/ 或 lib/；其余防护对两个根逐条一致（含跨根路径 `ui/../lib` 被 .. 段拒绝）。
+  const rootName = segments[0];
+  if (!STATIC_ROOTS.includes(rootName)) return null;
   const versionDir = versionRoot(ctx.dataDir, id, record.manifest.version);
-  const uiDir = path.join(versionDir, 'ui');
-  const uiStat = lstatNoSymlink(uiDir);
-  if (!uiStat?.isDirectory()) return null;
-  let current = versionDir;
-  for (const segment of segments) {
-    current = path.join(current, segment);
-    const stat = lstatNoSymlink(current);
-    if (!stat) return null;
-  }
-  const finalStat = lstatNoSymlink(current);
-  if (!finalStat?.isFile() || finalStat.size > MAX_STATIC_BYTES) return null;
-  let realUiDir: string;
-  let realFile: string;
-  try {
-    realUiDir = fs.realpathSync(uiDir);
-    realFile = fs.realpathSync(current);
-  } catch {
-    return null;
-  }
-  if (realFile !== realUiDir && !realFile.startsWith(`${realUiDir}${path.sep}`)) return null;
+  const rootDir = path.join(versionDir, rootName);
+  // 所选根目录本身单独校验：非目录（含符号链接/普通文件/不存在）一律与未找到同响应。
+  const rootStat = lstatNoSymlink(rootDir);
+  if (!rootStat?.isDirectory()) return null;
+  const file = resolveStaticFileUnderRoot(versionDir, rootDir, segments);
+  if (!file) return null;
   let fd: number;
   try {
-    fd = fs.openSync(current, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   } catch {
     return null;
   }
   try {
     const buffer = fs.readFileSync(fd);
-    const ext = path.extname(current).toLowerCase();
+    const ext = path.extname(file).toLowerCase();
     return {
       buffer,
-      contentType: contentTypeFor(current),
+      contentType: contentTypeFor(file),
       cacheControl:
         ext === '.html' || ext === '.js' || ext === '.mjs' || ext === '.css'
           ? 'no-store'
@@ -128,6 +119,35 @@ export function readPluginUiFile(
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/**
+ * 从所选静态根解析目标文件：逐段 lstat 拒绝符号链接、大小上限、
+ * realpath 包围（边界 = 所选根 ui/ 或 lib/ 本身，不得放宽为版本目录）。
+ */
+function resolveStaticFileUnderRoot(
+  versionDir: string,
+  rootDir: string,
+  segments: readonly string[],
+): string | null {
+  let current = versionDir;
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    const stat = lstatNoSymlink(current);
+    if (!stat) return null;
+  }
+  const finalStat = lstatNoSymlink(current);
+  if (!finalStat?.isFile() || finalStat.size > MAX_STATIC_BYTES) return null;
+  let realRootDir: string;
+  let realFile: string;
+  try {
+    realRootDir = fs.realpathSync(rootDir);
+    realFile = fs.realpathSync(current);
+  } catch {
+    return null;
+  }
+  if (realFile !== realRootDir && !realFile.startsWith(`${realRootDir}${path.sep}`)) return null;
+  return current;
 }
 
 const ALLOWED_API_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);

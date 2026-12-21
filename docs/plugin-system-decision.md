@@ -30,7 +30,7 @@ L1 受限转换插件曾在缩小范围后缓解上述顾虑（无网络/文件/
 - **判定**：4.24.0 交付的 L1 与 4.25.0 的 L2 插件宿主形成双系统双入口（设置 → 插件 vs 扩展 → 插件管理），生产两套表均 0 行、L1 零使用；用户裁决删除 L1、统一到 L2，不做能力移植（转换钩子无使用方）。
 - **移除内容**：后端 `src/modules/plugins/**` 17 文件、路由 `/api/v1/plugins*`（7 路径 / 10 操作）、契约 schema、装配 seam、PAT Cookie-only 7 条策略、前端设置页「插件」分区（8 → 7 分区）与导航、10 个 L1 测试与混合测试片段、官方示例；`docs/plugins.md` 归档为 `docs/archive/plugins.md`。
 - **迁移**：`012_drop_l1_plugins.sql` 只含两条 `DROP TABLE IF EXISTS`（先子表 `plugin_aggregate_bindings` 后父表 `plugins`），幂等、无事务/PRAGMA；新装库 001–012 全链成立，净结果 59 表；含 L1 数据的旧备份恢复后启动即 drop。回滚到 4.25.0 必须成对恢复发布前备份（`subdeck.db` + `secret.key`），不可仅退镜像（旧镜像遇未知迁移 fail-fast）。
-- **不受影响**：L2 插件宿主全套（`/api/v1/extensions/plugins*`、`/plugin-ui`、`/plugin-api`、`/plugin-http`、宿主三表、19 个审计动作）、规则聚合 5 条公开路径的输出与响应头（无绑定转换本就是原文直出）、历史审计行保留可展示。
+- **不受影响**：L2 插件宿主全套（`/api/v1/extensions/plugins*`、`/plugin-ui`、`/plugin-api`、`/plugin-http`、宿主三表、20 个审计动作）、规则聚合 5 条公开路径的输出与响应头（无绑定转换本就是原文直出）、历史审计行保留可展示。
 
 ## 4. L2 已启动与后续重开条件
 

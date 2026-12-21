@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-20
+updated: 2026-12-21
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,17 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.28.0（2026-12-21）
+
+插件宿主 `lib/` 静态服务：`/plugin-ui/<id>/*` 在 `ui/` 之外新增服务插件当前版本包内 `lib/` 目录（前后端共享的同构纯逻辑），门控、防护、缓存、CSP、CORS 与 `ui/` 完全一致；无迁移、无配置变更、无新权限、无确认流、契约不变，现有插件零影响。
+
+- **新增（插件静态根）**：`/plugin-ui/<id>/*` 在既有 `ui/`（页面静态资源）之外新增服务插件当前版本包内 `lib/` 目录（前后端共享的同构纯逻辑模块），URL 首段决定服务根（`/plugin-ui/<id>/lib/...`）；使插件页面能以 `<script type="module">` 相对导入 `../lib/` 共享模块，页面与入口共用同一实现，无需复制代码。全部既有防护对两个根逐条一致：拒绝 `..`/编码穿越/隐藏文件/符号链接/目录列举/跨根路径；realpath 包围边界是所选根目录本身（非版本目录）；根目录非目录、lib 根不存在、文件超限一律与未找到同响应（同一 404）；单文件上限 20 MiB、Content-Type 对照表、缓存规则与 CSP/CORS 响应头与 `ui/` 完全一致。入口代码 `src/` 仍不经 HTTP 暴露（`/plugin-ui/<id>/src/...` 404）。宿主按约定原样分发包内静态文件、不校验 `lib/` 内容；包内模块引用完整性由插件包自行保证，插件包应以 `compatibility.subdeck` 声明所需宿主最低版本。
+- **行为变化（旧 → 新）**：
+  - `/plugin-ui/<id>/<wildcard>` 服务范围：仅 `ui/` 下文件 → 首段为 `ui/` 或 `lib/` 的文件（其余前缀仍 404）；无界面插件（无 `ui.entry`）与禁用插件两个前缀均 404，行为不变；停止但启用的插件静态资源仍可达（与 `ui/` 时期一致，静态服务只看启用状态）。
+  - 内部实现：`readPluginUiFile`/`splitUiPath` 更名 `readPluginStaticFile`/`splitStaticPath`（模块内部函数与宿主 service 接口实现，对外 HTTP 路由与响应不变；宿主 service 接口名 `readUiFile` 与路由调用点保留）。
+- **不兼容变更（旧 → 新）**：无破坏性变更（新增静态根、响应头与状态语义与 `ui/` 逐头一致，契约/权限/审计/迁移/配置均不变）。注意：宿主回滚到不支持 `lib/` 的旧版本时，引用 `../lib/` 的插件页面会因资源 404 呈现空白/部分失效，其余功能不受影响。
+- **版本**：`package.json`、`package-lock.json`、`src/shared/agent-version.ts` 采集器版本、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.28.0；支持线 `4.27.x` → `4.28.x`（`SECURITY.md`、`docs/en/security.md`、`docs/release-policy.md`）；迁移链 001–013（无新增）；`/health` 返回 `{"status":"ok","version":"4.28.0"}`，MCP `serverInfo.version` 同步。
 
 ### 4.27.0（2026-12-21）
 

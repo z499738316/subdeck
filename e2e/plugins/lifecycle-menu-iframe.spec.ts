@@ -41,6 +41,59 @@ async function setupPlugin(page: Page, prefix: string) {
   return { id, name };
 }
 
+// 插件包夹具：以下模块说明符是运行时写入插件包的代码字符串（非仓库模块），
+// 经变量注入模板以避开 b7 相对 import 静态扫描误判；生成内容与字面写法逐字节一致。
+const LIB_ENTRY_SPEC = './lib-entry.mjs';
+const LIB_SHARED_SPEC = './lib/shared.mjs';
+const LIB_REEXPORT_SPEC = '../lib/shared.mjs';
+const LOAD_ERROR_RE =
+  /Failed to load module script|module script|\b404\b|Not Found|CORS|Cross-Origin|blocked|ERR_/i;
+
+/** 根因场景插件包：ui/index.html → ui/lib-entry.mjs（re-export）→ ../lib/shared.mjs。 */
+function makeLibRootCauseZip(id: string, name: string) {
+  const uiHtml = `<!doctype html>
+<html><head><meta charset="utf-8"><title>E2E Plugin</title></head>
+<body>
+<h1 id="plugin-title">E2E Plugin</h1>
+<div id="plugin-lib">boot</div>
+<script type="module">
+import { sharedLabel } from '${LIB_ENTRY_SPEC}';
+document.getElementById('plugin-lib').textContent = sharedLabel();
+</script>
+<script>
+var nonce = new URLSearchParams(window.location.search).get('nonce') || '';
+if (window.parent) window.parent.postMessage({ source: 'plugin', type: 'subdeck:ready', nonce: nonce }, '*');
+</script>
+</body></html>`;
+  return makePluginZip({
+    id,
+    name,
+    menuLabel: 'lib 菜单',
+    entry: `export async function activate() {}
+export async function deactivate() {}
+import { sharedLabel } from '${LIB_SHARED_SPEC}';
+export async function handleApi(request) {
+  return { status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, lib: sharedLabel() }) };
+}
+`,
+    uiHtml,
+    extraFiles: {
+      'lib/shared.mjs': 'export function sharedLabel() { return "lib-ok"; }\n',
+      'ui/lib-entry.mjs': `export { sharedLabel } from '${LIB_REEXPORT_SPEC}';\n`,
+    },
+  });
+}
+
+/** 采集页面 console 错误与未捕获异常；返回过滤出模块加载/404/跨域类错误读取器。 */
+function collectPageLoadErrors(page: Page): () => string[] {
+  const errors: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('pageerror', (error) => errors.push(String(error.message || error)));
+  return () => errors.filter((text) => LOAD_ERROR_RE.test(text));
+}
+
 test('生命周期与菜单/页面状态：禁用/启用/启动，禁用隐藏菜单与页面不可用态', async ({ page }) => {
   const { id } = await setupPlugin(page, 'life');
   await expect(page.getByTestId(`plugin-status-${id}`)).toHaveText('运行中');
@@ -69,6 +122,36 @@ test('生命周期与菜单/页面状态：禁用/启用/启动，禁用隐藏�
   await expect(page.getByTestId('plugin-page-missing')).toBeVisible();
   await page.getByRole('link', { name: '去插件管理' }).click();
   await expect(page.getByTestId('page-plugins')).toBeVisible();
+});
+
+test('AC-11 根因场景：ui ES 模块导入 ../lib/ 共享模块，模块图完整加载并渲染；../src/ 仍 404', async ({
+  page,
+}) => {
+  const id = pluginId('e2e-lib');
+  const name = 'E2E lib 插件';
+  const installed = await installPluginApi(api, makeLibRootCauseZip(id, name));
+  expect(installed.status).toBe(201);
+  created.set(id, name);
+  await loginApi(page.request);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.context().setExtraHTTPHeaders({});
+  // D-02：采集插件页面加载期间的 console 错误与未捕获异常。
+  const loadErrorsOf = collectPageLoadErrors(page);
+  await gotoHash(page, `#/plugins/${id}`);
+  const frameEl = page.locator(`iframe[data-testid="plugin-frame-${id}"]`);
+  await expect(frameEl).toBeVisible();
+  await expect(frameEl).toHaveAttribute(
+    'sandbox',
+    'allow-scripts allow-forms allow-modals allow-downloads',
+  );
+  const frame = page.frameLocator(`iframe[data-testid="plugin-frame-${id}"]`);
+  // lib 模块图完整加载：ui/lib-entry.mjs → ../lib/shared.mjs 渲染。
+  await expect(frame.locator('#plugin-lib')).toHaveText('lib-ok', { timeout: 15_000 });
+  // 控制台无模块加载错误/404/跨域拦截，无未捕获异常。
+  expect(loadErrorsOf()).toEqual([]);
+  // 对照：../src/ 仍 404（不服务全包）。
+  const srcRes = await page.request.get(`/plugin-ui/${id}/src/index.mjs`);
+  expect(srcRes.status()).toBe(404);
 });
 
 test('iframe 与短期 token：深色主题同步、plugin-api 转发、Cookie 不可调用、停止后 token 失效', async ({

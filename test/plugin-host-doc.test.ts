@@ -41,7 +41,7 @@ const DOC_KEYWORDS = [
   'plugin_host.http_stream',
   'plugin_http_error',
   'Access-Control-Allow-Origin: *',
-  '19 个',
+  '20 个',
   '方案 B',
   'OAuth',
   'proxy_buffering off',

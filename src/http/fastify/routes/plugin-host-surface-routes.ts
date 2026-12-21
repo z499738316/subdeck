@@ -1,6 +1,7 @@
 /*
  * L2 插件页面路由：
- * - GET/HEAD /plugin-ui/:id/*：仅启用且有 ui 插件的 ui/ 静态文件，专用 CSP sandbox + SAMEORIGIN；
+ * - GET/HEAD /plugin-ui/:id/*：仅启用且有 ui 插件的可服务静态根（ui/ 页面、lib/ 共享纯逻辑），
+ *   专用 CSP sandbox + SAMEORIGIN；
  * - /plugin-api/:id/*：仅 Authorization Bearer 插件短期 token（不落管理员会话/PAT），
  *   CORS 仅允许沙箱 iframe（Origin:null 或无 Origin）且无凭据，OPTIONS 只做预检。
  */

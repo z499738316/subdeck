@@ -33,7 +33,7 @@ import {
   logsDownload,
   issuePageToken,
 } from './service-lifecycle.js';
-import { readPluginUiFile, handlePluginApi } from './page-service.js';
+import { readPluginStaticFile, handlePluginApi } from './page-service.js';
 import type { PluginApiInput, PluginApiOutput } from './page-service.js';
 import type { AuditMeta } from './audit.js';
 import type { PackageInput, PreviewResult } from './package-flow.js';
@@ -80,7 +80,7 @@ export interface PluginHostService {
   ): ReturnType<typeof logsQuery>;
   downloadLogs(id: string): ReturnType<typeof logsDownload>;
   issueUiToken(id: string, meta?: AuditMeta): ReturnType<typeof issuePageToken>;
-  readUiFile(id: string, wildcard: string): ReturnType<typeof readPluginUiFile>;
+  readUiFile(id: string, wildcard: string): ReturnType<typeof readPluginStaticFile>;
   handleApi(id: string, input: PluginApiInput): Promise<PluginApiOutput>;
   healthCheck(id: string): Promise<boolean>;
   publicHttp(rawReq: PublicHttpRawRequest, rawRes: PublicHttpRawResponse): Promise<void>;
@@ -222,7 +222,7 @@ function buildPluginHostService(
     logs: (id, query) => logsQuery(ctx, id, query),
     downloadLogs: (id) => logsDownload(ctx, id),
     issueUiToken: (id, meta) => issuePageToken(ctx, id, meta || {}),
-    readUiFile: (id, wildcard) => readPluginUiFile(ctx, id, wildcard),
+    readUiFile: (id, wildcard) => readPluginStaticFile(ctx, id, wildcard),
     handleApi: (id, input) => handlePluginApi(ctx, id, input),
     healthCheck: (id) => runtime.healthCheck(id),
     publicHttp: (rawReq, rawRes) => publicHttpController.handle(rawReq, rawRes),
