@@ -38,7 +38,7 @@
 # 内的 127.0.0.1 子进程运行，不再有独立的 Sub-Store 容器或前端构建。
 # 升级时修改 SUBSTORE_VERSION / SUBSTORE_BUNDLE_SHA256 后重新构建。
 # ---------------------------------------------------------------------------
-FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS substore
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS substore
 
 ARG SUBSTORE_VERSION=2.44.2
 ARG SUBSTORE_BUNDLE_SHA256=8edbf4b5b47fc68a711790049625df7beac5bd1c8853f52e4d39d8f42dee494a
@@ -58,7 +58,7 @@ RUN apk add --no-cache curl \
 # ---------------------------------------------------------------------------
 # React 前端构建（仅构建阶段需要 devDependencies）
 # ---------------------------------------------------------------------------
-FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS web
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web
 
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
@@ -72,7 +72,7 @@ RUN VITE_BASE_PATH="$VITE_BASE_PATH" npm run build:web
 # 后端构建（tsc -> dist；运行镜像只复制构建产物与运行期资产，不含 src）
 # 与 web 阶段共用固定 Node 基础镜像与 npm ci 缓存；tsc 版本由构建脚本校验 7.0.2。
 # ---------------------------------------------------------------------------
-FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS backend
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS backend
 
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
@@ -96,7 +96,7 @@ RUN node --no-warnings scripts/build-backend.ts
 # ---------------------------------------------------------------------------
 # Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）
 # ---------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS agent
+FROM --platform=$BUILDPLATFORM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS agent
 
 RUN apk add --no-cache libc6-compat tar
 WORKDIR /app
@@ -130,7 +130,7 @@ FROM victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b3
 # ---------------------------------------------------------------------------
 # 生产依赖（运行镜像只复制本阶段 node_modules；不安装 devDependencies）
 # ---------------------------------------------------------------------------
-FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS deps
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS deps
 
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
@@ -139,7 +139,7 @@ RUN npm ci --omit=dev
 # ---------------------------------------------------------------------------
 # Sub-Deck
 # ---------------------------------------------------------------------------
-FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 # 镜像元数据：版本/修订由构建参数传入（默认空，不烘焙静态版本位点）。
 ARG VERSION=
