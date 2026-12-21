@@ -760,6 +760,7 @@ test('B2 只以新基线/CLI 替换 B0 探针，不残留旧入口', () => {
   for (const cli of [
     'db-migrate.ts',
     'db-backup.ts',
+    'db-backup-verify.ts',
     'db-restore.ts',
     'migrate-2.10.2-to-3.0.ts',
   ]) {

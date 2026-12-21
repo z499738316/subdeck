@@ -102,6 +102,7 @@ test('dist 结构：server/src/scripts/迁移 SQL/public/package.json 齐全，�
     'src/platform/migrations/sql/001_baseline_3_0.sql',
     'scripts/db-migrate.js',
     'scripts/db-backup.js',
+    'scripts/db-backup-verify.js',
     'scripts/db-restore.js',
     'scripts/backup-decrypt.js',
     'scripts/migrate-2.10.2-to-3.0.js',
