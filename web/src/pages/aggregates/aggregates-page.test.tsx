@@ -1155,7 +1155,7 @@ describe('聚合列表页服务端统计与页码恢复', () => {
     expect(statValue('聚合总数')).toBe('62');
     expect(statValue('已发布')).toBe('61');
     expect(statValue('受保护')).toBe('1');
-    expect(screen.getByTestId('filter-all').textContent).toBe('全部60');
+    expect(screen.getByTestId('filter-all').textContent).toBe('全部不含 MCP 聚合60');
     expect(screen.getByTestId('filter-substore').textContent).toBe('代理订阅30');
     expect(screen.getByTestId('filter-mcp').textContent).toBe('MCP 聚合2');
     const toolbar = screen.getByRole('toolbar', { name: '聚合搜索' });
@@ -1190,7 +1190,7 @@ describe('聚合列表页服务端统计与页码恢复', () => {
     expect(statValue('已发布')).toBe('—');
     expect(statValue('受保护')).toBe('—');
     expect(statValue('已到期')).toBe('—');
-    expect(screen.getByTestId('filter-all').textContent).toBe('全部2');
+    expect(screen.getByTestId('filter-all').textContent).toBe('全部不含 MCP 聚合2');
     expect(screen.getByTestId('filter-mcp').textContent).toBe('MCP 聚合—');
     expect(screen.getByTestId('filter-mcp').getAttribute('title')).toBe('MCP 聚合加载中');
     expect(screen.getByText('MCP 加载中，统计暂不可用')).toBeInTheDocument();

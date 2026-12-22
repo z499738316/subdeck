@@ -203,6 +203,8 @@ type AccessLogRow = {
 
 type AccessLogFilter = {
   slug?: string;
+  /** 查库前回调（进程内有界队列时传 flush）；默认不调用。 */
+  flush?: () => void;
 };
 
 type LoopbackFetch = {
@@ -498,8 +500,10 @@ export function json(response: { payload: string }): ReturnType<typeof JSON.pars
 
 export function accessLogRows(
   db: PlatformDatabase,
-  { slug = '' }: AccessLogFilter = {},
+  { slug = '', flush }: AccessLogFilter = {},
 ): AccessLogRow[] {
+  // 有界队列（W1-2）：查库前可显式 flush（默认不变，由调用方决定）。
+  flush?.();
   if (slug) {
     // 边界：node:sqlite 行形状为 Record<string, SQLOutputValue>；access_logs 列形状由 3.0 schema 固定。
     return db

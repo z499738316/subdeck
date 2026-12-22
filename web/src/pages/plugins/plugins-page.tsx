@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Puzzle, RefreshCw, ShieldCheck } from 'lucide-react';
+import { PackageCheck, Plus, Puzzle, ShieldCheck } from 'lucide-react';
 import type { PluginHostSummary } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
@@ -55,7 +55,7 @@ function HeaderActions({
         className="max-md:flex-1"
         onClick={onCheck}
       >
-        <RefreshCw aria-hidden className="size-4" />
+        <PackageCheck aria-hidden className="size-4" />
         检查更新
       </Button>
       <Button

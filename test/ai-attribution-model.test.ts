@@ -463,7 +463,11 @@ test('访问日志写入：tracker finalize 抛错时既有 detail 字段保持�
   const log = createRequestLog({
     request: { method: 'POST', url: '/ai/agg/v1/messages', headers: {} },
     res: fakeResponse(),
-    writer: { write: (entry) => entries.push(entry as unknown as Record<string, unknown>) },
+    writer: {
+      write: (entry) => entries.push(entry as unknown as Record<string, unknown>),
+      flush: () => {},
+      dispose: () => {},
+    },
     now: () => 1_700_000_000_000,
   });
   log.setRequestId('req-throw');

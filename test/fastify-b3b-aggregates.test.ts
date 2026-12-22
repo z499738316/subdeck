@@ -1194,6 +1194,30 @@ test('W3-1 聚合列表：q 大小写不敏感、enabled 过滤与服务端 meta
   assert.equal((await request('GET', '/api/v1/aggregates?enabled=bad')).statusCode, 422);
 });
 
+test('W3-1 聚合统计：未知 kind 归入订阅聚合桶，各 kind 计数之和等于 total', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  seedAggregate(db, { slug: 'kind-stats-sub', name: 'Alpha Sub', kind: 'substore', config: '{}' });
+  seedAggregate(db, { slug: 'kind-stats-rules', name: 'Bravo Rules', kind: 'rules', config: '{}' });
+  // 迁移残留/未知类型：读取侧统一归入「订阅聚合」桶（rows.ts effectiveKind 同口径）。
+  seedAggregate(db, {
+    slug: 'kind-stats-legacy',
+    name: 'Charlie Legacy',
+    kind: 'legacy_kind',
+    config: '{}',
+  });
+  const stats = json(await request('GET', '/api/v1/aggregates')).meta.stats;
+  assert.equal(stats.total, 3);
+  assert.equal(stats.kinds.substore, 2, '未知 kind 计入订阅聚合桶');
+  assert.equal(stats.kinds.rules, 1);
+  assert.equal('legacy_kind' in stats.kinds, false, '不出现未知 kind 键');
+  assert.equal(
+    Object.values<number>(stats.kinds).reduce((sum, count) => sum + count, 0),
+    stats.total,
+    '各 kind 计数之和等于全部',
+  );
+});
+
 const PUBLIC_ADGUARD_TOKEN = 'synthetic-public-token-0123456789';
 
 function seedF4PublicRules(db: Db) {

@@ -74,6 +74,27 @@ function getDb(): Database {
   return db;
 }
 
+/**
+ * 访问日志走进程内有界队列（满 200 行或最多约 1 秒批量落库），真实进程测试触达不了
+ * 进程内 flush：等待 access_logs 行数稳定超过一个批间隔后再断言，
+ * 避免「不泄漏」类否定断言在行落库前假通过。
+ */
+async function waitForAccessLogsSettled(budgetMs = 5000): Promise<void> {
+  const deadline = Date.now() + budgetMs;
+  let last = -1;
+  let stableSince = Date.now();
+  while (Date.now() < deadline) {
+    const count = Number(getDb().prepare('SELECT COUNT(*) AS n FROM access_logs').get()?.n ?? 0);
+    if (count !== last) {
+      last = count;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= 1200) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 function getChild(): ChildProcess {
   assert.ok(child, 'child 未启动');
   return child;
@@ -541,10 +562,12 @@ async function assertProfileVersionAfterMemberDelete(
 
 async function assertProfileLogsNoTokenLeak(aggregate: AggregateRef) {
   // 审计/访问日志/版本配置不出现订阅 token 或聚合访问密钥。
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await waitForAccessLogsSettled();
   const auditRows = getDb().prepare('SELECT detail FROM audit_logs').all();
   const accessRows = getDb().prepare('SELECT path FROM access_logs').all();
   const versionRows = getDb().prepare('SELECT config_json, summary FROM aggregate_versions').all();
+  // 非空守卫：公开 profile 访问（accessLog 路由）必产生访问日志行，否则下面的否定断言空转。
+  assert.ok(accessRows.length > 0, '公开访问应已落库访问日志行');
   const blob = JSON.stringify({ auditRows, accessRows, versionRows });
   assert.ok(!blob.includes(SUBSCRIPTION_TOKEN));
   assert.ok(!blob.includes(aggregate.accessToken));

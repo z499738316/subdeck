@@ -39,6 +39,23 @@ export function upstreamKeyText(
   return parts.join(' · ');
 }
 
+/**
+ * 「最终候选 / 最终尝试」行文案（AC-04）：`#N · 资源名称 · 对外模型`；
+ * 缺失段连同分隔符一起省略、不留占位，名称全缺回退 `#N`；
+ * 未进入候选 / 未触达上游返回空态文案。
+ */
+export function finalStepText(
+  label: string,
+  index: number | null,
+  emptyText: string,
+  resourceName: string,
+  model: string,
+): string {
+  if (!index) return emptyText;
+  const parts = [`#${index}`, resourceName, model].filter(Boolean);
+  return `${label} ${parts.join(' · ')}`;
+}
+
 export function candidateTypeText(modelType: string, targetType: string): string {
   const parts = [modelType, targetType].filter(Boolean);
   const unique = [...new Set(parts)];

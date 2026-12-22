@@ -101,7 +101,7 @@ L2 为管理员提供受控业务插件宿主与插件管理：从公开 Git 仓
   - 插件 → 宿主：`{source:'plugin', type:'subdeck:ready', nonce}`（仅 load 后受理）、`{source:'plugin', type:'subdeck:token-request', nonce, sessionKey}`、`{source:'plugin', type:'subdeck:theme-request', nonce, sessionKey}`（后两类缺少/不匹配会话密钥一律忽略）。
   - 沙箱边界：iframe sandbox 无 `allow-top-navigation`，浏览器仍允许沙箱文档自身同源导航；本机制阻止正常握手后的外部/其他文档获得 token 或重签，但恶意插件可主动把 `sessionKey`/已得 token 交给其他页面或携带自身数据导航，此边界无法由宿主完全阻止（插件 UI 本身已被插件控制，且 `/plugin-api` token 只能访问该插件自身能力）。
 - 插件页面 token：`GET /api/v1/extensions/plugins/:id/ui-token`（管理员 Cookie+CSRF，PAT 403，限流 60/60s/IP）仅在插件启用、运行中且有 `ui` 时签发（否则 409 `not_ready`）；随机 ≥32 字节、TTL 300 秒、绑定插件与当前运行实例代际；停用/停止/重启/升级/回滚/卸载后立即失效；token 只存内存，不写 DB/URL/日志/审计。就绪预检签发的一次性 token 不交付给 iframe；交付给 iframe 的 token 仅在携带匹配 `nonce`+`sessionKey` 的有效 `token-request` 后签发并发送。
-- `/plugin-api/<id>/*`：只接受 `Authorization: Bearer <plugin-token>`，忽略管理员 Cookie 与 PAT，永不落管理员会话；方法仅 GET/POST/PUT/PATCH/DELETE；请求体 ≤1 MiB、响应体 ≤1 MiB、超时 30 秒，无流式/WebSocket；无 `handleApi` 返回 404；无效/过期 401、跨插件 403、未运行 503、超时 504；CORS 仅允许无凭据的 `Origin: null` 或无 Origin 请求与 `Authorization, Content-Type` 预检（错误响应也带同样 CORS 头），绝不返回 `Access-Control-Allow-Credentials: true`；转发请求头只含安全白名单；路由按 IP 120 次/分钟限流并按插件 240 次/分钟限流，拒绝审计按插件+原因 60 秒节流。
+- `/plugin-api/<id>/*`：只接受 `Authorization: Bearer <plugin-token>`，忽略管理员 Cookie 与 PAT，永不落管理员会话；方法仅 GET/POST/PUT/PATCH/DELETE；请求体 ≤1 MiB、响应体 ≤1 MiB、超时 30 秒，无流式/WebSocket；无 `handleApi` 返回 404；无效/过期 401、跨插件 403、未运行 503、超时 504；CORS 仅允许无凭据的 `Origin: null` 或无 Origin 请求与 `Authorization, Content-Type` 预检（错误响应也带同样 CORS 头），绝不返回 `Access-Control-Allow-Credentials: true`；转发请求头只含安全白名单；路由按 IP 限流（每分钟 120 次）；令牌校验通过的请求再按插件限流（每插件每分钟 240 次），未认证请求不占插件额度；「限流」拒绝审计仅已认证请求触发，按插件+原因 60 秒节流。
 
 ## 8. 数据、日志、快照与备份
 

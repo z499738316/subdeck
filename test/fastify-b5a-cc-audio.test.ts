@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import {
   closeB5a,
   createB5aApp,
@@ -495,6 +496,7 @@ test('C1-A4：ASR 读取超过 60s deadline 返回 408 asr_upload_timeout，释�
     });
     assert.equal(recovered.statusCode, 200, recovered.payload);
     assert.equal(env.calls.length, 1);
+    flushAppAccessLogs(env.context.app);
     const logs = env.context.db
       .prepare('SELECT COUNT(*) AS n FROM access_logs WHERE slug = ?')
       .get('audio-agg') as { n: number };

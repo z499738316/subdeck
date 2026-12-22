@@ -3,7 +3,7 @@ import { paginationOf, readPagination } from '../service.js';
 import { normalizeInput } from './normalize.js';
 import { checkSourceUrl } from './normalize/checks.js';
 import { listAllResourceRowsForFilter } from './repository.js';
-import { aiView } from './view.js';
+import { aiView, displayKindOf } from './view.js';
 import { normalizeOpmlContent } from '../../../shared/opml.js';
 import { sanitizeValidationMessage } from './validation-message.js';
 import type { NormalizeExistingLike } from './normalize/fields.js';
@@ -59,7 +59,8 @@ function isNormalizationWarning(message: string): boolean {
 }
 
 function normalizedKind(row: ResourceRow): string {
-  return row.kind === 'mihomo_rules' ? 'rules' : String(row.kind || '');
+  // B4：与视图/统计/列表筛选共用同一映射，不再各自实现。
+  return displayKindOf(String(row.kind || ''));
 }
 
 function normalizedRuleType(row: ResourceRow): string {

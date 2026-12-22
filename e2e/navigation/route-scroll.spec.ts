@@ -96,6 +96,21 @@ test('查询参数非 POP 回框顶，缓存不清空，后退恢复', async ({ 
       )}`,
     );
   }
+  // 日志落库走有界队列（W1-2）：打开日志页前先轮询接口等到行出现（前端列表不自动重拉）。
+  await expect
+    .poll(
+      async () => {
+        const listed = await api.get(
+          `/api/v1/logs/access?kind=rules&range=24h&pageSize=100&q=${encodeURIComponent(
+            fixtures.aggRules.slug,
+          )}`,
+        );
+        expect(listed.status()).toBe(200);
+        return (((await listed.json()) as { data?: unknown[] }).data ?? []).length;
+      },
+      { timeout: 5_000 },
+    )
+    .toBeGreaterThanOrEqual(24);
   await openApp(page, '#/logs?tab=access');
   await expect(page.getByTestId('page-logs')).toBeVisible();
   const frame = await readContentFrame(page);

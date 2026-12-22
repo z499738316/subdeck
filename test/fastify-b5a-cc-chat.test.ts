@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { rawRequest } from './helpers/b4-raw-http.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import {
   accessLogRows,
   closeB5a,
@@ -289,7 +290,10 @@ test('B5a-AC-03：候选故障转移与候选序号', async (t) => {
   });
   assert.equal(response.statusCode, 200, response.payload);
   assert.equal(JSON.parse(response.payload).choices[0].message.content, 'second');
-  const row = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  const row = accessLogRows(env.context.db, {
+    slug: 'chat-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  }).at(-1);
   assert.ok(row, '缺少访问日志');
   const detail = JSON.parse(row.detail);
   assert.equal(detail.candidate_index, 2);
@@ -367,7 +371,10 @@ test('B5a-AC-03：同候选多密钥轮换，401 冷却 300s、成功清冷却',
   assert.ok(Date.parse(keyRows[0].cooldown_until as string) >= now + 300_000 - 1000);
   assert.equal(keyRows[0].failure_count, 1);
   assert.equal(keyRows[1].cooldown_until, null);
-  const lastLog = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  const lastLog = accessLogRows(env.context.db, {
+    slug: 'chat-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  }).at(-1);
   assert.ok(lastLog, '缺少访问日志');
   const detail = JSON.parse(lastLog.detail);
   assert.equal(detail.upstream_key_id > 0, true);
@@ -418,6 +425,7 @@ test('B5a-AC-03：chat SSE 首帧后断开记 499 且不写用量计数', async 
   let aborted = null;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));
+    flushAppAccessLogs(env.context.app);
     aborted = accessLogRows(env.context.db, { slug: 'chat-agg' }).find(
       (row: AccessRow) => row.status === 499,
     );
@@ -578,7 +586,10 @@ test('B5a-AC-03：chat SSE 结束 data: [DONE]，非 POST 405', async (t) => {
   assert.equal(response.status, 200);
   assert.equal(response.headers['content-type'], 'text/event-stream; charset=utf-8');
   assert.match(response.text, /data: \[DONE\]/);
-  const log = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  const log = accessLogRows(env.context.db, {
+    slug: 'chat-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  }).at(-1);
   assert.ok(log, '缺少访问日志');
   assert.equal(log.is_stream, 1);
 });

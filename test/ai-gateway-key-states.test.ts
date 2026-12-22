@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 
 const KEY_A = 'ai-key-enabled-alpha-0001';
 const KEY_B = 'ai-key-disabled-bravo-0002';
@@ -364,6 +365,7 @@ test('R16-04 全部停用：不记密钥 ID / 使用统计 / 配额，镜像保�
   const mirror = aggregateMirror(context, disabledId);
   assert.equal(mirror?.access_token, null);
   assert.equal(Number(mirror?.access_keys_migrated), 1);
+  flushAppAccessLogs(context.app);
   const logs = context.db
     .prepare('SELECT detail, slug FROM access_logs WHERE slug = ?')
     .all('key-all-disabled') as Array<{ detail: string }>;

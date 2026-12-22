@@ -16,6 +16,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 import { createAiToolContext, executeAiTool } from '../src/modules/ai-tools/core.js';
 import { createB5aToolData } from '../src/modules/b5a/ai-chat/tool-data.js';
@@ -137,17 +138,20 @@ function headerOf(headers: Record<string, string | string[] | undefined>, name: 
   return Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
 }
 
-function latestAccessRow(db: B5aContext['db'], requestId: string): AccessRow {
-  const row = db
+function latestAccessRow(context: B5aContext, requestId: string): AccessRow {
+  // 有界队列（W1-2）：查库断言前显式 flush。
+  flushAppAccessLogs(context.app);
+  const row = context.db
     .prepare('SELECT * FROM access_logs WHERE request_id = ? ORDER BY id DESC LIMIT 1')
     .get(requestId) as AccessRow | undefined;
   assert.ok(row, `缺少访问日志 ${requestId}`);
   return row;
 }
 
-async function waitForAccessRow(db: B5aContext['db'], requestId: string) {
+async function waitForAccessRow(context: B5aContext, requestId: string) {
+  flushAppAccessLogs(context.app);
   for (let attempt = 0; attempt < 80; attempt += 1) {
-    const row = db
+    const row = context.db
       .prepare('SELECT * FROM access_logs WHERE request_id = ? ORDER BY id DESC LIMIT 1')
       .get(requestId) as AccessRow | undefined;
     if (row) return row;
@@ -263,7 +267,7 @@ test('C1-A5：非流式响应头后挂起 body 受剩余 deadline 约束，504 �
   for (const forbidden of ['127.0.0.1', 'sk-c1-chat-secret', 'HALF-CANARY']) {
     assert.equal(chat.payload.includes(forbidden), false, `chat 泄漏 ${forbidden}`);
   }
-  const chatLog = latestAccessRow(env.context.db, headerOf(chat.headers, 'x-request-id'));
+  const chatLog = latestAccessRow(env.context, headerOf(chat.headers, 'x-request-id'));
   assert.equal(chatLog.status, 504);
   const chatDetail = parseDetail(chatLog);
   assert.equal((chatDetail.error as { status_code?: number })?.status_code, 504);
@@ -536,7 +540,7 @@ async function assertSseIdleCase(env: GatewayEnv, base: string, item: SseIdleCas
   assert.equal(text.includes('sk-c1-s'), false, '错误帧不得泄漏上游密钥');
   const requestId = requestIdOf(response);
   assert.ok(requestId, '缺少响应 request-id');
-  const log = await waitForAccessRow(env.context.db, requestId);
+  const log = await waitForAccessRow(env.context, requestId);
   const detail = parseDetail(log);
   assert.equal(detail.stream_error, true, `${item.path} detail.stream_error`);
   for (const key of ['cost', 'cost_mode', 'cost_unknown', 'cost_unbilled']) {
@@ -603,7 +607,7 @@ test('C1-A5：持续流动的长流（总时长超过请求超时）成功，不
   assert.ok(Date.now() - started >= 150, '总时长应超过 chat 超时阈值');
   assert.match(text, /c8/);
   assert.match(text, /\[DONE\]/);
-  const log = await waitForAccessRow(env.context.db, requestIdOf(response));
+  const log = await waitForAccessRow(env.context, requestIdOf(response));
   assert.equal(parseDetail(log).stream_error, undefined);
 });
 
@@ -682,6 +686,7 @@ test('C1-A5：二进制视频内容流 idle 超时关闭连接并记 stream_erro
   const outcome = await videoContentOutcome(Number(new URL(base).port), videoToken);
   assert.notEqual(outcome, 'ended', 'idle 超时不得正常结束');
   await new Promise((resolve) => setTimeout(resolve, 80));
+  flushAppAccessLogs(env.context.app);
   const row = env.context.db
     .prepare("SELECT * FROM access_logs WHERE slug = 'c1-video-agg' ORDER BY id DESC LIMIT 1")
     .get() as AccessRow | undefined;
@@ -763,7 +768,7 @@ async function assertResponsesNormal(env: GatewayEnv, result: ResponsesResult) {
   assert.equal(result.response.status, 200, result.text);
   assert.match(result.text, /response\.completed/);
   const requestId = requestIdOf(result.response);
-  const log = await waitForAccessRow(env.context.db, requestId);
+  const log = await waitForAccessRow(env.context, requestId);
   assert.equal(parseDetail(log).stream_error, undefined);
   const sample = await waitForSample(env.context.db, requestId);
   assert.equal(Number(sample.stream_error), 0);
@@ -780,7 +785,7 @@ async function assertResponsesFailure(env: GatewayEnv, result: ResponsesResult, 
   }
   const requestId = requestIdOf(result.response);
   assert.ok(requestId, `${name} 缺少 request-id`);
-  const log = await waitForAccessRow(env.context.db, requestId);
+  const log = await waitForAccessRow(env.context, requestId);
   const detail = parseDetail(log);
   assert.equal(detail.stream_error, true, `${name} stream_error`);
   assert.equal(log.status, 200);
@@ -1341,7 +1346,7 @@ test('C1-A20：回环 HTTP TTS 表达式计费 units 定格到访问日志与计
   });
   assert.equal(response.statusCode, 200, response.payload);
   assert.deepEqual(response.rawPayload, audio);
-  const log = latestAccessRow(env.context.db, headerOf(response.headers, 'x-request-id'));
+  const log = latestAccessRow(env.context, headerOf(response.headers, 'x-request-id'));
   const detail = parseDetail(log);
   assert.equal(detail.cost_mode, 'expression');
   const units = detail.units as { characters?: number; requests?: number };
@@ -1883,6 +1888,7 @@ test('C1-A21：流量/AI 统计只排除 /api/hello，/v1/models 计入；最近
     const response = await context.app.inject({ method, url, headers });
     assert.ok(response.statusCode < 500, `${method} ${url} -> ${response.statusCode}`);
   }
+  flushAppAccessLogs(context.app);
   const statsRes = await context.app.inject({
     method: 'GET',
     url: '/api/v1/stats/traffic?range=24h',

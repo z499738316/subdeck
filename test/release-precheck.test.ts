@@ -20,7 +20,6 @@ const FIXTURE: Record<string, string> = {
   'README.md':
     '# Sub-Deck\n\n当前版本：**1.2.3**（以 package.json 为准）\n\n公开镜像：Docker Hub `z499738316/subdeck`（`1.2.3` / `latest`）\n',
   'README.en.md': '# Sub-Deck\n\nCurrent version: **1.2.3**\n',
-  'src/modules/mcp-server/core/constants.ts': "export const V = packageInfo.version || '1.2.3';\n",
   'src/shared/agent-version.ts': "export const AGENT_VERSION = '1.2.3';\n",
   'SECURITY.md':
     '# 安全策略\n\n## 支持版本\n\n| 版本 | 安全支持 |\n| --- | --- |\n| 1.2.x | 是 |\n| 1.2 之前的版本 | 否（请先升级到 1.2.x） |\n',
@@ -153,11 +152,6 @@ test('版本位点逐项不一致时指出来源、期望与实际', () => {
     [
       { 'README.en.md': FIXTURE['README.en.md'].replace('**1.2.3**', '**1.2.2**') },
       'README.en.md current version',
-      '1.2.2',
-    ],
-    [
-      { 'src/modules/mcp-server/core/constants.ts': "packageInfo.version || '1.2.2';\n" },
-      'constants.ts 兜底版本',
       '1.2.2',
     ],
     [

@@ -21,6 +21,7 @@ import {
 } from './content-change.js';
 import { createSubscriptionMetaOperations } from './host-model.js';
 import type { SubscriptionMetaOperations } from './host-model.js';
+import { hasTokens } from './token-queries.js';
 
 export interface SubscriptionCrypto {
   encryptSecret(plain: string): string;
@@ -51,6 +52,7 @@ export interface SubscriptionRepository extends SubscriptionMetaOperations {
   deleteState(name: string): void;
   getToken(name: string): string;
   hasToken(name: string): boolean;
+  hasTokens(names: string[]): Set<string>;
   setToken(name: string, token: string): void;
   hiddenLinks(): Map<string, SubscriptionLinkRecord>;
   findHiddenLink(name: string): SubscriptionLinkRecord | null;
@@ -76,6 +78,7 @@ interface StateRow extends SqlRow {
 }
 
 interface TokenRow extends SqlRow {
+  name: string;
   secret_encrypted: string | null;
 }
 
@@ -559,6 +562,7 @@ export function createSubscriptionRepository({
     deleteState: (name) => deleteState(ctx, name),
     getToken: (name) => getToken(ctx, name),
     hasToken: (name) => Boolean(getToken(ctx, name)),
+    hasTokens: (names) => hasTokens(ctx, names),
     setToken: (name, token) => setToken(ctx, name, token),
     hiddenLinks: () => hiddenLinks(ctx),
     findHiddenLink: (name) => hiddenLinks(ctx).get(String(name)) || null,

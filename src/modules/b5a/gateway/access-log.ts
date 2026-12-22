@@ -4,11 +4,16 @@
  * 不写请求体/工具参数/完整 IP（detail 内）/上游路径/密钥。
  */
 import { resolveClientIp } from '../../../infra/client-ip.js';
+import {
+  createBoundedLogQueue,
+  createTransactionBatchWriter,
+} from '../../../infra/bounded-log-queue.js';
 import { moduleLogger } from '../../../infra/logger.js';
 import {
   finalizeAiCostContext,
   finalizeLogContext,
   nonNegInt,
+  normalizeTargetId,
   safeDetail,
   truncate,
 } from '../../../infra/access-log-detail.js';
@@ -17,7 +22,7 @@ import {
   sanitizeAccessVariant,
 } from '../../../shared/access-path.js';
 import { applyAttributionDetail } from '../../ai-gateway/attribution-model.js';
-import type { PlatformDatabase } from '../../../types/db.js';
+import type { PlatformDatabase, SqlValue } from '../../../types/db.js';
 
 const LOG_MODULE = 'ai-gateway';
 const logger = moduleLogger(LOG_MODULE);
@@ -132,6 +137,10 @@ export interface AccessLogEntry {
 
 export interface AccessLogWriter {
   write(entry: AccessLogEntry): void;
+  /** 同步写完队列；可重复调用，队列空时不触发 SQL。 */
+  flush(): void;
+  /** flush、清定时器并进入直写状态：之后到达的记录立即单行落库。 */
+  dispose(): void;
 }
 
 export interface RequestLog {
@@ -149,11 +158,6 @@ function sanitizeAccessPath(url: unknown) {
 function sanitizeUserAgent(value: unknown) {
   if (typeof value !== 'string') return '';
   return value.replace(CONTROL_PATTERN, '').slice(0, MAX_USER_AGENT_LENGTH);
-}
-
-/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/code/message。 */
-function errorLike(err: unknown) {
-  return err as { name?: unknown; code?: unknown; message?: unknown } | null | undefined;
 }
 
 function firstByteOf(state: LogState) {
@@ -179,50 +183,65 @@ const AI_ACCESS_LOG_INSERT_SQL = `INSERT INTO access_logs
    input_tokens, output_tokens, is_stream, first_byte_ms, request_id)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
+/** 22 列匿名参数（顺序即 INSERT 契约；SQLOutputValue 与 run 的匿名参数同域）。 */
+type CcInsertParams = SqlValue[];
+
+/** 落库参数顺序即 22 列 INSERT 契约（entry 已由 buildLogEntry 清洗截断）。 */
+function entryParams(entry: AccessLogEntry): CcInsertParams {
+  return [
+    entry.createdAt,
+    entry.kind,
+    entry.targetType,
+    entry.targetId,
+    entry.targetName,
+    entry.slug,
+    entry.variant,
+    entry.method,
+    entry.path,
+    entry.status,
+    entry.bytes,
+    entry.durationMs,
+    entry.ip,
+    entry.userAgent,
+    entry.detail,
+    entry.model,
+    entry.upstreamModel,
+    entry.inputTokens,
+    entry.outputTokens,
+    entry.isStream ? 1 : 0,
+    entry.firstByteMs,
+    entry.requestId,
+  ];
+}
+
 export function createCcAccessLogWriter({
   db,
   now = Date.now,
 }: { db?: PlatformDatabase; now?: () => number } = {}) {
   if (!db || typeof db.prepare !== 'function') throw new Error('访问日志 writer 需要数据库连接');
-  let insert: ReturnType<PlatformDatabase['prepare']> | null = null;
-  const statement = () => {
-    if (!insert) insert = db.prepare(AI_ACCESS_LOG_INSERT_SQL);
-    return insert;
-  };
+  // 每批一次事务；写失败（含 BEGIN/COMMIT）整批丢弃、不重试、回滚不留半批，并丢弃缓存的 statement。
+  const writeBatch = createTransactionBatchWriter<AccessLogEntry>({
+    db,
+    sql: AI_ACCESS_LOG_INSERT_SQL,
+    paramsOf: entryParams,
+    onFailure: (fields) => logger.warn('AI 网关访问日志写入失败', fields),
+  });
+  const queue = createBoundedLogQueue<AccessLogEntry>({
+    writeBatch,
+    onDrop: (dropped) => logger.warn('AI 网关访问日志队列已满，丢弃记录', { dropped }),
+    onDiscard: (dropped) => logger.warn('AI 网关访问日志写失败后丢弃剩余批次记录', { dropped }),
+  });
   return {
+    // 入队路径不得向外抛错（finalize 在响应事件回调里直调 write，抛错即进程崩溃）。
     write(entry: AccessLogEntry) {
       try {
-        statement().run(
-          entry.createdAt,
-          entry.kind,
-          entry.targetType,
-          entry.targetId,
-          entry.targetName,
-          entry.slug,
-          entry.variant,
-          entry.method,
-          entry.path,
-          entry.status,
-          entry.bytes,
-          entry.durationMs,
-          entry.ip,
-          entry.userAgent,
-          entry.detail,
-          entry.model,
-          entry.upstreamModel,
-          entry.inputTokens,
-          entry.outputTokens,
-          entry.isStream ? 1 : 0,
-          entry.firstByteMs,
-          entry.requestId,
-        );
-      } catch (err) {
-        // 写入/准备失败丢弃缓存，下次写入重新 prepare；告警只记安全 name/code。
-        insert = null;
-        const error = errorLike(err);
-        logger.warn('AI 网关访问日志写入失败', { name: error?.name, code: error?.code });
+        queue.enqueue(entry);
+      } catch {
+        /* 入队失败按丢弃处理，不影响响应 */
       }
     },
+    flush: () => queue.flush(),
+    dispose: () => queue.dispose(),
     now,
   };
 }
@@ -299,7 +318,9 @@ function buildLogEntry(state: LogState, res: NodeResponseLike, now: () => number
     createdAt: new Date(current).toISOString(),
     kind: truncate(context.kind || 'ai', 24),
     targetType: truncate(context.targetType || 'aggregate', 24),
-    targetId: context.targetId ?? null,
+    // 仅真实正整数写数值；null/空串/布尔/非整数一律 NULL（读方以 NULL 表示未归属）。
+    // 聚合未解析的 404 族请求上下文初值即 targetId: null，必须落 NULL 而不是 0。
+    targetId: normalizeTargetId(context.targetId),
     targetName: truncate(context.targetName, 200),
     slug: truncate(context.slug, 120),
     // variant 与旧 writer 同口径截断到 80，并剥掉编码后的 query/视频签名。

@@ -3172,11 +3172,11 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
  * 以便在共享的 access_logs 里精确定位本测试写入的行。
  */
 
-/** 轮询管理端访问日志，直到出现符合路径与条件的行（落库在响应 finish 后，有异步延迟）。 */
+/** 轮询管理端访问日志，直到出现符合路径与条件的行（有界队列批量落库，预算 ≥3 秒）。 */
 async function findAccessRow(
   pathname: string,
   predicate: (entry: AccessLogRow) => boolean = () => true,
-  attempts = 20,
+  attempts = 80,
 ): Promise<AccessLogRow | null> {
   for (let i = 0; i < attempts; i += 1) {
     const listed = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=50');
@@ -3440,7 +3440,7 @@ async function runAvailabilityRecordedCall(resourceId: number) {
   assert.equal(row.detail.resource_id, resourceId);
   assert.equal(row.detail.resource_slug, 'http-mock-availability');
 
-  // 异步落库：接口内部会先 flush 队列，这里直接断言能读到刚写入的调用。
+  // 落库走进程内有界队列：这里靠延长轮询等待批量落库（最多约 1 秒）。
   const result = await api(`/api/v1/resources/${resourceId}/availability?range=7d&tzMinutes=480`);
   assert.equal(result.response.status, 200, result.text);
   assert.equal(result.json.data.range, '7d');

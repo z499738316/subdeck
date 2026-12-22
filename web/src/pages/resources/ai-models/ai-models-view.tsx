@@ -28,6 +28,7 @@ import {
   type ResourceListStats,
 } from '../list/resource-counts';
 import type { AiEnabledFilter, AiTypeFilter } from '../list/resource-filters';
+import { isNarrowedFilterState } from '../list/resource-filters';
 import { AiClustersGrid, AiClustersLoading } from './ai-cluster-card';
 import { AiClustersTable, ClusterViewToggle } from './ai-clusters-table';
 import { aiClusterResources, hasActiveAiFilters } from './ai-cluster-filters';
@@ -89,6 +90,7 @@ function FilterChipGroup<T extends string>({
   value,
   counts,
   title,
+  countDimmed,
   onChange,
 }: {
   label: string;
@@ -96,6 +98,7 @@ function FilterChipGroup<T extends string>({
   value: T;
   counts: Record<T, number | string>;
   title: string;
+  countDimmed?: boolean;
   onChange: (value: T) => void;
 }) {
   return (
@@ -107,6 +110,7 @@ function FilterChipGroup<T extends string>({
             active={value === option.value}
             count={counts[option.value]}
             title={title}
+            countDimmed={countDimmed}
             onClick={() => onChange(option.value)}
             testId={option.testId}
           >
@@ -123,6 +127,7 @@ function AiFilters({
   typeCounts,
   enabledFilter,
   enabledCounts,
+  countDimmed,
   onTypeFilterChange,
   onEnabledFilterChange,
 }: {
@@ -130,6 +135,7 @@ function AiFilters({
   typeCounts: Record<AiTypeFilter, number | string>;
   enabledFilter: AiEnabledFilter;
   enabledCounts: Record<AiEnabledFilter, number | string>;
+  countDimmed?: boolean;
   onTypeFilterChange: (value: AiTypeFilter) => void;
   onEnabledFilterChange: (value: AiEnabledFilter) => void;
 }) {
@@ -141,6 +147,7 @@ function AiFilters({
         value={typeFilter}
         counts={typeCounts}
         title={AI_TYPE_CHIP_TITLE}
+        countDimmed={countDimmed}
         onChange={onTypeFilterChange}
       />
       <FilterChipGroup
@@ -149,16 +156,24 @@ function AiFilters({
         value={enabledFilter}
         counts={enabledCounts}
         title="按启用状态"
+        countDimmed={countDimmed}
         onChange={onEnabledFilterChange}
       />
     </div>
   );
 }
 
-function aiResultCountText(loading: boolean, resultCount: number | null): string {
+/** 结果数措辞（裁决二）：缩窄态用「匹配 N 个模型」区分口径；加载中/不可用不变。 */
+function aiResultCountText(
+  loading: boolean,
+  resultCount: number | null,
+  narrowed: boolean,
+): string {
   if (loading) return '加载中…';
   if (resultCount === null) return '—';
-  return `共 ${formatNumber(resultCount)} 个模型`;
+  return narrowed
+    ? `匹配 ${formatNumber(resultCount)} 个模型`
+    : `共 ${formatNumber(resultCount)} 个模型`;
 }
 
 function AiToolbarActions({
@@ -197,6 +212,7 @@ function ToolbarSearchRow({
   query,
   resultCount,
   loading,
+  narrowed,
   view,
   refreshing,
   onQueryChange,
@@ -207,6 +223,7 @@ function ToolbarSearchRow({
   query: string;
   resultCount: number | null;
   loading: boolean;
+  narrowed: boolean;
   view: ResourceView;
   refreshing: boolean;
   onQueryChange: (value: string) => void;
@@ -230,7 +247,7 @@ function ToolbarSearchRow({
         aria-live="polite"
         data-testid="ai-models-result-count"
       >
-        {aiResultCountText(loading, resultCount)}
+        {aiResultCountText(loading, resultCount, narrowed)}
       </span>
       <AiToolbarActions
         view={view}
@@ -354,7 +371,56 @@ function useAiModelsState(props: AiModelsViewProps) {
     enabled: props.enabledFilter,
     query: props.query,
   });
-  return { newOpen, setNewOpen, desktop, clusters, typeCounts, enabledCounts, filtered };
+  // 缩窄态（裁决二）：AI 页子筛选 = 类型/启用状态/搜索词；tab 计数弱化 +「匹配 N 个模型」。
+  const narrowed = isNarrowedFilterState({
+    query: props.query,
+    filter: 'ai_model',
+    aiType: props.typeFilter,
+    aiEnabled: props.enabledFilter,
+  });
+  return { newOpen, setNewOpen, desktop, clusters, typeCounts, enabledCounts, filtered, narrowed };
+}
+
+function aiModelsNav(props: AiModelsViewProps, narrowed: boolean) {
+  return (
+    <ResourceTypeNav
+      active="ai_model"
+      counts={props.counts}
+      countDimmed={narrowed}
+      allHint="不含代理订阅与 MCP"
+    />
+  );
+}
+
+function aiModelsFilters(props: AiModelsViewProps, state: ReturnType<typeof useAiModelsState>) {
+  return (
+    <AiFilters
+      typeFilter={props.typeFilter}
+      typeCounts={state.typeCounts}
+      enabledFilter={props.enabledFilter}
+      enabledCounts={state.enabledCounts}
+      countDimmed={state.narrowed}
+      onTypeFilterChange={props.onTypeFilterChange}
+      onEnabledFilterChange={props.onEnabledFilterChange}
+    />
+  );
+}
+
+function aiModelsToolbar(props: AiModelsViewProps, narrowed: boolean, onCreate: () => void) {
+  return (
+    <ToolbarSearchRow
+      query={props.query}
+      resultCount={props.pagination ? props.pagination.total : null}
+      loading={props.loading}
+      narrowed={narrowed}
+      view={props.view}
+      refreshing={Boolean(props.refreshing) || props.loading}
+      onQueryChange={props.onQueryChange}
+      onViewChange={props.onViewChange}
+      onRefresh={props.onRefresh ?? props.onRetry}
+      onCreate={onCreate}
+    />
+  );
 }
 
 export function AiModelsView(props: AiModelsViewProps) {
@@ -367,31 +433,10 @@ export function AiModelsView(props: AiModelsViewProps) {
         testId="ai-models-view"
         title="AI 模型"
         stats={<StatStrip items={aiClusterStatItems(props.stats, sourceState)} />}
-        nav={<ResourceTypeNav active="ai_model" counts={props.counts} />}
+        nav={aiModelsNav(props, state.narrowed)}
         toolbarFill
-        filters={
-          <AiFilters
-            typeFilter={props.typeFilter}
-            typeCounts={state.typeCounts}
-            enabledFilter={props.enabledFilter}
-            enabledCounts={state.enabledCounts}
-            onTypeFilterChange={props.onTypeFilterChange}
-            onEnabledFilterChange={props.onEnabledFilterChange}
-          />
-        }
-        toolbar={
-          <ToolbarSearchRow
-            query={props.query}
-            resultCount={props.pagination ? props.pagination.total : null}
-            loading={props.loading}
-            view={props.view}
-            refreshing={Boolean(props.refreshing) || props.loading}
-            onQueryChange={props.onQueryChange}
-            onViewChange={props.onViewChange}
-            onRefresh={props.onRefresh ?? props.onRetry}
-            onCreate={openCreate}
-          />
-        }
+        filters={aiModelsFilters(props, state)}
+        toolbar={aiModelsToolbar(props, state.narrowed, openCreate)}
       >
         {clusterListBody({
           clusters: state.clusters,

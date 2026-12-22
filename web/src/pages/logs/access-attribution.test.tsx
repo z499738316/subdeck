@@ -21,6 +21,7 @@ import {
 import {
   attemptBadges,
   attributionCostText,
+  finalStepText,
   maskedAccessKeyLabel,
   parseAccessLogAttribution,
   tokenSummary,
@@ -332,8 +333,8 @@ describe('归因四段 · 请求摘要与最终结果', () => {
     const finalRows = rowMap(group(section, '最终结果'));
     expect(finalRows['客户端状态']).toBe('502');
     expect(finalRows['错误类别']).toBe('上游不可用（5xx）');
-    expect(finalRows['最终候选']).toBe('候选 #3');
-    expect(finalRows['最终尝试']).toBe('尝试 #3');
+    expect(finalRows['最终候选']).toBe('候选 #3 · 主备二线 · gpt-4o');
+    expect(finalRows['最终尝试']).toBe('尝试 #3 · 主备二线 · gpt-4o');
     expect(finalRows['最终资源']).toBe('主备二线 · secondary');
     expect(finalRows['最终模型']).toBe('gpt-4o → gpt-4o-up');
     expect(finalRows['端点类型']).toBe('Chat Completions');
@@ -505,6 +506,79 @@ describe('归因四段 · 空态与中断阶段', () => {
     const section = await within(sheet).findByTestId('attribution-section');
     const finalGroup = await waitFor(() => group(section, '最终结果'));
     expect(rowMap(finalGroup)['中断阶段']).toBe('等待上游响应头');
+  });
+});
+
+describe('最终候选 / 最终尝试拼名称（AC-04）· 纯函数', () => {
+  it('齐全拼接、缺失段省略不留悬空分隔符、全缺回退纯编号、空态文案', () => {
+    expect(finalStepText('候选', 2, '未进入候选', '主渠道', 'gpt-4o')).toBe(
+      '候选 #2 · 主渠道 · gpt-4o',
+    );
+    expect(finalStepText('尝试', 3, '未触达上游', '备用渠道', '')).toBe('尝试 #3 · 备用渠道');
+    expect(finalStepText('候选', 2, '未进入候选', '', 'gpt-4o')).toBe('候选 #2 · gpt-4o');
+    expect(finalStepText('候选', 2, '未进入候选', '', '')).toBe('候选 #2');
+    expect(finalStepText('尝试', 3, '未触达上游', '', '')).toBe('尝试 #3');
+    expect(finalStepText('候选', null, '未进入候选', '主渠道', 'gpt-4o')).toBe('未进入候选');
+    expect(finalStepText('尝试', null, '未触达上游', '', '')).toBe('未触达上游');
+  });
+});
+
+describe('最终候选 / 最终尝试拼名称（AC-04）· 渲染', () => {
+  it('名称齐全拼「#N · 资源 · 对外模型」，资源只取名称不带 slug', async () => {
+    apiMocks.accessLogAttribution.mockResolvedValueOnce(
+      makeAttribution({
+        final: makeAttributionFinal({ finalCandidateIndex: 2, finalAttemptIndex: 2 }),
+      }),
+    );
+    renderDetail(makeAiLog({ id: 150 }));
+    const sheet = await screen.findByTestId('sheet-access-log');
+    const section = await within(sheet).findByTestId('attribution-section');
+    const finalRows = rowMap(await waitFor(() => group(section, '最终结果')));
+    expect(finalRows['最终候选']).toBe('候选 #2 · 主渠道 · gpt-4o-mini');
+    expect(finalRows['最终尝试']).toBe('尝试 #2 · 主渠道 · gpt-4o-mini');
+    expect(finalRows['最终候选']).not.toContain('main-channel');
+  });
+
+  it('全缺名称回退纯编号，无「—」占位与悬空「·」', async () => {
+    apiMocks.accessLogAttribution.mockResolvedValueOnce(
+      makeAttribution({
+        final: makeAttributionFinal({
+          finalCandidateIndex: 1,
+          finalAttemptIndex: 1,
+          finalResourceName: '',
+          finalResourceSlug: '',
+          finalModel: '',
+        }),
+      }),
+    );
+    renderDetail(makeAiLog({ id: 151 }));
+    const sheet = await screen.findByTestId('sheet-access-log');
+    const section = await within(sheet).findByTestId('attribution-section');
+    const finalRows = rowMap(await waitFor(() => group(section, '最终结果')));
+    expect(finalRows['最终候选']).toBe('候选 #1');
+    expect(finalRows['最终尝试']).toBe('尝试 #1');
+    expect(finalRows['最终候选']).not.toContain('—');
+  });
+
+  it('只缺资源名时只拼对外模型，段省略且无悬空「·」', async () => {
+    apiMocks.accessLogAttribution.mockResolvedValueOnce(
+      makeAttribution({
+        final: makeAttributionFinal({
+          finalCandidateIndex: 1,
+          finalAttemptIndex: 1,
+          finalResourceName: '',
+          finalResourceSlug: '',
+        }),
+      }),
+    );
+    renderDetail(makeAiLog({ id: 152 }));
+    const sheet = await screen.findByTestId('sheet-access-log');
+    const section = await within(sheet).findByTestId('attribution-section');
+    const finalRows = rowMap(await waitFor(() => group(section, '最终结果')));
+    expect(finalRows['最终候选']).toBe('候选 #1 · gpt-4o-mini');
+    expect(finalRows['最终尝试']).toBe('尝试 #1 · gpt-4o-mini');
+    expect(finalRows['最终候选'].endsWith('·')).toBe(false);
+    expect(finalRows['最终候选']).not.toContain('—');
   });
 });
 

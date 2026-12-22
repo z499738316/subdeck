@@ -24,6 +24,7 @@ import {
   seedUpstreamKey,
   setupAdmin,
 } from './helpers/b5a-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import type { PlatformDatabase } from '../src/types/db.js';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 测试读取宽松 JSON 响应
 type TestJson = any;
@@ -234,8 +235,10 @@ function keyCounters(db: PlatformDatabase, keyId: number) {
     .all(keyId) as Array<Record<string, unknown>>;
 }
 
-function lastAiLog(db: PlatformDatabase) {
-  const row = db
+function lastAiLog(context: { app: unknown; db: PlatformDatabase }) {
+  // 有界队列（W1-2）：查库断言前显式 flush。
+  flushAppAccessLogs(context.app);
+  const row = context.db
     .prepare("SELECT status, detail FROM access_logs WHERE kind = 'ai' ORDER BY id DESC LIMIT 1")
     .get() as { status: number; detail: string } | undefined;
   assert.ok(row, '应写入访问日志');
@@ -319,7 +322,7 @@ test('顺序：聚合预算先于密钥预算与配额；拒绝不消耗配额�
   assert.equal(res.json.error.budget.scope, 'aggregate');
   assert.equal(h.state.calls, 0, '聚合预算拒绝不触达上游');
   assert.equal(keyRow(h.db, h.key.id)?.request_count, 1);
-  const log = lastAiLog(h.db);
+  const log = lastAiLog(h.context);
   assert.equal(log.status, 429);
   assert.equal(log.detail.access_key_id, h.key.id);
   assert.equal(log.detail.access_key_mask, '****0001');
@@ -367,7 +370,7 @@ test('密钥预算 reject：429 元数据/头/文案/信封、0 上游、不耗�
   assert.equal(totalRequests, 0);
   assert.equal(totalTokens, 0);
   assert.equal(keyRow(h.db, h.key.id)?.request_count, 1);
-  const log = lastAiLog(h.db);
+  const log = lastAiLog(h.context);
   assert.equal(log.status, 429);
   assert.equal(log.detail.access_key_id, h.key.id);
   assert.equal(log.detail.access_key_name, '默认密钥');
@@ -548,7 +551,7 @@ test('count_tokens 受密钥预算拦截且不触达上游', async (t) => {
   assert.equal(res.json.error.code, 'ai_budget_exceeded');
   assert.equal(res.json.error.budget.scope, 'key');
   assert.equal(h.state.calls, 0);
-  const log = lastAiLog(h.db);
+  const log = lastAiLog(h.context);
   assert.equal(log.status, 429);
   assert.equal(log.detail.attribution.f[1], 'gateway_budget');
   assert.equal(log.detail.attribution.ct, 0);

@@ -212,7 +212,7 @@ async function ensureSubstoreCollection(ctx: AggregateRuntimeContext, id: unknow
 
 function list(ctx: AggregateRuntimeContext, query: ListQuery = {}) {
   const { kind, q, enabled, page, pageSize } = parseAggregateListQuery(query);
-  return ctx.views.listPage(ctx.repository.listRows(), { kind, q, enabled, page, pageSize });
+  return ctx.views.listPage({ kind, q, enabled, page, pageSize });
 }
 
 function get(ctx: AggregateRuntimeContext, id: unknown) {

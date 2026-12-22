@@ -62,11 +62,11 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 136],
+    ['b3b', 138],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
-    ['b6a', 24],
+    ['b6a', 25],
     ['ai-gateway', 65],
     ['ai-assistant', 8],
     ['ai-tools', 42],
@@ -79,7 +79,6 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['monitor-hosts', 5],
     ['rule-formats', 1],
     ['proxy', 1],
-    ['mcp-server', 1],
     ['plugin-host', 84],
   ] as Array<[string, number]>) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
@@ -111,7 +110,7 @@ export function stripComments(text: string) {
 // 批次 7f：infra 11 + composition 8 + entry 1 进入 Cookie 扫描集合（不写 Set-Cookie）。
 function assertInfraCompositionEntryCookieScanned(scanned: Set<string>) {
   for (const [dir, expected] of [
-    ['src/infra', 11],
+    ['src/infra', 12],
     ['src/composition', 9],
     ['src/entry', 1],
   ] as Array<[string, number]>) {

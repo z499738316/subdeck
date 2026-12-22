@@ -434,11 +434,11 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 136],
+  ['b3b', 138],
   ['b3c', 53],
   ['b5a', 10],
   ['b5b', 52],
-  ['b6a', 24],
+  ['b6a', 25],
   ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
@@ -451,7 +451,6 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['monitor-hosts', 5],
   ['rule-formats', 1],
   ['proxy', 1],
-  ['mcp-server', 1],
   ['plugin-host', 84],
 ] as Array<[string, number]>);
 
@@ -545,7 +544,6 @@ const MONITOR_BATCH_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/notifications/delivery/request.ts', ['node:crypto']],
   ['src/modules/notifications/delivery/smtp.ts', ['node:net', 'node:crypto', 'nodemailer']],
   ['src/modules/proxy/service.ts', ['node:net']],
-  ['src/modules/mcp-server/core/constants.ts', ['node:fs']],
 ];
 const VM_METRICS_PROCESS_ENV = ['src/modules/vm-metrics/config.ts'];
 const EXTRA_NODE_IMPORTS = [
@@ -557,7 +555,7 @@ const EXTRA_NODE_IMPORTS = [
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 128 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 24 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 130 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 递归 25 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -615,7 +613,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...EXTRA_NODE_IMPORTS,
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 635, '635 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 637, '637 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('依赖治理负向自测：未声明/devDependency 运行时 import 与 lockfile 不一致必须拒绝', () => {

@@ -102,11 +102,11 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 136],
+    ['b3b', 138],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
-    ['b6a', 24],
+    ['b6a', 25],
     ['ai-gateway', 65],
     ['ai-assistant', 8],
     ['ai-tools', 42],
@@ -119,7 +119,6 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['monitor-hosts', 5],
     ['rule-formats', 1],
     ['proxy', 1],
-    ['mcp-server', 1],
     ['plugin-host', 84], // 013 显示名：+display-name.ts
   ]) {
     const moduleTs = [...scanned]
@@ -200,7 +199,7 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
 // 批次 7f：infra 11 + composition 8 + entry 1 进入空转插件扫描集合。
 function assertInfraCompositionEntryPluginScanned(scanned: Set<string>) {
   for (const [dir, expected] of [
-    ['src/infra', 11],
+    ['src/infra', 12],
     ['src/composition', 9],
     ['src/entry', 1],
   ] as Array<[string, number]>) {

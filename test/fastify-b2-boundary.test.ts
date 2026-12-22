@@ -452,6 +452,7 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/tasks-monitor.ts',
   'src/modules/b6a/tasks-support.ts',
   'src/modules/b6a/tasks.ts',
+  'src/modules/b6a/tasks-status-events.ts',
   'src/modules/b6a/public/access.ts',
   'src/modules/b6a/public/cache.ts',
   'src/modules/b6a/public/content.ts',
@@ -633,6 +634,7 @@ const MIGRATED_VM_METRICS_TS = [
 ];
 // 批次 10h：monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1
 // 同路径迁 .ts（7 目录收口，28/28）；目录递归 0 个 .js。
+// 2026-12-22（4.30 体检批 2）：mcp-server 兜底常量随发版位点 6 → 5 删除，清单现为 27。
 const MIGRATED_MONITOR_BATCH_TS = [
   'src/modules/monitor-services/assertions.ts',
   'src/modules/monitor-services/maintenance.ts',
@@ -661,7 +663,6 @@ const MIGRATED_MONITOR_BATCH_TS = [
   'src/modules/monitor-hosts/validation.ts',
   'src/modules/rule-formats/service.ts',
   'src/modules/proxy/service.ts',
-  'src/modules/mcp-server/core/constants.ts',
 ];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
@@ -705,7 +706,7 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
     533,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增的 533 个 modules .ts 必须全部被扫描',
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增、4.30 体检批 1 新增的 533 个 modules .ts 必须全部被扫描（mcp-server 兜底常量已于 2026-12-22 删除）',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

@@ -11,6 +11,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
@@ -300,6 +301,7 @@ test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
     headers: { 'x-api-key': 'iso-token' },
   });
   assert.equal(hello.statusCode, 200);
+  flushAppAccessLogs(a.app);
   const logsA = requireRow(a.db, 'SELECT COUNT(*) AS n FROM access_logs').n;
   const logsB = requireRow(b.db, 'SELECT COUNT(*) AS n FROM access_logs').n;
   assert.equal(Number(logsA), 1);
