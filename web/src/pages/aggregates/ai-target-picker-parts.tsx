@@ -41,18 +41,43 @@ function PickerChips({ type, onType }: { type: string; onType: (value: string) =
   );
 }
 
+/** 对外名 ≠ 上游名时，行内副标题显示上游模型名；同名不重复展示。 */
+function OptionSubtitle({ candidate }: { candidate: PickerCandidate }) {
+  if (candidate.mapping === candidate.row.model) return null;
+  return (
+    <span className="block truncate font-mono text-meta text-muted" title={candidate.row.model}>
+      {candidate.row.model}
+    </span>
+  );
+}
+
+/** 禁用原因行：id 由组内行序号生成，供 checkbox aria-describedby 引用。 */
+function OptionReason({ candidate, reasonId }: { candidate: PickerCandidate; reasonId: string }) {
+  if (!candidate.reason) return null;
+  return (
+    <span
+      id={reasonId}
+      className={cn('block text-meta', candidate.reason === '已添加' ? 'text-muted' : 'text-warn')}
+    >
+      {candidate.reason}
+    </span>
+  );
+}
+
 function PickerOption({
   candidate,
+  index,
   checked,
   onToggle,
 }: {
   candidate: PickerCandidate;
+  /** 组内行序号：原因行的 id 用它生成，避免对外名含空格时拼出非法 id。 */
+  index: number;
   checked: boolean;
   onToggle: () => void;
 }) {
   const typeLabel = AI_MODEL_TYPE_SHORT[candidate.row.effectiveType] || candidate.row.effectiveType;
-  const reasonId = `ai-target-reason-${candidate.key}`;
-  const mappings = candidate.row.mappings;
+  const reasonId = `ai-target-reason-${candidate.resource.id}-${index}`;
   return (
     <li className="border-b border-border-soft last:border-b-0">
       <label className="flex min-h-11 cursor-pointer items-start gap-2 px-3 py-2 hover:bg-surface-hover">
@@ -60,7 +85,7 @@ function PickerOption({
           type="checkbox"
           className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent-fill)]"
           data-testid={`ai-target-option-${candidate.key}`}
-          aria-label={`添加 ${candidate.resource.name} ${candidate.row.model} ${typeLabel}`}
+          aria-label={`添加 ${candidate.resource.name} ${candidate.mapping} ${typeLabel}`}
           aria-describedby={candidate.reason ? reasonId : undefined}
           checked={checked}
           disabled={Boolean(candidate.reason)}
@@ -68,27 +93,16 @@ function PickerOption({
         />
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate font-mono text-body text-text">{candidate.row.model}</span>
+            <span
+              className="line-clamp-2 break-all font-mono text-body text-text"
+              title={candidate.mapping}
+            >
+              {candidate.mapping}
+            </span>
             <TypeBadge code={candidate.row.effectiveType} label={typeLabel} />
           </span>
-          <span
-            className="block truncate font-mono text-meta text-muted"
-            title={mappings.join('、')}
-          >
-            {mappings.slice(0, 3).join('、')}
-            {mappings.length > 3 ? ` +${mappings.length - 3}` : ''}
-          </span>
-          {candidate.reason ? (
-            <span
-              id={reasonId}
-              className={cn(
-                'block text-meta',
-                candidate.reason === '已添加' ? 'text-muted' : 'text-warn',
-              )}
-            >
-              {candidate.reason}
-            </span>
-          ) : null}
+          <OptionSubtitle candidate={candidate} />
+          <OptionReason candidate={candidate} reasonId={reasonId} />
         </span>
       </label>
     </li>
@@ -121,10 +135,11 @@ function PickerGroupView({
         <StatusLamp status={status.lamp} label={status.text} />
       </header>
       <ul>
-        {group.candidates.map((candidate) => (
+        {group.candidates.map((candidate, index) => (
           <PickerOption
             key={candidate.key}
             candidate={candidate}
+            index={index}
             checked={selected.has(candidate.key)}
             onToggle={() => onToggle(candidate.key)}
           />
@@ -151,7 +166,7 @@ function PickerEmpty({ kind, onClear }: { kind: 'resources' | 'filter'; onClear:
   }
   return (
     <div className="flex flex-col items-center gap-2 rounded-md border border-border-soft bg-surface-sunken px-4 py-6 text-center">
-      <p className="text-body text-text">没有匹配的模型行。</p>
+      <p className="text-body text-text">没有匹配的对外名。</p>
       <Button variant="secondary" size="sm" onClick={onClear}>
         清除筛选
       </Button>
@@ -251,8 +266,8 @@ export function PickerContent({
     <>
       <div className="flex flex-col gap-2">
         <Input
-          aria-label="搜索模型行"
-          placeholder="搜索资源、上游模型或对外名"
+          aria-label="搜索对外名"
+          placeholder="搜索对外名、上游模型或资源"
           value={search}
           onChange={(event) => onSearch(event.target.value)}
         />

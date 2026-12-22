@@ -904,7 +904,14 @@ async function createAiPartialAggregate(ctx: Context) {
   assert.equal(aiResource.statusCode, 201, aiResource.payload);
   const aiResourceId = json(aiResource).data.resource.id as number;
   const targets = [
-    { resourceId: aiResourceId, model: 'm1', type: 'chat', priority: 10, weight: 10 },
+    {
+      resourceId: aiResourceId,
+      model: 'm1',
+      type: 'chat',
+      mapping: 'm1',
+      priority: 10,
+      weight: 10,
+    },
   ];
   const aiAgg = await createAggregate(ctx, {
     name: 'AI Partial',

@@ -157,7 +157,16 @@ function seedWorld(
     name: AGG_NAME,
     token: TOKEN_A,
     budget: budget ? fullBudget(budget) : null,
-    targets: [{ resourceId, model: 'kb-up-model', type: 'chat', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId,
+        model: 'kb-up-model',
+        mapping: 'kb-model',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as never);
 }
 

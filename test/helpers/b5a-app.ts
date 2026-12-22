@@ -8,6 +8,7 @@ import path from 'node:path';
 import { initDb } from '../../src/platform/db.js';
 import { createHmac } from 'node:crypto';
 import { encryptCiphertext, generateSecretKey } from '../../src/platform/crypto.js';
+import { normalizeAiModelType } from '../../src/shared/ai/protocol/catalog-model-info.js';
 import { buildApp } from '../../src/composition/fastify-app.js';
 import type { BuiltApp } from '../../src/composition/fastify-app.js';
 import type { PlatformDatabase } from '../../src/types/db.js';
@@ -124,6 +125,54 @@ type SeedAiAggregateOptions = {
   budget?: unknown;
   [key: string]: unknown;
 };
+
+type ResourceModelsRow = {
+  ai_models: string | null;
+  ai_model: string | null;
+  ai_model_type: string | null;
+};
+
+/**
+ * 目标缺 mapping 时的夹具回退：定位 resourceId + model(+type) 的唯一模型行，
+ * 取行 mappings[0]；行缺 mappings 回退行 model；定位不到行回退 target.model。
+ */
+function defaultMappingFor(db: PlatformDatabase, target: Record<string, unknown>): string {
+  const model = typeof target.model === 'string' ? target.model.trim() : '';
+  const resourceId = Number(target.resourceId);
+  if (!model || !Number.isInteger(resourceId) || resourceId <= 0) return model;
+  const row = db
+    .prepare(
+      "SELECT ai_models, ai_model, ai_model_type FROM resources WHERE id = ? AND kind = 'ai_model'",
+    )
+    .get(resourceId) as ResourceModelsRow | undefined;
+  if (!row) return model;
+  let parsed: unknown = null;
+  if (row.ai_models) {
+    try {
+      parsed = JSON.parse(row.ai_models);
+    } catch {
+      parsed = null;
+    }
+  }
+  const list =
+    Array.isArray(parsed) && parsed.length ? parsed : row.ai_model ? [{ model: row.ai_model }] : [];
+  const type = normalizeAiModelType(target.type || row.ai_model_type || 'chat');
+  for (const raw of list) {
+    if (!raw || typeof raw !== 'object') continue;
+    const source = raw as Record<string, unknown>;
+    const rowModel = typeof source.model === 'string' ? source.model.trim() : '';
+    const upstream = typeof source.upstream === 'string' ? source.upstream.trim() : '';
+    if ((upstream || rowModel) !== model) continue;
+    if (normalizeAiModelType(source.type || row.ai_model_type || 'chat') !== type) continue;
+    const mappings = Array.isArray(source.mappings)
+      ? source.mappings.filter(
+          (item): item is string => typeof item === 'string' && item.trim() !== '',
+        )
+      : [];
+    return mappings.length ? mappings[0] : rowModel;
+  }
+  return model;
+}
 
 type AccessLogRow = {
   id: number;
@@ -335,7 +384,16 @@ export function seedAiAggregate(
   }: SeedAiAggregateOptions = {},
 ): number {
   const now = new Date().toISOString();
-  const config = { mode, targets, ...(budget ? { budget } : {}) };
+  // 方案 B：目标必含对外名 mapping；未显式给 mapping 的目标按资源行回退解析
+  // （行 mappings[0]，行缺 mappings 回退行 model），与读取路径同口径；定位不到
+  // 行时回退 target.model，保持夹具默认即有效目标。
+  const withMapping = targets.map((target) => {
+    if (!target || typeof target !== 'object') return target;
+    const source = target as Record<string, unknown>;
+    if (source.mapping !== undefined) return target;
+    return { ...source, mapping: defaultMappingFor(db, source) };
+  });
+  const config = { mode, targets: withMapping, ...(budget ? { budget } : {}) };
   if (slug === undefined) throw new Error('seedAiAggregate 需要 slug');
   const key = SEED_KEYS.get(db as object);
   const migrated = token ? (key ? 1 : 0) : 1;

@@ -58,10 +58,11 @@ async function createOne(request: Request, body: Record<string, unknown>): Promi
   return Number(json(response).data.aggregate.id);
 }
 
-async function createAllKinds(context: B3b, request: Request): Promise<CreatedKinds> {
-  const ruleId = seedResource(context.db, { kind: 'rules' });
-  const rawId = seedResource(context.db, { kind: 'raw', content: 'raw-content\n' });
-  const aiRes = seedAiResource(context.db);
+async function createHeadKindAggs(
+  request: Request,
+  ruleId: number,
+  aiRes: number,
+): Promise<Record<string, number>> {
   const ids: Record<string, number> = {};
   ids.substore = await createOne(request, {
     name: 'Sub Agg',
@@ -88,9 +89,20 @@ async function createAllKinds(context: B3b, request: Request): Promise<CreatedKi
     kind: 'ai',
     config: {
       mode: 'primary_backup',
-      targets: [{ resourceId: aiRes, model: 'fixture-model', type: 'chat' }],
+      targets: [
+        { resourceId: aiRes, model: 'fixture-model', type: 'chat', mapping: 'fixture-model' },
+      ],
     },
   });
+  return ids;
+}
+
+async function createTailKindAggs(
+  request: Request,
+  ruleId: number,
+  rawId: number,
+  ids: Record<string, number>,
+) {
   ids.book_source = await createOne(request, {
     name: 'Book Agg',
     slug: 'book-agg',
@@ -115,6 +127,15 @@ async function createAllKinds(context: B3b, request: Request): Promise<CreatedKi
     kind: 'file',
     config: { format: 'raw', resourceIds: [rawId] },
   });
+  return ids;
+}
+
+async function createAllKinds(context: B3b, request: Request): Promise<CreatedKinds> {
+  const ruleId = seedResource(context.db, { kind: 'rules' });
+  const rawId = seedResource(context.db, { kind: 'raw', content: 'raw-content\n' });
+  const aiRes = seedAiResource(context.db);
+  const ids = await createHeadKindAggs(request, ruleId, aiRes);
+  await createTailKindAggs(request, ruleId, rawId, ids);
   return { ids, ruleId, aiRes };
 }
 
@@ -225,7 +246,9 @@ async function assertAiBudgetIgnored(context: B3b, request: Request, aiId: numbe
       name: 'Ai Agg',
       config: {
         mode: 'primary_backup',
-        targets: [{ resourceId: aiRes, model: 'fixture-model', type: 'chat' }],
+        targets: [
+          { resourceId: aiRes, model: 'fixture-model', type: 'chat', mapping: 'fixture-model' },
+        ],
       },
     },
   });
@@ -728,8 +751,7 @@ test('AC-03 恢复事务：版本写入失败回滚配置且不报成功', async
   assert.equal(json(retried).data.version.restoredFromVersionNo, 1);
 });
 
-test('AC-03 AI 恢复保留当前预算，预算不进入版本快照与哈希', async (t) => {
-  const { context, request } = await setupApp(t);
+async function createAiBudgetAggregate(context: B3b, request: Request) {
   const aiRes = seedAiResource(context.db);
   const created = await request('POST', '/api/v1/aggregates', {
     body: {
@@ -738,7 +760,9 @@ test('AC-03 AI 恢复保留当前预算，预算不进入版本快照与哈希',
       kind: 'ai',
       config: {
         mode: 'primary_backup',
-        targets: [{ resourceId: aiRes, model: 'fixture-model', type: 'chat' }],
+        targets: [
+          { resourceId: aiRes, model: 'fixture-model', type: 'chat', mapping: 'fixture-model' },
+        ],
         budget: { enabled: true, dailyCost: 5 },
       },
     },
@@ -754,13 +778,26 @@ test('AC-03 AI 恢复保留当前预算，预算不进入版本快照与哈希',
       config: {
         mode: 'regular',
         targets: [
-          { resourceId: aiRes, model: 'fixture-model', type: 'chat', priority: 20, weight: 30 },
+          {
+            resourceId: aiRes,
+            model: 'fixture-model',
+            type: 'chat',
+            mapping: 'fixture-model',
+            priority: 20,
+            weight: 30,
+          },
         ],
       },
     },
   });
   assert.equal(saved.statusCode, 200, saved.payload);
   assert.equal((await listVersions(request, id)).pagination.total, 2);
+  return { id, v1 };
+}
+
+test('AC-03 AI 恢复保留当前预算，预算不进入版本快照与哈希', async (t) => {
+  const { context, request } = await setupApp(t);
+  const { id, v1 } = await createAiBudgetAggregate(context, request);
   const budget = await request('PUT', `/api/v1/aggregates/${id}/ai-budget`, {
     body: { budget: { enabled: true, dailyCost: 9 } },
   });

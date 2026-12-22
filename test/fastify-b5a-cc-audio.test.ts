@@ -57,6 +57,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -127,8 +128,22 @@ function seedAudio(db: B5aContext['db'], key: B5aContext['key'], port: number) {
     slug: 'audio-agg',
     token: 'audio-token',
     targets: [
-      { resourceId: ttsId, model: 'tts-up', type: 'tts', priority: 10, weight: 10 },
-      { resourceId: asrId, model: 'asr-up', type: 'asr', priority: 10, weight: 10 },
+      {
+        resourceId: ttsId,
+        model: 'tts-up',
+        mapping: 'tts-model',
+        type: 'tts',
+        priority: 10,
+        weight: 10,
+      },
+      {
+        resourceId: asrId,
+        model: 'asr-up',
+        mapping: 'asr-model',
+        type: 'asr',
+        priority: 10,
+        weight: 10,
+      },
     ],
   } as SeedAggregateOptions);
 }

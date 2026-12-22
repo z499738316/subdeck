@@ -108,7 +108,6 @@ function RowList({
   groupKey,
   mode,
   showErrors,
-  duplicates,
   actions,
   total,
 }: {
@@ -116,15 +115,15 @@ function RowList({
   groupKey: string;
   mode: AggregateFormState['aiMode'];
   showErrors: boolean;
-  duplicates: Set<string>;
   actions: AiTargetActions;
   total: number;
 }) {
+  // 对外名行：主备恒显示（组头无对外名）；常规只在「需要处理」区显示，正常组头即对外名。
+  const showMapping = groupKey === 'needs-action' || aiTargetViewOf(mode) === 'ordered';
   return (
     <ul>
       {entries.map((entry) => {
         const key = targetKeyOf(entry.resolution.target);
-        const duplicate = duplicates.has(key);
         return (
           <AiTargetRow
             key={`${groupKey}-${key}`}
@@ -132,13 +131,12 @@ function RowList({
             index={entry.index}
             groupKey={groupKey}
             mode={mode}
-            duplicate={duplicate}
+            showMapping={showMapping}
             showErrors={showErrors}
             first={entry.index === 0}
             last={entry.index === total - 1}
             onPriority={(value) => actions.update(entry.index, { priority: value })}
             onWeight={(value) => actions.update(entry.index, { weight: value })}
-            onCommit={() => actions.commit(duplicate)}
             onMove={(offset) => actions.move(entry.index, offset)}
             onRemove={() => actions.remove(entry.index)}
           />
@@ -171,7 +169,6 @@ function AiTargetListShell({
 interface ViewProps {
   mode: AggregateFormState['aiMode'];
   showErrors: boolean;
-  duplicates: Set<string>;
   actions: AiTargetActions;
   /** targets[] 总数：首末禁用按真实下标，而不是搜索后的可见位置。 */
   total: number;
@@ -220,12 +217,11 @@ export function AiTargetGroupedView({
   invalid,
   mode,
   showErrors,
-  duplicates,
   actions,
   known,
   total,
 }: ViewProps & { groups: AiTargetGroup[]; invalid: AiTargetEntry[]; known: boolean }) {
-  const viewProps = { mode, showErrors, duplicates, actions, total };
+  const viewProps = { mode, showErrors, actions, total };
   return (
     <AiTargetListShell mode={mode}>
       <InvalidSection entries={invalid} viewProps={viewProps} />
@@ -265,7 +261,7 @@ export function AiTargetListToolbar({
       <Input
         data-testid="ai-target-search"
         aria-label="搜索目标"
-        placeholder="搜索对外名、资源或上游模型"
+        placeholder="搜索对外名、上游模型或资源"
         className="w-full md:max-w-[360px]"
         value={search}
         onChange={(event) => onSearch(event.target.value)}

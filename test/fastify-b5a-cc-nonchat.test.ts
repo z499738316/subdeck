@@ -60,6 +60,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -114,14 +115,23 @@ function seedNonchat(db: B5aContext['db'], key: B5aContext['key'], port: number)
         resourceId: embedding,
         model: 'embedding-model',
         type: 'embedding',
+        mapping: 'embedding-model',
         priority: 10,
         weight: 10,
       },
-      { resourceId: rerank, model: 'rerank-model', type: 'rerank', priority: 10, weight: 10 },
+      {
+        resourceId: rerank,
+        model: 'rerank-model',
+        mapping: 'rerank-model',
+        type: 'rerank',
+        priority: 10,
+        weight: 10,
+      },
       {
         resourceId: moderation,
         model: 'moderation-model',
         type: 'moderation',
+        mapping: 'moderation-model',
         priority: 10,
         weight: 10,
       },

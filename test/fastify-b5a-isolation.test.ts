@@ -51,6 +51,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -83,6 +84,72 @@ function requireRow(db: Context['db'], sql: string) {
   const row = db.prepare(sql).get();
   assert.ok(row, `查询无结果：${sql}`);
   return row;
+}
+
+function chatTarget(resourceId: number, model: string, mapping: string): TargetSeed {
+  return { resourceId, model, mapping, type: 'chat', priority: 10, weight: 10 };
+}
+
+function seedIsoWorld({ db, key }: B5aSeedEnv) {
+  const resourceId = seedAiResource(db, {
+    slug: 'iso-res',
+    baseUrl: 'http://127.0.0.1:1',
+  } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
+  seedUpstreamKey(db, key, resourceId);
+  seedAiAggregate(db, {
+    slug: 'iso-agg',
+    token: 'iso-token',
+    targets: [chatTarget(resourceId, 'claude-test', 'claude-test')],
+  } as SeedAggregateOptions);
+}
+
+function seedNokeyWorld(db: B5aContext['db']) {
+  const resourceId = seedAiResource(db, { slug: 'nokey-res' } as SeedResourceOptions);
+  const videoId = seedAiResource(db, {
+    slug: 'video-res',
+    model: 'video-model',
+    mappings: ['video-model'],
+    type: 'video',
+    protocol: 'openai',
+    endpoints: [{ name: 'video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+  } as SeedResourceOptions);
+  seedAiAggregate(db, {
+    slug: 'nokey-agg',
+    token: 'nokey-token',
+    targets: [chatTarget(resourceId, 'claude-test', 'claude-test')],
+  } as SeedAggregateOptions);
+  seedAiAggregate(db, {
+    slug: 'video-agg',
+    token: 'video-token',
+    targets: [
+      {
+        resourceId: videoId,
+        model: 'video-model',
+        mapping: 'video-model',
+        type: 'video',
+        priority: 10,
+        weight: 10,
+      },
+    ],
+  } as SeedAggregateOptions);
+}
+
+function seedLeakWorld({ db, key }: B5aSeedEnv) {
+  const resourceId = seedAiResource(db, {
+    slug: 'leak-res',
+    protocol: 'openai',
+    baseUrl: 'http://127.0.0.1:9/v1',
+    model: 'up-secret-model',
+    mappings: ['public-model'],
+  } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
+  seedUpstreamKey(db, key, resourceId, { key: 'sk-super-secret' } as SeedUpstreamKeyOptions);
+  seedAiAggregate(db, {
+    slug: 'leak-agg',
+    token: 'leak-token',
+    targets: [chatTarget(resourceId, 'up-secret-model', 'public-model')],
+  } as SeedAggregateOptions);
 }
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -200,30 +267,17 @@ test('B5a-AC-09：B5a 可达模块不 import 旧 db/crypto/settings/logs/通知/
 });
 
 test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
-  const seed = ({ db, key }: B5aSeedEnv) => {
-    const resourceId = seedAiResource(db, {
-      slug: 'iso-res',
-      baseUrl: 'http://127.0.0.1:1',
-    } as SeedResourceOptions);
-    assert.ok(key, 'secret.key 未生成');
-    seedUpstreamKey(db, key, resourceId);
-    seedAiAggregate(db, {
-      slug: 'iso-agg',
-      token: 'iso-token',
-      targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
-    } as SeedAggregateOptions);
-  };
   const a = await (createB5aApp as CreateB5aAppSeam)({
     fetchImpl: async () => {
       throw new Error('no upstream');
     },
-    seed,
+    seed: seedIsoWorld,
   });
   const b = await (createB5aApp as CreateB5aAppSeam)({
     fetchImpl: async () => {
       throw new Error('no upstream');
     },
-    seed,
+    seed: seedIsoWorld,
   });
   t.after(async () => {
     await closeB5a(a);
@@ -264,29 +318,7 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
     withSecretKey: false,
     fetchImpl: loopback.fetchImpl,
     crypto: { decryptSecret: (): null => null },
-    seed: ({ db }: B5aSeedEnv) => {
-      const resourceId = seedAiResource(db, { slug: 'nokey-res' } as SeedResourceOptions);
-      const videoId = seedAiResource(db, {
-        slug: 'video-res',
-        model: 'video-model',
-        mappings: ['video-model'],
-        type: 'video',
-        protocol: 'openai',
-        endpoints: [{ name: 'video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
-      } as SeedResourceOptions);
-      seedAiAggregate(db, {
-        slug: 'nokey-agg',
-        token: 'nokey-token',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
-      } as SeedAggregateOptions);
-      seedAiAggregate(db, {
-        slug: 'video-agg',
-        token: 'video-token',
-        targets: [
-          { resourceId: videoId, model: 'video-model', type: 'video', priority: 10, weight: 10 },
-        ],
-      } as SeedAggregateOptions);
-    },
+    seed: ({ db }: B5aSeedEnv) => seedNokeyWorld(db),
   });
   t.after(() => closeB5a(context));
   const chat = await context.app.inject({
@@ -319,7 +351,16 @@ test('B5a-AC-09：有密钥但上游无可用密钥固定 503，不 500 泄漏',
       seedAiAggregate(db, {
         slug: 'nokey-agg-2',
         token: 'nokey-token-2',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-test',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as SeedAggregateOptions);
     },
   });
@@ -351,22 +392,7 @@ test('B5a-AC-09：注入 fetch 只接受回环，响应/日志 0 命中密钥/�
   const loopback = createLoopbackFetch(handler);
   const context = await (createB5aApp as CreateB5aAppSeam)({
     fetchImpl: loopback.fetchImpl,
-    seed: ({ db, key }: B5aSeedEnv) => {
-      const resourceId = seedAiResource(db, {
-        slug: 'leak-res',
-        protocol: 'openai',
-        baseUrl: 'http://127.0.0.1:9/v1',
-        model: 'up-secret-model',
-        mappings: ['public-model'],
-      } as SeedResourceOptions);
-      assert.ok(key, 'secret.key 未生成');
-      seedUpstreamKey(db, key, resourceId, { key: 'sk-super-secret' } as SeedUpstreamKeyOptions);
-      seedAiAggregate(db, {
-        slug: 'leak-agg',
-        token: 'leak-token',
-        targets: [{ resourceId, model: 'up-secret-model', type: 'chat', priority: 10, weight: 10 }],
-      } as SeedAggregateOptions);
-    },
+    seed: seedLeakWorld,
   });
   t.after(() => closeB5a(context));
   const response = await context.app.inject({

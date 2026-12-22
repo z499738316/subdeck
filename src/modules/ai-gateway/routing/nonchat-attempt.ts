@@ -27,8 +27,21 @@ interface CandidateTarget {
   resourceId?: unknown;
   model?: unknown;
   type?: unknown;
+  mapping?: unknown;
   priority?: unknown;
   weight?: unknown;
+}
+
+/**
+ * 访问日志与归因的「实际模型」：命中目标的对外名（方案 B）；
+ * 目标缺失时回退行命中名（测试构造候选的防御路径，生产路由恒有 target）。
+ */
+function servedModelOf(
+  candidate: { row: AiModelRow; target?: CandidateTarget | null },
+  clientModel: unknown,
+) {
+  const mapping = String(candidate.target?.mapping ?? '').trim();
+  return mapping || matchedMappingOf(candidate.row, clientModel);
 }
 
 /** 非对话候选（含被选中的端点与密钥列表）。 */
@@ -278,7 +291,7 @@ function reportNonChatAttemptSuccess(
       notify({
         resource,
         row,
-        model: matchedMappingOf(row, ctx.model),
+        model: servedModelOf(candidate, ctx.model),
         upstreamModel: row?.model || '',
         protocol: 'openai',
         endpointType: endpoint.type,
@@ -374,7 +387,7 @@ async function performNonChatAttempt(
     target: candidate.target,
     mode: candidate.mode,
     upstreamBody: payload.upstreamBody,
-    model: matchedMappingOf(row, ctx.model),
+    model: servedModelOf(candidate, ctx.model),
     upstreamModel: row?.model || '',
     result: result as NonChatResultAudio,
   };
@@ -474,7 +487,7 @@ export async function attemptNonChatResource(
   // 候选即将发请求：先补 model/资源/目标归属，失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
     candidateIndex,
-    model: matchedMappingOf(row, context.model),
+    model: servedModelOf(candidate, context.model),
     upstreamModel: row.model,
     resource,
     protocol: 'openai',

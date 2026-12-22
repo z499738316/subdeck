@@ -201,8 +201,22 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
       mode: 'primary_backup',
       scene: 'all',
       targets: [
-        { resourceId: 301, model: 'gpt-4o', type: 'chat', priority: 10, weight: 10 },
-        { resourceId: 301, model: 'embed-x', type: 'embedding', priority: 10, weight: 10 },
+        {
+          resourceId: 301,
+          model: 'gpt-4o',
+          type: 'chat',
+          mapping: 'gpt-4o',
+          priority: 10,
+          weight: 10,
+        },
+        {
+          resourceId: 301,
+          model: 'embed-x',
+          type: 'embedding',
+          mapping: 'emb-x',
+          priority: 10,
+          weight: 10,
+        },
       ],
     },
     ruleIds: [],
@@ -869,7 +883,8 @@ describe('AI 聚合页（kind=ai）', () => {
     await waitFor(() =>
       expect(within(overview).getByTestId('ai-overview-targets')).toHaveTextContent('2'),
     );
-    expect(within(overview).getByTestId('ai-overview-names')).toHaveTextContent('3');
+    // 方案 B：对外名按有效目标 mapping 去重（gpt-4o、emb-x），行 mappings 的 chat-fast 未添加不计数。
+    expect(within(overview).getByTestId('ai-overview-names')).toHaveTextContent('2');
     expect(within(overview).getByTestId('ai-overview-health')).toHaveTextContent('2/2');
     expect(overview.textContent).toContain('覆盖：对话 1 · 向量 1');
 
@@ -939,7 +954,8 @@ describe('AI 聚合页状态与接入', () => {
     expect(dialog.textContent).toContain('AI 聚合接入');
     expect(dialog.textContent).toContain('家庭 AI 聚合');
     expect(dialog.textContent).toContain('/ai/demo-ai/v1');
-    expect(dialog.textContent).toContain('chat-fast');
+    // 方案 B：接入弹窗只列已添加为目标 mapping（chat-fast 未添加，不展示）。
+    expect(dialog.textContent).not.toContain('chat-fast');
     expect(dialog.textContent).not.toContain('AI 网关');
   });
 });

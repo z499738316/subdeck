@@ -74,6 +74,34 @@ function sseBody() {
   ].join('\n');
 }
 
+function seedSamplingFixture(db: Db, key: B5aContextBase['key'], port: number) {
+  assert.ok(key);
+  const resourceId = seedAiResource(db, {
+    slug: 'sampling-res',
+    name: '采样资源',
+    model: 'up-model',
+    mappings: ['up-model'],
+    protocol: 'openai',
+    baseUrl: `http://127.0.0.1:${port}`,
+  } as SeedResourceOptions);
+  seedUpstreamKey(db, key, resourceId, { key: UPSTREAM_KEY, name: '采样密钥' });
+  seedAiAggregate(db, {
+    slug: SLUG,
+    name: '采样聚合',
+    token: TOKEN,
+    targets: [
+      {
+        resourceId,
+        model: 'up-model',
+        mapping: 'up-model',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
+  } as SeedAggregateOptions);
+}
+
 async function setup(
   t: TestContext,
   {
@@ -101,24 +129,7 @@ async function setup(
   const context = (await createB5aApp({
     fetchImpl: globalThis.fetch,
     ...appOptions,
-    seed: ({ db, key }) => {
-      assert.ok(key);
-      const resourceId = seedAiResource(db, {
-        slug: 'sampling-res',
-        name: '采样资源',
-        model: 'up-model',
-        mappings: ['up-model'],
-        protocol: 'openai',
-        baseUrl: `http://127.0.0.1:${port}`,
-      } as SeedResourceOptions);
-      seedUpstreamKey(db, key, resourceId, { key: UPSTREAM_KEY, name: '采样密钥' });
-      seedAiAggregate(db, {
-        slug: SLUG,
-        name: '采样聚合',
-        token: TOKEN,
-        targets: [{ resourceId, model: 'up-model', type: 'chat', priority: 10, weight: 10 }],
-      } as SeedAggregateOptions);
-    },
+    seed: ({ db, key }) => seedSamplingFixture(db, key, port),
   })) as Context;
   t.after(async () => {
     upstream.closeAllConnections?.();

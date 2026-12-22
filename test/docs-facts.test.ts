@@ -369,7 +369,7 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     'architecture.md 不得再列 L1 绑定表',
   );
   for (const term of [
-    '001–013',
+    '001–014',
     '010_plugins',
     '011_plugin_host',
     '012_drop_l1_plugins',

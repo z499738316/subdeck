@@ -323,7 +323,7 @@ test('A3 预览只读、token 掩码、非法 422、引擎失败 502', async (t)
     kind: 'ai',
     config: {
       mode: 'primary_backup',
-      targets: [{ resourceId: ai, model: 'fixture-model', type: 'chat' }],
+      targets: [{ resourceId: ai, model: 'fixture-model', type: 'chat', mapping: 'fixture-model' }],
     },
   });
   assert.equal(aiPreview.statusCode, 200, aiPreview.payload);
@@ -531,13 +531,22 @@ test('A12 版本恢复 If-Match/no_change', async (t) => {
 test('A13/A14 预算读取/校验/更新', async (t) => {
   const { context } = await appWithSubstore(t);
   const { request, db } = context;
+  // 方案 B：预算 PUT 走完整保存校验，聚合须已有合法目标（mapping 命中资源行）。
+  const aiResourceId = seedAiResource(db);
   const aiId = seedAggregate(db, {
     slug: 'agg-ai',
     name: 'AI Aggregate',
     kind: 'ai',
     config: JSON.stringify({
       mode: 'primary_backup',
-      targets: [],
+      targets: [
+        {
+          resourceId: aiResourceId,
+          model: 'fixture-model',
+          type: 'chat',
+          mapping: 'fixture-model',
+        },
+      ],
       budget: { enabled: true, dailyCost: 10 },
     }),
     access_token: 'ai-token',
@@ -610,13 +619,19 @@ test('A15 真并发：同 ETag 两个启停只成功一个，另一个 412', asy
 test('A14 并发预算更新：只改 budget 字段，非预算 config 保留', async (t) => {
   const { context } = await appWithSubstore(t);
   const { request, db } = context;
+  // 方案 B：目标必含 mapping 且须命中资源行；保存路径只保留 mode/targets/budget
+  // （AI 分支不再保留未知键），非预算 config 以 mode/targets 保留为准。
+  const aiResourceId = seedAiResource(db);
+  const aiTarget = [
+    { resourceId: aiResourceId, model: 'fixture-model', type: 'chat', mapping: 'fixture-model' },
+  ];
   const aiId = seedAggregate(db, {
     slug: 'agg-ai-concurrent',
     name: 'AI Concurrent',
     kind: 'ai',
     config: JSON.stringify({
       mode: 'primary_backup',
-      targets: [{ modelRowId: 1 }],
+      targets: aiTarget,
       keep: { flag: true },
       budget: { enabled: false, dailyCost: 1 },
     }),
@@ -630,7 +645,8 @@ test('A14 并发预算更新：只改 budget 字段，非预算 config 保留', 
   assert.equal(second.statusCode, 200, second.payload);
   const config = JSON.parse(requireAggregateRow(db, aiId).config);
   assert.equal(config.mode, 'primary_backup');
-  assert.deepEqual(config.targets, [{ modelRowId: 1 }]);
+  assert.deepEqual(config.targets, aiTarget);
+  // budget 专用 PUT 不经聚合归一（既有行为）：非预算 config 原样保留（含未知键 keep）。
   assert.deepEqual(config.keep, { flag: true });
   assert.equal(config.budget.enabled, true);
   assert.ok(config.budget.dailyCost === 11 || config.budget.monthlyCost === 22);

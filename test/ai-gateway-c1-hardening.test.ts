@@ -189,7 +189,16 @@ function seedChatResource(db: SeedEnv['db'], key: SeedEnv['key'], port: number) 
   seedAiAggregate(db, {
     slug: 'c1-chat-agg',
     token: 'c1-chat-token',
-    targets: [{ resourceId: id, model: 'c1-chat-up', type: 'chat', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId: id,
+        model: 'c1-chat-up',
+        mapping: 'c1-chat',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as Parameters<typeof seedAiAggregate>[1]);
   return id;
 }
@@ -210,7 +219,14 @@ function seedEmbedResource(db: SeedEnv['db'], key: SeedEnv['key'], port: number)
     slug: 'c1-embed-agg',
     token: 'c1-embed-token',
     targets: [
-      { resourceId: id, model: 'c1-embed-up', type: 'embedding', priority: 10, weight: 10 },
+      {
+        resourceId: id,
+        model: 'c1-embed-up',
+        mapping: 'c1-embed',
+        type: 'embedding',
+        priority: 10,
+        weight: 10,
+      },
     ],
   } as Parameters<typeof seedAiAggregate>[1]);
   return id;
@@ -296,7 +312,16 @@ test('C1-A5：TTS 响应体挂起受剩余 deadline 约束（不翻倍），504 
       seedAiAggregate(seedEnv.db, {
         slug: 'c1-tts-hang-agg',
         token: 'c1-tts-hang-token',
-        targets: [{ resourceId: id, model: 'c1-tts-up', type: 'tts', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId: id,
+            model: 'c1-tts-up',
+            mapping: 'c1-tts',
+            type: 'tts',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as Parameters<typeof seedAiAggregate>[1]);
     },
   });
@@ -319,6 +344,36 @@ test('C1-A5：TTS 响应体挂起受剩余 deadline 约束（不翻倍），504 
   assert.equal(Number(counters.n), 0);
 });
 
+function seedCountTokensFixture(seedEnv: SeedEnv & { port: number }) {
+  assert.ok(seedEnv.key);
+  const resourceId = seedAiResource(seedEnv.db, {
+    slug: 'c1-ct-res',
+    model: 'claude-ct',
+    mappings: ['claude-ct'],
+    protocol: 'anthropic',
+    endpoints: [{ name: 'messages', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
+    baseUrl: `http://127.0.0.1:${seedEnv.port}`,
+  } as Parameters<typeof seedAiResource>[1]);
+  seedUpstreamKey(seedEnv.db, seedEnv.key, resourceId, {
+    key: 'sk-c1-ct-secret',
+    name: 'ct-key',
+  });
+  seedAiAggregate(seedEnv.db, {
+    slug: 'c1-ct-agg',
+    token: 'c1-ct-token',
+    targets: [
+      {
+        resourceId,
+        model: 'claude-ct',
+        mapping: 'claude-ct',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
+  } as Parameters<typeof seedAiAggregate>[1]);
+}
+
 test('C1-A5：count_tokens 头+body 共享总 deadline，超时回退 200 本地估算并冷却/负缓存', async (t) => {
   const now = Date.parse('2026-12-16T00:00:00.000Z');
   let calls = 0;
@@ -330,26 +385,7 @@ test('C1-A5：count_tokens 头+body 共享总 deadline，超时回退 200 本地
       res.writeHead(200, { 'content-type': 'application/json' });
       res.write('{"input_tokens":');
     },
-    seed: (seedEnv) => {
-      assert.ok(seedEnv.key);
-      const resourceId = seedAiResource(seedEnv.db, {
-        slug: 'c1-ct-res',
-        model: 'claude-ct',
-        mappings: ['claude-ct'],
-        protocol: 'anthropic',
-        endpoints: [{ name: 'messages', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
-        baseUrl: `http://127.0.0.1:${seedEnv.port}`,
-      } as Parameters<typeof seedAiResource>[1]);
-      seedUpstreamKey(seedEnv.db, seedEnv.key, resourceId, {
-        key: 'sk-c1-ct-secret',
-        name: 'ct-key',
-      });
-      seedAiAggregate(seedEnv.db, {
-        slug: 'c1-ct-agg',
-        token: 'c1-ct-token',
-        targets: [{ resourceId, model: 'claude-ct', type: 'chat', priority: 10, weight: 10 }],
-      } as Parameters<typeof seedAiAggregate>[1]);
-    },
+    seed: seedCountTokensFixture,
   });
   const request = () =>
     env.context.app.inject({
@@ -376,65 +412,56 @@ test('C1-A5：count_tokens 头+body 共享总 deadline，超时回退 200 本地
   assert.equal(first.payload.includes('127.0.0.1'), false);
 });
 
-async function seedStreamResources(
-  env: { db: B5aContext['db']; key: B5aContext['key'] },
+type StreamEndpoint = { name: string; type: string; path: string; method: string };
+
+function seedStreamEntry(
+  env: SeedEnv,
   port: number,
-) {
+  slug: string,
+  endpoints: StreamEndpoint[],
+): number {
   assert.ok(env.key);
-  const chatId = seedAiResource(env.db, {
-    slug: 'c1-s-chat',
-    model: 'c1-s-chat-up',
-    mappings: ['c1-s-chat'],
-    protocol: 'openai',
-    endpoints: [{ name: 'chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  const id = seedAiResource(env.db, {
+    slug,
+    model: `${slug}-up`,
+    mappings: [slug],
+    protocol: slug === 'c1-s-msg' ? 'anthropic' : 'openai',
+    endpoints,
     baseUrl: `http://127.0.0.1:${port}`,
   } as Parameters<typeof seedAiResource>[1]);
-  seedUpstreamKey(env.db, env.key, chatId, { key: 'sk-c1-s-chat' });
-  const msgId = seedAiResource(env.db, {
-    slug: 'c1-s-msg',
-    model: 'c1-s-msg-up',
-    mappings: ['c1-s-msg'],
-    protocol: 'anthropic',
-    endpoints: [{ name: 'messages', type: 'anthropic', path: '/v1/messages', method: 'POST' }],
-    baseUrl: `http://127.0.0.1:${port}`,
-  } as Parameters<typeof seedAiResource>[1]);
-  seedUpstreamKey(env.db, env.key, msgId, { key: 'sk-c1-s-msg' });
-  const respId = seedAiResource(env.db, {
-    slug: 'c1-s-resp',
-    model: 'c1-s-resp-up',
-    mappings: ['c1-s-resp'],
-    protocol: 'openai',
-    endpoints: [
-      { name: 'responses', type: 'openai-response', path: '/v1/responses', method: 'POST' },
-      {
-        name: 'compact',
-        type: 'openai-response-compact',
-        path: '/v1/responses/compact',
-        method: 'POST',
-      },
-    ],
-    baseUrl: `http://127.0.0.1:${port}`,
-  } as Parameters<typeof seedAiResource>[1]);
-  seedUpstreamKey(env.db, env.key, respId, { key: 'sk-c1-s-resp' });
-  seedAiAggregate(env.db, {
-    slug: 'c1-s-chat-agg',
-    token: 'c1-s-chat-token',
+  seedUpstreamKey(env.db, env.key, id, { key: `sk-${slug}` });
+  return id;
+}
+
+function seedStreamAggregate(db: B5aContext['db'], slug: string, resourceId: number) {
+  seedAiAggregate(db, {
+    slug: `${slug}-agg`,
+    token: `${slug}-token`,
     targets: [
-      { resourceId: chatId, model: 'c1-s-chat-up', type: 'chat', priority: 10, weight: 10 },
+      { resourceId, model: `${slug}-up`, mapping: slug, type: 'chat', priority: 10, weight: 10 },
     ],
   } as Parameters<typeof seedAiAggregate>[1]);
-  seedAiAggregate(env.db, {
-    slug: 'c1-s-msg-agg',
-    token: 'c1-s-msg-token',
-    targets: [{ resourceId: msgId, model: 'c1-s-msg-up', type: 'chat', priority: 10, weight: 10 }],
-  } as Parameters<typeof seedAiAggregate>[1]);
-  seedAiAggregate(env.db, {
-    slug: 'c1-s-resp-agg',
-    token: 'c1-s-resp-token',
-    targets: [
-      { resourceId: respId, model: 'c1-s-resp-up', type: 'chat', priority: 10, weight: 10 },
-    ],
-  } as Parameters<typeof seedAiAggregate>[1]);
+}
+
+async function seedStreamResources(env: SeedEnv, port: number) {
+  const chatId = seedStreamEntry(env, port, 'c1-s-chat', [
+    { name: 'chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+  ]);
+  const msgId = seedStreamEntry(env, port, 'c1-s-msg', [
+    { name: 'messages', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+  ]);
+  const respId = seedStreamEntry(env, port, 'c1-s-resp', [
+    { name: 'responses', type: 'openai-response', path: '/v1/responses', method: 'POST' },
+    {
+      name: 'compact',
+      type: 'openai-response-compact',
+      path: '/v1/responses/compact',
+      method: 'POST',
+    },
+  ]);
+  seedStreamAggregate(env.db, 'c1-s-chat', chatId);
+  seedStreamAggregate(env.db, 'c1-s-msg', msgId);
+  seedStreamAggregate(env.db, 'c1-s-resp', respId);
 }
 
 type GatewayEnv = Awaited<ReturnType<typeof setupGateway>>;
@@ -595,7 +622,16 @@ function seedVideoResource(env: SeedEnv, port: number) {
   seedAiAggregate(env.db, {
     slug: 'c1-video-agg',
     token: 'c1-video-token',
-    targets: [{ resourceId: id, model: 'c1-video-up', type: 'video', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId: id,
+        model: 'c1-video-up',
+        mapping: 'c1-video',
+        type: 'video',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as Parameters<typeof seedAiAggregate>[1]);
 }
 
@@ -679,7 +715,16 @@ async function seedResponsesResource(
   seedAiAggregate(env.db, {
     slug: 'c1-r-agg',
     token: 'c1-r-token',
-    targets: [{ resourceId: id, model: 'c1-r-up', type: 'chat', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId: id,
+        model: 'c1-r-up',
+        mapping: 'c1-r-model',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as Parameters<typeof seedAiAggregate>[1]);
   return id;
 }
@@ -834,7 +879,16 @@ function seedCountTokensWorld(
     slug: 'c1-ct-world-agg',
     token: 'c1-ct-world-token',
     budget: options.budget ?? null,
-    targets: [{ resourceId, model: 'claude-ct', type: 'chat', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId,
+        model: 'claude-ct',
+        mapping: 'claude-ct',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as Parameters<typeof seedAiAggregate>[1]);
   return { resourceId, aggregateId };
 }
@@ -1027,7 +1081,16 @@ function seedTimeoutCountTokensWorld(env: SeedEnv & { port: number }, now: numbe
   seedAiAggregate(env.db, {
     slug: 'c1-ct-none-agg',
     token: 'c1-ct-none-token',
-    targets: [{ resourceId: noneId, model: 'claude-none', type: 'chat', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId: noneId,
+        model: 'claude-none',
+        mapping: 'claude-none',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as Parameters<typeof seedAiAggregate>[1]);
 }
 
@@ -1231,6 +1294,36 @@ test('C1-A20：表达式 TTS 计费与单位预算未知判断', () => {
   );
 });
 
+function seedCostTtsFixture(seedEnv: SeedEnv & { port: number }) {
+  assert.ok(seedEnv.key);
+  const id = seedAiResource(seedEnv.db, {
+    slug: 'c1-cost-tts',
+    model: 'c1-cost-tts-up',
+    mappings: ['c1-cost-tts'],
+    type: 'tts',
+    protocol: 'openai',
+    endpoints: [{ name: 'tts', type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    typeConfig: { provider: 'openai' },
+    pricing: pricingExpression('units * 0.01 + requests * 0.5', 'characters', 1),
+    baseUrl: `http://127.0.0.1:${seedEnv.port}`,
+  } as Parameters<typeof seedAiResource>[1]);
+  seedUpstreamKey(seedEnv.db, seedEnv.key, id, { key: 'sk-c1-cost' });
+  seedAiAggregate(seedEnv.db, {
+    slug: 'c1-cost-agg',
+    token: 'c1-cost-token',
+    targets: [
+      {
+        resourceId: id,
+        model: 'c1-cost-tts-up',
+        mapping: 'c1-cost-tts',
+        type: 'tts',
+        priority: 10,
+        weight: 10,
+      },
+    ],
+  } as Parameters<typeof seedAiAggregate>[1]);
+}
+
 test('C1-A20：回环 HTTP TTS 表达式计费 units 定格到访问日志与计数表', async (t) => {
   const audio = Buffer.from('ID3-C1-A20-AUDIO');
   const env = await setupGateway(t, {
@@ -1238,30 +1331,7 @@ test('C1-A20：回环 HTTP TTS 表达式计费 units 定格到访问日志与计
       res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': audio.length });
       res.end(audio);
     },
-    seed: (seedEnv) => {
-      assert.ok(seedEnv.key);
-      const id = seedAiResource(seedEnv.db, {
-        slug: 'c1-cost-tts',
-        model: 'c1-cost-tts-up',
-        mappings: ['c1-cost-tts'],
-        type: 'tts',
-        protocol: 'openai',
-        endpoints: [
-          { name: 'tts', type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
-        ],
-        typeConfig: { provider: 'openai' },
-        pricing: pricingExpression('units * 0.01 + requests * 0.5', 'characters', 1),
-        baseUrl: `http://127.0.0.1:${seedEnv.port}`,
-      } as Parameters<typeof seedAiResource>[1]);
-      seedUpstreamKey(seedEnv.db, seedEnv.key, id, { key: 'sk-c1-cost' });
-      seedAiAggregate(seedEnv.db, {
-        slug: 'c1-cost-agg',
-        token: 'c1-cost-token',
-        targets: [
-          { resourceId: id, model: 'c1-cost-tts-up', type: 'tts', priority: 10, weight: 10 },
-        ],
-      } as Parameters<typeof seedAiAggregate>[1]);
-    },
+    seed: seedCostTtsFixture,
   });
   const response = await env.context.app.inject({
     method: 'POST',

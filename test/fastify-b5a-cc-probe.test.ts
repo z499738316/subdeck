@@ -94,7 +94,16 @@ async function setupReprobe(t: TestContext, options: SetupReprobeOptions = {}) {
       seedAiAggregate(db, {
         slug: 'probe-agg',
         token: 'probe-token',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-test',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
         ...options.aggregate,
       } as SeedAggregateOptions);
     },
@@ -333,7 +342,16 @@ test('B5a-AC-01：聚合停用/到期/无 token 一律 404，且不带 CORS 之�
       const resourceId = seedAiResource(db, { slug: 'r2' } as SeedResourceOptions);
       assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId);
-      const target = [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }];
+      const target = [
+        {
+          resourceId,
+          model: 'claude-test',
+          mapping: 'claude-test',
+          type: 'chat',
+          priority: 10,
+          weight: 10,
+        },
+      ];
       seedAiAggregate(db, {
         slug: 'off',
         token: 't',

@@ -47,6 +47,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -76,7 +77,16 @@ async function setup(t: TestContext) {
       seedAiAggregate(db, {
         slug: 'ext-agg',
         token: 'ext-token',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-test',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as SeedAggregateOptions);
     },
   });

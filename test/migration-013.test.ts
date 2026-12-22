@@ -29,7 +29,7 @@ function columnsOf(db: ReturnType<typeof initDb>['db'], table: string): string[]
   );
 }
 
-test('迁移 013：空库首启应用 13 个迁移，host_plugins 末位可空列 display_name，表集合不变', (t) => {
+test('迁移 013：空库首启应用 14 个迁移，host_plugins 末位可空列 display_name，表集合不变', (t) => {
   const dataDir = tempDataDir(t);
   const first = initDb({ dataDir });
   try {
@@ -48,9 +48,11 @@ test('迁移 013：空库首启应用 13 个迁移，host_plugins 末位可空�
       '011',
       '012',
       '013',
+      '014',
     ]);
-    assert.equal(first.applied.at(-1)?.version, '013');
-    assert.equal(first.applied.at(-1)?.name, 'plugin_display_name');
+    // 4.30.0 起链末位为 014（聚合目标按对外名展开，不改表）；013 为倒数第二位。
+    assert.equal(first.applied.at(-2)?.version, '013');
+    assert.equal(first.applied.at(-2)?.name, 'plugin_display_name');
     const columns = columnsOf(first.db, 'host_plugins');
     assert.equal(columns.at(-1), 'display_name');
     const info = first.db.prepare('PRAGMA table_info(host_plugins)').all() as Array<{
@@ -82,12 +84,13 @@ test('迁移 013：空库首启应用 13 个迁移，host_plugins 末位可空�
   }
 });
 
-test('迁移 013：存量库（001–012 + 已有行）只应用 013，既有行 display_name 为空', (t) => {
+test('迁移 013：存量库（001–012 + 已有行）只应用 013/014，既有行 display_name 为空', (t) => {
   const dataDir = tempDataDir(t);
   const seeded = initDb({ dataDir });
   try {
     seeded.db.exec('ALTER TABLE host_plugins DROP COLUMN display_name');
-    seeded.db.prepare("DELETE FROM schema_migrations WHERE version = '013'").run();
+    // 回退到 012 形态：014 不改表（仅改写 aggregates.config），删记录即为精确 012 态。
+    seeded.db.prepare("DELETE FROM schema_migrations WHERE version IN ('013', '014')").run();
     seeded.db
       .prepare(
         `INSERT INTO host_plugins (id, name, version, type, manifest_json, source_kind, installed_at, updated_at, last_status)
@@ -101,8 +104,8 @@ test('迁移 013：存量库（001–012 + 已有行）只应用 013，既有行
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => String(item.version)),
-      ['013'],
-      '存量库只应用 013',
+      ['013', '014'],
+      '存量库只应用 013 与 014',
     );
     assert.equal(upgraded.skipped.length, 12);
     assert.deepEqual(columnsOf(upgraded.db, 'host_plugins').slice(-3), [
@@ -122,7 +125,7 @@ test('迁移 013：存量库（001–012 + 已有行）只应用 013，既有行
   const second = initDb({ dataDir });
   try {
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skipped.length, 13, '二次启动幂等');
+    assert.equal(second.skipped.length, 14, '二次启动幂等');
     const row = second.db
       .prepare('SELECT display_name FROM host_plugins WHERE id = ?')
       .get('zz-mig013') as { display_name: string | null };

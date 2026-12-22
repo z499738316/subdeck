@@ -202,7 +202,16 @@ const aiExisting = {
   kind: 'ai',
   config: {
     mode: 'primary_backup',
-    targets: [{ resourceId: 61, model: 'chat-a', type: 'chat', priority: 20, weight: 10 }],
+    targets: [
+      {
+        resourceId: 61,
+        model: 'chat-a',
+        type: 'chat',
+        mapping: 'chat-a',
+        priority: 20,
+        weight: 10,
+      },
+    ],
     scene: 'all',
   },
   publicPath: '/ai/ai-7k2m9q1x',
@@ -238,7 +247,7 @@ describe('AI 聚合编辑器 header 与主体', () => {
     const summary = screen.getByTestId('ai-editor-summary');
     expect(summary.textContent).toContain('主备');
     expect(summary.textContent).toContain('1 个目标');
-    expect(summary.textContent).toContain('2 个对外名');
+    expect(summary.textContent).toContain('1 个对外名');
     expect(summary.textContent).toContain('健康 1/1');
     expect(summary.textContent).toContain('/ai/ai-7k2m9q1x');
     expect(screen.getAllByLabelText(/^名称/)).toHaveLength(1);

@@ -64,6 +64,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -141,7 +142,16 @@ async function setup(t: TestContext, handler: UpstreamHandler) {
       seedAiAggregate(db, {
         slug: 'msg-agg',
         token: 'msg-token',
-        targets: [{ resourceId, model: 'claude-up', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-up',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as SeedAggregateOptions);
     },
   });

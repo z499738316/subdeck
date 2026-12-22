@@ -55,6 +55,8 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  /** 对外名：须命中资源行 mappings 之一（方案 B）。 */
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -115,6 +117,27 @@ function requireRow(db: B5aContext['db'], sql: string, ...params: Array<string |
 }
 
 // 批次 10j：chat 夹具播种抽成 helper（行为不变，控制 setup 函数体长度）。
+function defaultChatTargets(r1: number, r2: number): TargetSeed[] {
+  return [
+    {
+      resourceId: r1,
+      model: 'up-one',
+      type: 'chat',
+      mapping: 'model-one',
+      priority: 10,
+      weight: 10,
+    },
+    {
+      resourceId: r2,
+      model: 'up-two',
+      type: 'chat',
+      mapping: 'model-two',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+}
+
 function seedChatWorld(
   { db, key }: B5aSeedEnv,
   keyCount: number,
@@ -157,10 +180,7 @@ function seedChatWorld(
   seedAiAggregate(db, {
     slug: 'chat-agg',
     token: 'chat-token',
-    targets: targets || [
-      { resourceId: r1, model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-      { resourceId: r2, model: 'up-two', type: 'chat', priority: 10, weight: 10 },
-    ],
+    targets: targets || defaultChatTargets(r1, r2),
   } as SeedAggregateOptions);
 }
 
@@ -435,8 +455,8 @@ test('B5a-AC-03：目标冷却使用注入 clock（fake clock 下冷却目标跳
     ),
   });
   const targets = [
-    { ...action(1), model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-    { ...action(2), model: 'up-two', type: 'chat', priority: 10, weight: 10 },
+    { ...action(1), model: 'up-one', type: 'chat', mapping: 'model-one', priority: 10, weight: 10 },
+    { ...action(2), model: 'up-two', type: 'chat', mapping: 'model-two', priority: 10, weight: 10 },
   ];
   env.context.db
     .prepare('UPDATE aggregates SET config = ? WHERE slug = ?')
@@ -462,6 +482,41 @@ test('B5a-AC-03：目标冷却使用注入 clock（fake clock 下冷却目标跳
   assert.equal(hits - afterFirst - 1, 2, '冷却到期后应重新尝试两个目标');
 });
 
+// 常规模式权重抽样夹具：资源 2 映射改写为 model-one，聚合改为 regular 同映射双目标。
+function seedWeightedSamplingFixture(db: B5aContext['db']) {
+  const id = (slug: string) =>
+    Number(requireRow(db, 'SELECT id FROM resources WHERE slug = ?', slug).id);
+  const r2 = requireRow(db, 'SELECT ai_models FROM resources WHERE slug = ?', 'chat-res-2');
+  const models = JSON.parse(r2.ai_models as string);
+  models[0].mappings = ['model-one'];
+  db.prepare('UPDATE resources SET ai_models = ? WHERE slug = ?').run(
+    JSON.stringify(models),
+    'chat-res-2',
+  );
+  const targets: TargetSeed[] = [
+    {
+      resourceId: id('chat-res-1'),
+      model: 'up-one',
+      type: 'chat',
+      mapping: 'model-one',
+      priority: 10,
+      weight: 10,
+    },
+    {
+      resourceId: id('chat-res-2'),
+      model: 'up-two',
+      type: 'chat',
+      mapping: 'model-one',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+  db.prepare('UPDATE aggregates SET config = ? WHERE slug = ?').run(
+    JSON.stringify({ mode: 'regular', targets }),
+    'chat-agg',
+  );
+}
+
 test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) => {
   let hits = 0;
   const env = await setup(t, {
@@ -478,25 +533,7 @@ test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) =
       sendJson(res, 500, { error: { message: 'boom' } });
     },
   });
-  const id = (slug: string) =>
-    Number(requireRow(env.context.db, 'SELECT id FROM resources WHERE slug = ?', slug).id);
-  const r2 = requireRow(
-    env.context.db,
-    'SELECT ai_models FROM resources WHERE slug = ?',
-    'chat-res-2',
-  );
-  const models = JSON.parse(r2.ai_models as string);
-  models[0].mappings = ['model-one'];
-  env.context.db
-    .prepare('UPDATE resources SET ai_models = ? WHERE slug = ?')
-    .run(JSON.stringify(models), 'chat-res-2');
-  const targets = [
-    { resourceId: id('chat-res-1'), model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-    { resourceId: id('chat-res-2'), model: 'up-two', type: 'chat', priority: 10, weight: 10 },
-  ];
-  env.context.db
-    .prepare('UPDATE aggregates SET config = ? WHERE slug = ?')
-    .run(JSON.stringify({ mode: 'regular', targets }), 'chat-agg');
+  seedWeightedSamplingFixture(env.context.db);
 
   const { setAiGatewayRandomSource } = await import('../src/modules/ai-gateway/state.js');
   setAiGatewayRandomSource(() => 0); // 旧全局随机源先选第一个候选

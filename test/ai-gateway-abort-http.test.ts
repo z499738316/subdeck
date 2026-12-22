@@ -252,7 +252,7 @@ async function setupAggregate() {
         models: [
           {
             model: `mock-model-${RUN}`,
-            mappings: [`mock-model-${RUN}`, 'client-model'],
+            mappings: ['client-model', '`mock-model-${RUN}`'],
             type: 'chat',
           },
         ],

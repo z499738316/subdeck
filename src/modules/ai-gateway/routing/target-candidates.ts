@@ -1,13 +1,15 @@
 /*
- * AI 聚合路由候选（2.6.0）：直接按 config.targets 解析到模型行。
+ * AI 聚合路由候选（2.6.0；2026-12-22 方案 B：候选按对外名四元组）。
  *
  * 入站路径决定类型；模式决定名称与排序语义（2026-11-29 用户冻结）：
- * - primary_backup：客户端 model 不参与筛选，候选严格按 targets[] 数组顺序；
- * - regular：客户端 model trim 后与行 mappings 精确匹配，priority 降序分层、
- *   同层按 weight 不放回抽样。
- * 资源/行/key/冷却/端点兼容逐层过滤；该类型没有任何目标 → 404；有目标但全部
- * 不可用/冷却 → 503（冷却严格排除）；端点全不兼容 → 400。常规名称未命中 →
- * 404（OpenAI 风格带 code）；主备不再因名称未命中 404，503/400 用池级文案。
+ * - primary_backup：客户端 model 不参与筛选，候选严格按 targets[] 数组顺序，
+ *   每个对外名目标各占一跳；
+ * - regular：客户端 model trim 后与 target.mapping 精确匹配（区分大小写），
+ *   priority 降序分层、同层按 weight 不放回抽样。
+ * 资源/行/mapping 命中/key/冷却/端点兼容逐层过滤；该类型没有任何目标 → 404；
+ * 有目标但全部不可用/冷却 → 503（冷却严格排除）；端点全不兼容 → 400。常规
+ * 名称未命中 → 404（OpenAI 风格带 code）；主备不再因名称未命中 404，
+ * 503/400 用池级文案。
  */
 import { aiEndpointSemantic, aiEndpointsOf } from '../../../shared/ai/protocol/index.js';
 import { setCandidateRouteOrder } from '../../../shared/ai/attribution.js';
@@ -298,7 +300,7 @@ function typedSkipReason(
 ) {
   if (!isValidCandidate(entry)) return 'invalid_config';
   if (!isAvailable(entry)) return 'invalid_config';
-  if (context.regular && context.model && !entry.row.mappings.includes(context.model)) {
+  if (context.regular && context.model && entry.target.mapping !== context.model) {
     return 'other';
   }
   if (!notCooling(entry, context.now, context.state)) return 'cooldown';
@@ -344,7 +346,7 @@ function throwChatCandidateError(
   const named = typed.filter(isValidCandidate);
   const matched =
     context.regular && context.model
-      ? named.filter((entry) => entry.row.mappings.includes(context.model))
+      ? named.filter((entry) => entry.target.mapping === context.model)
       : named;
   if (context.regular && context.model && !matched.length) {
     throw modelNotFoundError(context.model, inbound);
@@ -366,7 +368,7 @@ function throwNonChatCandidateError(
   const named = typed.filter(isValidCandidate);
   const matched =
     context.regular && context.model
-      ? named.filter((entry) => entry.row.mappings.includes(context.model))
+      ? named.filter((entry) => entry.target.mapping === context.model)
       : named;
   if (context.regular && context.model && !matched.length) {
     throw modelNotFoundError(context.model, 'openai', { openAiStyle: true });

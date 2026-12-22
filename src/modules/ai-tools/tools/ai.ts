@@ -292,6 +292,7 @@ function appendAi(
         id: Number(target.resourceId),
         missing: true,
         model: target.model,
+        mapping: target.mapping,
         type: target.type,
         priority: target.priority,
         weight: target.weight,
@@ -308,7 +309,8 @@ function appendAi(
       slug: resource.slug,
       enabled: Boolean(resource.enabled),
       model: hit.row.model,
-      mappings: [...hit.row.mappings],
+      // 方案 B：每个目标一个对外名；字段名保留数组形态以兼容助手输出结构。
+      mappings: [target.mapping],
       type: hit.row.effectiveType,
       priority: target.priority,
       weight: target.weight,
