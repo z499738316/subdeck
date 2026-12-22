@@ -13,6 +13,10 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.29.1（2026-12-22）
+
+修复插件 Git 来源安装失败：标准 tar 写入器（git archive/GitHub codeload、GNU tar、bsdtar、Python tarfile）按记录大小（默认 10240 字节）补零，当 1024 字节归档结束标记跨记录边界时尾部零填充实测可达 10752 字节，超过扫描器 10240 上限，导致同一 GitHub 仓库的归档随最后条目位置不同而偶发报「归档尾部填充超限」（`invalid_package`，预览/安装/升级均受影响）。共享上限 `TAR_DEFAULT_TRAILING_ZERO_BYTES` 10240 → 20480（两个记录段），保留对无限零填充的防御；仓库自产备份/离线包仅写 1024 字节结束标记，不受影响。纯修复：无迁移、无契约变更、零新增依赖。
+
 ### 4.29.0（2026-12-22）
 
 备份校验脚本固化：新增只读校验 CLI `db-backup-verify`（manifest 解析、DB SHA256 重算、`integrity_check`、表行数、迁移清单、`secret.key` 成对、`SHA256SUMS` 复核、`--expect-table` / `--min-rows` 断言、`--write-summary` 人读汇总，退出码 0/1/2），镜像新增 `dist/scripts/db-backup-verify.js`；部署文档与部署手册固化「备份校验一律跑脚本、禁止生产手写内联校验段」。纯增量：不改产品运行行为、无迁移、零新增依赖。
