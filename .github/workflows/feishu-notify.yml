@@ -1,0 +1,46 @@
+# CI/E2E/CodeQL/Docker publish 结果推送飞书群（自定义机器人 webhook，纯出站推送）。
+# 安全基线：只使用 FEISHU_WEBHOOK_URL / FEISHU_WEBHOOK_SECRET 两个 Actions secret；
+# 消息只含工作流名、分支、commit 短哈希与结论链接，不包含任何仓库内容或令牌；
+# 本 workflow 通知失败只告警，不影响被监听工作流的结果。
+name: Feishu notify
+
+on:
+  workflow_run:
+    workflows: ['CI', 'E2E', 'CodeQL', 'Docker publish (multi-arch)']
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: 'feishu-notify-${{ github.event.workflow_run.id }}'
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    name: Push result to Feishu
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Feishu message
+        env:
+          WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          if [ "$CONCLUSION" = "success" ]; then icon="✅"; else icon="❌"; fi
+          short_sha="$(printf '%s' "$SHA" | cut -c1-7)"
+          text="${icon} Subdeck 公开 CI：${WF_NAME} — ${CONCLUSION} | 分支 ${BRANCH}（${short_sha}，${EVENT}）| ${RUN_URL}"
+          ts="$(date +%s)"
+          sign="$(python3 -c 'import base64,hashlib,hmac,sys; ts,secret=sys.argv[1],sys.argv[2]; print(base64.b64encode(hmac.new((ts+chr(10)+secret).encode(), b"", hashlib.sha256).digest()).decode())' "$ts" "$WEBHOOK_SECRET")"
+          status="$(python3 -c 'import json,sys,urllib.request; ts,sign,text,url=sys.argv[1:5]; body=json.dumps({"timestamp":ts,"sign":sign,"msg_type":"text","content":{"text":text}}).encode(); req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"}); print(urllib.request.urlopen(req,timeout=10).read().decode())' "$ts" "$sign" "$text" "$WEBHOOK_URL")"
+          echo "feishu response: $status"
+          case "$status" in
+            *'"code":0'*) echo "notify ok";;
+            *) echo "::warning::feishu notify failed: $status";;
+          esac
