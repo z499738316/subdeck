@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           gh pr list --state open --limit 50 \
             --json number,author,headRefOid,isCrossRepository \
-            --jq '.[] | select(.author.login == "dependabot[bot]" and .isCrossRepository == false) | "\(.number) \(.headRefOid)"' |
+            --jq '.[] | select((.author.login == "dependabot" or .author.login == "dependabot[bot]") and .isCrossRepository == false) | "\(.number) \(.headRefOid)"' |
           while read -r pr head_sha; do
             [ -n "$pr" ] || continue
             behind="$(gh api "repos/${GH_REPO}/compare/${BASE_SHA}...${head_sha}" --jq '.behind_by')"

@@ -387,6 +387,7 @@ test('Dependabot patch/minor PR 自动启用 squash 合并，major 保持人工�
 test('main 更新后自动让落后的 Dependabot PR rebase', () => {
   const update = workflows['dependabot-update-branches.yml'];
   assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]/m);
+  assert.match(update, /author\.login == "dependabot"/);
   assert.match(update, /author\.login == "dependabot\[bot\]"/);
   assert.match(update, /isCrossRepository == false/);
   assert.match(
