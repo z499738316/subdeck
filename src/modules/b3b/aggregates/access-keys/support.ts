@@ -2,7 +2,7 @@
 import { HttpError } from '../../../../infra/errors.js';
 import { buildAggregateLink } from '../links.js';
 import type { LinkOptionsInput } from '../links.js';
-import { LEGACY_KEY_NAME, maskSecret } from './model.js';
+import { DEFAULT_KEY_NAME, maskSecret } from './model.js';
 import type { AccessKeyRow, QuotaValue } from './model.js';
 import type {
   AccessKeyRepository,
@@ -162,7 +162,7 @@ export function legacyRowValues(
 ): KeyInsertRow {
   return {
     aggregateId,
-    name: LEGACY_KEY_NAME,
+    name: DEFAULT_KEY_NAME,
     remark: '',
     ...encrypted,
     enabled: true,
@@ -174,4 +174,13 @@ export function legacyRowValues(
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/** 新建聚合的首枚默认密钥行：不是旧 access_token 迁移而来，不标旧密钥。 */
+export function initialKeyRowValues(
+  aggregateId: number,
+  encrypted: EncryptedValue,
+  now: string,
+): KeyInsertRow {
+  return { ...legacyRowValues(aggregateId, encrypted, now), isLegacy: false };
 }

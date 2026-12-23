@@ -43,7 +43,7 @@ type RulesAggregateOverrides = {
   slug?: string;
   accessToken?: string;
 };
-type AiAggregateOverrides = { config?: unknown; name?: string };
+type AiAggregateOverrides = { config?: unknown; name?: string; accessToken?: string | null };
 type KeyQuota = {
   enabled: boolean;
   rpm: number | string | null;
@@ -120,7 +120,7 @@ function keysOf(response: HttpResult) {
   return json(response);
 }
 
-test('AK-01 列表只返回掩码与统计；迁移默认密钥标记旧密钥且排第一', async (t) => {
+test('AK-01 列表只返回掩码与统计；新建聚合首枚默认密钥为普通密钥且排第一', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const aggregate = await createRulesAggregate(context);
@@ -133,7 +133,7 @@ test('AK-01 列表只返回掩码与统计；迁移默认密钥标记旧密钥�
   assert.equal(body.meta.enabledKeyCount, 1);
   assert.equal(body.data.length, 1);
   assert.equal(body.data[0].name, '默认密钥');
-  assert.equal(body.data[0].isLegacy, true);
+  assert.equal(body.data[0].isLegacy, false);
   assert.equal(body.data[0].enabled, true);
   assert.equal(body.data[0].requestCount, 0);
   assert.equal(body.data[0].lastUsedAt, null);
@@ -155,9 +155,20 @@ test('AK-01 列表只返回掩码与统计；迁移默认密钥标记旧密钥�
 
   const listed = keysOf(await context.request('GET', `/api/v1/aggregates/${aggregate.id}/keys`));
   assert.equal(listed.meta.keyCount, 2);
-  assert.equal(listed.data[0].isLegacy, true);
+  assert.equal(listed.data[0].isLegacy, false);
   assert.equal(listed.data[1].name, '手机');
   assert.equal(JSON.stringify(listed).includes(createdBody.secret), false);
+});
+
+test('AK-01b 新建 AI 聚合自动生成的首枚密钥不标旧密钥', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const ai = await createAiAggregate(context, { accessToken: undefined });
+  const listed = keysOf(await context.request('GET', `/api/v1/aggregates/${ai.id}/keys`));
+  assert.equal(listed.meta.keyCount, 1);
+  assert.equal(listed.data[0].name, '默认密钥');
+  assert.equal(listed.data[0].enabled, true);
+  assert.equal(listed.data[0].isLegacy, false);
 });
 
 test('AK-02 名称/备注/自定义值校验与字段级冲突', async (t) => {
@@ -387,8 +398,8 @@ test('AK-05c 卡片/旧链接接口默认使用第一枚启用密钥（不读旧
   const url = `/api/v1/aggregates/${aggregate.id}/keys`;
   const created = keysOf(await context.request('POST', url, { body: { name: '卡片默认' } })).data;
   const keys = keysOf(await context.request('GET', url)).data;
-  const legacy = keys.find((item: { isLegacy: boolean; id: number }) => item.isLegacy);
-  await context.request('PATCH', `${url}/${legacy.id}/enabled`, { body: { enabled: false } });
+  const firstKey = keys[0];
+  await context.request('PATCH', `${url}/${firstKey.id}/enabled`, { body: { enabled: false } });
   const link = await context.request('POST', `/api/v1/aggregates/${aggregate.id}/links`, {
     body: {},
   });

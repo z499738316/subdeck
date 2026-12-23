@@ -237,7 +237,7 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
   let aggregate = internalOf(ctx, ctx.repository.findRowById(id));
   if (!aggregate) throw new TypeError('聚合写入后回读失败');
   try {
-    if (safeValue.accessToken) ctx.accessKeys.syncLegacyToken(id, safeValue.accessToken);
+    if (safeValue.accessToken) ctx.accessKeys.createInitialKey(id, safeValue.accessToken);
     else ctx.accessKeys.bootstrapAggregate(id);
   } catch (err) {
     ctx.repository.deleteAggregateCas(id, aggregate.revision);

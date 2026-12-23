@@ -40,6 +40,7 @@ import { keyBudgetText, parseKeyBudget, sameKeyBudget, validateKeyBudget } from 
 import {
   assertLegacyTokenUsable,
   bootstrapAggregate,
+  createInitialKey,
   ensureMigrated,
   migrateAll,
   syncLegacyToken,
@@ -121,6 +122,7 @@ export interface AccessKeyService {
   migrateAll(): { migrated: number; failed: number };
   ensureMigrated(aggregateId: unknown): AggregateKeyRow | null;
   bootstrapAggregate(aggregateId: unknown): AggregateKeyRow | null;
+  createInitialKey(aggregateId: unknown, token: unknown): void;
   syncLegacyToken(aggregateId: unknown, token: unknown): void;
   defaultSecret(aggregateId: unknown): string;
   countsForAggregates(): Map<number, { keyCount: number; enabledKeyCount: number }>;
@@ -484,6 +486,7 @@ export function createAccessKeyService({
     migrateAll: () => migrateAll(ctx),
     ensureMigrated: (aggregateId) => ensureMigrated(ctx, aggregateId),
     bootstrapAggregate: (aggregateId) => bootstrapAggregate(ctx, aggregateId),
+    createInitialKey: (aggregateId, token) => createInitialKey(ctx, aggregateId, token),
     syncLegacyToken: (aggregateId, token) => syncLegacyToken(ctx, aggregateId, token),
     defaultSecret: (aggregateId) => defaultSecret(ctx, aggregateId),
     countsForAggregates: () => countsForAggregates(ctx),
