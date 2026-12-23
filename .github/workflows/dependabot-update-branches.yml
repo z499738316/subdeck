@@ -1,12 +1,17 @@
-# main 更新后自动让落后的 Dependabot PR rebase 到最新：
-# 仅对仍落后于 main 的同仓 dependabot[bot] PR 评论 `@dependabot rebase`，
-# 由 Dependabot 以自身身份更新分支，从而重新触发 PR 必需检查与 auto-merge。
-# 安全基线：push main 触发；只读取 PR 列表并用 compare 判断落后；仅使用默认 GITHUB_TOKEN。
+# main 更新后自动把落后的 Dependabot PR 更新到最新，并补跑必需检查：
+# 仅处理同仓 dependabot[bot] PR；update-branch（merge 方式）成功后按 PR 分支重新 dispatch
+# CI/E2E/Docker build/CodeQL；patch/minor（标题 from/to 主版本相同）补启用 auto-merge，
+# major 保持人工审核。定时兜底处理 auto-merge 后 main 前进导致的再次落后
+# （GITHUB_TOKEN 合并产生的 push 事件不会触发 push workflow）。
+# 安全基线：不 checkout PR 代码；只调用 GitHub API；仅使用默认 GITHUB_TOKEN。
 name: Dependabot update branches
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,28 +22,72 @@ concurrency:
 
 jobs:
   update-branches:
-    name: Rebase out-of-date Dependabot PRs
+    name: Update out-of-date Dependabot PRs
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
+      actions: write
     steps:
-      - name: Comment rebase on out-of-date PRs
+      - name: Update branch, rerun checks and enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+
+          # 仅识别 x.y[.z]（可带 v 前缀与后缀）形式的 from/to 主版本比较；
+          # 无法解析或主版本变化（major）一律不自动合并。
+          major_of() {
+            printf '%s' "$1" | sed -nE 's/^v?([0-9]+)(\.[0-9]+)+.*/\1/p'
+          }
+
+          is_patch_or_minor() {
+            local title="$1" from to from_major to_major
+            from=""
+            to=""
+            read -r from to < <(printf '%s\n' "$title" | sed -nE 's/^.* from ([^ ]+) to ([^ ]+)$/\1 \2/p') || true
+            [ -n "$from" ] && [ -n "$to" ] || return 1
+            from_major="$(major_of "$from")"
+            to_major="$(major_of "$to")"
+            [ -n "$from_major" ] && [ -n "$to_major" ] && [ "$from_major" = "$to_major" ]
+          }
+
           gh api "repos/${GH_REPO}/pulls?state=open&per_page=100" --paginate \
-            --jq '.[] | [.number, .head.sha, .user.login, .head.repo.full_name] | @tsv' |
-          while IFS=$'\t' read -r pr head_sha author head_repo; do
+            --jq '.[] | [.number, .head.sha, .head.ref, .user.login, .head.repo.full_name, .title, (.auto_merge != null)] | @tsv' |
+          while IFS=$'\t' read -r pr head_sha head_ref author head_repo title has_auto; do
             [ "$author" = "dependabot[bot]" ] || continue
             [ "$head_repo" = "$GH_REPO" ] || continue
             behind="$(gh api "repos/${GH_REPO}/compare/${BASE_SHA}...${head_sha}" --jq '.behind_by')"
             if [ "${behind:-0}" -gt 0 ]; then
-              gh pr comment "$pr" --body '@dependabot rebase'
-              echo "requested rebase for PR #${pr} (behind_by=${behind})"
+              if ! gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/update-branch" -f update_method=merge >/dev/null; then
+                echo "skip PR #${pr}: update-branch rejected (conflict)"
+                continue
+              fi
+              new_sha="$head_sha"
+              for _ in $(seq 1 30); do
+                new_sha="$(gh api "repos/${GH_REPO}/pulls/${pr}" --jq '.head.sha')"
+                if [ "$new_sha" != "$head_sha" ]; then break; fi
+                sleep 2
+              done
+              if [ "$new_sha" = "$head_sha" ]; then
+                echo "skip PR #${pr}: branch not updated in time"
+                continue
+              fi
+              for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
+                if ! gh workflow run "$workflow" --repo "$GH_REPO" --ref "$head_ref" >/dev/null; then
+                  echo "warn: dispatch ${workflow} failed for PR #${pr}"
+                fi
+              done
+              echo "updated PR #${pr}: ${head_sha:0:8} -> ${new_sha:0:8}, checks dispatched"
+            fi
+            if [ "$has_auto" != "true" ] && is_patch_or_minor "$title"; then
+              if gh pr merge "$pr" --repo "$GH_REPO" --auto --squash; then
+                echo "enabled auto-merge for PR #${pr}"
+              else
+                echo "warn: failed to enable auto-merge for PR #${pr}"
+              fi
             fi
           done

@@ -384,9 +384,10 @@ test('Dependabot patch/minor PR 自动启用 squash 合并，major 保持人工�
   assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
 });
 
-test('main 更新后自动让落后的 Dependabot PR rebase', () => {
+test('自动更新落后的 Dependabot PR 分支、补跑检查并补启用 auto-merge', () => {
   const update = workflows['dependabot-update-branches.yml'];
-  assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]/m);
+  assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]\n\s+schedule:/m);
+  assert.match(update, /workflow_dispatch:/);
   assert.match(update, /repos\/\$\{GH_REPO\}\/pulls\?state=open&per_page=100/);
   assert.match(update, /\[ "\$author" = "dependabot\[bot\]" \]/);
   assert.match(update, /\[ "\$head_repo" = "\$GH_REPO" \]/);
@@ -394,8 +395,19 @@ test('main 更新后自动让落后的 Dependabot PR rebase', () => {
     update,
     /gh api "repos\/\$\{GH_REPO\}\/compare\/\$\{BASE_SHA\}\.\.\.\$\{head_sha\}" --jq '\.behind_by'/,
   );
-  assert.match(update, /gh pr comment "\$pr" --body '@dependabot rebase'/);
-  assert.match(update, /permissions:\s*\n\s+contents: read\s*\n\s+pull-requests: write/);
+  assert.match(
+    update,
+    /gh api -X PUT "repos\/\$\{GH_REPO\}\/pulls\/\$\{pr\}\/update-branch" -f update_method=merge/,
+  );
+  assert.match(update, /for workflow in ci\.yml e2e\.yml docker-build\.yml codeql\.yml; do/);
+  assert.match(update, /gh workflow run "\$workflow" --repo "\$GH_REPO" --ref "\$head_ref"/);
+  assert.match(update, /gh pr merge "\$pr" --repo "\$GH_REPO" --auto --squash/);
+  assert.match(update, /major_of\(\)/);
+  assert.match(update, /\[ "\$from_major" = "\$to_major" \]/);
+  assert.match(
+    update,
+    /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write\s*\n\s+actions: write/,
+  );
   assert.ok(!update.includes('actions/checkout'), '更新分支 workflow 不应 checkout PR 代码');
 });
 
