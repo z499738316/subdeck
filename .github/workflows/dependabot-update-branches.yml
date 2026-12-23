@@ -1,7 +1,7 @@
 # main 更新后自动把落后的 Dependabot PR 更新到最新，并补跑必需检查：
 # 仅处理同仓 dependabot[bot] PR；update-branch（merge 方式）成功后按 PR 分支重新 dispatch
-# CI/E2E/Docker build/CodeQL；patch/minor（标题 from/to 主版本相同）补启用 auto-merge，
-# major 保持人工审核。定时兜底处理 auto-merge 后 main 前进导致的再次落后
+# CI/E2E/Docker build/CodeQL，并对所有未启用 auto-merge 的 PR 补启用。
+# 定时兜底处理 auto-merge 后 main 前进导致的再次落后
 # （GITHUB_TOKEN 合并产生的 push 事件不会触发 push workflow）。
 # 安全基线：不 checkout PR 代码；只调用 GitHub API；仅使用默认 GITHUB_TOKEN。
 name: Dependabot update branches
@@ -38,23 +38,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 仅识别 x.y[.z]（可带 v 前缀与后缀）形式的 from/to 主版本比较；
-          # 无法解析或主版本变化（major）一律不自动合并。
-          major_of() {
-            printf '%s' "$1" | sed -nE 's/^v?([0-9]+)(\.[0-9]+)+.*/\1/p'
-          }
-
-          is_patch_or_minor() {
-            local title="$1" from to from_major to_major
-            from=""
-            to=""
-            read -r from to < <(printf '%s\n' "$title" | sed -nE 's/^.* from ([^ ]+) to ([^ ]+)$/\1 \2/p') || true
-            [ -n "$from" ] && [ -n "$to" ] || return 1
-            from_major="$(major_of "$from")"
-            to_major="$(major_of "$to")"
-            [ -n "$from_major" ] && [ -n "$to_major" ] && [ "$from_major" = "$to_major" ]
-          }
-
           gh api "repos/${GH_REPO}/pulls?state=open&per_page=100" --paginate \
             --jq '.[] | [.number, .head.sha, .head.ref, .user.login, .head.repo.full_name, .title, (.auto_merge != null)] | @tsv' |
           while IFS=$'\t' read -r pr head_sha head_ref author head_repo title has_auto; do
@@ -83,7 +66,7 @@ jobs:
               done
               echo "updated PR #${pr}: ${head_sha:0:8} -> ${new_sha:0:8}, checks dispatched"
             fi
-            if [ "$has_auto" != "true" ] && is_patch_or_minor "$title"; then
+            if [ "$has_auto" != "true" ]; then
               if gh pr merge "$pr" --repo "$GH_REPO" --auto --squash; then
                 echo "enabled auto-merge for PR #${pr}"
               else
