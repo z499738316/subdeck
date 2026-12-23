@@ -374,8 +374,10 @@ export async function handlePluginApi(
   input: PluginApiInput,
 ): Promise<PluginApiOutput> {
   const record = requireApiRecord(ctx, id);
-  checkPluginApiRate(ctx, id);
+  // 未认证请求不占插件额度（裁决一）：限流只在令牌校验通过后计数；已认证请求
+  // 一律占额度（含之后的方法不允许/路径无效/请求体过大/插件未就绪）。
   verifyApiToken(ctx, id, record, input.headers);
+  checkPluginApiRate(ctx, id);
   const method = requireApiMethod(ctx, id, record, input);
   const subpath = requireApiSubpath(ctx, id, record, input);
   const contentType = String(input.headers['content-type'] || input.contentType || '');

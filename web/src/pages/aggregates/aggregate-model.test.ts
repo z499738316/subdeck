@@ -69,6 +69,7 @@ function aiTarget(overrides: Partial<AiTargetForm> = {}): AiTargetForm {
     resourceId: 61,
     model: 'chat-a',
     type: 'chat',
+    mapping: 'chat-a',
     priority: '10',
     weight: '10',
     ...overrides,
@@ -238,7 +239,14 @@ describe('AI 聚合载荷（phase 2）', () => {
     >;
     expect(config.mode).toBe('regular');
     expect(config.targets).toEqual([
-      { resourceId: 10, model: 'gpt-x', type: 'chat', priority: 20, weight: 30 },
+      {
+        resourceId: 10,
+        model: 'gpt-x',
+        type: 'chat',
+        mapping: '',
+        priority: 20,
+        weight: 30,
+      },
     ]);
     expect(config.scene).toBeUndefined();
     expect(config.budget).toMatchObject({ enabled: true, dailyTokens: 1000 });
@@ -704,8 +712,15 @@ describe('AI 聚合表单（phase 2）', () => {
     expect(form.aiMode).toBe('regular');
     expect(form).not.toHaveProperty('aiScene');
     expect(form.aiTargets).toEqual([
-      { resourceId: 61, model: 'chat-a', type: 'chat', priority: '30', weight: '40' },
-      { resourceId: 62, model: 'emb-a', type: 'embedding', priority: '10', weight: '10' },
+      { resourceId: 61, model: 'chat-a', type: 'chat', mapping: '', priority: '30', weight: '40' },
+      {
+        resourceId: 62,
+        model: 'emb-a',
+        type: 'embedding',
+        mapping: '',
+        priority: '10',
+        weight: '10',
+      },
     ]);
   });
 

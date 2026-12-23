@@ -49,7 +49,7 @@ const CHANNEL_FIELDS = {
   enabled: bool(),
   events: arr(str({ enum: EVENTS }), { maxItems: EVENTS.length }),
   url: str({ maxLength: 2048 }),
-  bodyFormat: str({ enum: ['standard', 'feishu', 'custom'] }),
+  bodyFormat: str({ enum: ['standard', 'feishu', 'feishu-card', 'custom'] }),
   bodyTemplate: str({ maxLength: 8192 }),
   headerName: str({ maxLength: 100 }),
   headerValue: str({ maxLength: 512 }),

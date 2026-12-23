@@ -245,7 +245,7 @@ function queryHash(path: string, params: Record<string, string | number | undefi
 test('资源列表：52 条服务端分页、跨页搜索、末页/空结果与 390', async ({ page }) => {
   await loginApi(page.request);
   await gotoHash(page, queryHash('/generic', { q: RES_TOKEN }));
-  await expect(page.getByTestId('resources-result-count')).toHaveText(`共 ${TOTAL} 个结果`);
+  await expect(page.getByTestId('resources-result-count')).toHaveText(`匹配 ${TOTAL} 个结果`);
   const pagination = page.getByTestId('list-pagination');
   await expect(pagination).toContainText(`共 ${TOTAL} 个 · 第 1/2 页 · 每页 ${PAGE_SIZE} 个`);
   await expect(page.locator('[data-testid^="card-raw-"]')).toHaveCount(PAGE_SIZE);
@@ -259,7 +259,7 @@ test('资源列表：52 条服务端分页、跨页搜索、末页/空结果与 
 
   await page.getByLabel('搜索资源').fill('SPECIAL');
   await expect(page).not.toHaveURL(/page=2/);
-  await expect(page.getByTestId('resources-result-count')).toHaveText('共 5 个结果');
+  await expect(page.getByTestId('resources-result-count')).toHaveText('匹配 5 个结果');
   await expect(page.locator('[data-testid^="card-raw-"]')).toHaveCount(5);
 
   await page.getByLabel('搜索资源').fill(`${RES_TOKEN}-no-match`);
@@ -292,7 +292,7 @@ test('资源列表：52 条服务端分页、跨页搜索、末页/空结果与 
 test('聚合列表：52 条服务端分页、「全部」不含 MCP、MCP 独立分页', async ({ page }) => {
   await loginApi(page.request);
   await gotoHash(page, queryHash('/aggregates', { q: AGG_TOKEN }));
-  await expect(page.getByText(`共 ${TOTAL} 个结果`)).toBeVisible();
+  await expect(page.getByText(`匹配 ${TOTAL} 个结果`)).toBeVisible();
   await expect(page.getByTestId('list-pagination')).toContainText(
     `共 ${TOTAL} 个 · 第 1/2 页 · 每页 ${PAGE_SIZE} 个`,
   );
@@ -304,13 +304,13 @@ test('聚合列表：52 条服务端分页、「全部」不含 MCP、MCP 独立
   await expect(page.getByTestId('list-pagination-next')).toBeDisabled();
 
   await gotoHash(page, queryHash('/aggregates', { kind: 'mcp', q: MCP_AGG_TOKEN }));
-  await expect(page.getByText(`共 ${TOTAL} 个结果`)).toBeVisible();
+  await expect(page.getByText(`匹配 ${TOTAL} 个结果`)).toBeVisible();
   await expect(page.locator('[data-testid^="card-mcp-"]')).toHaveCount(PAGE_SIZE);
   await page.getByTestId('list-pagination-next').click();
   await expect(page.locator('[data-testid^="card-mcp-"]')).toHaveCount(TOTAL - PAGE_SIZE);
   await page.locator('#aggregate-search').fill(`${MCP_AGG_TOKEN} 聚合 01`);
   await expect(page).not.toHaveURL(/page=2/);
-  await expect(page.getByText('共 1 个结果')).toBeVisible();
+  await expect(page.getByText('匹配 1 个结果')).toBeVisible();
 });
 
 test('主机列表：搜索含标签、标签/到期筛选、清除筛选、服务端分页与 390', async ({ page }) => {

@@ -1,11 +1,13 @@
 /*
- * AI 聚合归一化分支（2.6.0，目标到模型行）。
+ * AI 聚合归一化分支（2.6.0，目标到模型行；2026-12-22 方案 B 加 mapping 维度）。
  *
  * 新写入只接受/产出 `{ mode, targets, budget? }`：
- * - 目标身份 resourceId + 上游 model + type 在聚合内唯一，必须唯一定位模型行；
+ * - 目标身份 resourceId + 上游 model + type + mapping（对外名）在聚合内唯一，
+ *   必须唯一定位模型行且 mapping 命中该行 mappings（422 指明目标序号与原因，
+ *   不自动补全、不自动展开）；
  * - 目标池覆盖全部模型类型；旧 scene 只按旧键读取并忽略，不参与校验/路由/展示；
- * - 旧 payload（无 targets、有 modelIds）按 §4 一次性派生 targets，只写新键；
- *   已有聚合保存时旧键原值原样保留（只读、不更新）；
+ * - 旧 payload（无 targets、有 modelIds）按 §4 一次性派生 targets（每个对外名
+ *   一条），只写新键；已有聚合保存时旧键原值原样保留（只读、不更新）；
  * - 旧聚合零目标 → `请至少添加一个目标`，需人工添加。
  * 资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey，不进入返回值。
  */
@@ -52,7 +54,7 @@ const AI_CONFIG_KEYS = [
   'failover',
   'modelWeights',
 ] as const;
-const AI_TARGET_KEYS = ['resourceId', 'model', 'type', 'priority', 'weight'];
+const AI_TARGET_KEYS = ['resourceId', 'model', 'type', 'mapping', 'priority', 'weight'];
 
 function safeTargetField(key: string): string {
   return key.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 80); // eslint-disable-line no-control-regex -- 字段路径剥离控制字符
@@ -118,6 +120,8 @@ const TARGET_REASON_LABELS: Readonly<Record<string, string>> = {
   'resource-missing': '资源不存在或不是 AI 模型',
   'row-missing': '模型行不存在或类型不匹配',
   ambiguous: '存在多条同模型同类型行，无法唯一定位',
+  'mapping-missing': '缺少对外名',
+  'mapping-invalid': '对外名不存在于该模型行',
 };
 
 function targetInvalidMessage(index: number, reasons: string[]): string {

@@ -10,6 +10,8 @@ export function FilterChip({
   title,
   testId,
   buttonRef,
+  countDimmed,
+  describedById,
 }: {
   active: boolean;
   children: React.ReactNode;
@@ -20,6 +22,10 @@ export function FilterChip({
   title?: string;
   testId?: string;
   buttonRef?: React.Ref<HTMLButtonElement>;
+  /** 缩窄态下把计数降为次要色（裁决二）；tab 可点击态、边界与标签不变。 */
+  countDimmed?: boolean;
+  /** 读屏描述元素 id（aria-describedby）。 */
+  describedById?: string;
 }) {
   return (
     <button
@@ -29,6 +35,7 @@ export function FilterChip({
       disabled={Boolean(disabledReason)}
       title={disabledReason ?? title}
       aria-pressed={active}
+      aria-describedby={describedById}
       data-active={active || undefined}
       data-testid={testId}
       className={cn(
@@ -41,7 +48,9 @@ export function FilterChip({
     >
       {children}
       {count !== undefined ? (
-        <span className="font-mono text-hint text-muted num">{count}</span>
+        <span className={cn('font-mono text-hint num', countDimmed ? 'text-dim' : 'text-muted')}>
+          {count}
+        </span>
       ) : null}
     </button>
   );

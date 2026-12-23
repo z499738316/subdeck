@@ -47,6 +47,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -76,7 +77,16 @@ async function setup(t: TestContext) {
       seedAiAggregate(db, {
         slug: 'ext-agg',
         token: 'ext-token',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-test',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as SeedAggregateOptions);
     },
   });
@@ -275,11 +285,11 @@ test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型，契约只�
   assert.equal(Object.hasOwn(doc.paths, '/ai/*'), false);
   assert.ok(doc.paths['/api/v1/ai/chat']);
   assert.equal(doc.paths['/api/v1/ai/chat'].post.operationId, 'aiChat');
-  assert.equal(Object.keys(doc.paths).length, 171);
+  assert.equal(Object.keys(doc.paths).length, 172);
   const operations = Object.values(doc.paths).reduce(
     (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 221);
+  assert.equal(operations, 222);
   assert.equal(doc.paths['/api/ai/chat'], undefined);
 });

@@ -13,4 +13,6 @@ export const accessTokensApi = {
     request<PatTokenCreateResponse>('accessTokensCreate', { method: 'POST', body: input }),
   revokeAccessToken: (id: number | string) =>
     request<void>('accessTokensRevoke', { method: 'DELETE', params: { id } }),
+  purgeAccessToken: (id: number | string) =>
+    request<void>('accessTokensPurge', { method: 'POST', params: { id } }),
 };

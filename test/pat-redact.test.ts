@@ -89,7 +89,9 @@ test('审计落库：资源名中的裸 PAT 被替换', async (t) => {
 
 test('访问日志落库：target_name/slug/variant/user-agent 中的裸 PAT 被替换', async (t) => {
   const ctx = await createPatContext(t);
-  createAccessLogSink(ctx.db)({
+  // 有界队列：入队后显式 flush 落库（W1-2）。
+  const sink = createAccessLogSink(ctx.db);
+  sink({
     createdAt: new Date().toISOString(),
     method: 'GET',
     path: '/public/redact',
@@ -102,6 +104,7 @@ test('访问日志落库：target_name/slug/variant/user-agent 中的裸 PAT 被
     firstByteMs: null,
     context: { targetName: TOKEN, slug: TOKEN, variant: OTHER },
   });
+  sink.flush();
   const row = ctx.db
     .prepare(
       'SELECT target_name, slug, variant, user_agent FROM access_logs ORDER BY id DESC LIMIT 1',

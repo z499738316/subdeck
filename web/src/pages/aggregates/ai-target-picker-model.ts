@@ -6,6 +6,8 @@ export interface PickerCandidate {
   key: string;
   resource: Resource;
   row: AiModelRowView;
+  /** 该候选行的对外名（一行一个对外名）。 */
+  mapping: string;
   reason: string | null;
 }
 
@@ -14,12 +16,13 @@ export interface PickerGroup {
   candidates: PickerCandidate[];
 }
 
-function candidateKey(resource: Resource, row: AiModelRowView): string {
-  return `${resource.id}-${row.model}-${row.effectiveType}`;
-}
-
-function uniqueCandidateKey(resource: Resource, row: AiModelRowView, ambiguous: boolean): string {
-  const base = candidateKey(resource, row);
+function candidateKey(
+  resource: Resource,
+  row: AiModelRowView,
+  mapping: string,
+  ambiguous: boolean,
+): string {
+  const base = `${resource.id}-${row.model}-${row.effectiveType}-${mapping}`;
   return ambiguous ? `${base}-row${row.index}` : base;
 }
 
@@ -39,17 +42,20 @@ function ambiguousKeysOf(resource: Resource): Set<string> {
 function candidateReason(
   resource: Resource,
   row: AiModelRowView,
+  mapping: string,
   added: Set<string>,
   ambiguous: Set<string>,
 ): string | null {
-  if (added.has(candidateKey(resource, row))) return '已添加';
-  if (ambiguous.has(`${row.model}\u0000${row.effectiveType}`)) return '无法唯一定位';
+  const isAmbiguous = ambiguous.has(`${row.model}\u0000${row.effectiveType}`);
+  if (added.has(candidateKey(resource, row, mapping, isAmbiguous))) return '已添加';
+  if (isAmbiguous) return '无法唯一定位';
   if (!resource.enabled) return '资源停用';
   if (!row.enabled) return '模型行停用';
   if (!hasKeyOf(resource)) return '无可用密钥';
   return null;
 }
 
+/** 候选按资源 → 模型行 → 对外名三层展开，一行一个对外名；mappings 为空回退 [model]。 */
 export function pickerGroups(resources: Resource[], targets: AiTargetForm[]): PickerGroup[] {
   const added = new Set(targets.map(targetKeyOf));
   return resources
@@ -58,14 +64,16 @@ export function pickerGroups(resources: Resource[], targets: AiTargetForm[]): Pi
       const ambiguous = ambiguousKeysOf(resource);
       return {
         resource,
-        candidates: aiModelRows(resource.ai).map((row) => {
+        candidates: aiModelRows(resource.ai).flatMap((row) => {
           const isAmbiguous = ambiguous.has(`${row.model}\u0000${row.effectiveType}`);
-          return {
-            key: uniqueCandidateKey(resource, row, isAmbiguous),
+          const mappings = row.mappings.length ? row.mappings : [row.model];
+          return mappings.map((mapping) => ({
+            key: candidateKey(resource, row, mapping, isAmbiguous),
             resource,
             row,
-            reason: candidateReason(resource, row, added, ambiguous),
-          };
+            mapping,
+            reason: candidateReason(resource, row, mapping, added, ambiguous),
+          }));
         }),
       };
     })
@@ -74,7 +82,7 @@ export function pickerGroups(resources: Resource[], targets: AiTargetForm[]): Pi
 
 function searchMatches(candidate: PickerCandidate, query: string): boolean {
   if (!query) return true;
-  const haystack = [candidate.resource.name, candidate.row.model, ...candidate.row.mappings]
+  const haystack = [candidate.resource.name, candidate.row.model, candidate.mapping]
     .join(' ')
     .toLowerCase();
   return haystack.includes(query);

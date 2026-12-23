@@ -1,9 +1,10 @@
 /*
  * AI 聚合 phase 2 表单/派生模型（父研发冻结契约）。
  *
- * 数据契约见 01 §3.2.2（2026-11-27 用户修正）：config = { mode, targets[], budget? }；
- * target = { resourceId, model(上游模型名), type, priority(1–100，大优先), weight }。
- * 一个聚合地址按客户端 model + 入站接口选行，目标池覆盖全部模型类型；
+ * 数据契约见 01 §3.2.2（2026-11-27 用户修正；2026-12-22 起目标带对外名）：
+ * config = { mode, targets[], budget? }；
+ * target = { resourceId, model(上游模型名), type, mapping(对外名), priority(1–100，大优先), weight }。
+ * 一个聚合地址按客户端对外名 + 入站接口选行，目标池覆盖全部模型类型；
  * 旧配置 scene 只兼容读取，不进入表单/校验/保存/展示。
  * 本文件只做纯计算：表单归一、目标到模型行解析、静态健康、分组、预览派生。
  * 不请求接口、不写日志、不伪造运行时冷却。
@@ -58,6 +59,8 @@ export interface AiTargetForm {
   /** 上游模型名（发往上游的 model），不是对外名。 */
   model: string;
   type: string;
+  /** 对外名（发往客户端的 model 名）。 */
+  mapping: string;
   /** 1–100 整数；输入态保存字符串，提交前转数字。 */
   priority: string;
   weight: string;
@@ -88,6 +91,8 @@ export function normalizeAiTarget(raw: unknown): AiTargetForm | null {
     resourceId,
     model,
     type,
+    // mapping 缺失不丢弃目标（不自动删除）：保留空串，由 resolveAiTarget 判「缺少对外名」。
+    mapping: text(source.mapping),
     priority: integerText(source.priority, AI_TARGET_DEFAULT_PRIORITY),
     weight: integerText(source.weight, AI_TARGET_DEFAULT_WEIGHT),
   };
@@ -110,8 +115,11 @@ export function createAiTargets(config: unknown): AiTargetForm[] {
   return out;
 }
 
-export function targetKeyOf(target: Pick<AiTargetForm, 'resourceId' | 'model' | 'type'>): string {
-  return `${target.resourceId}-${target.model}-${target.type}`;
+/** 目标身份键：资源 + 上游模型 + 类型 + 对外名（四元组，与后端 testid 口径一致，不做编码）。 */
+export function targetKeyOf(
+  target: Pick<AiTargetForm, 'resourceId' | 'model' | 'type' | 'mapping'>,
+): string {
+  return `${target.resourceId}-${target.model}-${target.type}-${target.mapping}`;
 }
 
 export function aiTypeShort(type: string): string {
@@ -122,8 +130,8 @@ export interface AiTargetResolution {
   target: AiTargetForm;
   resource: Resource | null;
   row: AiModelRowView | null;
-  /** 目标无法唯一定位到模型行时的原因。 */
-  issue: 'resource' | 'row' | 'ambiguous' | null;
+  /** 目标无法唯一定位到模型行或对外名失配时的原因。 */
+  issue: 'resource' | 'row' | 'ambiguous' | 'mappingMissing' | 'mappingInvalid' | null;
   enabled: boolean;
   hasKey: boolean;
   available: boolean;
@@ -133,6 +141,8 @@ export const AI_TARGET_ISSUE_TEXT: Record<NonNullable<AiTargetResolution['issue'
   resource: '资源已删除或不是 AI 模型',
   row: '模型行已删除，或 model / 类型已变化',
   ambiguous: '同一资源存在多条相同 model + 类型，无法唯一定位',
+  mappingMissing: '缺少对外名',
+  mappingInvalid: '对外名不存在于该模型行',
 };
 
 export const AI_TARGET_STATUS_TEXT = {
@@ -155,7 +165,25 @@ function targetHasKey(resource: Resource | null): boolean {
   return resource.ai?.auth === 'none' || Boolean(resource.ai?.hasKey);
 }
 
-/** 解析一个目标到唯一模型行；不访问网络。 */
+/** 失效（不可用且不可保存）目标的公共解析结果：行已定位，目标不可用。 */
+function invalidResolution(
+  target: AiTargetForm,
+  resource: Resource,
+  row: AiModelRowView,
+  issue: 'mappingMissing' | 'mappingInvalid',
+): AiTargetResolution {
+  return {
+    target,
+    resource,
+    row,
+    issue,
+    enabled: false,
+    hasKey: targetHasKey(resource),
+    available: false,
+  };
+}
+
+/** 解析一个目标到唯一模型行 + 对外名；不访问网络。判定顺序：资源 → 行 → ambiguous → 对外名。 */
 export function resolveAiTarget(
   target: AiTargetForm,
   resource: Resource | null | undefined,
@@ -198,6 +226,12 @@ export function resolveAiTarget(
     };
   }
   const row = rows[0];
+  // 对外名区分大小写逐字命中模型行 mappings；缺失或失配都判失效，不自动改写。
+  const mapping = target.mapping.trim();
+  if (!mapping) return invalidResolution(target, resource, row, 'mappingMissing');
+  if (!row.mappings.includes(target.mapping)) {
+    return invalidResolution(target, resource, row, 'mappingInvalid');
+  }
   const enabled = targetEnabled(resource, row);
   const hasKey = targetHasKey(resource);
   return {
@@ -269,7 +303,8 @@ export function aiAggregateSummary(resolutions: AiTargetResolution[]): AiAggrega
   for (const resolution of resolutions) {
     if (resolution.issue) invalid += 1;
     if (!resolution.row) continue;
-    for (const mapping of resolution.row.mappings) names.add(mapping);
+    // 对外名数取有效目标自身的对外名去重（不再遍历模型行的全部 mappings）。
+    if (!resolution.issue) names.add(resolution.target.mapping);
     coverage.set(resolution.target.type, (coverage.get(resolution.target.type) || 0) + 1);
     if (resolution.available) {
       healthy += 1;
@@ -289,45 +324,6 @@ export function aiAggregateSummary(resolutions: AiTargetResolution[]): AiAggrega
 /** 健康文案：X/Y；0 目标返回 —（不造 0/0）。 */
 export function aiHealthText(summary: Pick<AiAggregateSummary, 'targets' | 'healthy'>): string {
   return summary.targets > 0 ? `${summary.healthy}/${summary.targets}` : '—';
-}
-
-export interface AiTargetGroupEntry {
-  resolution: AiTargetResolution;
-  index: number;
-}
-
-export interface AiTargetGroup {
-  /** 对外名（mapping）；组顺序按 targets[] 首次出现。 */
-  mapping: string;
-  types: string[];
-  entries: AiTargetGroupEntry[];
-}
-
-/** 按对外名分组：同一目标多对外名时在每个组各出现一次。 */
-export function groupAiTargetsByMapping(resolutions: AiTargetResolution[]): AiTargetGroup[] {
-  const groups = new Map<string, AiTargetGroup>();
-  resolutions.forEach((resolution, index) => {
-    if (!resolution.row) return;
-    for (const mapping of resolution.row.mappings) {
-      const group = groups.get(mapping);
-      if (group) {
-        group.entries.push({ resolution, index });
-        if (!group.types.includes(resolution.target.type)) group.types.push(resolution.target.type);
-      } else {
-        groups.set(mapping, {
-          mapping,
-          types: [resolution.target.type],
-          entries: [{ resolution, index }],
-        });
-      }
-    }
-  });
-  return [...groups.values()];
-}
-
-export function aiTargetMappings(resolution: AiTargetResolution): string[] {
-  const mappings = resolution.row?.mappings || [];
-  return mappings.length ? mappings : [resolution.target.model];
 }
 
 export {
@@ -394,6 +390,7 @@ export function aiTargetsPayload(targets: AiTargetForm[]): JsonObject[] {
     resourceId: Number(target.resourceId),
     model: target.model.trim(),
     type: target.type,
+    mapping: target.mapping.trim(),
     priority: Number(target.priority),
     weight: Number(target.weight),
   }));

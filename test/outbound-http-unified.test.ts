@@ -161,7 +161,7 @@ test('扫描集合覆盖 src/shared 顶层 35 + protocol 18 + holidays 4 + prici
 // 裸 fetch 仅 substore-embedded.ts 探活、undici 仅 outbound-http.ts（前两条用例已全局断言）。
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   const groups = [
-    ['src/infra', 11],
+    ['src/infra', 12],
     ['src/composition', 9],
     ['src/entry', 1],
   ] as Array<[string, number]>;
@@ -250,11 +250,11 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 136],
+    ['b3b', 138],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
-    ['b6a', 24],
+    ['b6a', 25],
     ['ai-gateway', 65],
     ['ai-assistant', 8],
     ['ai-tools', 42],
@@ -267,8 +267,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['monitor-hosts', 5],
     ['rule-formats', 1],
     ['proxy', 1],
-    ['mcp-server', 1],
-    ['plugin-host', 84],
+    ['plugin-host', 85],
   ] as Array<[string, number]>) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

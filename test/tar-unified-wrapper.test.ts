@@ -509,7 +509,7 @@ test('备份拒绝矩阵：空包/结束标记/截断/尾随数据/尾随超限/
     'trailing-nonzero',
   );
   await assertBackupReject(
-    rawTar([{ name: 'f.txt', data: Buffer.from('x') }], { trailer: Buffer.alloc(10240) }),
+    rawTar([{ name: 'f.txt', data: Buffer.from('x') }], { trailer: Buffer.alloc(20480) }),
     {},
     /尾部填充超限/,
     'trailing-over',
@@ -776,8 +776,14 @@ test('插件目录计数、尾随零块上限与 gzip 错误边界', async (t) =
   const trailingOk = rawTar([regular], { trailer: Buffer.alloc(9216) });
   const okTrailingDest = fs.mkdtempSync(path.join(root, 'trail-ok-'));
   await extractTarBytes(trailingOk, okTrailingDest);
+  // GitHub codeload（git archive）形状：结束标记跨 10240 记录边界时，
+  // 写入器补齐当前记录再补一段新记录，尾部零填充实测 10752 字节，必须接受。
+  // 回归：插件从 GitHub 安装曾在此报「归档尾部填充超限」。
+  const githubTail = rawTar([regular], { trailer: Buffer.alloc(9728) });
+  const githubDest = fs.mkdtempSync(path.join(root, 'trail-github-'));
+  await extractTarBytes(githubTail, githubDest);
   await assertPluginInvalid(
-    rawTar([regular], { trailer: Buffer.alloc(9216 + 512) }),
+    rawTar([regular], { trailer: Buffer.alloc(20480) }),
     root,
     'trail-over',
     /尾部填充超限/,

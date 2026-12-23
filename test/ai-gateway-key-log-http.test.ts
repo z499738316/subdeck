@@ -360,7 +360,7 @@ async function createResource(spec: ResourceSpec) {
     models,
     endpoints = CHAT_ENDPOINTS,
   } = spec;
-  const rows = models || [{ model, mappings: [model, 'client-model'], type: 'chat', endpoints }];
+  const rows = models || [{ model, mappings: ['client-model', model], type: 'chat', endpoints }];
   const created = await api('/api/v1/resources', {
     method: 'POST',
     body: {
@@ -507,7 +507,7 @@ async function setupNoneResources() {
     models: [
       {
         model: 't22-none-chat-model',
-        mappings: ['t22-none-chat-model', 'client-model'],
+        mappings: ['client-model', 't22-none-chat-model'],
         type: 'chat',
         endpoints: [{ type: 'anthropic', path: '/v1/messages', method: 'POST' }],
       },
@@ -649,11 +649,20 @@ async function setupSimpleAggregates() {
   });
   aggNoneChat = await createAggregate('T22 Agg None Chat', `${RUN}-agg-none-chat`, {
     mode: 'primary_backup',
-    targets: [{ resourceId: none.id, model: 't22-none-chat-model', type: 'chat' }],
+    targets: [
+      { resourceId: none.id, model: 't22-none-chat-model', mapping: 'client-model', type: 'chat' },
+    ],
   });
   aggNoneEmbed = await createAggregate('T22 Agg None Embed', `${RUN}-agg-none-embed`, {
     mode: 'primary_backup',
-    targets: [{ resourceId: none.id, model: 't22-none-embed-model', type: 'embedding' }],
+    targets: [
+      {
+        resourceId: none.id,
+        model: 't22-none-embed-model',
+        mapping: 't22-none-embed-model',
+        type: 'embedding',
+      },
+    ],
   });
   aggKeyFail = await createAggregate('T22 Agg KeyFail', `${RUN}-agg-keyfail`, {
     modelIds: [keyFail.id],
@@ -667,28 +676,62 @@ async function setupSimpleAggregates() {
   });
 }
 
-async function setupScenarioAggregates() {
+async function setupPrimaryBackupAggregates() {
   aggPb = await createAggregate('T22 Agg PB', `${RUN}-agg-pb`, {
     mode: 'primary_backup',
     targets: [
-      { resourceId: pbPrimary.id, model: 't22-pb-primary-model', type: 'chat' },
-      { resourceId: pbBackup.id, model: 't22-pb-backup-model', type: 'chat' },
+      {
+        resourceId: pbPrimary.id,
+        model: 't22-pb-primary-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
+      {
+        resourceId: pbBackup.id,
+        model: 't22-pb-backup-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
     ],
   });
   aggPbAll = await createAggregate('T22 Agg PB All', `${RUN}-agg-pb-all`, {
     mode: 'primary_backup',
     targets: [
-      { resourceId: pbPrimary2.id, model: 't22-pb-primary-2-model', type: 'chat' },
-      { resourceId: pbBackup2.id, model: 't22-pb-backup-2-model', type: 'chat' },
+      {
+        resourceId: pbPrimary2.id,
+        model: 't22-pb-primary-2-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
+      {
+        resourceId: pbBackup2.id,
+        model: 't22-pb-backup-2-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
     ],
   });
   aggPbAbort = await createAggregate('T22 Agg PB Abort', `${RUN}-agg-pb-abort`, {
     mode: 'primary_backup',
     targets: [
-      { resourceId: pbAbortPrimary.id, model: 't22-pb-abort-primary-model', type: 'chat' },
-      { resourceId: pbAbortBackup.id, model: 't22-pb-abort-backup-model', type: 'chat' },
+      {
+        resourceId: pbAbortPrimary.id,
+        model: 't22-pb-abort-primary-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
+      {
+        resourceId: pbAbortBackup.id,
+        model: 't22-pb-abort-backup-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
     ],
   });
+}
+
+async function setupScenarioAggregates() {
+  await setupPrimaryBackupAggregates();
   aggNokey = await createAggregate('T22 Agg NoKey', `${RUN}-agg-nokey`, {
     modelIds: [nokey.id],
     strategy: 'first',

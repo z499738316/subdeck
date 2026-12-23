@@ -212,7 +212,7 @@ async function ensureSubstoreCollection(ctx: AggregateRuntimeContext, id: unknow
 
 function list(ctx: AggregateRuntimeContext, query: ListQuery = {}) {
   const { kind, q, enabled, page, pageSize } = parseAggregateListQuery(query);
-  return ctx.views.listPage(ctx.repository.listRows(), { kind, q, enabled, page, pageSize });
+  return ctx.views.listPage({ kind, q, enabled, page, pageSize });
 }
 
 function get(ctx: AggregateRuntimeContext, id: unknown) {
@@ -237,7 +237,7 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
   let aggregate = internalOf(ctx, ctx.repository.findRowById(id));
   if (!aggregate) throw new TypeError('聚合写入后回读失败');
   try {
-    if (safeValue.accessToken) ctx.accessKeys.syncLegacyToken(id, safeValue.accessToken);
+    if (safeValue.accessToken) ctx.accessKeys.createInitialKey(id, safeValue.accessToken);
     else ctx.accessKeys.bootstrapAggregate(id);
   } catch (err) {
     ctx.repository.deleteAggregateCas(id, aggregate.revision);

@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Download, Info, Play, RefreshCw, Settings, Trash2 } from 'lucide-react';
+import { Download, Info, Play, Power, Settings, Trash2 } from 'lucide-react';
 import type { PluginHostSummary } from '@/lib/contracts/generated';
 import { pluginTitle } from '@/lib/plugin-name';
 import { Button } from '@/components/ui/button';
@@ -137,7 +137,7 @@ function CardIconButtons({
       {item.status === 'running' ? (
         <CardIconAction
           label={`重启 ${title}`}
-          icon={RefreshCw}
+          icon={Power}
           testId={`plugin-restart-${item.id}`}
           loading={pendingAction === 'restart'}
           disabled={disabled}

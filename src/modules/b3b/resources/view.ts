@@ -107,6 +107,15 @@ function parseJson(value: string | null | undefined) {
   }
 }
 
+/**
+ * 库内类型 → 展示类型（B4 读侧映射）：迁移残留的 `mihomo_rules` 与 `rules` 同桶。
+ * 统计分桶、校验归一与列表筛选共用此映射，保证「统计与列表同口径」；
+ * 映射方向只允许「库内旧值 → 标准值」，对外 kind 查询参数白名单不变。
+ */
+export function displayKindOf(kind: string): string {
+  return kind === 'mihomo_rules' ? 'rules' : kind;
+}
+
 function parseEndpoints(value: string | null | undefined, protocol: unknown): AiModelEndpoint[] {
   const list = parseJson(value);
   if (!Array.isArray(list) || !list.length) return defaultAiEndpoints(protocol);
@@ -248,7 +257,7 @@ export function resourceView(
     id: Number(row.id),
     slug: row.slug,
     name: row.name,
-    kind: row.kind === 'mihomo_rules' ? 'rules' : row.kind,
+    kind: displayKindOf(String(row.kind || '')),
     ruleType: row.kind === 'rules' ? row.rule_type || 'proxy' : '',
     behavior: row.behavior,
     format: row.format,
@@ -348,7 +357,12 @@ function addGroupStats(
   if (thirdParty) group.thirdParty += 1;
 }
 
-/** 资源列表全量统计（meta.stats，不受分页/搜索影响）。 */
+/**
+ * 资源列表全量统计（meta.stats，不受分页/搜索影响）。
+ * 分桶用 displayKindOf 映射后的类型（B4）：残留 mihomo_rules 归入 rules，
+ * 与列表 `?kind=rules` 的筛选同口径；kinds/byKind 只保留标准键，
+ * 未知类型不动态新增键（T13）。
+ */
 export function resourceListStats(db: PlatformDatabase) {
   const rows = resourceListStatsRows(db);
   const stats = {
@@ -374,14 +388,15 @@ export function resourceListStats(db: PlatformDatabase) {
     if (enabled) stats.enabled += 1;
     else stats.disabled += 1;
     if (thirdParty) stats.thirdParty += 1;
-    stats.kinds[row.kind] = (stats.kinds[row.kind] || 0) + 1;
-    addGroupStats(stats.byKind[row.kind], enabled, thirdParty);
-    if (row.kind === 'rules') {
+    const kind = displayKindOf(String(row.kind || ''));
+    if (kind in stats.kinds) stats.kinds[kind] += 1;
+    addGroupStats(stats.byKind[kind], enabled, thirdParty);
+    if (kind === 'rules') {
       const ruleType = row.rule_type || 'proxy';
       if (ruleType in stats.ruleTypes) stats.ruleTypes[ruleType] += 1;
       addGroupStats(stats.byRuleType[ruleType], enabled, thirdParty);
     }
-    if (row.kind === 'ai_model') {
+    if (kind === 'ai_model') {
       stats.aiEnabled.all += 1;
       stats.aiEnabled[enabled ? 'on' : 'off'] += 1;
       const ai = aiView(row);

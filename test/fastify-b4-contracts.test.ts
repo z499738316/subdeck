@@ -108,8 +108,8 @@ function generate(outDir: string) {
   });
 }
 
-test('registry：221 操作/171 路径，B4 恰 36 操作/24 路径，全部受保护', async (t) => {
-  assert.equal(API_ROUTES.length, 221);
+test('registry：222 操作/172 路径，B4 恰 36 操作/24 路径，全部受保护', async (t) => {
+  assert.equal(API_ROUTES.length, 222);
   const b4 = b4Routes();
   assert.equal(b4.length, 36);
   assert.equal(new Set(b4.map((route) => route.path)).size, 24);
@@ -143,17 +143,17 @@ test('registry：221 操作/171 路径，B4 恰 36 操作/24 路径，全部受�
   }
 });
 
-test('OpenAPI 3.1 只含管理面：171 路径/221 操作，无 /deck、外部路径、旧内部路径', () => {
+test('OpenAPI 3.1 只含管理面：172 路径/222 操作，无 /deck、外部路径、旧内部路径', () => {
   const doc: { openapi: string; paths: Record<string, Record<string, unknown>> } = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'),
   );
   assert.match(doc.openapi, /^3\.1/);
-  assert.equal(Object.keys(doc.paths).length, 171);
+  assert.equal(Object.keys(doc.paths).length, 172);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 221);
+  assert.equal(operations, 222);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

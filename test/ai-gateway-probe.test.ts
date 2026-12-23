@@ -139,6 +139,17 @@ function openDb() {
   return database;
 }
 
+/** 落库走子进程内有界队列（W1-2）：轮询直读库文件直到条件满足（预算 ≥3 秒）。 */
+async function waitForDbRows<T>(read: () => T, ok: (value: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 4000;
+  let value = read();
+  while (!ok(value) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    value = read();
+  }
+  return value;
+}
+
 function readUsageTotals() {
   const database = openDb();
   try {
@@ -581,7 +592,13 @@ test('AC-05：流量与 AI 统计仅排除探活行，网关信息与 /v1/models
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
   start.setUTCDate(start.getUTCDate() - 6);
-  const { expected, kept } = readStatsExcludedExpectation(start.toISOString());
+  const { expected, kept } = await waitForDbRows(
+    () => readStatsExcludedExpectation(start.toISOString()),
+    (value) =>
+      ['modelPost', 'infoGet', 'infoHead', 'modelGet', 'modelHead'].every(
+        (key) => value.kept[key as keyof typeof value.kept] >= 1,
+      ),
+  );
   assert.ok(kept.modelPost >= 1, 'POST /v1/models 405 行保留并计入统计');
   assert.ok(kept.infoGet >= 1, 'GET 网关信息行保留并计入统计');
   assert.ok(kept.infoHead >= 1, 'HEAD 网关信息行保留并计入统计');
@@ -606,7 +623,15 @@ test('AC-04：探测行照记访问日志，字段口径不变', async () => {
   assert.equal(authorized.response.status, 200);
   await flushViaAdminApi();
 
-  const rows = readProbeRows('probe-on');
+  const anonymousId = anonymous.response.headers.get('request-id');
+  const authorizedId = authorized.response.headers.get('request-id');
+  const rows = await waitForDbRows(
+    () => readProbeRows('probe-on'),
+    (value) => {
+      const ids = new Set(value.map((row) => JSON.parse(row.detail).request_id));
+      return ids.has(anonymousId) && ids.has(authorizedId);
+    },
+  );
   const byRequestId = new Map(rows.map((row) => [JSON.parse(row.detail).request_id, row]));
   for (const response of [anonymous.response, authorized.response]) {
     const row = byRequestId.get(response.headers.get('request-id'));

@@ -60,6 +60,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -94,7 +95,11 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
   res.end(payload);
 }
 
-function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
+function mediaTarget(resourceId: number, model: string, mapping: string, type: string): TargetSeed {
+  return { resourceId, model, mapping, type, priority: 10, weight: 10 };
+}
+
+function seedImageResource(db: B5aContext['db'], key: B5aContext['key'], port: number): number {
   const imageId = seedAiResource(db, {
     slug: 'image-res',
     model: 'image-up',
@@ -108,6 +113,10 @@ function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
   } as SeedResourceOptions);
   assert.ok(key, 'secret.key 未生成');
   seedUpstreamKey(db, key, imageId, { key: 'sk-image' } as SeedUpstreamKeyOptions);
+  return imageId;
+}
+
+function seedVideoResource(db: B5aContext['db'], key: B5aContext['key'], port: number): number {
   const videoId = seedAiResource(db, {
     slug: 'video-res',
     model: 'video-up',
@@ -119,18 +128,24 @@ function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
   } as SeedResourceOptions);
   assert.ok(key, 'secret.key 未生成');
   seedUpstreamKey(db, key, videoId, { key: 'sk-video' } as SeedUpstreamKeyOptions);
+  return videoId;
+}
+
+function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
+  const imageId = seedImageResource(db, key, port);
+  const videoId = seedVideoResource(db, key, port);
   seedAiAggregate(db, {
     slug: 'media-agg',
     token: 'media-token',
     targets: [
-      { resourceId: imageId, model: 'image-up', type: 'image', priority: 10, weight: 10 },
-      { resourceId: videoId, model: 'video-up', type: 'video', priority: 10, weight: 10 },
+      mediaTarget(imageId, 'image-up', 'image-model', 'image'),
+      mediaTarget(videoId, 'video-up', 'video-model', 'video'),
     ],
   } as SeedAggregateOptions);
   seedAiAggregate(db, {
     slug: 'media-agg-b',
     token: 'media-token-b',
-    targets: [{ resourceId: videoId, model: 'video-up', type: 'video', priority: 10, weight: 10 }],
+    targets: [mediaTarget(videoId, 'video-up', 'video-model', 'video')],
   } as SeedAggregateOptions);
 }
 
@@ -522,7 +537,16 @@ function seedVideoMissingKeyFixture(db: B5aContext['db'], baseUrl: string): void
   const aggregateId = seedAiAggregate(db, {
     slug: 'video-agg',
     token: 'video-token',
-    targets: [{ resourceId, model: 'video-up', type: 'video', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId,
+        model: 'video-up',
+        mapping: 'video-model',
+        type: 'video',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as SeedAggregateOptions);
   db.prepare('UPDATE aggregates SET access_keys_migrated = 1 WHERE id = ?').run(aggregateId);
   db.prepare(

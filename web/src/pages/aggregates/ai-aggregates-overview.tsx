@@ -70,8 +70,10 @@ function overviewData(props: AiAggregatesOverviewProps): OverviewData {
     if (!ready) continue;
     const resolutions = resolveAiTargets(list, props.resources);
     healthy += aiAggregateSummary(resolutions).healthy;
+    // 方案 B：对外名数按有效目标的 mapping 去重（与编辑器/卡片同口径）。
     for (const resolution of resolutions) {
-      for (const mapping of resolution.row?.mappings ?? []) names.add(mapping);
+      if (resolution.issue) continue;
+      names.add(resolution.target.mapping);
     }
   }
   return { targets, names: names.size, healthy, ready, coverage };

@@ -20,12 +20,11 @@ import {
   runAggregateExpiringNotices,
 } from './expiry-notices.js';
 import { startMonitorScheduler as startMonitorSchedulerImpl } from './tasks-monitor.js';
+import { startStatusEventRetention as startStatusEventRetentionImpl } from './tasks-status-events.js';
 import {
   HOUR,
   MINUTE,
-  cleanupVersionTable,
   clearTimer,
-  daily,
   drainTasks,
   guarded,
   markInterrupted,
@@ -35,7 +34,9 @@ import {
   resourceSyncDueRows,
   scheduleInitial,
   setTimer,
+  startAggregateVersionRetention as startAggregateVersionRetentionImpl,
   startChecks,
+  startVersionRetention as startVersionRetentionImpl,
   taskStopped,
   trackTask,
 } from './tasks-support.js';
@@ -68,6 +69,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startHostAlerts',
   'startMonitorScheduler',
   'startMonitorRetention',
+  'startStatusEventRetention',
   'startCertNotices',
   'startMcpBackgroundRefresh',
   'startAggregateExpirySweeper',
@@ -220,21 +222,6 @@ function startResourceSync(ctx: TaskContext): void {
     'resource-sync',
     setInterval(() => void guarded(ctx, '资源自动同步', tick), MINUTE),
   );
-}
-
-function startVersionRetention(ctx: TaskContext): void {
-  if (ctx.stopped.has('version-retention')) return;
-  daily(ctx, 'version-retention', () =>
-    cleanupVersionTable(ctx, 'resource_versions', 'resource_id'),
-  );
-}
-
-function startAggregateVersionRetention(ctx: TaskContext): void {
-  if (ctx.stopped.has('aggregate-version-retention')) return;
-  const run = () =>
-    Number(cleanupVersionTable(ctx, 'aggregate_versions', 'aggregate_id')) +
-    Number(cleanupVersionTable(ctx, 'mcp_aggregation_versions', 'aggregation_id'));
-  daily(ctx, 'aggregate-version-retention', run);
 }
 
 function startSubscriptionChecks(ctx: TaskContext): void {
@@ -497,6 +484,7 @@ const STOP_KEYS = [
   'host-alerts',
   'monitor-scheduler',
   'monitor-retention',
+  'status-event-retention',
   'cert-notices',
   'mcp-patrol',
   'aggregate-expiry',
@@ -558,9 +546,9 @@ export function createBackgroundTasks(options: CreateTasksOptions) {
   return {
     startResourceSync: () => startResourceSync(ctx),
     stopResourceSync: () => stopTask(ctx, 'resource-sync'),
-    startVersionRetention: () => startVersionRetention(ctx),
+    startVersionRetention: () => startVersionRetentionImpl(ctx),
     stopVersionRetention: () => stopTask(ctx, 'version-retention'),
-    startAggregateVersionRetention: () => startAggregateVersionRetention(ctx),
+    startAggregateVersionRetention: () => startAggregateVersionRetentionImpl(ctx),
     stopAggregateVersionRetention: () => stopTask(ctx, 'aggregate-version-retention'),
     startSubscriptionChecks: () => startSubscriptionChecks(ctx),
     stopSubscriptionChecks: () => stopTask(ctx, 'subscription-checks'),
@@ -578,6 +566,8 @@ export function createBackgroundTasks(options: CreateTasksOptions) {
     stopMonitorScheduler: () => stopTask(ctx, 'monitor-scheduler'),
     startMonitorRetention: () => startMonitorRetention(ctx),
     stopMonitorRetention: () => stopTask(ctx, 'monitor-retention'),
+    startStatusEventRetention: () => startStatusEventRetentionImpl(ctx),
+    stopStatusEventRetention: () => stopTask(ctx, 'status-event-retention'),
     startCertNotices: () => startCertNoticeScheduler(ctx),
     stopCertNotices: () => stopTask(ctx, 'cert-notices'),
     startMcpBackgroundRefresh: () => startMcpBackgroundRefresh(ctx),

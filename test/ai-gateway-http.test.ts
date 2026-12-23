@@ -1285,7 +1285,7 @@ async function createAnthropicResources() {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'x-api-key',
         apiKey: UPSTREAM_KEY,
       },
@@ -1321,7 +1321,7 @@ async function createOpenAiResources() {
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'bearer',
         apiKey: UPSTREAM_KEY,
       },
@@ -1361,7 +1361,7 @@ async function createResponsesResources() {
         models: [
           {
             model: 'resp-model',
-            mappings: ['resp-model', 'client-model'],
+            mappings: ['client-model', 'resp-model'],
             type: 'chat',
             endpoints: [
               { type: 'openai-response', path: '/v1/responses', method: 'POST' },
@@ -2959,7 +2959,7 @@ async function createThinkingModeResources() {
           protocol: 'anthropic',
           baseUrl: `http://127.0.0.1:${mockPort}`,
           model: 'mock-model',
-          models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+          models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
           auth: 'x-api-key',
           apiKey: UPSTREAM_KEY,
           thinkingPolicy,
@@ -3172,11 +3172,11 @@ test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，�
  * 以便在共享的 access_logs 里精确定位本测试写入的行。
  */
 
-/** 轮询管理端访问日志，直到出现符合路径与条件的行（落库在响应 finish 后，有异步延迟）。 */
+/** 轮询管理端访问日志，直到出现符合路径与条件的行（有界队列批量落库，预算 ≥3 秒）。 */
 async function findAccessRow(
   pathname: string,
   predicate: (entry: AccessLogRow) => boolean = () => true,
-  attempts = 20,
+  attempts = 80,
 ): Promise<AccessLogRow | null> {
   for (let i = 0; i < attempts; i += 1) {
     const listed = await api('/api/v1/logs/access?kind=ai&range=24h&pageSize=50');
@@ -3370,7 +3370,7 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'x-api-key',
         apiKey: UPSTREAM_KEY,
       },
@@ -3440,7 +3440,7 @@ async function runAvailabilityRecordedCall(resourceId: number) {
   assert.equal(row.detail.resource_id, resourceId);
   assert.equal(row.detail.resource_slug, 'http-mock-availability');
 
-  // 异步落库：接口内部会先 flush 队列，这里直接断言能读到刚写入的调用。
+  // 落库走进程内有界队列：这里靠延长轮询等待批量落库（最多约 1 秒）。
   const result = await api(`/api/v1/resources/${resourceId}/availability?range=7d&tzMinutes=480`);
   assert.equal(result.response.status, 200, result.text);
   assert.equal(result.json.data.range, '7d');
@@ -3508,7 +3508,7 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'x-api-key',
         apiKey: UPSTREAM_KEY,
       },
@@ -3522,7 +3522,8 @@ test('HTTP 管理端：模型可用性接口鉴权、404 与按资源归属返�
   assert.equal(empty.response.status, 200, empty.text);
   assert.equal(empty.json.data.resourceId, resourceId);
   assert.equal(empty.json.data.resourceName, 'HTTP Mock Availability');
-  assert.equal(empty.json.data.model, 'mock-model');
+  // 方案 B：默认选中模型取该资源有效目标的对外名（mappings 首位）。
+  assert.equal(empty.json.data.model, 'client-model');
   assert.equal(empty.json.data.range, '24h');
   assert.equal(empty.json.data.buckets.length, 24);
   assert.equal(empty.json.data.totals.requests, 0);
@@ -3581,7 +3582,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'bearer',
         apiKey: UPSTREAM_KEY,
       },
@@ -3628,7 +3629,7 @@ async function createXUsageResources() {
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'bearer',
         apiKey: UPSTREAM_KEY,
       },
@@ -3732,7 +3733,7 @@ async function createObsResources() {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'x-api-key',
         apiKey: UPSTREAM_KEY,
       },
@@ -3837,7 +3838,8 @@ async function runObsHostileClientModelCheck(
   assert.ok(ctrlRow, '含控制字符的超长 model 应写入截断后的 client_model');
   assert.ok(ctrlRow.detail.client_model);
   assert.equal(ctrlRow.detail.client_model.length, 120, 'client_model 只按 120 截断');
-  assert.equal(ctrlRow.model, 'mock-model', '列 model 不被客户端名称覆盖');
+  // 方案 B：列 model 记命中目标（首个目标）的对外名，不被客户端名称覆盖。
+  assert.equal(ctrlRow.model, 'client-model', '列 model 记命中目标的对外名，不被客户端名称覆盖');
   assert.equal(ctrlRow.upstreamModel, 'mock-model', 'upstream_model 不被客户端名称覆盖');
   assertNoSecrets(ctrlRow);
 }
@@ -3855,7 +3857,8 @@ async function runObsPrimaryUnknownNameCheck(
     (entry) => entry.detail?.client_model === 'not-in-any-mapping',
   );
   assert.ok(row, '主备未知名称请求应写入访问日志');
-  assert.equal(row.model, 'mock-model', '列 model 取命中目标行的首个对外名');
+  // 方案 B：列 model 取命中目标（首个目标）的对外名。
+  assert.equal(row.model, 'client-model', '列 model 取命中目标的对外名');
   assert.equal(row.upstreamModel, 'mock-model');
   assertNoSecrets(row);
 }
@@ -4341,7 +4344,7 @@ async function runLegacyAuthReadCase(childDb: Database) {
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'auto',
         apiKey: UPSTREAM_KEY,
       },
@@ -4406,7 +4409,7 @@ async function runNoneWithKeyResourceCase(childDb: Database, readLegacyId: numbe
         protocol: 'anthropic',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'none',
       },
     },
@@ -5162,7 +5165,7 @@ test('网关响应模型名回写：主备未知名称与故障转移到备目�
   });
   assert.equal(unknown.response.status, 200, unknown.text);
   const unknownRow = await modelEchoRow(unknown, '/ai/http-ai/v1/messages');
-  assert.equal(unknownRow.model, 'mock-model', '主备未知名称取命中行首个对外名');
+  assert.equal(unknownRow.model, 'client-model', '主备未知名称取命中目标（首个目标）的对外名');
   assert.equal(unknown.json.model, unknownRow.model, '响应 model 与日志 model 一致');
 
   await createModelEchoResources();
@@ -5252,7 +5255,7 @@ async function createD01ConversionResources(): Promise<string> {
         protocol: 'openai',
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'mock-model',
-        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
         auth: 'bearer',
         apiKey: UPSTREAM_KEY,
       },

@@ -201,8 +201,22 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
       mode: 'primary_backup',
       scene: 'all',
       targets: [
-        { resourceId: 301, model: 'gpt-4o', type: 'chat', priority: 10, weight: 10 },
-        { resourceId: 301, model: 'embed-x', type: 'embedding', priority: 10, weight: 10 },
+        {
+          resourceId: 301,
+          model: 'gpt-4o',
+          type: 'chat',
+          mapping: 'gpt-4o',
+          priority: 10,
+          weight: 10,
+        },
+        {
+          resourceId: 301,
+          model: 'embed-x',
+          type: 'embedding',
+          mapping: 'emb-x',
+          priority: 10,
+          weight: 10,
+        },
       ],
     },
     ruleIds: [],
@@ -869,7 +883,8 @@ describe('AI 聚合页（kind=ai）', () => {
     await waitFor(() =>
       expect(within(overview).getByTestId('ai-overview-targets')).toHaveTextContent('2'),
     );
-    expect(within(overview).getByTestId('ai-overview-names')).toHaveTextContent('3');
+    // 方案 B：对外名按有效目标 mapping 去重（gpt-4o、emb-x），行 mappings 的 chat-fast 未添加不计数。
+    expect(within(overview).getByTestId('ai-overview-names')).toHaveTextContent('2');
     expect(within(overview).getByTestId('ai-overview-health')).toHaveTextContent('2/2');
     expect(overview.textContent).toContain('覆盖：对话 1 · 向量 1');
 
@@ -939,7 +954,8 @@ describe('AI 聚合页状态与接入', () => {
     expect(dialog.textContent).toContain('AI 聚合接入');
     expect(dialog.textContent).toContain('家庭 AI 聚合');
     expect(dialog.textContent).toContain('/ai/demo-ai/v1');
-    expect(dialog.textContent).toContain('chat-fast');
+    // 方案 B：接入弹窗只列已添加为目标 mapping（chat-fast 未添加，不展示）。
+    expect(dialog.textContent).not.toContain('chat-fast');
     expect(dialog.textContent).not.toContain('AI 网关');
   });
 });
@@ -1139,7 +1155,7 @@ describe('聚合列表页服务端统计与页码恢复', () => {
     expect(statValue('聚合总数')).toBe('62');
     expect(statValue('已发布')).toBe('61');
     expect(statValue('受保护')).toBe('1');
-    expect(screen.getByTestId('filter-all').textContent).toBe('全部60');
+    expect(screen.getByTestId('filter-all').textContent).toBe('全部不含 MCP 聚合60');
     expect(screen.getByTestId('filter-substore').textContent).toBe('代理订阅30');
     expect(screen.getByTestId('filter-mcp').textContent).toBe('MCP 聚合2');
     const toolbar = screen.getByRole('toolbar', { name: '聚合搜索' });
@@ -1174,7 +1190,7 @@ describe('聚合列表页服务端统计与页码恢复', () => {
     expect(statValue('已发布')).toBe('—');
     expect(statValue('受保护')).toBe('—');
     expect(statValue('已到期')).toBe('—');
-    expect(screen.getByTestId('filter-all').textContent).toBe('全部2');
+    expect(screen.getByTestId('filter-all').textContent).toBe('全部不含 MCP 聚合2');
     expect(screen.getByTestId('filter-mcp').textContent).toBe('MCP 聚合—');
     expect(screen.getByTestId('filter-mcp').getAttribute('title')).toBe('MCP 聚合加载中');
     expect(screen.getByText('MCP 加载中，统计暂不可用')).toBeInTheDocument();

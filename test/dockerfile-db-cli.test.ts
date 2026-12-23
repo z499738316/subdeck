@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 /*
  * 运行镜像必须能直接执行数据库维护 CLI：
- * db-migrate / db-backup / db-restore / backup-decrypt / migrate-2.10.2-to-3.0。
+ * db-migrate / db-backup / db-backup-verify / db-restore / backup-decrypt / migrate-2.10.2-to-3.0。
  * 批次 0（选 B）后运行镜像只带 dist：入口在 dist/scripts，
  * `../src/**` 实现由 backend 阶段编译进 dist/src；/app/scripts 为保持既有命令入口的链接。
  * 静态校验构建阶段复制了入口源码、运行阶段复制了 dist/scripts 与 dist/src 并建立链接。
@@ -15,6 +15,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE_ENTRIES = [
   'scripts/db-migrate.ts',
   'scripts/db-backup.ts',
+  'scripts/db-backup-verify.ts',
   'scripts/db-restore.ts',
   'scripts/backup-decrypt.ts',
   'scripts/migrate-2.10.2-to-3.0.ts',
@@ -118,7 +119,7 @@ test('Dockerfile 不再复制已移除的 slug 重随机迁移', () => {
   assert.doesNotMatch(dockerfile, /migrate-slugs|migrate-access-tokens/);
 });
 
-test('dist/scripts 闭包：5 个 CLI 的相对 import 全部解析到 dist/src，运行期不引用源码', () => {
+test('dist/scripts 闭包：数据库 CLI 的相对 import 全部解析到 dist/src，运行期不引用源码', () => {
   const distRoot = path.join(root, 'dist');
   assert.ok(fs.existsSync(distRoot), 'dist 缺失时测试必须失败（npm test 先 build:backend）');
   for (const entry of DIST_ENTRIES) {

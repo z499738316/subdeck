@@ -60,6 +60,31 @@ describe('通知渠道面板 · 上限与新增', () => {
   });
 });
 
+function expectWebhookStaticFields() {
+  for (const testId of [
+    'field-channel-url',
+    'field-channel-body-format',
+    'field-channel-header-name',
+    'field-channel-header-value',
+    'field-channel-signing-secret',
+  ]) {
+    expect(screen.getByTestId(testId)).toBeInTheDocument();
+  }
+}
+
+function expectDefaultEventChecks() {
+  expect(
+    screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
+  ).toHaveLength(20);
+  expect(screen.getByTestId('notify-events-hint')).toHaveTextContent(
+    '新增的订阅节点骤降、资源内容变更、主机、证书、聚合与备份事件需手动勾选；主机资源告警按主机配置。',
+  );
+  expect(screen.getByTestId('notify-events-count')).toHaveTextContent('选中 10 / 20');
+  for (const name of ['主机离线', '服务证书即将到期', '聚合到期']) {
+    expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+  }
+}
+
 describe('通知渠道面板 · 新增表单', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -78,22 +103,8 @@ describe('通知渠道面板 · 新增表单', () => {
     expect(screen.getByLabelText('启用该渠道')).toHaveAttribute('id', 'channel-enabled');
     expect(screen.queryByLabelText('允许内网 / 本机地址')).toBeNull();
     expect(screen.queryByTestId('field-channel-allow-private')).toBeNull();
-
-    expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
-    expect(screen.getByTestId('field-channel-body-format')).toBeInTheDocument();
-    expect(screen.getByTestId('field-channel-header-name')).toBeInTheDocument();
-    expect(screen.getByTestId('field-channel-header-value')).toBeInTheDocument();
-    expect(screen.getByTestId('field-channel-signing-secret')).toBeInTheDocument();
-    expect(
-      screen.getByTestId('field-channel-events').querySelectorAll('[role="checkbox"]'),
-    ).toHaveLength(20);
-    expect(screen.getByTestId('notify-events-hint')).toHaveTextContent(
-      '新增的订阅节点骤降、资源内容变更、主机、证书、聚合与备份事件需手动勾选；主机资源告警按主机配置。',
-    );
-    expect(screen.getByTestId('notify-events-count')).toHaveTextContent('选中 10 / 20');
-    expect(screen.getByRole('checkbox', { name: '主机离线' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: '服务证书即将到期' })).not.toBeChecked();
-    expect(screen.getByRole('checkbox', { name: '聚合到期' })).not.toBeChecked();
+    expectWebhookStaticFields();
+    expectDefaultEventChecks();
 
     await user.type(screen.getByTestId('field-channel-url'), 'https://example.com/hook');
     await user.click(screen.getByTestId('action-test-draft-channel'));
@@ -108,6 +119,24 @@ describe('通知渠道面板 · 新增表单', () => {
     );
     expect(apiMocks.testNotificationDraft.mock.calls[0][0]).not.toHaveProperty('allowPrivate');
     expect(await screen.findByText('测试通知已发送')).toBeInTheDocument();
+  });
+
+  it('请求体格式下拉含飞书卡片，位于飞书文本与自定义模板之间', async () => {
+    renderWithProviders(<ChannelPanel />);
+    await userEvent.setup().click(await screen.findByTestId('action-add-channel'));
+    const select = screen.getByTestId('field-channel-body-format');
+    const options = Array.from(select.querySelectorAll('option'));
+    expect(options.map((option) => option.value)).toEqual([
+      'standard',
+      'feishu',
+      'feishu-card',
+      'custom',
+    ]);
+    const cardOption = options.find((option) => option.value === 'feishu-card');
+    expect(cardOption?.textContent).toBe('飞书卡片');
+    const labels = options.map((option) => option.textContent);
+    expect(labels.indexOf('飞书卡片')).toBeGreaterThan(labels.indexOf('飞书文本'));
+    expect(labels.indexOf('飞书卡片')).toBeLessThan(labels.indexOf('自定义 JSON 模板'));
   });
 });
 

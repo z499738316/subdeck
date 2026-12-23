@@ -15,7 +15,9 @@ import {
   setAggregateExpired,
   setSubscriptionEnabled,
   updateCacheFields,
+  waitFor,
 } from './helpers/subscription-content-cache.ts';
+import type { AccessLogRow } from './helpers/subscription-content-cache.ts';
 
 const SOURCE = 'scf-sub-a';
 const C0 = 'proxies:\n- name: scf-c0\n  type: ss\n';
@@ -144,8 +146,24 @@ async function assertDetailRedacted(aggregateId: number, secretBody: string) {
 }
 
 // 批次 10j：访问日志 cache 标记断言（行为不变，控制用例体长度）。
+// 访问日志走进程内有界队列（约 1 秒批量落库）：同型 fresh 行会先落库，
+// findAccessLog 轮询可能先匹配到它，这里等待带 detail.cache='stale' 的行出现再断言。
 async function assertLogCache(slug: string, status: number, method = 'GET') {
-  const log = await findAccessLog(getInstance(), slug, { status, method });
+  const path = `/api/v1/logs/access?range=90d&pageSize=100&kind=subscription&q=${encodeURIComponent(slug)}`;
+  const log = await waitFor(async (): Promise<AccessLogRow | null> => {
+    const result = await getInstance().request(path);
+    if (result.status !== 200) return null;
+    const items = (result.body as { data?: AccessLogRow[] })?.data || [];
+    return (
+      items.find(
+        (item) =>
+          item.slug === slug &&
+          (!status || item.status === status) &&
+          (!method || item.method === method) &&
+          item.detail?.cache === 'stale',
+      ) || null
+    );
+  });
   assert.ok(log, `${status} 访问日志存在`);
   assert.equal(log.detail.cache, 'stale');
   return log;

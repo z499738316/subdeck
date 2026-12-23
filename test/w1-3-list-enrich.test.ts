@@ -225,6 +225,7 @@ function aiAggregateConfig(index: number, resources: ListResources) {
           resourceId: resources.ai[slot],
           model: `list-model-${slot}`,
           type: 'chat',
+          mapping: `list-model-${slot}`,
           priority: 10,
           weight: 10,
         },

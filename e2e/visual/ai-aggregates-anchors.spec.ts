@@ -53,6 +53,56 @@ function aggregateRecord(input: AnchorAggregate, updatedAt: string) {
   };
 }
 
+function primaryTargets() {
+  return [
+    {
+      resourceId: 9201,
+      model: 'gpt-5',
+      type: 'chat',
+      mapping: 'family-chat',
+      priority: 20,
+      weight: 10,
+    },
+    {
+      resourceId: 9202,
+      model: 'claude-5',
+      type: 'chat',
+      mapping: 'family-backup',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+}
+
+function regularTargets() {
+  return [
+    {
+      resourceId: 9201,
+      model: 'gpt-5',
+      type: 'chat',
+      mapping: 'family-chat',
+      priority: 10,
+      weight: 60,
+    },
+    {
+      resourceId: 9201,
+      model: 'text-embed-3',
+      type: 'embedding',
+      mapping: 'family-embed',
+      priority: 10,
+      weight: 30,
+    },
+    {
+      resourceId: 9202,
+      model: 'claude-5',
+      type: 'chat',
+      mapping: 'family-backup',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+}
+
 function aggregateList() {
   const updatedAt = fixedUpdatedAt();
   return {
@@ -63,11 +113,8 @@ function aggregateList() {
           slug: 'ai-anchor-primary',
           name: '家庭 AI 聚合',
           mode: 'primary_backup',
-          targets: [
-            { resourceId: 9201, model: 'gpt-5', type: 'chat', priority: 20, weight: 10 },
-            { resourceId: 9202, model: 'claude-5', type: 'chat', priority: 10, weight: 10 },
-          ],
-          stats: { targets: 2, names: 3, healthy: 1, hasAccessToken: true },
+          targets: primaryTargets(),
+          stats: { targets: 2, names: 2, healthy: 1, hasAccessToken: true },
         },
         updatedAt,
       ),
@@ -77,18 +124,8 @@ function aggregateList() {
           slug: 'ai-anchor-regular',
           name: '备用 AI 聚合',
           mode: 'regular',
-          targets: [
-            { resourceId: 9201, model: 'gpt-5', type: 'chat', priority: 10, weight: 60 },
-            {
-              resourceId: 9201,
-              model: 'text-embed-3',
-              type: 'embedding',
-              priority: 10,
-              weight: 30,
-            },
-            { resourceId: 9202, model: 'claude-5', type: 'chat', priority: 10, weight: 10 },
-          ],
-          stats: { targets: 3, names: 4, healthy: 2, hasAccessToken: true },
+          targets: regularTargets(),
+          stats: { targets: 3, names: 3, healthy: 2, hasAccessToken: true },
         },
         updatedAt,
       ),

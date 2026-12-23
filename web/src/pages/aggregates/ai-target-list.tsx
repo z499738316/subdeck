@@ -15,12 +15,7 @@ import {
   AiTargetModeNote,
   AiTargetOrderedView,
 } from './ai-target-views';
-import {
-  duplicateTargetKeys,
-  groupAiResolutions,
-  type AiTargetActions,
-  type AiTargetEntry,
-} from './ai-target-groups';
+import { groupAiResolutions, type AiTargetActions, type AiTargetEntry } from './ai-target-groups';
 
 type Patch = (next: Partial<AggregateFormState>) => void;
 
@@ -36,11 +31,7 @@ export interface AiTargetListProps {
 }
 
 function haystackOf(resolution: AiTargetResolution): string {
-  return [
-    resolution.target.model,
-    resolution.resource?.name || '',
-    ...(resolution.row?.mappings || []),
-  ]
+  return [resolution.target.mapping, resolution.target.model, resolution.resource?.name || '']
     .join(' ')
     .toLowerCase();
 }
@@ -87,7 +78,7 @@ function AiTargetEmpty({
         className="rounded-md border border-border-soft bg-surface-sunken px-4 py-6 text-center"
       >
         <p className="text-body text-text">还没有目标。</p>
-        <p className="text-meta text-muted">使用「添加目标」选择 AI 模型行。</p>
+        <p className="text-meta text-muted">通过「添加目标」选择对外名。</p>
       </div>
     );
   }
@@ -133,15 +124,12 @@ function useTargetActions(
         onAnnounce(`已移除目标，剩 ${next.length} 个`);
         requestFocus(fallback ? { kind: 'remove', key: targetKeyOf(fallback) } : { kind: 'add' });
       },
-      commit: (duplicate) => {
-        if (duplicate) onAnnounce('已同步目标');
-      },
     }),
     [form.aiTargets, patch, onAnnounce, requestFocus],
   );
 }
 
-function useTargetListModel(resolutions: AiTargetResolution[], mode: AggregateFormState['aiMode']) {
+function useTargetListModel(resolutions: AiTargetResolution[]) {
   const [search, setSearch] = React.useState('');
   const visible = visibleEntries(resolutions, search);
   const { groups, invalid } = groupAiResolutions(resolutions);
@@ -159,8 +147,6 @@ function useTargetListModel(resolutions: AiTargetResolution[], mode: AggregateFo
     visibleIndexes,
     visibleGroups,
     invalid,
-    duplicates:
-      aiTargetViewOf(mode) === 'grouped' ? duplicateTargetKeys(groups) : new Set<string>(),
     summary: aiAggregateSummary(resolutions),
   };
 }
@@ -177,7 +163,7 @@ export function AiTargetList({
 }: AiTargetListProps) {
   const requestFocus = useTargetFocus(addButtonRef);
   const actions = useTargetActions(form, patch, onAnnounce, requestFocus);
-  const model = useTargetListModel(resolutions, form.aiMode);
+  const model = useTargetListModel(resolutions);
   if (loading) return <LoadingState variant="table" rows={3} label="正在加载模型资源" />;
   if (!resolutions.length) {
     return <AiTargetEmpty kind="none" onClearSearch={() => model.setSearch('')} />;
@@ -200,7 +186,6 @@ export function AiTargetList({
           invalid={model.invalid.filter((entry) => model.visibleIndexes.has(entry.index))}
           mode={form.aiMode}
           showErrors={showErrors}
-          duplicates={model.duplicates}
           actions={actions}
           known={known}
           total={resolutions.length}
@@ -210,7 +195,6 @@ export function AiTargetList({
           entries={model.visible}
           mode={form.aiMode}
           showErrors={showErrors}
-          duplicates={model.duplicates}
           actions={actions}
           total={resolutions.length}
         />

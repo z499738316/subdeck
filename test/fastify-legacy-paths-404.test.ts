@@ -130,7 +130,16 @@ test('AC-01 旧 /cc 任意方法 404，不触达上游、不写 AI 访问日志'
       seedAiAggregate(db, {
         slug: 'legacy-cc-agg',
         token: 'legacy-cc-token',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-test',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as SeedAggregateOptions);
     },
   })) as B5aContext;

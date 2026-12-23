@@ -10,14 +10,15 @@ import { aggregateStats } from './stats/stats.js';
 import { legacyAggregatePath, getFormats } from './links.js';
 import { paginationOf } from '../service.js';
 import { orderBookSourceResources } from '../../legado/core/index.js';
-import {
-  aggregateSubscriptionNames,
-  collectRowNeeds,
-  effectiveKind,
-  matchesListQuery,
-} from './repository.js';
+import { aggregateSubscriptionNames, collectRowNeeds, matchesListQuery } from './repository.js';
 import { subscriptionMemberName } from '../subscription-id.js';
-import type { AggregateRow, ListPageNeeds, ListPageQuery } from './repository.js';
+import type {
+  AggregateRow,
+  AggregateSearchRow,
+  ListPageNeeds,
+  ListPageQuery,
+  ListRowFilter,
+} from './repository.js';
 export { aggregateSubscriptionNames };
 import type {
   AggregateKeyCount,
@@ -83,6 +84,12 @@ export interface AggregateViewsRepository {
   findAggregateRowsByIds(ids: unknown): Map<number, AggregateRow>;
   listResourceRowsByKind(kind: unknown): ResourceRow[];
   findRowById(id: unknown): AggregateRow | null;
+  countListRows(filter: ListRowFilter): number;
+  listPageRows(filter: ListRowFilter, limit: number, offset: number): AggregateRow[];
+  listSearchCandidates(filter: ListRowFilter): AggregateSearchRow[];
+  countListKinds(): Record<string, number>;
+  countListEnabled(): number;
+  listExpiryRows(): Array<{ enabled: number; expires_at: string }>;
   isSubscriptionEnabled(name: unknown): boolean;
   listSubscriptionStates(): Map<string, boolean>;
   listSubscriptionContentCache(aggregateId: unknown): ContentCacheRow[];
@@ -482,7 +489,11 @@ function buildListEnrich(ctx: AggregateViewsContext, rows: AggregateRow[]): Aggr
   return enrich;
 }
 
-function listStats(ctx: AggregateViewsContext, rows: AggregateRow[]) {
+/*
+ * 列表统计：全量口径、任何筛选不变；分类/启用数下推 SQL，到期判定仍按
+ * JS 墙钟逐行解析（不可解析不算到期，不得用 SQL 日期函数计数）。
+ */
+function listStats(ctx: AggregateViewsContext) {
   const kinds: Record<string, number> = {
     substore: 0,
     rules: 0,
@@ -492,29 +503,52 @@ function listStats(ctx: AggregateViewsContext, rows: AggregateRow[]) {
     profile: 0,
     file: 0,
   };
-  let enabled = 0;
-  let expired = 0;
-  const now = Date.now();
-  for (const row of rows) {
-    const kind = effectiveKind(ctx, row);
-    if (kind in kinds) kinds[kind] += 1;
-    const isExpired = Boolean(
-      row.expires_at &&
-      Number.isFinite(Date.parse(String(row.expires_at))) &&
-      Date.parse(String(row.expires_at)) <= now,
-    );
-    if (isExpired) expired += 1;
-    if (row.enabled && !isExpired) enabled += 1;
+  for (const [kind, count] of Object.entries(ctx.repository.countListKinds())) {
+    const key = kind in kinds ? kind : 'substore'; // 未知类型归订阅聚合（与 effectiveKind 同口径）
+    kinds[key] += count;
   }
-  const protectedCount = rows.length ? ctx.repository.countProtectedAggregates() : 0;
-  return { total: rows.length, enabled, protected: protectedCount, expired, kinds };
+  const enabledRaw = ctx.repository.countListEnabled();
+  const now = Date.now();
+  let expired = 0;
+  let expiredEnabled = 0;
+  for (const row of ctx.repository.listExpiryRows()) {
+    const at = Date.parse(String(row.expires_at));
+    if (!Number.isFinite(at) || at > now) continue; // 与现状逐行判定同口径：不可解析不算到期
+    expired += 1;
+    if (row.enabled) expiredEnabled += 1;
+  }
+  const total = ctx.repository.countListRows({ kind: '' }); // 空 kind = 不加类型筛选
+  const protectedCount = total > 0 ? ctx.repository.countProtectedAggregates() : 0;
+  return { total, enabled: enabledRaw - expiredEnabled, protected: protectedCount, expired, kinds };
 }
 
-function listPage(ctx: AggregateViewsContext, rows: AggregateRow[], query: ListPageQuery) {
-  const filtered = rows.filter((row) => matchesListQuery(ctx, row, query));
-  const total = filtered.length;
+/*
+ * 列表页（01 裁决二：SQL 定集合、JS 定搜索）：过滤/计数/分页下推 SQL；
+ * 搜索词判定留在 JS（非 ASCII 大小写折叠不回退），搜索分支在页内之前
+ * 只取窄列候选，不读取任何整行。
+ */
+function listPage(ctx: AggregateViewsContext, query: ListPageQuery) {
+  const filter: ListRowFilter = { kind: query.kind, enabled: query.enabled };
   const offset = (query.page - 1) * query.pageSize;
-  const pageRows = filtered.slice(offset, offset + query.pageSize);
+  const needle = query.q.toLowerCase();
+  let total: number;
+  let pageRows: AggregateRow[];
+  if (needle) {
+    const hits = ctx.repository
+      .listSearchCandidates(filter)
+      .filter((row) => matchesListQuery(ctx, row, query));
+    total = hits.length;
+    const pageIds = hits.slice(offset, offset + query.pageSize).map((row) => Number(row.id));
+    const rowsById = pageIds.length
+      ? ctx.repository.findAggregateRowsByIds(pageIds)
+      : new Map<number, AggregateRow>();
+    pageRows = pageIds
+      .map((id) => rowsById.get(id))
+      .filter((row): row is AggregateRow => Boolean(row));
+  } else {
+    total = ctx.repository.countListRows(filter);
+    pageRows = ctx.repository.listPageRows(filter, query.pageSize, offset);
+  }
   const enrich = pageRows.length ? buildListEnrich(ctx, pageRows) : undefined;
   const items = pageRows
     .map((row) => serializeView(ctx, rowToAggregate(ctx, row, enrich), { enrich }))
@@ -522,7 +556,7 @@ function listPage(ctx: AggregateViewsContext, rows: AggregateRow[], query: ListP
   return {
     items,
     pagination: paginationOf({ page: query.page, pageSize: query.pageSize, total }),
-    meta: { formats: getFormats(), stats: listStats(ctx, rows) },
+    meta: { formats: getFormats(), stats: listStats(ctx) },
   };
 }
 
@@ -545,7 +579,7 @@ export function createAggregateViews(
         options?: { detail?: boolean; enrich?: AggregateEnrichContext },
       ]
     ) => serializeView(ctx, ...args),
-    listPage: (...args: [rows: AggregateRow[], query: ListPageQuery]) => listPage(ctx, ...args),
+    listPage: (...args: [query: ListPageQuery]) => listPage(ctx, ...args),
     getFormats,
     contentCacheInfo: (...args: [aggregateId: unknown]) => contentCacheInfo(ctx, ...args),
   };
