@@ -408,6 +408,14 @@ test('自动更新落后的 Dependabot PR 分支、补跑检查并补启用 auto
   assert.ok(!update.includes('actions/checkout'), '更新分支 workflow 不应 checkout PR 代码');
 });
 
+test('CI/E2E/Docker 工作流支持 merge_group 事件（供将来 merge queue 复用）', () => {
+  for (const name of ['ci.yml', 'e2e.yml', 'docker-build.yml']) {
+    const text = workflows[name];
+    assert.match(text, /^ {2}merge_group:$/m, `${name} 缺少 merge_group 触发`);
+    assert.match(text, /^ {2}pull_request:$/m, `${name} 应保留 pull_request 触发`);
+  }
+});
+
 test('artifact 上传路径不含敏感数据', () => {
   for (const [name, text] of Object.entries(workflows)) {
     assert.ok(!text.includes('secret.key'), `${name} 不应出现 secret.key`);
