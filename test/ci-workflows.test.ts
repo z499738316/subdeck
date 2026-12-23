@@ -367,7 +367,7 @@ test('Dependabot PR 自动同步许可证清单与基础镜像引用并重新触
     assert.match(workflows[name], /^ {2}workflow_dispatch:$/m);
 });
 
-test('Dependabot patch/minor PR 自动启用 squash 合并，major 保持人工审核', () => {
+test('Dependabot PR（含 major）自动启用 squash 合并', () => {
   const autoMerge = workflows['dependabot-auto-merge.yml'];
   assert.match(autoMerge, /^ {2}pull_request_target:/m);
   assert.match(autoMerge, /github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'/);
@@ -375,11 +375,8 @@ test('Dependabot patch/minor PR 自动启用 squash 合并，major 保持人工�
     autoMerge,
     /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
   );
-  assert.match(autoMerge, /uses: dependabot\/fetch-metadata@[0-9a-f]{40}/);
-  assert.match(autoMerge, /update-type == 'version-update:semver-patch'/);
-  assert.match(autoMerge, /update-type == 'version-update:semver-minor'/);
+  assert.doesNotMatch(autoMerge, /fetch-metadata|semver-patch|semver-minor|semver-major/);
   assert.match(autoMerge, /gh pr merge --auto --squash "\$PR_URL"/);
-  assert.doesNotMatch(autoMerge, /semver-major/);
   assert.match(autoMerge, /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write/);
   assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
 });
@@ -402,8 +399,8 @@ test('自动更新落后的 Dependabot PR 分支、补跑检查并补启用 auto
   assert.match(update, /for workflow in ci\.yml e2e\.yml docker-build\.yml codeql\.yml; do/);
   assert.match(update, /gh workflow run "\$workflow" --repo "\$GH_REPO" --ref "\$head_ref"/);
   assert.match(update, /gh pr merge "\$pr" --repo "\$GH_REPO" --auto --squash/);
-  assert.match(update, /major_of\(\)/);
-  assert.match(update, /\[ "\$from_major" = "\$to_major" \]/);
+  assert.doesNotMatch(update, /major_of|is_patch_or_minor|from_major/);
+  assert.match(update, /if \[ "\$has_auto" != "true" \]; then/);
   assert.match(
     update,
     /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write\s*\n\s+actions: write/,

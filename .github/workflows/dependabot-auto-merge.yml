@@ -1,7 +1,7 @@
-# Dependabot 依赖升级自动合并：仅同仓 dependabot[bot] 的 patch/minor 更新，
-# 在必需检查全部通过后自动 squash 合并；major 更新保留人工审核。
+# Dependabot 依赖升级自动合并：同仓 dependabot[bot] 的所有 PR（含 major），
+# 必需检查全部通过后自动 squash 合并；检查失败或分支冲突不会合并。
 # 安全基线：pull_request_target 仅允许同仓 dependabot[bot] PR；不 checkout PR 代码；
-# 只读取 Dependabot 元数据并调用 gh pr merge --auto；仅使用默认 GITHUB_TOKEN。
+# 仅调用 gh pr merge --auto；仅使用默认 GITHUB_TOKEN。
 # 说明：GITHUB_TOKEN 合并产生的 push main 事件不会触发新 workflow（与 dependabot-notices
 # 同源限制）；合并内容已在 PR 上通过全部必需检查。
 name: Dependabot auto-merge
@@ -29,16 +29,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Enable auto-merge for patch and minor updates
-        if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
+      - name: Enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
