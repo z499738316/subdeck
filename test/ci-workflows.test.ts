@@ -17,7 +17,12 @@ const CI_WORKFLOWS = [
 ];
 const CONTROLLED_WORKFLOWS = ['nightly.yml'];
 const RELEASE_WORKFLOWS = ['docker-publish.yml'];
-const AUTOMATION_WORKFLOWS = ['dependabot-notices.yml', 'dependabot-auto-merge.yml'];
+const AUTOMATION_WORKFLOWS = [
+  'dependabot-notices.yml',
+  'dependabot-auto-merge.yml',
+  'dependabot-update-branches.yml',
+];
+const NO_CHECKOUT_WORKFLOWS = ['dependabot-auto-merge.yml', 'dependabot-update-branches.yml'];
 const WORKFLOWS = [
   ...CI_WORKFLOWS,
   ...CONTROLLED_WORKFLOWS,
@@ -113,7 +118,7 @@ test('所有 checkout 关闭凭据持久化', () => {
   for (const [name, text] of Object.entries(workflows)) {
     const blocks = checkoutBlocks(text);
     if (blocks.length === 0) {
-      assert.equal(name, 'dependabot-auto-merge.yml', `${name} 未找到 checkout`);
+      assert.ok(NO_CHECKOUT_WORKFLOWS.includes(name), `${name} 未找到 checkout`);
       continue;
     }
     for (const block of blocks)
@@ -377,6 +382,20 @@ test('Dependabot patch/minor PR 自动启用 squash 合并，major 保持人工�
   assert.doesNotMatch(autoMerge, /semver-major/);
   assert.match(autoMerge, /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write/);
   assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
+});
+
+test('main 更新后自动让落后的 Dependabot PR rebase', () => {
+  const update = workflows['dependabot-update-branches.yml'];
+  assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]/m);
+  assert.match(update, /author\.login == "dependabot\[bot\]"/);
+  assert.match(update, /isCrossRepository == false/);
+  assert.match(
+    update,
+    /gh api "repos\/\$\{GH_REPO\}\/compare\/\$\{BASE_SHA\}\.\.\.\$\{head_sha\}" --jq '\.behind_by'/,
+  );
+  assert.match(update, /gh pr comment "\$pr" --body '@dependabot rebase'/);
+  assert.match(update, /permissions:\s*\n\s+contents: read\s*\n\s+pull-requests: write/);
+  assert.ok(!update.includes('actions/checkout'), '更新分支 workflow 不应 checkout PR 代码');
 });
 
 test('artifact 上传路径不含敏感数据', () => {

@@ -1,0 +1,44 @@
+# main 更新后自动让落后的 Dependabot PR rebase 到最新：
+# 仅对仍落后于 main 的同仓 dependabot[bot] PR 评论 `@dependabot rebase`，
+# 由 Dependabot 以自身身份更新分支，从而重新触发 PR 必需检查与 auto-merge。
+# 安全基线：push main 触发；只读取 PR 列表并用 compare 判断落后；仅使用默认 GITHUB_TOKEN。
+name: Dependabot update branches
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependabot-update-branches
+  cancel-in-progress: false
+
+jobs:
+  update-branches:
+    name: Rebase out-of-date Dependabot PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Comment rebase on out-of-date PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh pr list --state open --limit 50 \
+            --json number,author,headRefOid,isCrossRepository \
+            --jq '.[] | select(.author.login == "dependabot[bot]" and .isCrossRepository == false) | "\(.number) \(.headRefOid)"' |
+          while read -r pr head_sha; do
+            [ -n "$pr" ] || continue
+            behind="$(gh api "repos/${GH_REPO}/compare/${BASE_SHA}...${head_sha}" --jq '.behind_by')"
+            if [ "${behind:-0}" -gt 0 ]; then
+              gh pr comment "$pr" --body '@dependabot rebase'
+              echo "requested rebase for PR #${pr} (behind_by=${behind})"
+            fi
+          done
