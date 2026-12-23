@@ -1,10 +1,12 @@
 /*
  * 管理 API 访问令牌（PAT）管理路由（4.7.0）。
  *
- * - 三个操作都只允许管理员 Cookie 会话：guard 的路由策略先 403 并写
+ * - 四个操作都只允许管理员 Cookie 会话：guard 的路由策略先 403 并写
  *   pat.write_denied；handler 内再做一次断言（纵深防御，防止未来绕过 guard）；
  * - 列表固定掩码；创建 201 的 token 是明文唯一出现位置；吊销 204 幂等；
- * - 响应统一 no-store；审计 pat.create / pat.revoke 只写 id/名称/权限/过期/结果。
+ *   purge（物理删除）仅已吊销行可删，先快照后条件删除，204 无响应体；
+ * - 响应统一 no-store；审计 pat.create / pat.revoke / pat.purge 只写
+ *   id/名称/权限/吊销时间/结果，不写明文/哈希/掩码。
  */
 import { API_SCHEMAS } from '../contracts/index.js';
 import { createApiError } from '../errors.js';
@@ -59,6 +61,7 @@ interface PatServiceLike {
     item: { id: unknown; name: unknown };
     previousStatus: unknown;
   };
+  purge(id: number): { id: unknown; name: unknown; permission: unknown; revokedAt: unknown };
 }
 
 interface RouteContext {
@@ -133,6 +136,30 @@ async function handleRevoke(context: RouteContext, request: RouteRequest, reply:
   return sendNoContent(reply);
 }
 
+async function handlePurge(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  assertCookieSession(request);
+  const snapshot = patServiceOf(context).purge(Number(request.params.id));
+  // detail 显式构造恰为 { revokedAt, permission, result }：revokedAt 取库内首次
+  // 吊销时间原值；禁止 spread PatRow/PatView，避免哈希/掩码进入审计。
+  writeAudit(
+    context,
+    request,
+    'pat.purge',
+    {
+      targetType: 'pat_token',
+      targetId: snapshot.id,
+      targetName: snapshot.name,
+      detail: {
+        revokedAt: snapshot.revokedAt,
+        permission: snapshot.permission,
+        result: 'success',
+      },
+    },
+    await adminUsername(context),
+  );
+  return sendNoContent(reply);
+}
+
 export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     LIST_PATH,
@@ -164,5 +191,16 @@ export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) 
       },
     },
     (request, reply) => handleRevoke(context, request, reply),
+  );
+  app.post(
+    `${LIST_PATH}/:id/actions/purge`,
+    {
+      schema: {
+        querystring: schemaOf('EmptyQuery'),
+        body: schemaOf('EmptyBody'),
+        params: schemaOf('PatTokenIdParams'),
+      },
+    },
+    (request, reply) => handlePurge(context, request, reply),
   );
 }

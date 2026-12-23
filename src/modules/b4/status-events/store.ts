@@ -228,6 +228,36 @@ export function updateEventFields(
   );
 }
 
+/**
+ * 状态页事件保留清理（AC-01）：只删「已恢复且恢复时间早于 cutoff」的行；
+ * 进行中状态与恢复时间缺失/非法的行一律保留。每行复用 deleteEventRow 的
+ * 事务（先删时间线子表、再删主表），不留孤儿更新行；分批有界，返回删除的事件数。
+ */
+export function pruneResolvedEvents(
+  db: PlatformDatabase,
+  cutoffIso: string,
+  { batchSize = 500, maxBatches = 4 }: { batchSize?: number; maxBatches?: number } = {},
+): number {
+  const select = db.prepare(
+    `SELECT id FROM status_page_events
+      WHERE status = 'resolved'
+        AND resolved_at IS NOT NULL AND resolved_at <> ''
+        AND julianday(resolved_at) IS NOT NULL
+        AND resolved_at < ?
+      ORDER BY id LIMIT ?`,
+  );
+  let removed = 0;
+  for (let round = 0; round < Math.max(1, maxBatches); round += 1) {
+    const rows = select.all(cutoffIso, Math.max(1, batchSize)) as Array<{ id: number | bigint }>;
+    if (!rows.length) break;
+    for (const row of rows) {
+      if (deleteEventRow(db, row.id)) removed += 1;
+    }
+    if (rows.length < batchSize) break;
+  }
+  return removed;
+}
+
 export function deleteEventRow(db: PlatformDatabase, id: unknown): boolean {
   db.exec('BEGIN IMMEDIATE');
   try {

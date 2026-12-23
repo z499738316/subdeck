@@ -143,6 +143,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'notification.delete': '删除通知渠道',
   'pat.create': '创建访问令牌',
   'pat.revoke': '吊销访问令牌',
+  'pat.purge': '删除访问令牌',
   'pat.write_denied': '访问令牌越权',
   'ai_usage.export': '导出 AI 用量',
   'ai_sampling.update': '更新 AI 采样配置',
@@ -158,6 +159,7 @@ export type ActionTone = 'success' | 'warn' | 'danger' | 'neutral';
 
 export function auditActionTone(action: string): ActionTone {
   if (action === 'pat.write_denied') return 'danger';
+  if (action === 'pat.purge') return 'danger';
   if (action.endsWith('_failed')) return 'danger';
   if (action === 'pat.revoke') return 'warn';
   if (action.endsWith('.delete') || action.endsWith('.disable')) return 'warn';
@@ -192,6 +194,7 @@ export const FIELD_LABELS: Record<string, string> = {
   budget: '费用/用量限额',
   permission: '权限',
   expiresAt: '过期时间',
+  revokedAt: '吊销时间',
   tokenName: '令牌名称',
   tokenId: '令牌 ID',
   via: '来源',

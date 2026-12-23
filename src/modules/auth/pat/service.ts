@@ -203,6 +203,45 @@ function revokePat(
   return { changed: result.changes > 0, previousStatus, item: patViewOf(current, now) };
 }
 
+const PURGE_CONFLICT_MESSAGE = '仅吊销状态的令牌可删除';
+
+function purgeConflictError(): HttpError {
+  return new HttpError(409, PURGE_CONFLICT_MESSAGE, { code: 'conflict' });
+}
+
+function purgeNotFoundError(): HttpError {
+  return new HttpError(404, '资源不存在', { code: 'not_found' });
+}
+
+/**
+ * 物理删除已吊销令牌：资格只看 revoked_at 是否非空，不依赖时钟。
+ * 先取快照（审计/回显用），再条件 DELETE 按 changes 判定；changes=0 回读区分
+ * 并发已删除（404）与资格变化（409）。revokedAt 取库内首次吊销时间原值。
+ */
+function purgePat(
+  ctx: PatServiceContext,
+  id: unknown,
+): { id: number; name: string; permission: string; revokedAt: string } {
+  // Number.isInteger 已保证是整数（守卫后类型收窄）；非正整数按不存在处理，与吊销一致。
+  const row =
+    Number.isInteger(id) && (id as number) > 0 ? ctx.repository.findById(id as number) : null;
+  if (!row) throw purgeNotFoundError();
+  if (!row.revoked_at) throw purgeConflictError();
+  const result = ctx.repository.purgeRevoked(row.id);
+  if (result.changes === 1) {
+    return {
+      id: row.id,
+      name: row.name,
+      permission: row.permission,
+      revokedAt: row.revoked_at,
+    };
+  }
+  const current = ctx.repository.findById(row.id);
+  if (!current) throw purgeNotFoundError();
+  if (!current.revoked_at) throw purgeConflictError();
+  throw purgeNotFoundError();
+}
+
 /** 统一失败：不存在/吊销/过期都返回 null，不泄露令牌生命周期。 */
 function authenticatePat(
   ctx: PatServiceContext,
@@ -253,6 +292,7 @@ export function createPatService({
     create: (input: PatCreateInput) => createPat(ctx, input),
     list: () => listPats(ctx),
     revoke: (id: unknown) => revokePat(ctx, id),
+    purge: (id: unknown) => purgePat(ctx, id),
     authenticate: (token: unknown) => authenticatePat(ctx, token),
     touchLastUsed: (id: number) => touchLastUsed(ctx, id),
     MAX_TOKENS: MAX_PAT_TOKENS,

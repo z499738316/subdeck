@@ -102,6 +102,7 @@ test('dist 结构：server/src/scripts/迁移 SQL/public/package.json 齐全，�
     'src/platform/migrations/sql/001_baseline_3_0.sql',
     'scripts/db-migrate.js',
     'scripts/db-backup.js',
+    'scripts/db-backup-verify.js',
     'scripts/db-restore.js',
     'scripts/backup-decrypt.js',
     'scripts/migrate-2.10.2-to-3.0.js',
@@ -200,9 +201,9 @@ test('dist/scripts DB CLI 闭包完整：临时空库连续 apply 幂等', (t) =
     );
   const first = run();
   assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
-  assert.match(`${first.stdout}${first.stderr}`, /applied=13/);
+  assert.match(`${first.stdout}${first.stderr}`, /applied=14/);
   const second = run();
   assert.equal(second.status, 0, `${second.stdout}${second.stderr}`);
-  assert.match(`${second.stdout}${second.stderr}`, /skipped=13/);
+  assert.match(`${second.stdout}${second.stderr}`, /skipped=14/);
   assert.ok(fs.existsSync(path.join(dbDir, 'subdeck.db')));
 });

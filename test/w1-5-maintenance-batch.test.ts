@@ -9,6 +9,11 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { cleanupVersionTable } from '../src/modules/b6a/tasks-support.js';
 import {
+  STATUS_EVENT_RETENTION_DAYS,
+  runStatusEventRetentionCycle,
+} from '../src/modules/b6a/tasks-status-events.js';
+import {
+  BACKGROUND_TASK_NAMES,
   RETENTION_BATCH_SIZE,
   RETENTION_MAX_BATCHES_PER_TABLE,
   VERSION_RETENTION_BATCH_SIZE,
@@ -17,6 +22,7 @@ import {
   runLogRetention,
   runMonitorRetentionCycle,
 } from '../src/modules/b6a/tasks.js';
+import { listEventRows } from '../src/modules/b4/status-events/store.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
 const DAY = 24 * 3600 * 1000;
@@ -50,6 +56,15 @@ function memoryDb(t: TestContext): Database {
       id_hash TEXT PRIMARY KEY, expires_ms INTEGER NOT NULL, used_ms INTEGER
     );
     CREATE TABLE service_heartbeats (id INTEGER PRIMARY KEY AUTOINCREMENT, checked_at TEXT NOT NULL);
+    CREATE TABLE status_page_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, status TEXT NOT NULL,
+      scope_type TEXT NOT NULL, scope_monitor_ids TEXT NOT NULL, scope_group TEXT NOT NULL,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, resolved_at TEXT
+    );
+    CREATE TABLE status_page_event_updates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, event_id INTEGER NOT NULL,
+      status TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL
+    );
   `);
   return db;
 }
@@ -57,6 +72,9 @@ function memoryDb(t: TestContext): Database {
 function captureDb(db: Database, failSql = ''): { db: PlatformDatabase; capture: Capture } {
   const capture: Capture = { prepares: [], runs: [] };
   const wrapped = {
+    exec(sql: string) {
+      db.exec(sql);
+    },
     prepare(sql: string) {
       capture.prepares.push(sql);
       if (failSql && sql.includes(failSql)) throw new Error(`injected ${failSql}`);
@@ -358,4 +376,133 @@ test('主机采样/安装短链/服务心跳清理：SQL 边界、参数与分�
   const beatRun = capture.runs.find((run) => run.sql.includes('DELETE FROM service_heartbeats'));
   assert.deepEqual(beatRun?.params, [iso(NOW - 30 * DAY), RETENTION_BATCH_SIZE]);
   assert.match(String(beatRun?.sql), /ORDER BY id LIMIT \?/);
+});
+
+/* ------------------------- 状态页事件保留清理（AC-01） ------------------------- */
+
+interface EventSeed {
+  status: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+function insertStatusEvent(db: Database, seed: EventSeed): number {
+  const info = db
+    .prepare(
+      `INSERT INTO status_page_events
+         (title, status, scope_type, scope_monitor_ids, scope_group, created_at, updated_at, resolved_at)
+       VALUES ('事件', ?, 'monitor', '[]', '', ?, ?, ?)`,
+    )
+    .run(seed.status, seed.createdAt, seed.resolvedAt || seed.createdAt, seed.resolvedAt);
+  return Number(info.lastInsertRowid);
+}
+
+function insertStatusUpdates(db: Database, eventId: number, count: number): void {
+  const statement = db.prepare(
+    'INSERT INTO status_page_event_updates (event_id, status, note, created_at) VALUES (?, ?, ?, ?)',
+  );
+  for (let index = 0; index < count; index += 1) {
+    statement.run(eventId, 'monitoring', `update-${index}`, iso(NOW - 92 * DAY));
+  }
+}
+
+function eventIds(db: Database): number[] {
+  return (
+    db.prepare('SELECT id FROM status_page_events ORDER BY id').all() as Array<{ id: number }>
+  ).map((row) => Number(row.id));
+}
+
+function orphanUpdates(db: Database): number {
+  return Number(
+    (
+      db
+        .prepare(
+          'SELECT COUNT(*) AS n FROM status_page_event_updates WHERE event_id NOT IN (SELECT id FROM status_page_events)',
+        )
+        .get() as { n: number }
+    ).n,
+  );
+}
+
+function visibleIdsOf(db: Database): number[] {
+  return listEventRows(db as unknown as PlatformDatabase).map((event) => event.id);
+}
+
+test('状态页事件保留清理：注册存在、固定 90 天、已恢复且恢复满保留期才删', (t) => {
+  const db = memoryDb(t);
+  assert.equal(STATUS_EVENT_RETENTION_DAYS, 90, '保留期固定 90 天');
+  assert.ok(
+    BACKGROUND_TASK_NAMES.includes('startStatusEventRetention'),
+    '后台任务清单包含状态页事件清理',
+  );
+  const resolved = (daysAgo: number, createdDaysAgo = 100): EventSeed => ({
+    status: 'resolved',
+    createdAt: iso(NOW - createdDaysAgo * DAY),
+    resolvedAt: iso(NOW - daysAgo * DAY),
+  });
+  // a) 已恢复 91 天前（>90，带 3 条更新）→ 删；b) 监控中 200 天 → 留；
+  // c) 长事故刚恢复（创建 100 天前、恢复 10 天前）→ 留；d) 恢复 89 天前 → 留；
+  // e) 已恢复但恢复时间为空 → 留；f) 恰好 90 天前（= 边界）→ 留。
+  const eventA = insertStatusEvent(db, resolved(91));
+  insertStatusUpdates(db, eventA, 3);
+  const eventB = insertStatusEvent(db, {
+    status: 'monitoring',
+    createdAt: iso(NOW - 200 * DAY),
+    resolvedAt: null,
+  });
+  const eventC = insertStatusEvent(db, resolved(10));
+  const eventD = insertStatusEvent(db, resolved(89));
+  const eventE = insertStatusEvent(db, {
+    status: 'resolved',
+    createdAt: iso(NOW - 100 * DAY),
+    resolvedAt: null,
+  });
+  const eventF = insertStatusEvent(db, resolved(90));
+
+  const before = visibleIdsOf(db);
+  const removed = runStatusEventRetentionCycle({ db, clock: () => NOW });
+
+  assert.equal(removed, 1);
+  assert.equal(orphanUpdates(db), 0, '无孤儿更新行：a 的时间线一并删除');
+  assert.equal(
+    Number(
+      (db.prepare('SELECT COUNT(*) AS n FROM status_page_event_updates').get() as { n: number }).n,
+    ),
+    0,
+  );
+  // 公开列表口径（进行中在前、已恢复按 updated_at 倒序）清理前后对比：
+  assert.deepEqual(visibleIdsOf(db), [eventB, eventC, eventD, eventF, eventE]);
+  assert.deepEqual(
+    [...before].sort((x, y) => x - y),
+    [...visibleIdsOf(db), eventA].sort((x, y) => x - y),
+    '公开事件列表清理前后仅少一条（a）',
+  );
+});
+
+test('状态页事件保留清理：失败只记告警，事件与时间线原样保留', (t) => {
+  const db = memoryDb(t);
+  const event = insertStatusEvent(db, {
+    status: 'resolved',
+    createdAt: iso(NOW - 100 * DAY),
+    resolvedAt: iso(NOW - 91 * DAY),
+  });
+  insertStatusUpdates(db, event, 2);
+  const warns: Array<{ message: string; fields?: Record<string, unknown> }> = [];
+  const { db: wrapped } = captureDb(db, 'status_page_event_updates');
+  const removed = runStatusEventRetentionCycle({
+    db: wrapped,
+    clock: () => NOW,
+    log: { warn: (message, fields) => warns.push({ message, fields }) },
+  });
+  assert.equal(removed, 0);
+  assert.deepEqual(eventIds(db), [event], '事务回滚：事件行与时间线一并保留');
+  assert.equal(
+    Number(
+      (db.prepare('SELECT COUNT(*) AS n FROM status_page_event_updates').get() as { n: number }).n,
+    ),
+    2,
+  );
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].message, /status_page_events/);
+  assert.deepEqual(Object.keys(warns[0].fields || {}).sort(), ['code', 'name']);
 });

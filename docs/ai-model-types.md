@@ -56,22 +56,23 @@ supersedes: []
 AI 聚合 `config = { mode, targets[], budget? }`：
 
 - `mode`：`primary_backup`（主备）或 `regular`（常规）；创建后可在编辑器中切换，切换保留 targets。
-- `targets[] = { resourceId, model, type, priority, weight }`：指向具体模型行；`model` 是上游模型名，`type` 是 8 类之一；目标身份 `resourceId + model + type` 在聚合内唯一且必须唯一定位模型行。
+- `targets[] = { resourceId, model, type, mapping, priority, weight }`：指向具体模型行并绑定一个对外名；`model` 是上游模型名，`type` 是 8 类之一，`mapping` 是对外名（客户端请求用的 model 名）。目标身份 `resourceId + model + type + mapping` 在聚合内唯一，必须唯一定位模型行且 `mapping` 逐字、区分大小写命中该行 `mappings` 之一；同一模型行的不同对外名各自一条目标、可并存。
+- `mapping` 失效：定位不到模型行，或资源侧删除/改名了该对外名（`mapping` 不在其 `mappings` 中），目标即失效——不参与路由与公开清单、编辑器标失效并阻断保存；不自动改写成该行其它对外名、不自动删除；资源侧恢复该对外名后目标自动恢复可用。
 - `priority` / `weight` 为 1–100 整数，默认 10；只在**常规**模式生效：`priority` 数字越大越先，同 `priority` 层按 `weight` 比例不放回抽样。**主备**模式两者都不参与路由（编辑器隐藏输入、值保留，切到常规立即生效；隐藏字段的非法值不阻断保存，按默认 10 保存）。
-- 目标池覆盖全部模型类型；一个聚合地址按入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。
+- 目标池覆盖全部模型类型；一个聚合地址按入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。保存时 `mapping` 缺失、空白或不在该模型行内返回 422 并指明目标序号与原因（不自动补全/展开）；四元组重复返回 422「同一目标不能重复添加」。没有 `targets` 的旧配置首次保存时按旧键派生，结果同样每个对外名一条、`priority`/`weight` 同值。
 
 路由按入站路径决定类型：`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`、`count_tokens` = chat；`embeddings` = embedding；`rerank` = rerank；`audio/speech` = tts；`audio/transcriptions` = asr；`images/generations` = image；`videos*` = video；`moderations` = moderation。一个 `/ai/<slug>` 可同时包含多类目标。
 
-两种模式的选行语义（2026-11-29 冻结）：
+两种模式的选行语义（2026-11-29 冻结；2026-12-22 起 按 `target.mapping` 匹配）：
 
-- **主备（`primary_backup`）**：完全忽略客户端 `model`（空、任意值、命中某目标对外名结果相同），从 `targets[]` 下标 0 开始取第一个可用且端点兼容的同类型目标；`priority` / `weight` 不参与。名称未命中不再 404；该类型在 `targets[]` 中没有任何目标才返回 404；有目标但全部失效/停用/无密钥/冷却返回 503，有可尝试目标但端点全不兼容返回 400，503/400 使用池级文案（不点名客户端模型）。chat 入口缺 `model` 仍由协议校验返回 400。
-- **常规（`regular`）**：客户端 `model` trim 后与目标行 mappings 精确匹配、区分大小写，只保留命中目标，未命中 404（OpenAI/Responses 带 `error.code=model_not_found`，Anthropic 不带）；命中目标内按 `priority` 降序分层、同层按 `weight` 比例不放回抽样。不带 `model` 的入站（协议允许时）使用该类型全部兼容目标。
+- **主备（`primary_backup`）**：完全忽略客户端 `model`（空、任意值、命中某目标对外名结果相同），从 `targets[]` 下标 0 开始取第一个可用且端点兼容的同类型目标；每个对外名目标各占一跳（同一模型行的多个对外名各尝试一次）；`priority` / `weight` 不参与。名称未命中不再 404；该类型在 `targets[]` 中没有任何目标才返回 404；有目标但全部失效/停用/无密钥/冷却返回 503，有可尝试目标但端点全不兼容返回 400，503/400 使用池级文案（不点名客户端模型）。chat 入口缺 `model` 仍由协议校验返回 400。
+- **常规（`regular`）**：客户端 `model` trim 后与 `target.mapping` 精确匹配、区分大小写，只保留命中目标，未命中 404（OpenAI/Responses 带 `error.code=model_not_found`，Anthropic 不带）；命中目标内按 `priority` 降序分层、同层按 `weight` 比例不放回抽样。不带 `model` 的入站（协议允许时）使用该类型全部兼容目标。只有添加为目标的对外名才可路由；资源侧新增对外名不会自动加入聚合，需在聚合里添加该目标。
 
 两种模式都会排除资源停用、行停用、无可用密钥、冷却中或端点不兼容的目标；失败切换与多 Key 轮换规则一致。
 
 ## 3. 公开网关入口
 
-非对话入口统一使用 `POST` + `Authorization: Bearer $SUBDECK_KEY`，直通上游并保留上游状态码与响应体（JSON 或二进制）；客户端 `model` 在**常规**模式按目标行 mappings 精确匹配、未命中返回 404，**主备**模式忽略名称并按该类型 `targets[]` 顺序选择；不带 `model` 时使用该类型全部兼容目标（主备即顺序第一）。错误方法返回 405 + `Allow: POST, OPTIONS`；`OPTIONS` 204；未知路径 JSON 404。
+非对话入口统一使用 `POST` + `Authorization: Bearer $SUBDECK_KEY`，直通上游并保留上游状态码与响应体（JSON 或二进制）；客户端 `model` 在**常规**模式按 `target.mapping` 精确匹配、未命中返回 404，**主备**模式忽略名称并按该类型 `targets[]` 顺序选择；不带 `model` 时使用该类型全部兼容目标（主备即顺序第一）。错误方法返回 405 + `Allow: POST, OPTIONS`；`OPTIONS` 204；未知路径 JSON 404。
 
 | 入口 | 类型 | 说明 |
 |---|---|---|
@@ -87,7 +88,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 ### 3.1 视频三段式与签名 ID
 
-- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。访问日志中新旧两种签名 ID 形状（JWS 与旧 `sdv1.` 三段自写格式）均替换为 `[signed]`。签名 payload 携带 `exp`（签发时间 + 24 小时，常量 `VIDEO_ID_TTL_SECONDS` 可调），过期 ID 验签拒绝并按「视频任务不存在」返回 `404`；客户端需在 24 小时内完成取回，过期后重新发起视频生成。
+- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`（即命中目标的 `mapping`）；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行、对外名，且聚合中仍存在该对外名的 video 目标（四元组归属；模型行属于聚合但该对外名目标已被移除时一律 404）；查询/下载从签名取对外名写日志，上游名不变。访问日志中新旧两种签名 ID 形状（JWS 与旧 `sdv1.` 三段自写格式）均替换为 `[signed]`。签名 payload 携带 `exp`（签发时间 + 24 小时，常量 `VIDEO_ID_TTL_SECONDS` 可调），过期 ID 验签拒绝并按「视频任务不存在」返回 `404`；客户端需在 24 小时内完成取回，过期后重新发起视频生成。
 - 查询：`GET /v1/videos/{id}`；下载：`GET /v1/videos/{id}/content`。
 - 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。聚合密钥鉴权先于方法检查：无有效聚合凭据时 HEAD/GET 均先经 401/404，405 适用于已通过聚合鉴权的请求。
 - 下载流式转发，不缓存、不落盘，单次上限 512MB；保留上游 `content-type`。
@@ -231,7 +232,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 模型行按 `model + 有效类型` 去重：mappings 取并集、端点优先第一条非空、pricing 优先第一条已配置、enabled 为任一行；每行写显式 `type`。不同上游模型的同名 mapping（含跨类型）按资源内唯一保留第一处并记录，不改名。
 - 密钥池：组内 `ai_upstream_keys` 按旧资源 id、旧 sort/id 排序，按 `key_cipher` 去重后写入新资源，`sort` 从 1 递增，保留 enabled/weight/冷却等列语义；`resources.ai_key` 镜像第一把密文。
 - 旧资源写 `merged_into = 新资源 id` 归档，不物理删除；资源列表/计数与 AI 工具列表隐藏归档行，按 id 的详情/版本历史仍可读。
-- 所有 `kind='ai'` 聚合的 `config.targets` 直接重映射旧 resourceId→新 id，按 `(resourceId, model, type)` 去重并保留 max priority / max weight；`mode`/`budget`/旧 `modelIds/strategy/failover/modelWeights` 原样保留。
+- 所有 `kind='ai'` 聚合的 `config.targets` 直接重映射旧 resourceId→新 id，按 `(resourceId, model, type)` 去重并保留 max priority / max weight；`mode`/`budget`/旧 `modelIds/strategy/failover/modelWeights` 原样保留。（本次迁移执行时聚合目标尚无 `mapping` 维度；后续版本目标身份为四元组，由迁移 014 把存量目标按模型行 `mappings` 展开为每对外名一条——同 base URL 合并的去重键不含 `mapping`，不会合并同行不同对外名的目标。）
 - 全部写入同一事务；失败回滚且不写 marker，下次启动重试；二次启动零变化。备份沿用发布口径转换在同一次启动中生成的备份，不重复大备份。
 
 ### 4.12 Thinking 策略（资源级）

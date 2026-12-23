@@ -14,6 +14,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
@@ -64,6 +65,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -141,7 +143,16 @@ async function setup(t: TestContext, handler: UpstreamHandler) {
       seedAiAggregate(db, {
         slug: 'msg-agg',
         token: 'msg-token',
-        targets: [{ resourceId, model: 'claude-up', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-up',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
       } as SeedAggregateOptions);
     },
   });
@@ -372,7 +383,10 @@ test('B5a-AC-02：count_tokens 上游成功与本地估算回退、不计费', a
     Number(requireRow(env.context.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n),
     0,
   );
-  const logs = accessLogRows(env.context.db, { slug: 'msg-agg' });
+  const logs = accessLogRows(env.context.db, {
+    slug: 'msg-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  });
   assert.ok(logs.some((row: AccessRow) => row.variant === '/v1/messages/count_tokens'));
 });
 
@@ -407,9 +421,10 @@ function abortMessagesStream(env: Awaited<ReturnType<typeof setup>>) {
   });
 }
 
-async function waitFor499(db: B5aContext['db']) {
+async function waitFor499(db: B5aContext['db'], app?: unknown) {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));
+    if (app) flushAppAccessLogs(app);
     const row = accessLogRows(db, { slug: 'msg-agg' }).find(
       (item: AccessRow) => item.status === 499,
     );
@@ -429,7 +444,7 @@ test('B5a-AC-02：客户端首帧后断开记 499，取消上游且日志不写�
     res.on('close', () => {});
   });
   await abortMessagesStream(env);
-  const row = await waitFor499(env.context.db);
+  const row = await waitFor499(env.context.db, env.context.app);
   assert.ok(row, '应记录 499');
   assert.equal(row.is_stream, 1);
   const detail = JSON.parse(row.detail);

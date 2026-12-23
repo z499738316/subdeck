@@ -6,10 +6,14 @@ import {
   applyFilters,
   countResources,
   filterFromPath,
+  isNarrowedFilterState,
   listQueryOf,
   mainFilterOf,
   matchesFilter,
   searchResources,
+  type AiEnabledFilter,
+  type AiTypeFilter,
+  type FilterKey,
 } from './resource-filters';
 
 function makeResource(
@@ -148,5 +152,39 @@ describe('search and combined filtering', () => {
     expect(applyFilters(resources, { filter: 'ai_model', query: '', aiType: 'tts' })).toHaveLength(
       0,
     );
+  });
+});
+
+describe('isNarrowedFilterState（裁决二：缩窄态判定）', () => {
+  const base = {
+    query: '',
+    filter: 'all' as FilterKey,
+    aiType: 'all' as AiTypeFilter,
+    aiEnabled: 'all' as AiEnabledFilter,
+  };
+
+  it('is false when only a main tab is selected', () => {
+    expect(isNarrowedFilterState(base)).toBe(false);
+    expect(isNarrowedFilterState({ ...base, filter: 'rules' })).toBe(false);
+    expect(isNarrowedFilterState({ ...base, filter: 'ai_model' })).toBe(false);
+    expect(isNarrowedFilterState({ ...base, filter: 'subscriptions' })).toBe(false);
+    expect(isNarrowedFilterState({ ...base, filter: 'mcp' })).toBe(false);
+  });
+
+  it('is true when the search keyword is non-blank (trim)', () => {
+    expect(isNarrowedFilterState({ ...base, query: '规则' })).toBe(true);
+    expect(isNarrowedFilterState({ ...base, query: '   ' })).toBe(false);
+  });
+
+  it('is true when a rule sub-type filter is active', () => {
+    for (const filter of ['rules:proxy', 'rules:replace', 'rules:toc'] as FilterKey[]) {
+      expect(isNarrowedFilterState({ ...base, filter })).toBe(true);
+    }
+  });
+
+  it('is true when an AI type or enabled filter is active', () => {
+    expect(isNarrowedFilterState({ ...base, aiType: 'chat' })).toBe(true);
+    expect(isNarrowedFilterState({ ...base, aiEnabled: 'on' })).toBe(true);
+    expect(isNarrowedFilterState({ ...base, aiEnabled: 'off' })).toBe(true);
   });
 });

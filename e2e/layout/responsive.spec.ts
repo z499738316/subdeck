@@ -112,6 +112,21 @@ async function seedAccessLog(): Promise<void> {
       fixtures.aggRules.accessToken,
     )}`,
   );
+  // 日志落库走有界队列（W1-2）：打开日志页前先轮询接口等到行出现（前端列表不自动重拉）。
+  await expect
+    .poll(
+      async () => {
+        const listed = await api.get(
+          `/api/v1/logs/access?kind=rules&range=24h&pageSize=100&q=${encodeURIComponent(
+            fixtures.aggRules.slug,
+          )}`,
+        );
+        expect(listed.status()).toBe(200);
+        return (((await listed.json()) as { data?: unknown[] }).data ?? []).length;
+      },
+      { timeout: 5_000 },
+    )
+    .toBeGreaterThanOrEqual(1);
 }
 
 async function assertMobileShell(page: Page): Promise<void> {

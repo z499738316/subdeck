@@ -274,7 +274,7 @@ describe('「全部」列表·只渲染资源卡与服务端计数', () => {
     expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
     expect(screen.queryByTestId('resources-extra-grid')).toBeNull();
     // 「全部」= 资源总数；订阅/MCP 各自标签取各自服务端计数。
-    expect(chipText('filter-all')).toBe('全部1');
+    expect(chipText('filter-all')).toBe('全部不含代理订阅与 MCP1');
     expect(chipText('filter-subscriptions')).toBe('代理订阅1');
     expect(chipText('filter-mcp')).toBe('MCP2');
     expect(screen.getByText('共 1 个结果')).toBeInTheDocument();
@@ -298,7 +298,7 @@ describe('「全部」列表·只渲染资源卡与服务端计数', () => {
     expect(screen.getByTestId('stat-resource-total').textContent).toContain('7');
     expect(screen.getByTestId('stat-resource-enabled').textContent).toContain('5');
     expect(screen.getByTestId('stat-resource-disabled').textContent).toContain('2');
-    expect(chipText('filter-all')).toBe('全部7');
+    expect(chipText('filter-all')).toBe('全部不含代理订阅与 MCP7');
     expect(chipText('filter-rules')).toBe('规则3');
     expect(chipText('filter-tvbox_json')).toBe('TVBox2');
     expect(chipText('filter-legado_book_source')).toBe('书源1');
@@ -372,7 +372,8 @@ describe('「全部」列表·AI 卡与服务端搜索', () => {
       expect.objectContaining({ page: 1, pageSize: 50, q: 'weather' }),
       expect.anything(),
     );
-    expect(screen.getByText('共 0 个结果')).toBeInTheDocument();
+    // 搜索词非空为缩窄态（裁决二）：措辞改为「匹配 N 个结果」。
+    expect(screen.getByText('匹配 0 个结果')).toBeInTheDocument();
   });
 });
 
@@ -385,7 +386,7 @@ describe('「全部」列表·MCP 计数加载与失败', () => {
     expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
     await waitFor(() => expect(chipText('filter-mcp')).toBe('MCP—'));
     expect(screen.queryByText('MCP 服务加载中…')).toBeNull();
-    expect(chipText('filter-all')).toBe('全部1');
+    expect(chipText('filter-all')).toBe('全部不含代理订阅与 MCP1');
   });
 
   it('isolates MCP failures to a dash count without blocking resources', async () => {
@@ -394,7 +395,7 @@ describe('「全部」列表·MCP 计数加载与失败', () => {
     expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
     await waitFor(() => expect(chipText('filter-mcp')).toBe('MCP—'));
     expect(screen.queryByText(/MCP 服务加载失败/)).toBeNull();
-    expect(chipText('filter-all')).toBe('全部1');
+    expect(chipText('filter-all')).toBe('全部不含代理订阅与 MCP1');
   });
 });
 
@@ -409,7 +410,7 @@ describe('「全部」列表·订阅不在混排列表内', () => {
     expect(empty.textContent).toContain('没有匹配的结果。');
     expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
     expect(chipText('filter-subscriptions')).toBe('代理订阅1');
-    expect(screen.getByText('共 0 个结果')).toBeInTheDocument();
+    expect(screen.getByText('匹配 0 个结果')).toBeInTheDocument();
   });
 });
 
@@ -542,5 +543,52 @@ describe('「全部」列表·R6 AI 卡密钥不外露', () => {
       node.getAttribute('aria-label'),
     );
     for (const label of labels) expect(label).not.toContain('SECRET');
+  });
+});
+
+describe('「全部」列表·口径提示与缩窄态（裁决二）', () => {
+  beforeEach(resetDefaults);
+
+  it('「全部」tab 有悬停 title 与读屏描述；非缩窄态计数不弱化且文案为「共 N 个结果」', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/' });
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    const allChip = screen.getByTestId('filter-all').closest('button')!;
+    expect(allChip).toHaveAttribute('title', '不含代理订阅与 MCP');
+    expect(allChip.querySelector('.sr-only')?.textContent).toBe('不含代理订阅与 MCP');
+    expect(allChip).toHaveAttribute('aria-describedby', 'resource-type-nav-all-hint');
+    const count = allChip.querySelector('.num');
+    expect(count).toHaveClass('text-muted');
+    expect(count).not.toHaveClass('text-dim');
+    expect(screen.getByText('共 1 个结果')).toBeInTheDocument();
+    // 主 tab 之外的其他 chip 无提示。
+    expect(screen.getByTestId('filter-rules').closest('button')).not.toHaveAttribute('title');
+  });
+
+  it('搜索词非空为缩窄态：tab 计数弱化、工具栏改「匹配 N 个结果」，清除后恢复', async () => {
+    const { unmount } = renderWithProviders(<ResourcesPage />, { route: '/?q=示例' });
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    const allChip = screen.getByTestId('filter-all').closest('button')!;
+    expect(allChip.querySelector('.num')).toHaveClass('text-dim');
+    expect(allChip.querySelector('.num')).not.toHaveClass('text-muted');
+    expect(allChip).toHaveAttribute('title', '不含代理订阅与 MCP');
+    expect(screen.getByText('匹配 1 个结果')).toBeInTheDocument();
+    unmount();
+
+    // 清除搜索词后恢复非缩窄态。
+    renderWithProviders(<ResourcesPage />, { route: '/' });
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    const chip = screen.getByTestId('filter-all').closest('button')!;
+    expect(chip.querySelector('.num')).toHaveClass('text-muted');
+    expect(chip.querySelector('.num')).not.toHaveClass('text-dim');
+    expect(screen.getByText('共 1 个结果')).toBeInTheDocument();
+  });
+
+  it('规则子类型筛选同为缩窄态：计数弱化且工具栏改「匹配 N 个结果」', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/rules/proxy' });
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    expect(screen.getByTestId('filter-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-dim',
+    );
+    expect(screen.getByText('匹配 1 个结果')).toBeInTheDocument();
   });
 });

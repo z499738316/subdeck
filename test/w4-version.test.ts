@@ -1,7 +1,8 @@
 /**
  * W4 版本收尾（AC-V-01）：
- * - package.json / src/infra/config.ts / lock / README / mcp 兜底 / CHANGELOG 当前段版本必须一致
- *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.ts）；
+ * - package.json / src/infra/config.ts / lock / README / CHANGELOG 当前段版本必须一致
+ *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.ts；
+ *   mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除，仅有反向断言）；
  * - 本地启动 server.js 后 /health 必须返回同一版本；
  * - Vite 构建产物从根路径加载（public/index.html + /assets/*），旧 /deck 入口 404。
  *
@@ -214,13 +215,13 @@ test('版本位点一致性：README 当前版本', () => {
   assert.match(read('README.md'), pattern, syncMessage('README.md「当前版本：**x**」'));
 });
 
-test('版本位点一致性：mcp-server 兜底版本', () => {
-  // mcp-server 的兜底版本必须同步，避免 package.json 读取失败时 MCP initialize 返回旧版本。
-  const pattern = new RegExp(`packageInfo\\.version \\|\\| '${escapeRe(PKG_VERSION)}'`);
-  assert.match(
-    read('src', 'modules', 'mcp-server', 'core', 'constants.ts'),
-    pattern,
-    syncMessage("src/modules/mcp-server/core/constants.ts 兜底 packageInfo.version || 'x'"),
+test('版本位点一致性：mcp-server 兜底常量已移除，路径不存在', () => {
+  // 2026-12-22（4.30 体检批 2）：发版位点 6 → 5，兜底常量文件已删除；
+  // MCP serverInfo.version 直接读 package.json（src/infra/config.ts），不再有字面量兜底位点。
+  assert.equal(
+    fs.existsSync(path.join(root, 'src', 'modules', 'mcp-server')),
+    false,
+    'src/modules/mcp-server/ 必须已删除（发版白名单不再含该位点，勿恢复兜底常量）',
   );
 });
 

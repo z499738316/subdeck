@@ -42,51 +42,70 @@ function oldMigrationsDir(t: TestContext) {
   return dir;
 }
 
+function assertFreshSamplesSchema(db: ReturnType<typeof initDb>['db']) {
+  const columns = db.prepare('PRAGMA table_info(ai_request_samples)').all();
+  assert.equal(columns.length, 33);
+  const sqlRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_request_samples'")
+    .get();
+  assert.ok(sqlRow);
+  const sql = sqlRow.sql as string;
+  for (const keyword of [
+    '"body"',
+    '"detail"',
+    'prompt',
+    'user_agent',
+    'authorization',
+    'access_key',
+    'upstream_key',
+  ]) {
+    assert.equal(sql.includes(keyword), false, `迁移不得含 ${keyword}`);
+  }
+  assert.match(sql, /error_category[\s\S]*CHECK/);
+  assert.match(sql, /stop_reason[\s\S]*CHECK/);
+  const indexes = db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='ai_request_samples' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .all()
+    .map((row) => row.name);
+  assert.deepEqual(indexes, ['idx_ai_request_samples_created', 'idx_ai_request_samples_request']);
+  const firstCount = db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get();
+  assert.ok(firstCount);
+  assert.equal(firstCount.n, 0);
+}
+
 test('空库应用 007–009：表/索引/CHECK、记录与幂等', (t) => {
   const dataDir = makeTempDir(t, 'subdeck-sampling-migration-');
   const first = initDb({ dataDir });
   try {
     assert.deepEqual(
       first.applied.map((item) => item.version),
-      ['001', '002', '003', '004', '005', '006', '007', '008', '009', '010', '011', '012', '013'],
+      [
+        '001',
+        '002',
+        '003',
+        '004',
+        '005',
+        '006',
+        '007',
+        '008',
+        '009',
+        '010',
+        '011',
+        '012',
+        '013',
+        '014',
+      ],
     );
-    const columns = first.db.prepare('PRAGMA table_info(ai_request_samples)').all();
-    assert.equal(columns.length, 33);
-    const sqlRow = first.db
-      .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_request_samples'")
-      .get();
-    assert.ok(sqlRow);
-    const sql = sqlRow.sql as string;
-    for (const keyword of [
-      '"body"',
-      '"detail"',
-      'prompt',
-      'user_agent',
-      'authorization',
-      'access_key',
-      'upstream_key',
-    ]) {
-      assert.equal(sql.includes(keyword), false, `迁移不得含 ${keyword}`);
-    }
-    assert.match(sql, /error_category[\s\S]*CHECK/);
-    assert.match(sql, /stop_reason[\s\S]*CHECK/);
-    const indexes = first.db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='ai_request_samples' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-      )
-      .all()
-      .map((row) => row.name);
-    assert.deepEqual(indexes, ['idx_ai_request_samples_created', 'idx_ai_request_samples_request']);
-    const firstCount = first.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get();
-    assert.ok(firstCount);
-    assert.equal(firstCount.n, 0);
+    assertFreshSamplesSchema(first.db);
   } finally {
     first.db.close();
   }
   const second = initDb({ dataDir });
   try {
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skipped.length, 13);
+    assert.equal(second.skipped.length, 14);
   } finally {
     second.db.close();
   }
@@ -134,7 +153,7 @@ test('4.10.0 等价库升级：只应用 007–009，既有数据逐行不变、
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['007', '008', '009', '010', '011', '012', '013'],
+      ['007', '008', '009', '010', '011', '012', '013', '014'],
     );
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM aggregates ORDER BY id').all(), aggregates);
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM settings ORDER BY key').all(), settings);
@@ -157,7 +176,7 @@ test('旧迁移集面对 007 库：MIGRATION_FILE_MISSING fail-fast，库不被�
   );
   const check = initDb({ dataDir });
   try {
-    assert.equal(check.skipped.length, 13);
+    assert.equal(check.skipped.length, 14);
   } finally {
     check.db.close();
   }
@@ -197,7 +216,7 @@ test('迁移 runner 幂等：二次 apply 记录不变', (t) => {
   const databasePath = path.join(makeTempDir(t, 'subdeck-sampling-cli-'), 'subdeck.db');
   const first = applyMigrations({ databasePath, migrationsDir: SQL_DIR });
   const second = applyMigrations({ databasePath, migrationsDir: SQL_DIR });
-  assert.equal(first.applied.length, 13);
+  assert.equal(first.applied.length, 14);
   assert.equal(second.applied.length, 0);
-  assert.equal(second.skipped.length, 13);
+  assert.equal(second.skipped.length, 14);
 });

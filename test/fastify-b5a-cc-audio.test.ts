@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import {
   closeB5a,
   createB5aApp,
@@ -57,6 +58,7 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -127,8 +129,22 @@ function seedAudio(db: B5aContext['db'], key: B5aContext['key'], port: number) {
     slug: 'audio-agg',
     token: 'audio-token',
     targets: [
-      { resourceId: ttsId, model: 'tts-up', type: 'tts', priority: 10, weight: 10 },
-      { resourceId: asrId, model: 'asr-up', type: 'asr', priority: 10, weight: 10 },
+      {
+        resourceId: ttsId,
+        model: 'tts-up',
+        mapping: 'tts-model',
+        type: 'tts',
+        priority: 10,
+        weight: 10,
+      },
+      {
+        resourceId: asrId,
+        model: 'asr-up',
+        mapping: 'asr-model',
+        type: 'asr',
+        priority: 10,
+        weight: 10,
+      },
     ],
   } as SeedAggregateOptions);
 }
@@ -480,6 +496,7 @@ test('C1-A4：ASR 读取超过 60s deadline 返回 408 asr_upload_timeout，释�
     });
     assert.equal(recovered.statusCode, 200, recovered.payload);
     assert.equal(env.calls.length, 1);
+    flushAppAccessLogs(env.context.app);
     const logs = env.context.db
       .prepare('SELECT COUNT(*) AS n FROM access_logs WHERE slug = ?')
       .get('audio-agg') as { n: number };

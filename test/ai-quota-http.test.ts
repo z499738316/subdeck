@@ -62,6 +62,7 @@ type AiAggregateSeed = {
     resourceId: number;
     model: string;
     type: string;
+    mapping: string;
     priority: number;
     weight: number;
   }>;
@@ -151,7 +152,16 @@ function seedQuota({
     slug: 'quota-agg',
     token: TOKEN_A,
     budget,
-    targets: [{ resourceId, model: 'quota-model', type: 'chat', priority: 10, weight: 10 }],
+    targets: [
+      {
+        resourceId,
+        model: 'quota-model',
+        mapping: 'quota-model',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
   } as AiAggregateSeed);
 }
 

@@ -6,7 +6,11 @@ export const TAR_BLOCK = 512;
 export const TAR_MAX_OCTAL_11 = 0o77777777777;
 export const TAR_MAX_ID = 0o7777777;
 export const TAR_MAX_MODE = 0o7777;
-export const TAR_DEFAULT_TRAILING_ZERO_BYTES = 10240;
+// 标准 tar 写入器（git archive/GitHub codeload、GNU tar、bsdtar、Python tarfile）按
+// 记录大小（默认 20 块 = 10240 字节）补零；当 1024 字节结束标记跨记录边界时，
+// 写入器会先补齐当前记录再写一整段新记录填充，尾部零填充实测可达 10752 字节。
+// 上限取两个记录段（20480），既覆盖全部标准写入器，又保持对无限零填充的防御。
+export const TAR_DEFAULT_TRAILING_ZERO_BYTES = 20480;
 export const TAR_NAME_MAX_BYTES = 100;
 export const TAR_PREFIX_MAX_BYTES = 155;
 const NESTED_NAME_MAX_BYTES = 255;

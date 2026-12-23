@@ -357,9 +357,9 @@ async function assertKeyStats(context: Context, aggregateId: number) {
   const keys: AccessKeyRef[] = json(
     await context.request('GET', `/api/v1/aggregates/${aggregateId}/keys`),
   ).data;
-  const defaultKey = keys.find((item) => item.isLegacy);
+  const defaultKey = keys.find((item) => item.name === '默认密钥');
   assert.ok(defaultKey, '缺少默认密钥');
-  const second = keys.find((item) => !item.isLegacy);
+  const second = keys.find((item) => item.name === '第二枚');
   assert.ok(second, '缺少第二枚密钥');
   const row = context.db
     .prepare('SELECT last_used_at, request_count FROM aggregate_access_keys WHERE id = ?')

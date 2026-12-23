@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { auditActionLabel, BUDGET_STATUS_LABELS, FIELD_LABELS, fieldLabel } from './logs-labels';
+import {
+  auditActionLabel,
+  auditActionTone,
+  BUDGET_STATUS_LABELS,
+  FIELD_LABELS,
+  fieldLabel,
+} from './logs-labels';
 
 describe('密钥用量/预算与版本恢复标签', () => {
   it('budget 字段标签与恢复事件标签可读', () => {
@@ -23,5 +29,14 @@ describe('密钥用量/预算与版本恢复标签', () => {
       limit: '超限',
       paused: '暂停',
     });
+  });
+
+  it('pat.purge 显示中文动作与危险色，revokedAt 字段标签为吊销时间（无原文兜底）', () => {
+    expect(auditActionLabel('pat.purge')).toBe('删除访问令牌');
+    expect(auditActionLabel('pat.purge')).not.toBe('pat.purge');
+    expect(auditActionTone('pat.purge')).toBe('danger');
+    expect(FIELD_LABELS.revokedAt).toBe('吊销时间');
+    expect(fieldLabel({ field: 'revokedAt' })).toBe('吊销时间');
+    expect(fieldLabel({ field: 'revokedAt' })).not.toBe('revokedAt');
   });
 });

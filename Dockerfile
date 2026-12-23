@@ -87,6 +87,7 @@ COPY LICENSE THIRD_PARTY_NOTICES.md ./
 COPY scripts/build-backend.ts \
      scripts/db-migrate.ts \
      scripts/db-backup.ts \
+     scripts/db-backup-verify.ts \
      scripts/db-restore.ts \
      scripts/backup-decrypt.ts \
      scripts/migrate-2.10.2-to-3.0.ts \

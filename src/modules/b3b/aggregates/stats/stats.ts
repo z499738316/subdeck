@@ -159,9 +159,9 @@ function bookSourceStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
 }
 
 /*
- * AI 聚合统计（目标视角）：
+ * AI 聚合统计（目标视角，方案 B 对外名粒度）：
  * - targets：配置中全部目标（含失效目标）；
- * - names：可解析目标的对外名（mappings）去重；
+ * - names：可解析目标的对外名（target.mapping）去重；
  * - enabledTargets：可解析且资源/行启用；
  * - healthy：enabledTargets 且资源有可用密钥（auth=none 视为可用）；
  * - mode：读取归一后的模式；scene 不再读取/输出。
@@ -178,7 +178,7 @@ function aiStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
     const hit = resolveTargetRow(target, targetResourceOf(resource));
     if (!hit.ok) continue;
     if (!resource || !hit.row) continue;
-    for (const mapping of hit.row.mappings) names.add(mapping);
+    names.add(target.mapping);
     if (!resource.enabled || !hit.row.enabled) continue;
     enabledTargets += 1;
     if (resource.ai?.auth === 'none' || resource.ai?.hasKey) healthy += 1;

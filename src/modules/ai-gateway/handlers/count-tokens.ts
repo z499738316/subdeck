@@ -61,7 +61,12 @@ type CountTokensKeyOutcome = 'success' | 'retry' | 'retry_timeout' | 'stop';
 interface CountTokensCandidate {
   resource: { id: number; ai: AiModelResource };
   row: AiModelRow;
-  target?: { type?: unknown; priority?: unknown; weight?: unknown } | null;
+  target?: {
+    type?: unknown;
+    mapping?: unknown;
+    priority?: unknown;
+    weight?: unknown;
+  } | null;
   mode?: string;
 }
 interface CountTokensOptionsBase {
@@ -422,7 +427,9 @@ async function tryCountTokensResource(
     skipAttributionCandidate(context.candidateIndex, 'no_endpoint');
     return false;
   }
-  const mapping = matchedMappingOf(row, body?.model);
+  // 访问日志与归因的「实际模型」= 命中目标的对外名（方案 B）；target 缺失时回退行命中名。
+  const targetMapping = String(candidate.target?.mapping ?? '').trim();
+  const mapping = targetMapping || matchedMappingOf(row, body?.model);
   const countBody = buildCountTokensBody(body, ai, row.model, runtime.readThinking);
   const timeoutMs = runtimeTimeout(runtime, 'countTokens', COUNT_TOKENS_TIMEOUT_MS);
   markCountTokenCandidate(candidate, { candidateIndex, mapping, endpoint });

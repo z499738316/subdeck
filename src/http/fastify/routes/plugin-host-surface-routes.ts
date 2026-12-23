@@ -20,6 +20,11 @@ import {
   sendPublicError,
 } from '../../../modules/plugin-host/public-http-errors.js';
 import type { PublicSocketLike } from '../../../modules/plugin-host/public-http-errors.js';
+import {
+  PLUGIN_UI_CSP,
+  buildPluginUiCsp,
+  pluginUiCspForRequest,
+} from '../../../modules/plugin-host/plugin-ui-csp.js';
 
 interface SurfaceRequest {
   method?: unknown;
@@ -30,6 +35,8 @@ interface SurfaceRequest {
   raw: {
     url?: string;
     headers?: Record<string, string | string[] | undefined>;
+    socket?: { encrypted?: unknown; remoteAddress?: unknown; [key: symbol]: unknown };
+    connection?: { remoteAddress?: unknown };
   };
 }
 
@@ -68,20 +75,6 @@ interface SurfaceContext {
   services?: { pluginHost?: PluginHostService };
 }
 
-const PLUGIN_UI_CSP = [
-  'sandbox allow-scripts allow-forms allow-modals allow-downloads',
-  "default-src 'self' 'unsafe-inline' data: blob:",
-  "script-src 'self' 'unsafe-inline' data: blob:",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data:",
-  "connect-src 'self'",
-  "frame-ancestors 'self'",
-  "base-uri 'none'",
-  "form-action 'self'",
-  "object-src 'none'",
-].join('; ');
-
 const API_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 const API_RATE_LIMIT = Object.freeze({ max: 120, windowMs: 60_000, key: 'ip' });
 
@@ -115,7 +108,9 @@ function uiHandler(context: SurfaceContext) {
     const result = serviceOf(context).readUiFile(id, wildcard);
     if (!result) return notFound(reply);
     reply.header('Cache-Control', result.cacheControl);
-    reply.header('Content-Security-Policy', PLUGIN_UI_CSP);
+    // CSP 按请求构建（七条 URL 类指令追加本次对外 origin，解析不出回退修复前常量）；
+    // 必须无条件写入：缺 CSP 等于缺 sandbox（E2）。header 覆盖式设置，恰好一份。
+    reply.header('Content-Security-Policy', pluginUiCspForRequest(request.raw));
     reply.header('X-Frame-Options', 'SAMEORIGIN');
     reply.type(result.contentType);
     reply.code(200);
@@ -251,7 +246,8 @@ export function registerPluginHostSurfaceRoutes(app: SurfaceApp, context: Surfac
   registerPublicHttpRoutes(app, context);
 }
 
-export { PLUGIN_UI_CSP };
+// 修复前常量保留导出（回退基线，测试逐字比对）；构建函数一并导出供测试。
+export { PLUGIN_UI_CSP, buildPluginUiCsp };
 
 export interface PluginHttpFallbackService {
   publicHttpFallback?(rawReq: never, rawRes: never, frameworkError: boolean): void;

@@ -391,11 +391,29 @@ export function runMonitorRetentionCycle(ctx: LogRetentionContext): void {
   });
 }
 
+export function startVersionRetention(ctx: TaskSupportContext & { clock?: () => number }): void {
+  if (ctx.stopped.has('version-retention')) return;
+  daily(ctx, 'version-retention', () =>
+    cleanupVersionTable(ctx, 'resource_versions', 'resource_id'),
+  );
+}
+
+export function startAggregateVersionRetention(
+  ctx: TaskSupportContext & { clock?: () => number },
+): void {
+  if (ctx.stopped.has('aggregate-version-retention')) return;
+  const run = () =>
+    Number(cleanupVersionTable(ctx, 'aggregate_versions', 'aggregate_id')) +
+    Number(cleanupVersionTable(ctx, 'mcp_aggregation_versions', 'aggregation_id'));
+  daily(ctx, 'aggregate-version-retention', run);
+}
+
 export {
   readSetting,
   readAuto,
   readPositiveInt,
   iso,
+  retentionNow,
   setTimer,
   scheduleInitial,
   clearTimer,

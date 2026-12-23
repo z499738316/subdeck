@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-22
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -48,20 +48,18 @@ supersedes: []
 - `moderate`/`minor` 只输出清单、不阻断；当前登记的 `region` 与 `heading-order` 不作为债务计数，也不得据此新增抑制。
 - 基线 target 是 axe 生成的 CSS 选择器串，页面结构调整时可能漂移；只允许在同一页面、同一 rule id、同一登记条目下更新 target，不得借更新指纹扩大抑制范围。
 
-## 4. 全项目审计待处理（2026-12-07，2026-12-16 复核）
+## 4. 全项目审计待处理（2026-12-07，2026-12-16 复核，2026-12-22 追加销项）
 
-本轮已销项：出站 fetch 统一 undici 并固定已校验地址（DNS rebinding，4.12.0）、MCP WebSocket（ws/wss）上游连接改为校验阶段固定 IP（每连接独立 dispatcher，保留原域名 SNI/Host 与证书校验）、12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。2026-12-16 复核追加销项：SQLite WAL + FULL（禁止 NORMAL）、资源/聚合/MCP/体检历史/主机列表服务端分页与服务端计数、Recharts/CodeMirror 按需懒加载、API 客户端超时/取消覆盖响应体读取、size/format 全仓 full 可阻断与 `resolveBase` 单一实现、测试临时目录清理与残留门禁、e2e 失败产物保留最近 5 份（可配置）、realdata/perf 受控 nightly/manual job 与 skip 基线。以下为仍需单独立项处理的债务，按优先级排列。
+本轮已销项：出站 fetch 统一 undici 并固定已校验地址（DNS rebinding，4.12.0）、MCP WebSocket（ws/wss）上游连接改为校验阶段固定 IP（每连接独立 dispatcher，保留原域名 SNI/Host 与证书校验）、12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。2026-12-16 复核追加销项：SQLite WAL + FULL（禁止 NORMAL）、资源/聚合/MCP/体检历史/主机列表服务端分页与服务端计数（指分页参数、过滤与计数在服务端完成；SQL 级过滤、计数与分页当时仅资源列表落地，其余列表为进程内切片）、Recharts/CodeMirror 按需懒加载、API 客户端超时/取消覆盖响应体读取、size/format 全仓 full 可阻断与 `resolveBase` 单一实现、测试临时目录清理与残留门禁、e2e 失败产物保留最近 5 份（可配置）、realdata/perf 受控 nightly/manual job 与 skip 基线。2026-12-22 追加销项：访问日志改进程内有界队列（满 200 行或约 1 秒批量落库、关停前 flush，见 `src/infra/bounded-log-queue.ts`）、聚合列表 SQL 级过滤/计数/分页下推（搜索词判定仍在 JS，非 ASCII 大小写折叠不回退）、订阅列表与概览改为先过滤分页、只对页内行批量 enrich（数据源是内嵌引擎接口，不能 SQL 下推）。以下为仍需单独立项处理的债务，按优先级排列。
 
 | 优先级 | 项 | 位置 | 下一步 |
 | --- | --- | --- | --- |
 | 高 | 公开 profile 读路径逐成员写库并反复全表扫描 | `src/modules/b6a/public/content.ts`、`src/modules/b3b/aggregates/{content,repository-data}.ts` | 请求内一次性加载链接/token 映射，仅在 token 变化时 UPDATE |
-| 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.ts`、`src/modules/b5a/gateway/access-log.ts` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |
-| 高 | 订阅/聚合/资源列表 N+1 与分页后 enrich | `src/modules/b3b/subscriptions/service.ts`、`b3b/aggregates/{service,stats}`、`b3b/resources/{repository,operations}.ts` | 批量预加载 Map，先分页/过滤再 enrich |
 | 高 | 外部冻结面 500 无错误日志 | `src/http/fastify/errors.ts` 与 b4/b5a/b5b/b6a plugin 的 hijack catch | 原生 500 出口统一记录脱敏后的 `name/message` |
 | 高 | 关闭时 B3c 体检 run 未取消/等待 | `src/composition/b3c-services.ts`、`src/modules/b3c/subscription/run.ts` | `dispose()` abort 活跃 run 并在关闭预算内 finalize |
 | 中 | AI 失败通知 `failures` Map 无全局上限 | `src/modules/b6a/notifications.ts` | 限制全局 key 数/窗口并定期清理 |
-| 中 | 后台维护任务全表扫描、启动即大 DELETE | `src/modules/b6a/tasks.ts`、`src/modules/b6a/tasks-monitor.ts` | 到期条件下推 SQL，删除分批并复用 prepared statement |
-| 中 | release 版本位点耦合的死文件 | `src/modules/mcp-server/core/constants.ts` | 迁移 release 版本位点后删除 |
+| 中 | 后台维护任务剩余：tasks-monitor 全表扫描与分批删除 | `src/modules/b6a/tasks-monitor.ts` | 到期条件下推 SQL，删除分批并复用 prepared statement（`b6a/tasks.ts` 已于批 1 下推，`b6a/expiry-notices.ts` 已于批 2 下推） |
+| 低 | 资源列表页内逐行查上游密钥计数，AI 模型类型筛选与分类统计在进程内做 | `src/modules/b3b/resources/{repository,operations}.ts` | 行数不超过每页上限、规模有界；列表规模明显增长时再评估 SQL 下推（2026-12-22 由「订阅/聚合/资源列表 N+1」窄化而来：订阅与聚合已在同批处理） |
 | 低 | 工具链 peer 依赖：`eslint-plugin-jsx-a11y@6.10.2` 的 peer 只声明 `eslint ^3–^9`，项目使用 `eslint@10.15.0`，保留 `.npmrc` 的 `legacy-peer-deps=true`（Node 单一来源与 `@types/node` 26.6.12 已在 W2-4 收敛） | `.npmrc`、`docs/coding-standards.md` §24.1 | 升级 `eslint-plugin-jsx-a11y` 声明支持 ESLint 10 后移除并做干净 `npm ci` 验证；证据与重评触发条件见 `docs/dependency-decisions.md` |
 | 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.ts` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
 | 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.ts` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |

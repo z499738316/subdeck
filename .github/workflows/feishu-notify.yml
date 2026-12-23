@@ -1,0 +1,50 @@
+# CI/E2E/CodeQL/Docker publish 结果推送飞书群卡片（自定义机器人 webhook，纯出站推送）。
+# 安全基线：只使用 FEISHU_WEBHOOK_URL / FEISHU_WEBHOOK_SECRET 两个 Actions secret；
+# 消息只含工作流名、分支、commit 短哈希与运行链接，不包含任何仓库内容或令牌；
+# 本 workflow 通知失败只告警，不影响被监听工作流的结果。
+name: Feishu notify
+
+on:
+  workflow_run:
+    workflows: ['CI', 'E2E', 'CodeQL', 'Docker publish (multi-arch)']
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: 'feishu-notify-${{ github.event.workflow_run.id }}'
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    name: Push result to Feishu
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send Feishu card
+        env:
+          WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          set -euo pipefail
+          short_sha="$(printf '%s' "$SHA" | cut -c1-7)"
+          if [ "$CONCLUSION" = "success" ]; then
+            color="green"; mark="✅ 成功"
+          else
+            color="red"; mark="❌ $CONCLUSION"
+          fi
+          export CARD_JSON="$(WF="$WF_NAME" MARK="$mark" COLOR="$color" BRANCH="$BRANCH" SHORT="$short_sha" EVENT="$EVENT" RUN_URL="$RUN_URL" python3 -c 'import json,os; print(json.dumps({"msg_type":"interactive","card":{"config":{"wide_screen_mode":True},"header":{"template":os.environ["COLOR"],"title":{"tag":"plain_text","content":"Subdeck CI："+os.environ["WF"]}},"elements":[{"tag":"markdown","content":"**结论**："+os.environ["MARK"]},{"tag":"markdown","content":"**分支**："+os.environ["BRANCH"]+"（"+os.environ["SHORT"]+"，"+os.environ["EVENT"]+"）"},{"tag":"action","actions":[{"tag":"button","text":{"tag":"plain_text","content":"查看运行"},"type":"primary","url":os.environ["RUN_URL"]}]}]}}))')"
+          ts="$(date +%s)"
+          sign="$(python3 -c 'import base64,hashlib,hmac,sys; ts,secret=sys.argv[1],sys.argv[2]; print(base64.b64encode(hmac.new((ts+chr(10)+secret).encode(), b"", hashlib.sha256).digest()).decode())' "$ts" "$WEBHOOK_SECRET")"
+          status="$(python3 -c 'import json,os,sys,urllib.request; ts,sign,url=sys.argv[1:4]; body=json.dumps({"timestamp":ts,"sign":sign,**json.loads(os.environ["CARD_JSON"])}).encode(); req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"}); print(urllib.request.urlopen(req,timeout=10).read().decode())' "$ts" "$sign" "$WEBHOOK_URL")"
+          echo "feishu response: $status"
+          case "$status" in
+            *'"code":0'*) echo "notify ok";;
+            *) echo "::warning::feishu notify failed: $status";;
+          esac

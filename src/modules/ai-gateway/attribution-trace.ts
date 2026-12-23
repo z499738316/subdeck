@@ -31,6 +31,7 @@ export interface CandidateEntryLike {
     resourceId?: unknown;
     model?: unknown;
     type?: unknown;
+    mapping?: unknown;
     priority?: unknown;
     weight?: unknown;
   } | null;
@@ -150,11 +151,13 @@ export function fieldsOfEntry(entry: unknown, clientModel: unknown): CandidateFi
   const target = view.target && typeof view.target === 'object' ? view.target : {};
   const resource = view.resource && typeof view.resource === 'object' ? view.resource : null;
   const row = view.row && typeof view.row === 'object' ? view.row : null;
+  // 「实际模型」= 命中目标的对外名（方案 B）；无 mapping 的旧候选回退行命中名。
+  const mapping = String(target.mapping ?? '').trim();
   return {
     resourceId: positiveId(resource?.id) ?? positiveId(target.resourceId),
     resourceName: resource?.name ?? '',
     resourceSlug: resource?.slug ?? '',
-    model: row ? mappingOf(row, clientModel) : String(target.model ?? ''),
+    model: mapping || (row ? mappingOf(row, clientModel) : String(target.model ?? '')),
     upstreamModel: row?.model ?? target.model ?? '',
     modelType: row?.effectiveType ?? target.type ?? '',
     targetType: target.type ?? '',

@@ -9,6 +9,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
@@ -55,6 +56,7 @@ type AccessRow = {
   variant: string;
   path: string;
   slug: string;
+  target_id: number | null;
 };
 
 const CORS = {
@@ -94,7 +96,16 @@ async function setupReprobe(t: TestContext, options: SetupReprobeOptions = {}) {
       seedAiAggregate(db, {
         slug: 'probe-agg',
         token: 'probe-token',
-        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+        targets: [
+          {
+            resourceId,
+            model: 'claude-test',
+            mapping: 'claude-test',
+            type: 'chat',
+            priority: 10,
+            weight: 10,
+          },
+        ],
         ...options.aggregate,
       } as SeedAggregateOptions);
     },
@@ -238,6 +249,7 @@ test('B5a-AC-01：聚合 401 先于未知路径、OPTIONS 不记日志、探测�
   assert.equal(root.statusCode, 404);
   assert.equal(JSON.parse(root.payload).type, 'error');
 
+  flushAppAccessLogs(ctx.app);
   const before = accessLogRows(ctx.db).length;
   for (const url of ['/ai/probe-agg/any/path', '/ai/not-exist/any', '/ai']) {
     const response = await ctx.app.inject({ method: 'OPTIONS', url });
@@ -245,10 +257,15 @@ test('B5a-AC-01：聚合 401 先于未知路径、OPTIONS 不记日志、探测�
     assertCors(response);
     assert.equal(response.payload, '');
   }
+  // 否定断言先 flush：确认 OPTIONS 的潜在日志（若有）已落库后再断言不增长。
+  flushAppAccessLogs(ctx.app);
   assert.equal(accessLogRows(ctx.db).length, before, 'OPTIONS 不得写访问日志');
 
   await ctx.app.inject({ method: 'GET', url: '/ai/probe-agg/api/hello' });
-  const rows: AccessRow[] = accessLogRows(ctx.db, { slug: 'probe-agg' });
+  const rows: AccessRow[] = accessLogRows(ctx.db, {
+    slug: 'probe-agg',
+    flush: () => flushAppAccessLogs(ctx.app),
+  });
   assert.ok(rows.some((row) => row.variant === '/api/hello' && row.status === 200));
   const usage = ctx.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get();
   assert.ok(usage, '缺少用量统计行');
@@ -265,7 +282,10 @@ test('B5a-AC-09/C24：编码的 ?/# 不进入访问日志 path（按路径脱敏
     });
     assert.equal(response.statusCode, 404, suffix);
   }
-  const rows: AccessRow[] = accessLogRows(ctx.db, { slug: 'probe-agg' });
+  const rows: AccessRow[] = accessLogRows(ctx.db, {
+    slug: 'probe-agg',
+    flush: () => flushAppAccessLogs(ctx.app),
+  });
   for (const row of rows) {
     assert.doesNotMatch(row.path, /CANARY|\?|#/, row.path);
     assert.ok(row.path.startsWith('/ai/probe-agg/v1/models'), row.path);
@@ -305,7 +325,7 @@ test('B5a-AC-09/R-01：variant 按旧 writer 截断到 80 并脱敏 token/签名
   });
   assert.equal(long.statusCode, 404);
 
-  const rows: AccessRow[] = accessLogRows(ctx.db);
+  const rows: AccessRow[] = accessLogRows(ctx.db, { flush: () => flushAppAccessLogs(ctx.app) });
   const variants = rows.map((row) => String(row.variant));
   assert.ok(
     variants.filter((value) => value === '/v1/models').length >= 2,
@@ -333,7 +353,16 @@ test('B5a-AC-01：聚合停用/到期/无 token 一律 404，且不带 CORS 之�
       const resourceId = seedAiResource(db, { slug: 'r2' } as SeedResourceOptions);
       assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId);
-      const target = [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }];
+      const target = [
+        {
+          resourceId,
+          model: 'claude-test',
+          mapping: 'claude-test',
+          type: 'chat',
+          priority: 10,
+          weight: 10,
+        },
+      ];
       seedAiAggregate(db, {
         slug: 'off',
         token: 't',
@@ -364,4 +393,48 @@ test('B5a-AC-01：聚合停用/到期/无 token 一律 404，且不带 CORS 之�
     assertCors(response);
     assert.equal(JSON.parse(response.payload).type, 'error');
   }
+});
+
+test('N1 404 族访问日志：聚合不存在/停用的请求 target_id 为 NULL，已解析聚合写真实 id', async (t) => {
+  // 读方（归因、日志接口、用量分组）以 NULL 表示未归属；0 会被当成真实聚合 id。
+  const ctx = await setupReprobe(t);
+  const aggregateId = Number(
+    (ctx.db.prepare("SELECT id FROM aggregates WHERE slug = 'probe-agg'").get() as { id: number })
+      .id,
+  );
+  const missing = await ctx.app.inject({ method: 'GET', url: '/ai/n1-missing/v1/models' });
+  const root = await ctx.app.inject({ method: 'GET', url: '/ai' });
+  const resolved = await ctx.app.inject({
+    method: 'GET',
+    url: '/ai/probe-agg/api/hello',
+    headers: { 'x-api-key': 'probe-token' },
+  });
+  assert.equal(missing.statusCode, 404);
+  assert.equal(root.statusCode, 404);
+  assert.equal(resolved.statusCode, 200);
+  flushAppAccessLogs(ctx.app);
+  const rows: AccessRow[] = accessLogRows(ctx.db);
+  const byPath = (path: string) => rows.find((row) => row.path === path);
+  assert.equal(byPath('/ai/n1-missing/v1/models')?.target_id, null, '聚合不存在：NULL');
+  assert.equal(byPath('/ai')?.target_id ?? null, null, '/ai 根 404：NULL');
+  assert.equal(
+    Number(byPath('/ai/probe-agg/api/hello')?.target_id),
+    aggregateId,
+    '已解析聚合：真实 id',
+  );
+
+  const off = await setupReprobe(t, { aggregate: { enabled: false } });
+  const disabled = await off.app.inject({
+    method: 'GET',
+    url: '/ai/probe-agg/v1/models',
+    headers: { 'x-api-key': 'probe-token' },
+  });
+  assert.equal(disabled.statusCode, 404);
+  flushAppAccessLogs(off.app);
+  const disabledRows: AccessRow[] = accessLogRows(off.db);
+  assert.ok(disabledRows.length > 0, '停用聚合的 404 请求仍落访问日志');
+  assert.ok(
+    disabledRows.every((row) => row.target_id === null),
+    '聚合停用：404 族全部 NULL',
+  );
 });

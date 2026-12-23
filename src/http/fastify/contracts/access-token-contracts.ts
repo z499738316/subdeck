@@ -1,10 +1,11 @@
 /*
- * 管理 API 访问令牌（PAT）契约：列表/创建/吊销的唯一 JSON Schema 与
+ * 管理 API 访问令牌（PAT）契约：列表/创建/吊销/物理删除的唯一 JSON Schema 与
  * OpenAPI 路由来源。纯常量，不 import Fastify/db/service/环境。
  *
  * - 列表只返回固定掩码 pat_**** 与元数据；不返回 token/hash/前缀/末四位；
  * - 创建响应是完整令牌唯一出现的位置；request 只接受 name/permission/expiresInDays；
- * - 三个操作都只允许管理员 Cookie 会话（PAT 访问一律 403，运行期策略）。
+ * - 四个操作都只允许管理员 Cookie 会话（PAT 访问一律 403，运行期策略）；
+ *   purge 仅已吊销行可物理删除（active/expired 409），204 无响应体。
  */
 const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
 const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
@@ -112,6 +113,17 @@ export const ROUTES = Object.freeze([
     params: 'PatTokenIdParams',
     success: { status: 204, schema: null },
     errors: [401, 403, 404, 405, 422, 500],
+  },
+  {
+    method: 'POST',
+    path: `${PAT_BASE}/:id/actions/purge`,
+    operationId: 'accessTokensPurge',
+    summary: '删除已吊销访问令牌（物理删除，不可恢复）',
+    query: 'EmptyQuery',
+    body: 'EmptyBody',
+    params: 'PatTokenIdParams',
+    success: { status: 204, schema: null },
+    errors: [401, 403, 404, 405, 409, 413, 415, 422, 500],
   },
 ]);
 
