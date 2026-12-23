@@ -49,7 +49,7 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
       ['m', 34],
       ['n', 15],
       ['o', 9],
-      ['p', 68],
+      ['p', 69],
       ['r', 14],
       ['s', 31],
       ['t', 9],
@@ -59,7 +59,7 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
     ];
     for (const [prefix, count] of migratedGroups)
       assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 489, '新增后 .test.ts 总数');
+    assert.equal(migrated.length, 490, '新增后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -239,7 +239,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 547);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 548);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],

@@ -195,7 +195,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f
     ['monitor-hosts', 5],
     ['rule-formats', 1],
     ['proxy', 1],
-    ['plugin-host', 84],
+    ['plugin-host', 85],
   ] as Array<[string, number]>) {
     const files = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })

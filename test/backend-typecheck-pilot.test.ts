@@ -951,6 +951,7 @@ const PLUGIN_HOST_FILES = [
   'src/modules/plugin-host/page-service.ts',
   'src/modules/plugin-host/paths.ts',
   'src/modules/plugin-host/permissions.ts',
+  'src/modules/plugin-host/plugin-ui-csp.ts',
   'src/modules/plugin-host/query.ts',
   'src/modules/plugin-host/rollback-flow.ts',
   'src/modules/plugin-host/runner-entry.ts',
@@ -1605,7 +1606,7 @@ function assertInfraCompositionEntryCoverage() {
   assert.equal(
     INFRA_COMPOSITION_ENTRY_FILES.length,
     22,
-    'infra/composition/entry 必须恰为 22（12 + 9 + 1），不得并入 modules 637 或 http 121',
+    'infra/composition/entry 必须恰为 22（12 + 9 + 1），不得并入 modules 638 或 http 121',
   );
 }
 
@@ -1770,11 +1771,11 @@ function assertModuleFileCounts() {
     0,
     'mcp-server 受检 TS 必须恰为 0（兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）',
   );
-  assert.equal(PLUGIN_HOST_FILES.length, 84, 'plugin-host 受检 TS 必须恰为 84');
+  assert.equal(PLUGIN_HOST_FILES.length, 85, 'plugin-host 受检 TS 必须恰为 85');
   assert.deepEqual(
     listModuleSourceFiles('plugin-host'),
     [...PLUGIN_HOST_FILES].sort(),
-    'plugin-host 84 个 .ts 必须与磁盘一致',
+    'plugin-host 85 个 .ts 必须与磁盘一致',
   );
   assert.equal(LOGS_FILES.length, 14, 'logs 受检 TS 必须恰为 14');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
@@ -1988,7 +1989,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assertScriptsTypecheckProgram(scriptsList.stdout, scriptsConfig);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 75 shared TS + 21 platform TS + 637 modules TS + 121 http TS + 22 infra/composition/entry TS + 本地声明 + src/types 骨架 = 883', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 75 shared TS + 21 platform TS + 638 modules TS + 121 http TS + 22 infra/composition/entry TS + 本地声明 + src/types 骨架 = 884', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -2014,22 +2015,22 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    883,
-    'include 必须恰为 883 = 877 受检 TS（根入口 server.ts + 75 shared + 21 platform + 637 modules + 121 http = 54 contracts + 45 routes + 22 fastify 顶层 + 22 infra/composition/entry = 12 + 9 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）',
+    884,
+    'include 必须恰为 884 = 878 受检 TS（根入口 server.ts + 75 shared + 21 platform + 638 modules + 121 http = 54 contracts + 45 routes + 22 fastify 顶层 + 22 infra/composition/entry = 12 + 9 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）',
   );
 });
 
-test('受检计数冻结：877 受检 TS = 根入口 server.ts + 75 shared + 21 platform + 637 modules + 121 http（54 contracts + 45 routes + 22 fastify 顶层）+ 22 infra/composition/entry（12 + 9 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除；mcp-server 兜底常量已于 2026-12-22 删除）；0 个传递 JS', () => {
+test('受检计数冻结：878 受检 TS = 根入口 server.ts + 75 shared + 21 platform + 638 modules + 121 http（54 contracts + 45 routes + 22 fastify 顶层）+ 22 infra/composition/entry（12 + 9 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除；mcp-server 兜底常量已于 2026-12-22 删除）；0 个传递 JS', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    877,
-    '受检 TS 必须恰为 877（根入口 server.ts + 75 + 21 + 637 + 121 + 22 = 54 contracts + 45 routes + 22 fastify 顶层 + 12 infra + 9 composition + 1 entry）',
+    878,
+    '受检 TS 必须恰为 878（根入口 server.ts + 75 + 21 + 638 + 121 + 22 = 54 contracts + 45 routes + 22 fastify 顶层 + 12 infra + 9 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
-    637,
-    'modules 受检 TS 必须恰为 637（含 plugin-host 84；L1 plugins 17 个已于 4.26.0 移除，新增 b3b/resources/sync-reason.ts 与 plugin-host/display-name.ts；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）',
+    638,
+    'modules 受检 TS 必须恰为 638（含 plugin-host 85；L1 plugins 17 个已于 4.26.0 移除，新增 b3b/resources/sync-reason.ts 与 plugin-host/display-name.ts；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）',
   );
   assertModuleFileCounts();
   assertContractsCoverage();
@@ -2283,7 +2284,7 @@ function assertIncluded(repoFiles: string[], files: string[]): void {
   }
 }
 
-test('受检范围冻结：--listFiles = 877 受检 TS（根入口 server.ts + 75 shared + 21 platform + 637 modules + 121 http + 22 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 883 项', () => {
+test('受检范围冻结：--listFiles = 878 受检 TS（根入口 server.ts + 75 shared + 21 platform + 638 modules + 121 http + 22 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 883 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = listRepoFilesFromTsc(result.stdout);
@@ -2299,8 +2300,8 @@ test('受检范围冻结：--listFiles = 877 受检 TS（根入口 server.ts + 7
   );
   assert.equal(
     repoFiles.length,
-    883,
-    '受检范围必须恰为 883 项（877 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
+    884,
+    '受检范围必须恰为 884 项（878 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
   );
   // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
   assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
@@ -2363,8 +2364,8 @@ test('typecheck:backend 可运行且声明所用配置', () => {
   // 536 + 1（4.30 体检批 1 plugin-host-update-cache-clear）+ 5（批 2：pat-purge / resource-kind-mapping /
   // b6a-expiry-pushdown-equivalence / b1-messages-model-fallback / plugin-host-api-auth-rate）
   // + 5（批 3：infra-bounded-log-queue / w1-2-real-entry-shutdown / helpers/access-log-flush /
-  // w1-3-list-pushdown / w1-3-subscription-list）= 547。
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 547);
+  // w1-3-list-pushdown / w1-3-subscription-list）+ 1（Safari CSP 修复：plugin-host-ui-csp）= 548。
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 548);
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

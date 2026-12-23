@@ -838,6 +838,7 @@
     "src/modules/plugin-host/page-service.ts",
     "src/modules/plugin-host/paths.ts",
     "src/modules/plugin-host/permissions.ts",
+    "src/modules/plugin-host/plugin-ui-csp.ts",
     "src/modules/plugin-host/query.ts",
     "src/modules/plugin-host/rollback-flow.ts",
     "src/modules/plugin-host/runner-entry.ts",

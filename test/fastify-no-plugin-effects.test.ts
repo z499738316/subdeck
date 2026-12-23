@@ -119,7 +119,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['monitor-hosts', 5],
     ['rule-formats', 1],
     ['proxy', 1],
-    ['plugin-host', 84], // 013 显示名：+display-name.ts
+    ['plugin-host', 85], // 013 显示名：+display-name.ts；Safari CSP：+plugin-ui-csp.ts
   ]) {
     const moduleTs = [...scanned]
       .filter(

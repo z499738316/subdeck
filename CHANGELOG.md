@@ -13,6 +13,16 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.32.0（2026-12-23）
+
+修复 Safari（WebKit 全系）插件页「无法连接插件 API」：插件页 CSP 的 `'self'` 在不透明 origin（sandbox 无 `allow-same-origin`）下按标准匹配不到任何绝对 URL，插件页对宿主的请求全部被 `connect-src` 拦截（Chromium 历史上按文档地址宽松匹配，不受影响）。修复后 URL 类七指令在既有来源之外追加按本次请求解析出的对外 origin；解析不出或非法时逐字回退修复前串。无迁移、无新增运行时依赖、无其他端点行为变化。
+
+- **契约（不兼容变更，旧 → 新）**：
+  - 插件页（`/plugin-ui/:id/*`）`Content-Security-Policy`：静态常量 `'self'` 七条 URL 指令 → 按请求解析追加对外 origin（default/script/style/img/font/connect-src、form-action 各追加一条；可信反代采信转发头、直连取 Host/TLS；`public_base_url` 配置不参与 CSP）。单 scheme 单 origin，sandbox/`frame-ancestors`/`base-uri`/`object-src` 与缓存头不变。
+  - 解析失败/非法 Host 回退：插件页 CSP 逐字回退修复前静态串（仅 `'self'`），响应仍 200，无非法值回显。
+  - `GET` 与 `HEAD` 的 CSP 一致；CSP 头无条件下发且恰好一份（fail-closed）。
+- **版本**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`AGENT_VERSION` 统一为 4.32.0；`/health` 返回 `{"status":"ok","version":"4.32.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.31.0（2026-12-23）
 
 4.30.0 体检报告批 1/批 2/批 3 合流：访问日志写路径改为进程内有界队列、聚合列表筛选计数分页下推 SQL、订阅列表与概览批量预加载（修复每条 3 次本地查询的 N+1），新增 PAT purge 管理端点，状态页事件保留策略与升级链路修复。无迁移、无新增运行时依赖。
