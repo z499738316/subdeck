@@ -5,7 +5,7 @@ import type { JsonObject } from '@/lib/types';
 export const CHANNEL_TYPES = ['webhook', 'email'] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
-export const WEBHOOK_BODY_FORMATS = ['standard', 'feishu', 'custom'] as const;
+export const WEBHOOK_BODY_FORMATS = ['standard', 'feishu', 'feishu-card', 'custom'] as const;
 export type WebhookBodyFormat = (typeof WEBHOOK_BODY_FORMATS)[number];
 
 export const CHANNEL_TYPE_META: Record<ChannelType, { label: string; description: string }> = {

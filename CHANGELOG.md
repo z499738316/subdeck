@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-21
+updated: 2026-12-23
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,15 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.33.0（2026-12-23）
+
+Webhook 通知渠道新增 `feishu-card` 请求体格式：构建飞书群机器人 interactive 卡片（`msg_type: "interactive"`），header 标题取通知 title、模板色按事件语义（错误红 9 项 / 告警橙 8 项 / 成功绿 3 项 / test 与未知事件回退蓝），正文 lark_md 输出 message，字段行含事件类型、对象与时间（时间戳与 standard 格式同源）。签名仍按卡片原始 body 计算 HMAC，投递链路、队列与重试零逻辑变更。无迁移、无新增运行时依赖、无既有端点行为变化。
+
+- **契约（不兼容变更，旧 → 新）**：
+  - Webhook 渠道 `bodyFormat` 枚举：`standard | feishu | custom` 三值 → `standard | feishu | feishu-card | custom` 四值（`feishu-card` 插入飞书文本与自定义模板之间）；未知值契约层 422 拒绝、归一化层回退 `standard`。
+  - 既有 `standard` / `feishu` / `custom` 三种格式行为不变，已有渠道配置不受影响。
+- **版本**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`AGENT_VERSION` 统一为 4.33.0；`/health` 返回 `{"status":"ok","version":"4.33.0"}`，MCP `serverInfo.version` 同步。
 
 ### 4.32.0（2026-12-23）
 

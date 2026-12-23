@@ -63,7 +63,7 @@ function WebhookBodyFields({ form, channel, saved, clear, onRequestClear, onCanc
         label="请求体格式"
         htmlFor="channel-body-format"
         error={errorOf(form, 'bodyFormat')}
-        hint="标准 JSON 适合自定义接收端；飞书文本可直接对接飞书群机器人；自定义模板支持占位符。"
+        hint="标准 JSON 适合自定义接收端；飞书文本/飞书卡片可直接对接飞书群机器人；自定义模板支持占位符。"
       >
         <NativeSelect
           id="channel-body-format"
@@ -72,6 +72,7 @@ function WebhookBodyFields({ form, channel, saved, clear, onRequestClear, onCanc
         >
           <option value="standard">标准 JSON</option>
           <option value="feishu">飞书文本</option>
+          <option value="feishu-card">飞书卡片</option>
           <option value="custom">自定义 JSON 模板</option>
         </NativeSelect>
       </FormField>

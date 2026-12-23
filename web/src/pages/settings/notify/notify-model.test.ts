@@ -3,6 +3,7 @@ import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { makeChannel } from '../settings-fixtures';
 import {
   EMPTY_CLEAR_FLAGS,
+  WEBHOOK_BODY_FORMATS,
   buildChannelPayload,
   channelFormDefaults,
   missingWebhookUrl,
@@ -205,6 +206,32 @@ describe('通知渠道模型 · Webhook 请求体格式', () => {
     );
     expect(defaults.bodyFormat).toBe('custom');
     expect(defaults.bodyTemplate).toBe('');
+  });
+});
+
+describe('通知渠道模型 · 飞书卡片格式', () => {
+  it('格式枚举恰为四种且 feishu-card 居第三位', () => {
+    expect([...WEBHOOK_BODY_FORMATS]).toEqual(['standard', 'feishu', 'feishu-card', 'custom']);
+  });
+
+  it('飞书卡片：提交 bodyFormat 且不含 bodyTemplate；回显 feishu-card；校验不要求模板', () => {
+    const values = { ...makeWebhookFormValues(), bodyFormat: 'feishu-card' as const };
+    const payload = buildChannelPayload(values, EMPTY_CLEAR_FLAGS);
+    expect(payload.bodyFormat).toBe('feishu-card');
+    expect(payload).not.toHaveProperty('bodyTemplate');
+
+    const defaults = channelFormDefaults(
+      makeChannel({ type: 'webhook', meta: { bodyFormat: 'feishu-card' } }),
+    );
+    expect(defaults.bodyFormat).toBe('feishu-card');
+    expect(defaults.bodyTemplate).toBe('');
+
+    expect(
+      channelSchemaMessage(
+        { ...values, url: 'https://hooks.example.test/card' },
+        { savedSameType: true, hasSavedUrl: false },
+      ),
+    ).toBeUndefined();
   });
 });
 
