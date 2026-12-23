@@ -505,11 +505,17 @@ test('SEC-12 非 profile 聚合已有密钥可被识别，轮换后链接同步'
     await expect(dialog).toBeHidden();
     await expectNoLeak(page, '已有密钥聚合');
 
+    // 4.33.1 起新建聚合首枚密钥写普通行（isLegacy=false），不再复用旧令牌迁移语义
     const keys = (await (await api.get(`/api/v1/aggregates/${aggregate.id}/keys`)).json()) as {
       data: Array<{ id: number; isLegacy: boolean }>;
     };
-    const keyId = keys.data.find((item) => item.isLegacy)?.id;
-    expect(keyId).toBeGreaterThan(0);
+    const initial = keys.data.find((item) => !item.isLegacy);
+    expect(initial?.id, '创建时提交的 accessToken 应写为首枚普通密钥').toBeGreaterThan(0);
+    expect(
+      keys.data.some((item) => item.isLegacy),
+      '新建聚合不应产生旧密钥',
+    ).toBe(false);
+    const keyId = initial?.id;
     const rotated = await api.post(`/api/v1/aggregates/${aggregate.id}/keys/${keyId}/rotate`, {
       data: {},
     });
