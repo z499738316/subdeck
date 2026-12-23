@@ -1,8 +1,8 @@
-# GitHub 仓库事件推送飞书群（Issues / PR / Release / Dependabot 告警）。
+# GitHub 仓库事件推送飞书群卡片（Issues / PR / Release）。
 # 安全基线：只使用 FEISHU_WEBHOOK_URL / FEISHU_WEBHOOK_SECRET 两个 Actions secret；
-# 消息只含事件类型、标题、作者与链接，不包含任何仓库内容或令牌；
+# 消息只含事件类型、编号、标题、作者与链接，不包含任何仓库内容或令牌；
 # 本 workflow 通知失败只告警，不影响任何事件本身。
-# 注意：pull_request_target 以 fork PR 也会触发；消息只取 github.event 内的
+# 注意：pull_request 事件对 fork PR 同样触发；消息只取 github.event 内的
 # 标题/作者等元数据（不可控内容仅止于标题文本），不 checkout、不执行 fork 代码。
 name: GitHub events notify
 
@@ -31,36 +31,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Send Feishu message
+      - name: Send Feishu card
         env:
           WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.FEISHU_WEBHOOK_SECRET }}
           TEST_TEXT: ${{ github.event.inputs.test_text }}
+          EVENT_NAME: ${{ github.event_name }}
           ACTOR: ${{ github.event.sender.login }}
+          ISSUE_NUM: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          REL_TAG: ${{ github.event.release.tag_name }}
+          REL_URL: ${{ github.event.release.html_url }}
         run: |
           set -euo pipefail
           if [ -n "${TEST_TEXT:-}" ]; then
-            text="📣 ${TEST_TEXT}"
-          elif [ "${{ github.event_name }}" = "issues" ]; then
-            num="${{ github.event.issue.number }}"
-            title="${{ github.event.issue.title }}"
-            html="${{ github.event.issue.html_url }}"
-            text="📋 新 Issue #${num}：${title}（@${ACTOR}）${html}"
-          elif [ "${{ github.event_name }}" = "pull_request" ]; then
-            num="${{ github.event.pull_request.number }}"
-            title="${{ github.event.pull_request.title }}"
-            html="${{ github.event.pull_request.html_url }}"
-            text="🔀 新 PR #${num}：${title}（@${ACTOR}）${html}"
-          elif [ "${{ github.event_name }}" = "release" ]; then
-            tag="${{ github.event.release.tag_name }}"
-            html="${{ github.event.release.html_url }}"
-            text="🚀 新 Release：${tag}（@${ACTOR}）${html}"
+            export CARD_JSON="$(TEXT="$TEST_TEXT" python3 -c 'import json,os; t=os.environ["TEXT"]; print(json.dumps({"msg_type":"interactive","card":{"config":{"wide_screen_mode":True},"header":{"template":"blue","title":{"tag":"plain_text","content":"GitHub 事件通知"}},"elements":[{"tag":"markdown","content":t}]}}))')"
+          elif [ "$EVENT_NAME" = "issues" ]; then
+            export CARD_JSON="$(N="$ISSUE_NUM" T="$ISSUE_TITLE" A="$ACTOR" U="$ISSUE_URL" python3 -c 'import json,os; print(json.dumps({"msg_type":"interactive","card":{"config":{"wide_screen_mode":True},"header":{"template":"wathet","title":{"tag":"plain_text","content":"新 Issue #"+os.environ["N"]}},"elements":[{"tag":"markdown","content":"**标题**："+os.environ["T"]},{"tag":"markdown","content":"**作者**：@"+os.environ["A"]},{"tag":"action","actions":[{"tag":"button","text":{"tag":"plain_text","content":"查看 Issue"},"type":"primary","url":os.environ["U"]}]}]}}))')"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            export CARD_JSON="$(N="$PR_NUM" T="$PR_TITLE" A="$ACTOR" U="$PR_URL" python3 -c 'import json,os; print(json.dumps({"msg_type":"interactive","card":{"config":{"wide_screen_mode":True},"header":{"template":"purple","title":{"tag":"plain_text","content":"新 PR #"+os.environ["N"]}},"elements":[{"tag":"markdown","content":"**标题**："+os.environ["T"]},{"tag":"markdown","content":"**作者**：@"+os.environ["A"]},{"tag":"action","actions":[{"tag":"button","text":{"tag":"plain_text","content":"查看 PR"},"type":"primary","url":os.environ["U"]}]}]}}))')"
+          elif [ "$EVENT_NAME" = "release" ]; then
+            export CARD_JSON="$(TAG="$REL_TAG" A="$ACTOR" U="$REL_URL" python3 -c 'import json,os; print(json.dumps({"msg_type":"interactive","card":{"config":{"wide_screen_mode":True},"header":{"template":"green","title":{"tag":"plain_text","content":"新 Release "+os.environ["TAG"]}},"elements":[{"tag":"markdown","content":"**发布者**：@"+os.environ["A"]},{"tag":"action","actions":[{"tag":"button","text":{"tag":"plain_text","content":"查看 Release"},"type":"primary","url":os.environ["U"]}]}]}}))')"
           else
             echo "no matched event, skip"; exit 0
           fi
           ts="$(date +%s)"
           sign="$(python3 -c 'import base64,hashlib,hmac,sys; ts,secret=sys.argv[1],sys.argv[2]; print(base64.b64encode(hmac.new((ts+chr(10)+secret).encode(), b"", hashlib.sha256).digest()).decode())' "$ts" "$WEBHOOK_SECRET")"
-          status="$(python3 -c 'import json,sys,urllib.request; ts,sign,text,url=sys.argv[1:5]; body=json.dumps({"timestamp":ts,"sign":sign,"msg_type":"text","content":{"text":text}}).encode(); req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"}); print(urllib.request.urlopen(req,timeout=10).read().decode())' "$ts" "$sign" "$text" "$WEBHOOK_URL")"
+          status="$(python3 -c 'import json,os,sys,urllib.request; ts,sign,url=sys.argv[1:4]; body=json.dumps({"timestamp":ts,"sign":sign,**json.loads(os.environ["CARD_JSON"])}).encode(); req=urllib.request.Request(url,data=body,headers={"Content-Type":"application/json"}); print(urllib.request.urlopen(req,timeout=10).read().decode())' "$ts" "$sign" "$WEBHOOK_URL")"
           echo "feishu response: $status"
           case "$status" in
             *'"code":0'*) echo "notify ok";;
