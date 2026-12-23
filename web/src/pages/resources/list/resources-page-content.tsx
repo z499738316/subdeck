@@ -17,6 +17,7 @@ import type { AvailabilityRange } from './constants';
 import { ResourceTypePicker } from './resource-type-picker';
 import type { ResourceCreateKey } from './resource-type-picker-items';
 import { CREATE_LABELS, LIST_TITLES, createKindOf, ruleTypeOfFilter } from './resource-list-copy';
+import { isNarrowedFilterState } from './resource-filters';
 import { ResourceListShell } from './resource-list-shell';
 import { resourceListStats } from './resource-list-stats';
 import { ResourcesFilterBar } from './resources-filter-bar';
@@ -47,6 +48,16 @@ interface ResourceListBodyProps {
   refreshing: boolean;
 }
 
+/** 缩窄态（裁决二）：搜索词非空或任一子筛选生效；决定计数弱化与「匹配 N 个结果」。 */
+function pageNarrowed(params: ResourcePageParams): boolean {
+  return isNarrowedFilterState({
+    query: params.query,
+    filter: params.filter,
+    aiType: params.aiType,
+    aiEnabled: params.aiEnabled,
+  });
+}
+
 function resourceListFilters(params: ResourcePageParams, data: ResourcePageData) {
   return (
     <ResourcesFilterBar
@@ -55,6 +66,7 @@ function resourceListFilters(params: ResourcePageParams, data: ResourcePageData)
       counts={data.counts}
       aiCounts={data.aiCounts}
       onAiTypeChange={params.setAiType}
+      countDimmed={pageNarrowed(params)}
     />
   );
 }
@@ -78,6 +90,7 @@ function resourceListToolbar(params: ResourcePageParams, options: ResourceToolba
       onViewChange={params.setView}
       resultCount={options.resultCount}
       loading={options.loading}
+      narrowed={pageNarrowed(params)}
       onRefresh={options.onRefresh}
       refreshing={options.refreshing}
       onCreate={options.onCreate}

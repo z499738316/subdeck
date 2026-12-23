@@ -223,8 +223,22 @@ function seedWorld(env: TestJson, port: number) {
     name: '归属聚合',
     token: TOKEN,
     targets: [
-      { resourceId: rid, model: 'kb-up-model', type: 'chat', priority: 10, weight: 10 },
-      { resourceId: rid, model: 'embed-up', type: 'embedding', priority: 10, weight: 10 },
+      {
+        resourceId: rid,
+        model: 'kb-up-model',
+        mapping: 'kb-model',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+      {
+        resourceId: rid,
+        model: 'embed-up',
+        mapping: 'embed-model',
+        type: 'embedding',
+        priority: 10,
+        weight: 10,
+      },
     ],
   } as never);
 }

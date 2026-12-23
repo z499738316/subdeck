@@ -145,7 +145,18 @@ export function createB5aServices(options: CreateB5aOptions = {}) {
   const { db } = options;
   if (!db) throw new Error('createB5aServices 需要 db');
   const bundle = buildB5aBundle({ ...options, db });
-  return { ...bundle, dispose: () => bundle.sampling.dispose() };
+  return {
+    ...bundle,
+    // 关停先 flush 访问日志队列（dispose 内含 flush + 终态直写），再停采样；flush 失败不阻塞。
+    dispose: () => {
+      try {
+        bundle.accessLogWriter.dispose();
+      } catch {
+        /* flush 失败不阻塞采样停止 */
+      }
+      bundle.sampling.dispose();
+    },
+  };
 }
 
 /** 组合根已确认 db 非空后的装配选项（运行期字段与 CreateB5aOptions 相同）。 */

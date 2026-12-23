@@ -316,11 +316,13 @@ export async function verifyVideoId(
     (aggregate as AggregateConfigView | null)?.config,
     lookup,
   ).targets;
+  // 方案 B：签发时的对外名必须仍是聚合的 video 目标（四元组归属），行内即够不再通过。
   const targeted = targets.some(
     (target) =>
       Number(target.resourceId) === (resource.id as number) &&
       target.type === 'video' &&
-      target.model === row.model,
+      target.model === row.model &&
+      target.mapping === parsed.mapping,
   );
   if (!targeted) return null;
   const endpoint = findRowEndpoint(row, 'openai-video');

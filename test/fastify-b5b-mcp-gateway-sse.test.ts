@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { closeB5b, createB5bApp, startMcpStub, streamReader } from './helpers/b5b-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
@@ -237,6 +238,8 @@ test('B5b-AC-04 SSE 断开清理/重连/广播只到注册流/并发 5 条', asy
   for (const opened of streams) await opened.reader.close();
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
+  // 否定断言先 flush：访问日志走进程内有界队列，行未落库时断言 0 行会假通过。
+  flushAppAccessLogs(ctx.app);
   assert.equal(requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM access_logs').n, 0);
 
   const first = await openStream(base, '/mcp', token.plaintext);

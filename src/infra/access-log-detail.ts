@@ -62,6 +62,19 @@ export function nonNegInt(value: unknown): number {
 }
 
 /**
+ * access_logs.target_id 归一：仅真实正整数（含整数字符串）写数值，其余一律 NULL。
+ * 读方（归因、日志接口、用量分组）以 NULL 表示「未归属」，0 会被当成真实聚合 id，
+ * 所以不能直接用 Number(x) 判整数——Number(null)、Number('')、Number(false) 都是 0。
+ */
+export function normalizeTargetId(value: unknown): number | null {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+    return null;
+  }
+  const number = Number(value);
+  return Number.isInteger(number) && number > 0 ? number : null;
+}
+
+/**
  * 访问日志里的上游密钥名称清洗：删除 Unicode 控制字符（类别 Cc）→ 去首尾
  * 空白 → 按码点截到 60；结果为空返回空串（调用方不写该键）。
  */

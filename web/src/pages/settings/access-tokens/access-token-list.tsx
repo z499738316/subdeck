@@ -21,13 +21,29 @@ function TokenActions({
   item,
   revokingId,
   onRevoke,
+  purgingId,
+  onPurge,
 }: {
   item: PatTokenView;
   revokingId: number | null;
   onRevoke: (item: PatTokenView) => void;
+  purgingId: number | null;
+  onPurge: (item: PatTokenView) => void;
 }) {
   if (tokenStatusOf(item) === 'revoked') {
-    return <span className="text-meta text-dim">—</span>;
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="text-danger"
+        aria-label={`删除令牌「${item.name}」`}
+        loading={purgingId === item.id}
+        onClick={() => onPurge(item)}
+      >
+        删除
+      </Button>
+    );
   }
   return (
     <Button
@@ -74,10 +90,14 @@ function AccessTokenRow({
   item,
   revokingId,
   onRevoke,
+  purgingId,
+  onPurge,
 }: {
   item: PatTokenView;
   revokingId: number | null;
   onRevoke: (item: PatTokenView) => void;
+  purgingId: number | null;
+  onPurge: (item: PatTokenView) => void;
 }) {
   const status = tokenStatusOf(item);
   const expired = status === 'expired';
@@ -107,7 +127,13 @@ function AccessTokenRow({
           {ACCESS_TOKEN_MASK}
         </code>
         <div className="ml-auto">
-          <TokenActions item={item} revokingId={revokingId} onRevoke={onRevoke} />
+          <TokenActions
+            item={item}
+            revokingId={revokingId}
+            onRevoke={onRevoke}
+            purgingId={purgingId}
+            onPurge={onPurge}
+          />
         </div>
       </div>
       <TokenMeta item={item} expired={expired} />
@@ -119,22 +145,33 @@ export function AccessTokenList({
   items,
   revokingId,
   onRevoke,
+  purgingId,
+  onPurge,
 }: {
   items: PatTokenView[];
   revokingId: number | null;
   onRevoke: (item: PatTokenView) => void;
+  purgingId: number | null;
+  onPurge: (item: PatTokenView) => void;
 }) {
   const active = activeCountOf(items);
   return (
     <ul
       aria-label="访问令牌列表"
-      aria-busy={revokingId !== null}
+      aria-busy={revokingId !== null || purgingId !== null}
       className="overflow-hidden rounded-lg border border-border-soft bg-surface"
       data-testid="access-token-list"
       data-active-count={active}
     >
       {items.map((item) => (
-        <AccessTokenRow key={item.id} item={item} revokingId={revokingId} onRevoke={onRevoke} />
+        <AccessTokenRow
+          key={item.id}
+          item={item}
+          revokingId={revokingId}
+          onRevoke={onRevoke}
+          purgingId={purgingId}
+          onPurge={onPurge}
+        />
       ))}
     </ul>
   );

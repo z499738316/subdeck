@@ -27,6 +27,7 @@ const TSC = path.join(
 const DB_CLI = [
   { source: 'db-migrate.ts', target: 'db-migrate.js' },
   { source: 'db-backup.ts', target: 'db-backup.js' },
+  { source: 'db-backup-verify.ts', target: 'db-backup-verify.js' },
   { source: 'db-restore.ts', target: 'db-restore.js' },
   { source: 'backup-decrypt.ts', target: 'backup-decrypt.js' },
   { source: 'migrate-2.10.2-to-3.0.ts', target: 'migrate-2.10.2-to-3.0.js' },

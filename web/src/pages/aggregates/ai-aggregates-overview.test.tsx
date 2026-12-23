@@ -50,8 +50,8 @@ function aiResource(id: number, models: AiModelEntry[]): Resource {
   } as unknown as Resource;
 }
 
-function target(resourceId: number, model: string, type: string) {
-  return { resourceId, model, type, priority: 10, weight: 10 };
+function target(resourceId: number, model: string, type: string, mapping = model) {
+  return { resourceId, model, type, mapping, priority: 10, weight: 10 };
 }
 
 function aiAggregate(
@@ -93,8 +93,15 @@ const resources = [
 ];
 
 const aggregates = [
-  aiAggregate(11, [target(1, 'gpt-4o', 'chat'), target(1, 'text-embedding-3', 'embedding')]),
-  aiAggregate(12, [target(2, 'gpt-4o', 'chat'), target(2, 'tts-1', 'tts')], 'regular'),
+  aiAggregate(11, [
+    target(1, 'gpt-4o', 'chat', 'gpt-4o'),
+    target(1, 'text-embedding-3', 'embedding', 'emb-small'),
+  ]),
+  aiAggregate(
+    12,
+    [target(2, 'gpt-4o', 'chat', 'gpt-4o'), target(2, 'tts-1', 'tts', 'tts-1')],
+    'regular',
+  ),
 ];
 
 describe('AI 聚合概览面板', () => {
@@ -105,19 +112,20 @@ describe('AI 聚合概览面板', () => {
     expect(panel.textContent).toContain('覆盖：');
     expect(withinTestId(panel, 'ai-overview-count').textContent).toBe('2');
     expect(withinTestId(panel, 'ai-overview-targets').textContent).toBe('4');
-    expect(withinTestId(panel, 'ai-overview-names').textContent).toBe('4');
+    // 方案 B：对外名按有效目标 mapping 跨聚合去重（gpt-4o、emb-small、tts-1）。
+    expect(withinTestId(panel, 'ai-overview-names').textContent).toBe('3');
     expect(withinTestId(panel, 'ai-overview-health').textContent).toBe('4/4');
     expect(panel.textContent).toContain('覆盖：对话 2 · 向量 1 · 语音合成 1');
   });
 
   it('limits coverage to four types and adds 等 N 类 with a full title', () => {
     const many = aiAggregate(13, [
-      target(1, 'gpt-4o', 'chat'),
-      target(1, 'text-embedding-3', 'embedding'),
-      target(1, 'rerank-x', 'rerank'),
-      target(1, 'tts-1', 'tts'),
-      target(1, 'asr-1', 'asr'),
-      target(1, 'image-1', 'image'),
+      target(1, 'gpt-4o', 'chat', 'gpt-4o'),
+      target(1, 'text-embedding-3', 'embedding', 'emb-small'),
+      target(1, 'rerank-x', 'rerank', 'rerank-x'),
+      target(1, 'tts-1', 'tts', 'tts-1'),
+      target(1, 'asr-1', 'asr', 'asr-1'),
+      target(1, 'image-1', 'image', 'image-1'),
     ]);
     render(<AiAggregatesOverview aggregates={[many]} resources={[]} />);
     const panel = screen.getByTestId('ai-aggregates-overview');

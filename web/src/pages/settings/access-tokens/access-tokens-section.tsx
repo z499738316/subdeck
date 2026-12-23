@@ -16,11 +16,14 @@ import {
   ACCESS_TOKEN_MAX,
   ACCESS_TOKEN_LIMIT_TEXT,
   activeCountOf,
+  purgeDescription,
+  purgeErrorMessage,
   revokeDescription,
   revokeErrorMessage,
 } from './access-token-model';
 import {
   useAccessTokens,
+  usePurgeAccessToken,
   useRevokeAccessToken,
   type AccessTokenSecretState,
 } from './use-access-tokens';
@@ -51,11 +54,15 @@ function AccessTokenPanelBody({
   onRetry,
   revokingId,
   onRevoke,
+  purgingId,
+  onPurge,
 }: {
   query: ReturnType<typeof useAccessTokens>;
   onRetry: () => void;
   revokingId: number | null;
   onRevoke: (item: PatTokenView) => void;
+  purgingId: number | null;
+  onPurge: (item: PatTokenView) => void;
 }) {
   if (query.isPending) return <LoadingState variant="table" rows={4} label="正在读取访问令牌" />;
   if (query.isError && !query.data) {
@@ -79,10 +86,21 @@ function AccessTokenPanelBody({
       />
     );
   }
-  return <AccessTokenList items={items} revokingId={revokingId} onRevoke={onRevoke} />;
+  return (
+    <AccessTokenList
+      items={items}
+      revokingId={revokingId}
+      onRevoke={onRevoke}
+      purgingId={purgingId}
+      onPurge={onPurge}
+    />
+  );
 }
 
-function useFocusAfterRevoke(items: PatTokenView[] | undefined) {
+function useFocusAfterRevoke(
+  items: PatTokenView[] | undefined,
+  createRef: React.RefObject<HTMLButtonElement | null>,
+) {
   const [pendingFocus, setPendingFocus] = useState<number | null>(null);
   useEffect(() => {
     if (pendingFocus === null) return;
@@ -91,28 +109,26 @@ function useFocusAfterRevoke(items: PatTokenView[] | undefined) {
       element.focus();
       setPendingFocus(null);
     } else if (items) {
+      // 行已不存在（如删除最后一枚）：焦点兜底到「创建令牌」按钮，避免丢失。
+      createRef.current?.focus();
       setPendingFocus(null);
     }
-  }, [pendingFocus, items]);
+  }, [pendingFocus, items, createRef]);
   return setPendingFocus;
 }
 
-function useAccessTokenPanel() {
-  const query = useAccessTokens();
-  const items = query.data?.data;
-  const activeCount = items ? activeCountOf(items) : 0;
-  const reachedLimit = Boolean(items) && activeCount >= ACCESS_TOKEN_MAX;
-  const [createOpen, setCreateOpen] = useState(false);
-  const [secret, setSecret] = useState<AccessTokenSecretState | null>(null);
+/** 删除后焦点落到相邻行：优先下一行，其次上一行；无剩余行返回 null。 */
+function adjacentIdOf(items: PatTokenView[] | undefined, id: number): number | null {
+  if (!items) return null;
+  const index = items.findIndex((row) => row.id === id);
+  if (index < 0) return null;
+  return items[index + 1]?.id ?? items[index - 1]?.id ?? null;
+}
+
+/** 吊销流程：确认后成功提示、关弹窗、焦点回原行；404 时刷新列表。 */
+function useRevokeFlow(query: ReturnType<typeof useAccessTokens>, focusRow: (id: number) => void) {
   const [revokeTarget, setRevokeTarget] = useState<PatTokenView | null>(null);
-  const createRef = useRef<HTMLButtonElement | null>(null);
   const revoke = useRevokeAccessToken();
-  const focusRow = useFocusAfterRevoke(items);
-  const revokingId = revoke.isPending ? Number(revoke.variables) : null;
-  const closeSecret = () => {
-    setSecret(null);
-    createRef.current?.focus();
-  };
   const openRevoke = (item: PatTokenView) => {
     revoke.reset();
     setRevokeTarget(item);
@@ -132,6 +148,68 @@ function useAccessTokenPanel() {
     });
   };
   return {
+    revokeTarget,
+    setRevokeTarget,
+    revoke,
+    revokingId: revoke.isPending ? Number(revoke.variables) : null,
+    openRevoke,
+    confirmRevoke,
+  };
+}
+
+/** 删除流程：确认后成功提示、关弹窗、焦点落相邻行；404/409 时刷新列表（弹窗保留可重试）。 */
+function usePurgeFlow(
+  query: ReturnType<typeof useAccessTokens>,
+  items: PatTokenView[] | undefined,
+  focusRow: (id: number) => void,
+) {
+  const [purgeTarget, setPurgeTarget] = useState<PatTokenView | null>(null);
+  const purge = usePurgeAccessToken();
+  const openPurge = (item: PatTokenView) => {
+    purge.reset();
+    setPurgeTarget(item);
+  };
+  const confirmPurge = () => {
+    if (!purgeTarget) return;
+    const id = purgeTarget.id;
+    purge.mutate(id, {
+      onSuccess: () => {
+        toast.success('删除成功');
+        setPurgeTarget(null);
+        focusRow(adjacentIdOf(items, id) ?? id);
+      },
+      onError: (error) => {
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 404 || status === 409) void query.refetch();
+      },
+    });
+  };
+  return {
+    purgeTarget,
+    setPurgeTarget,
+    purge,
+    purgingId: purge.isPending ? Number(purge.variables) : null,
+    openPurge,
+    confirmPurge,
+  };
+}
+
+function useAccessTokenPanel() {
+  const query = useAccessTokens();
+  const items = query.data?.data;
+  const activeCount = items ? activeCountOf(items) : 0;
+  const reachedLimit = Boolean(items) && activeCount >= ACCESS_TOKEN_MAX;
+  const [createOpen, setCreateOpen] = useState(false);
+  const [secret, setSecret] = useState<AccessTokenSecretState | null>(null);
+  const createRef = useRef<HTMLButtonElement | null>(null);
+  const focusRow = useFocusAfterRevoke(items, createRef);
+  const closeSecret = () => {
+    setSecret(null);
+    createRef.current?.focus();
+  };
+  const revokeFlow = useRevokeFlow(query, focusRow);
+  const purgeFlow = usePurgeFlow(query, items, focusRow);
+  return {
     query,
     activeCount,
     reachedLimit,
@@ -139,21 +217,26 @@ function useAccessTokenPanel() {
     setCreateOpen,
     secret,
     setSecret,
-    revokeTarget,
-    setRevokeTarget,
     createRef,
-    revoke,
-    revokingId,
     closeSecret,
-    openRevoke,
-    confirmRevoke,
+    ...revokeFlow,
+    ...purgeFlow,
   };
 }
 
 type PanelState = ReturnType<typeof useAccessTokenPanel>;
 
 function AccessTokenDialogs({ state }: { state: PanelState }) {
-  const { secret, setSecret, createOpen, setCreateOpen, revokeTarget, setRevokeTarget } = state;
+  const {
+    secret,
+    setSecret,
+    createOpen,
+    setCreateOpen,
+    revokeTarget,
+    setRevokeTarget,
+    purgeTarget,
+    setPurgeTarget,
+  } = state;
   return (
     <>
       <AccessTokenCreateDialog
@@ -183,13 +266,28 @@ function AccessTokenDialogs({ state }: { state: PanelState }) {
         error={state.revoke.error ? revokeErrorMessage(state.revoke.error) : null}
         onConfirm={state.confirmRevoke}
       />
+      <ConfirmDialog
+        open={purgeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !state.purge.isPending) setPurgeTarget(null);
+        }}
+        title="删除访问令牌？"
+        description={purgeTarget ? purgeDescription(purgeTarget) : ''}
+        cancelLabel="取消"
+        confirmLabel="删除令牌"
+        tone="danger"
+        loading={state.purge.isPending}
+        error={state.purge.error ? purgeErrorMessage(state.purge.error) : null}
+        onConfirm={state.confirmPurge}
+      />
     </>
   );
 }
 
 export function AccessTokensSection() {
   const state = useAccessTokenPanel();
-  const { query, activeCount, reachedLimit, createRef, setCreateOpen, revokingId } = state;
+  const { query, activeCount, reachedLimit, createRef, setCreateOpen, revokingId, purgingId } =
+    state;
   return (
     <div data-testid="section-access-tokens" className="flex flex-col gap-4">
       <SectionPanel
@@ -217,6 +315,8 @@ export function AccessTokensSection() {
             onRetry={() => void query.refetch()}
             revokingId={revokingId}
             onRevoke={state.openRevoke}
+            purgingId={purgingId}
+            onPurge={state.openPurge}
           />
         </div>
       </SectionPanel>

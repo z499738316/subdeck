@@ -57,6 +57,23 @@ async function openAggregateEditor(page: Page, kind: string, id: number) {
   return dialog;
 }
 
+/** 日志落库走有界队列（W1-2）：打开日志页前先轮询日志接口等到行出现（前端列表不自动重拉）。 */
+async function waitForAccessLogRow(slug: string, minimum: number): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const listed = await api.get(
+          `/api/v1/logs/access?kind=rules&range=24h&pageSize=100&q=${encodeURIComponent(slug)}`,
+        );
+        expect(listed.status()).toBe(200);
+        const data = ((await listed.json()) as { data?: unknown[] }).data ?? [];
+        return data.length;
+      },
+      { timeout: 5_000 },
+    )
+    .toBeGreaterThanOrEqual(minimum);
+}
+
 test('F02 规则编辑：脏标记、保存、历史版本、去聚合发布', async ({ page }) => {
   await openPage(page, `#/r/${fixtures.ruleProxy.id}`, 'page-editor');
   const marker = `R1-T-EDIT-${uniqueSuffix()}`;
@@ -260,6 +277,7 @@ test('F08 日志：访问/操作详情与日志设置', async ({ page }) => {
     )}`,
   );
   expect(seeded.status(), '造访问日志应成功').toBe(200);
+  await waitForAccessLogRow(fixtures.aggRules.slug, 1);
   await openPage(page, '#/logs?tab=access', 'page-logs');
   const accessRow = page.getByRole('button', { name: /查看访问日志 #/ }).first();
   await expect(accessRow).toBeVisible();

@@ -125,6 +125,7 @@ const COOKIE_ONLY_CASES = [
   ['GET', '/api/v1/settings/access-tokens'],
   ['POST', '/api/v1/settings/access-tokens'],
   ['DELETE', '/api/v1/settings/access-tokens/1'],
+  ['POST', '/api/v1/settings/access-tokens/1/actions/purge'],
   ['PUT', '/api/v1/settings/password'],
   ['GET', '/api/v1/settings/2fa'],
   ['POST', '/api/v1/settings/2fa/setup'],

@@ -6,6 +6,7 @@ import { normalizeSubscriptionNames, subscriptionMemberName } from '../subscript
 import { legacyAggregatePath } from './links.js';
 import { bindRepo } from './bind.js';
 import { AGGREGATE_KINDS } from './normalize/constants.js';
+import { AGGREGATE_COLUMNS, aggregateListQueries } from './list-queries.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import type {
   HiddenLinkEntry,
@@ -129,6 +130,18 @@ export interface ListPageQuery {
   pageSize: number;
 }
 
+/** 列表 SQL 下推的行筛选（kind/enabled），搜索词判定仍留在 JS。 */
+export interface ListRowFilter {
+  kind: string;
+  enabled?: string;
+}
+
+/** 列表搜索判定所需的最小列集（matchesListQuery 只用这些列）。 */
+export type AggregateSearchRow = Pick<
+  AggregateRow,
+  'id' | 'name' | 'slug' | 'kind' | 'config' | 'enabled'
+>;
+
 export interface AggregateListQuery extends PageQuery {
   kind?: unknown;
   q?: unknown;
@@ -176,7 +189,7 @@ export interface ListPageNeeds {
 
 export function effectiveKind(
   ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
-  row: AggregateRow,
+  row: AggregateSearchRow,
 ): string {
   return ctx.deps.AGGREGATE_KINDS.includes(row.kind) ? row.kind : 'substore';
 }
@@ -202,7 +215,7 @@ function profileSearchSubscriptions(config: Record<string, unknown>): string[] {
 
 function listSearchText(
   ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
-  row: AggregateRow,
+  row: AggregateSearchRow,
 ): string {
   const kind = effectiveKind(ctx, row);
   const config = parseJson(row.config, {}) as Record<string, unknown>;
@@ -216,7 +229,7 @@ function listSearchText(
 
 export function matchesListQuery(
   ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
-  row: AggregateRow,
+  row: AggregateSearchRow,
   query: ListPageQuery,
 ): boolean {
   if (query.kind && effectiveKind(ctx, row) !== query.kind) return false;
@@ -281,16 +294,7 @@ export function collectRowNeeds(
   }
 }
 
-export const AGGREGATE_COLUMNS =
-  'id, slug, name, collection, rule_ids, rule_policies, options, access_token, access_keys_migrated, enabled, revision, expires_at, created_at, updated_at, kind, config, hidden';
-
-function listRows(db: PlatformDatabase): AggregateRow[] {
-  return db
-    .prepare(
-      `SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE hidden = 0 ORDER BY updated_at DESC, id DESC`,
-    )
-    .all() as AggregateRow[];
-}
+export { AGGREGATE_COLUMNS };
 
 function findRowById(db: PlatformDatabase, id: unknown): AggregateRow | null {
   return (
@@ -568,7 +572,8 @@ function allocateSubscriptionSlug(db: PlatformDatabase): string {
 export function createAggregateRepository(db: PlatformDatabase) {
   if (!db) throw new Error('createAggregateRepository 需要 db');
   return bindRepo(db, {
-    listRows,
+    // 列表下推查询（01 裁决二）在 list-queries.ts，bindRepo 展开注册。
+    ...aggregateListQueries,
     findRowById,
     findRowBySlug,
     slugTaken,

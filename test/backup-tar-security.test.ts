@@ -385,7 +385,7 @@ test('读取拒绝：尾部非零数据、尾部填充超限、非法八进制/�
     /结束后仍有数据/,
   );
   const padded = rawTar([{ name: 'file.txt', data: Buffer.from('x') }], {
-    trailer: Buffer.alloc(10240),
+    trailer: Buffer.alloc(20480),
   });
   await assertRejectsTar(padded, {}, /尾部填充超限/);
   await assertRejectsTar(rawTar([{ name: 'file.txt', sizeField: '9abc' }]), {}, /头字段非法/);
@@ -429,7 +429,7 @@ test('资源上限：条目数量、声明总大小、真实解压流字节与�
     /归档解压体积超限/,
   );
   const atLimit = rawTar([{ name: 'file.txt', data: Buffer.from('x') }], {
-    trailer: Buffer.alloc(10240 - 1024),
+    trailer: Buffer.alloc(20480 - 1024),
   });
   const ok = await readTarGzEntries(Readable.from([atLimit]));
   assert.equal(ok.get('file.txt')?.toString(), 'x');

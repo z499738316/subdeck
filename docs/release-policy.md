@@ -12,7 +12,7 @@ supersedes: []
 
 ## 1. 支持线与支持窗口
 
-- **当前支持线**：`4.28.x`（取 `package.json` 的 `major.minor`，即当前线 `major.minor.x`）。
+- **当前支持线**：`4.33.x`（取 `package.json` 的 `major.minor`，即当前线 `major.minor.x`）。
 - 新 `minor` 版本发布后，旧 `major.minor` 线停止安全支持；当前只维护一条支持线，**不设并行 LTS 分支**。若未来需要独立 LTS 分支或固定时长支持窗口，须由项目所有者单独确认并在本页更新。
 - 安全修复范围、漏洞报告方式与 best effort 响应目标（确认收到与评估节点）见 `SECURITY.md`；英文摘要见 `docs/en/security.md` 的 Supported versions。`SECURITY.md` 的支持版本表与 `docs/en/security.md` 的 `current <major.minor>.x line` 必须与本页支持线一致。
 - 预发布版本适合评估与受控自托管，不承诺生产支持；旧版本不再支持，升级前先备份。
@@ -21,7 +21,7 @@ supersedes: []
 
 - `4.x` 的 `minor` 版本保持兼容：常规改动不破坏已有数据、公开链接语义、公开端点或 API 字段；确有协议、数据结构或公开契约不兼容时进入 `major` 版本，或在该任务产物与未来版本 CHANGELOG 中明确列出「旧 → 新」。
 - 升级前备份数据目录（`subdeck.db` 与 `secret.key` 成对）、迁移与回滚步骤以 current 文档为准：`docs/usage.md`、`docs/migrations/3.0-upgrade.md`、`docs/en/deployment.md`。
-- 版本位点由 `scripts/release.ts` 同步（`package.json`、`package-lock.json` 根与 `packages[""]`、`README.md`、`README.en.md`、MCP 兜底常量；`--strict` 含采集器版本）；`contracts/openapi.json`（含生成的 `docs/api-reference.md`）与 `web/src/lib/contracts/generated.ts` 通过 `npm run contract:generate` 同步。
+- 版本位点由 `scripts/release.ts` 同步（`package.json`、`package-lock.json` 根与 `packages[""]`、`README.md`、`README.en.md`；`--strict` 含采集器版本；MCP 兜底常量位点已于 2026-12-22 删除）；`contracts/openapi.json`（含生成的 `docs/api-reference.md`）与 `web/src/lib/contracts/generated.ts` 通过 `npm run contract:generate` 同步。
 
 ## 3. 弃用流程
 
@@ -36,7 +36,7 @@ supersedes: []
 
 1. **版本同步**：`node --no-warnings scripts/release.ts <X.Y.Z> --strict --write`（默认 dry-run，只预览；`--write` 才写盘，仍需人工检查 diff 后 commit）；随后 `npm run contract:generate` 同步 OpenAPI 契约与 API 参考。
 2. **前置检查**（只读/dry-run，不写文件、不 commit/tag/push）：`node --no-warnings scripts/release-precheck.ts`。
-   - 以 `package.json` 为唯一来源，检查版本位点（`package-lock.json` 根与 `packages[""]`、`README.md`、`README.en.md`、MCP 兜底常量；`--strict` 含 `AGENT_VERSION`）、`SECURITY.md` 与 `docs/en/security.md` 支持线、本页支持线、`contracts/openapi.json` `info.version`、README/英文部署文档的 Docker Hub 镜像版本；
+   - 以 `package.json` 为唯一来源，检查版本位点（`package-lock.json` 根与 `packages[""]`、`README.md`、`README.en.md`；`--strict` 含 `AGENT_VERSION`）、`SECURITY.md` 与 `docs/en/security.md` 支持线、本页支持线、`contracts/openapi.json` `info.version`、README/英文部署文档的 Docker Hub 镜像版本；
    - 检查 `CHANGELOG.md` 存在当前版本段（版本同步写入）；重复版本段或缺失均失败；`--next-version <X.Y.Z>` 可在准备下一版本时只读拒绝 CHANGELOG 中已存在的版本段；
    - 打 tag 前加 `--check-tag`：目标 tag `v<version>` 已存在（本地或远端查询结果）即拒绝并说明原因；本地确认不存在则通过；本地/远端查询失败（含非 git 仓库或损坏的 tag ref）视为无法判定并失败（fail-closed），不会按不存在处理。`--remote <url>` 只能与 `--check-tag` 同用，单独提供直接报错拒绝。不会创建或推送 tag。
 3. **打 tag**：人工确认后由维护者执行；不在此脚本中自动创建/推送。

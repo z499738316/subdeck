@@ -67,6 +67,24 @@ function tableColumns(db: Database, table: string) {
 }
 
 // 批次 10j：计数/单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+/** 当前迁移链（001–014；014 为 4.30.0 聚合目标按对外名展开，不改表）。 */
+const FULL_CHAIN = [
+  '001',
+  '002',
+  '003',
+  '004',
+  '005',
+  '006',
+  '007',
+  '008',
+  '009',
+  '010',
+  '011',
+  '012',
+  '013',
+  '014',
+];
+
 function requireRow(db: Database, sql: string) {
   const row = db.prepare(sql).get();
   assert.ok(row, `查询无结果：${sql}`);
@@ -78,7 +96,7 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   const first = initDb({ dataDir });
   assert.deepEqual(
     first.applied.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007', '008', '009', '010', '011', '012', '013'],
+    FULL_CHAIN,
   );
   assert.deepEqual(tableColumns(first.db, 'subscription_node_stats'), [
     'id',
@@ -115,7 +133,7 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007', '008', '009', '010', '011', '012', '013'],
+    FULL_CHAIN,
   );
   again.db.close();
 });
@@ -150,7 +168,7 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['005', '006', '007', '008', '009', '010', '011', '012', '013'],
+    ['005', '006', '007', '008', '009', '010', '011', '012', '013', '014'],
   );
   assert.deepEqual(
     tableNames(upgraded.db),
@@ -191,7 +209,7 @@ test('M-05 旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast', (
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 13);
+  assert.equal(check.skipped.length, 14);
   assert.equal(
     requireRow(check.db, "SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").c,
     1,
@@ -266,10 +284,11 @@ test('M-07/M-08 版本与文档/契约位点一致', (t) => {
     '011_plugin_host.sql',
     '012_drop_l1_plugins.sql',
     '013_plugin_display_name.sql',
+    '014_ai_target_mappings.sql',
   ]);
   const applied = applyMigrations({
     databasePath: path.join(makeTempDir(t, 'cli'), 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 13);
+  assert.equal(applied.applied.length, 14);
 });

@@ -68,6 +68,44 @@ function longListModels() {
   });
 }
 
+function target(
+  resourceId: number,
+  model: string,
+  mapping: string,
+  type = 'chat',
+  priority = 10,
+  weight = 10,
+) {
+  return { resourceId, model, type, mapping, priority, weight };
+}
+
+function chatARow(name: string, slug: string) {
+  return aiResourceBody(name, slug, [
+    {
+      model: 'mock-chat-up',
+      mappings: ['demo-chat', 'demo-chat-latest'],
+      type: 'chat',
+      enabled: true,
+    },
+    { model: 'mock-embed-up', mappings: ['demo-emb'], type: 'embedding', enabled: true },
+  ]);
+}
+
+function aggregatePayload(
+  name: string,
+  slug: string,
+  mode: 'primary_backup' | 'regular',
+  targets: ReturnType<typeof target>[],
+) {
+  return {
+    name,
+    slug,
+    kind: 'ai' as const,
+    config: { mode, targets },
+    accessToken: `R1-T-ai2-${slug}-${uniqueSuffix()}`,
+  };
+}
+
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
@@ -75,50 +113,27 @@ test.beforeAll(async ({ playwright, baseURL }) => {
     api,
     aiResourceBody(`${PREFIX}L 长列表`, `${PREFIX.toLowerCase()}ai-long`, longListModels()),
   );
-  chatA = await createResource(
-    api,
-    aiResourceBody(`${PREFIX}A 多模型`, `${PREFIX.toLowerCase()}ai-a`, [
-      {
-        model: 'mock-chat-up',
-        mappings: ['demo-chat', 'demo-chat-latest'],
-        type: 'chat',
-        enabled: true,
-      },
-      { model: 'mock-embed-up', mappings: ['demo-emb'], type: 'embedding', enabled: true },
-    ]),
-  );
+  chatA = await createResource(api, chatARow(`${PREFIX}A 多模型`, `${PREFIX.toLowerCase()}ai-a`));
   chatB = await createResource(
     api,
     aiResourceBody(`${PREFIX}B 备选`, `${PREFIX.toLowerCase()}ai-b`, [
       { model: 'mock-chat-2', mappings: ['secondary-chat'], type: 'chat', enabled: true },
     ]),
   );
-  primary = await createAggregate(api, {
-    name: `${PREFIX}主备聚合`,
-    slug: `${PREFIX.toLowerCase()}agg-primary`,
-    kind: 'ai',
-    config: {
-      mode: 'primary_backup',
-      targets: [
-        { resourceId: chatA.id, model: 'mock-chat-up', type: 'chat', priority: 20, weight: 10 },
-        { resourceId: chatB.id, model: 'mock-chat-2', type: 'chat', priority: 10, weight: 10 },
-      ],
-    },
-    accessToken: `R1-T-ai2-primary-${uniqueSuffix()}`,
-  });
-  regular = await createAggregate(api, {
-    name: `${PREFIX}常规聚合`,
-    slug: `${PREFIX.toLowerCase()}agg-regular`,
-    kind: 'ai',
-    config: {
-      mode: 'regular',
-      targets: [
-        { resourceId: chatA.id, model: 'mock-chat-up', type: 'chat', priority: 10, weight: 30 },
-        { resourceId: chatB.id, model: 'mock-chat-2', type: 'chat', priority: 10, weight: 70 },
-      ],
-    },
-    accessToken: `R1-T-ai2-regular-${uniqueSuffix()}`,
-  });
+  primary = await createAggregate(
+    api,
+    aggregatePayload(`${PREFIX}主备聚合`, `${PREFIX.toLowerCase()}agg-primary`, 'primary_backup', [
+      target(chatA.id, 'mock-chat-up', 'demo-chat', 'chat', 20),
+      target(chatB.id, 'mock-chat-2', 'secondary-chat'),
+    ]),
+  );
+  regular = await createAggregate(
+    api,
+    aggregatePayload(`${PREFIX}常规聚合`, `${PREFIX.toLowerCase()}agg-regular`, 'regular', [
+      target(chatA.id, 'mock-chat-up', 'demo-chat', 'chat', 10, 30),
+      target(chatB.id, 'mock-chat-2', 'secondary-chat', 'chat', 10, 70),
+    ]),
+  );
 });
 
 test.afterAll(async () => {
@@ -248,8 +263,8 @@ test('AI 编辑器：常规 390/900 分组与数值输入可达且无横向溢�
     await openAiPage(page, viewport.width, viewport.height);
     const dialog = await openEditor(page, regular.id);
     await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'grouped');
-    await expect(dialog.locator('[data-testid^="ai-priority-"]')).toHaveCount(3);
-    await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(3);
+    await expect(dialog.locator('[data-testid^="ai-priority-"]')).toHaveCount(2);
+    await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(2);
     await expect(dialog.locator('[data-testid^="ai-target-up-"]')).toHaveCount(0);
     await expect(dialog.getByTestId('ai-target-mode-note')).toContainText('按对外名分组');
     const weight = dialog.locator('[data-testid^="ai-weight-"]').first();
@@ -262,14 +277,10 @@ test('AI 编辑器：常规 390/900 分组与数值输入可达且无横向溢�
   }
 });
 
-test('AI 编辑器：常规按对外名分组，优先级/权重与添加目标并保存', async ({ page }) => {
-  await openAiPage(page, 1440, 900);
-  const dialog = await openEditor(page, regular.id);
-  await noElementOverflow(dialog, '编辑器弹窗');
-  await expectEditorFooterAligned(dialog, 'AI 编辑器 1440');
+async function expectGroupedEditorSummary(dialog: Locator): Promise<void> {
   await expect(dialog).toContainText('常规');
   await expect(dialog).toContainText('2 个目标');
-  await expect(dialog).toContainText('3 个对外名');
+  await expect(dialog).toContainText('2 个对外名');
   await expect(dialog).toContainText('健康 2/2');
   await expect(dialog.getByTestId('ai-default-filter')).toHaveCount(0);
   await expect(dialog).not.toContainText('默认筛选');
@@ -279,23 +290,37 @@ test('AI 编辑器：常规按对外名分组，优先级/权重与添加目标�
   await expect(dialog.locator('[data-testid^="ai-target-up-"]')).toHaveCount(0);
   await expect(dialog.locator('[data-testid^="ai-target-down-"]')).toHaveCount(0);
   await expect(dialog.getByTestId('ai-target-group-demo-chat')).toBeVisible();
-  await expect(dialog.getByTestId('ai-target-group-demo-chat-latest')).toBeVisible();
-  await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(3);
+  await expect(dialog.getByTestId('ai-target-group-secondary-chat')).toBeVisible();
+  // 未添加为目标的其他对外名（demo-chat-latest）不出现分组。
+  await expect(dialog.getByTestId('ai-target-group-demo-chat-latest')).toHaveCount(0);
+  await expect(dialog.locator('[data-testid^="ai-weight-"]')).toHaveCount(2);
+}
 
-  const firstPriority = dialog.getByTestId(`ai-priority-demo-chat-${chatA.id}-mock-chat-up-chat`);
+test('AI 编辑器：常规按对外名分组，优先级/权重与添加目标并保存', async ({ page }) => {
+  await openAiPage(page, 1440, 900);
+  const dialog = await openEditor(page, regular.id);
+  await noElementOverflow(dialog, '编辑器弹窗');
+  await expectEditorFooterAligned(dialog, 'AI 编辑器 1440');
+  await expectGroupedEditorSummary(dialog);
+
+  const firstPriority = dialog.getByTestId(
+    `ai-priority-demo-chat-${chatA.id}-mock-chat-up-chat-demo-chat`,
+  );
   await firstPriority.fill('30');
   await firstPriority.blur();
-  const firstWeight = dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat`);
+  const firstWeight = dialog.getByTestId(
+    `ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat-demo-chat`,
+  );
   await firstWeight.fill('40');
   await firstWeight.blur();
 
   await dialog.getByRole('button', { name: '添加目标' }).click();
   const picker = page.getByTestId('ai-target-picker');
   await expect(picker).toBeVisible();
-  await picker.getByTestId(`ai-target-option-${chatA.id}-mock-embed-up-embedding`).click();
+  await picker.getByTestId(`ai-target-option-${chatA.id}-mock-embed-up-embedding-demo-emb`).click();
   await picker.getByRole('button', { name: '添加 1 个目标' }).click();
   await expect(picker).toBeHidden();
-  await expect(dialog.locator('[data-testid^="ai-target-row-"]')).toHaveCount(4);
+  await expect(dialog.locator('[data-testid^="ai-target-row-"]')).toHaveCount(3);
   // 2026-11-27 用户要求：编辑器不再渲染请求预览。
   await expect(dialog.getByTestId('ai-preview')).toHaveCount(0);
   await expect(dialog).not.toContainText('请求预览');
@@ -319,6 +344,7 @@ test('AI 编辑器：常规按对外名分组，优先级/权重与添加目标�
     resourceId: chatA.id,
     model: 'mock-embed-up',
     type: 'embedding',
+    mapping: 'demo-emb',
   });
 });
 
@@ -328,7 +354,7 @@ test('AI 编辑器：模式切换视图跟随并保留搜索与数值', async ({
   const search = dialog.getByTestId('ai-target-search');
   await search.fill('demo-chat');
   await expect(dialog).toContainText('1 / 3');
-  const weight = dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat`);
+  const weight = dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat-demo-chat`);
   await weight.fill('55');
   await weight.blur();
 
@@ -343,9 +369,9 @@ test('AI 编辑器：模式切换视图跟随并保留搜索与数值', async ({
   await dialog.locator('label').filter({ hasText: '常规' }).first().click();
   await expect(dialog.getByTestId('ai-target-list')).toHaveAttribute('data-view', 'grouped');
   await expect(dialog.getByTestId('ai-target-search')).toHaveValue('demo-chat');
-  await expect(dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat`)).toHaveValue(
-    '55',
-  );
+  await expect(
+    dialog.getByTestId(`ai-weight-demo-chat-${chatA.id}-mock-chat-up-chat-demo-chat`),
+  ).toHaveValue('55');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '放弃修改' }).click();
   await expect(dialog).toBeHidden();
@@ -376,11 +402,13 @@ test('AI 添加目标：长列表自身滚动到最后一行并勾选', async ({
     })
     .toBeGreaterThan(0);
 
-  const lastOption = picker.getByTestId(`ai-target-option-${longList.id}-mock-long-24-chat`);
+  const lastOption = picker.getByTestId(
+    `ai-target-option-${longList.id}-mock-long-24-chat-long-chat-24`,
+  );
   await expect(lastOption).toBeInViewport();
   await expect(lastOption).toBeEnabled();
   // 列表滚动时搜索框与底栏固定可见。
-  await expect(picker.getByLabel('搜索模型行')).toBeVisible();
+  await expect(picker.getByLabel('搜索对外名')).toBeVisible();
   await expect(picker.getByRole('button', { name: '添加 0 个目标' })).toBeVisible();
 
   await lastOption.click();
@@ -388,7 +416,7 @@ test('AI 添加目标：长列表自身滚动到最后一行并勾选', async ({
   await expect(picker.getByRole('button', { name: '添加 1 个目标' })).toBeVisible();
 
   // 过滤到唯一一行：短列表按内容高度收缩，不被 flex 拉满弹窗、无空白边框。
-  await picker.getByLabel('搜索模型行').fill('mock-long-24');
+  await picker.getByLabel('搜索对外名').fill('mock-long-24');
   await expect(picker.locator('[data-testid^="ai-target-option-"]')).toHaveCount(1);
   const collapsed = await list.evaluate((element) => ({
     scrollHeight: element.scrollHeight,
@@ -426,12 +454,17 @@ test('AI 编辑器：主备仅按顺序视图，隐藏优先级/权重，390/900
     await expect(dialog.locator('[data-testid^="ai-target-view-"]')).toHaveCount(0);
     await expect(dialog.locator('[data-testid^="ai-target-row-ordered-"]')).toHaveCount(2);
     await expect(
-      dialog.getByTestId(`ai-target-up-ordered-${chatA.id}-mock-chat-up-chat`),
+      dialog.getByTestId(`ai-target-up-ordered-${chatA.id}-mock-chat-up-chat-demo-chat`),
     ).toBeDisabled();
     await expect(
-      dialog.getByTestId(`ai-target-down-ordered-${chatB.id}-mock-chat-2-chat`),
+      dialog.getByTestId(`ai-target-down-ordered-${chatB.id}-mock-chat-2-chat-secondary-chat`),
     ).toBeDisabled();
-    await expect(dialog.getByText(/对外名（仅参考）/).first()).toBeVisible();
+    await expect(
+      dialog.getByTestId(`ai-target-row-ordered-${chatA.id}-mock-chat-up-chat-demo-chat`),
+    ).toContainText('demo-chat');
+    await expect(
+      dialog.getByTestId(`ai-target-row-ordered-${chatB.id}-mock-chat-2-chat-secondary-chat`),
+    ).toContainText('secondary-chat');
     await noPageOverflow(page);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
@@ -457,6 +490,7 @@ test('AI 编辑器：主备失效目标留在原顺序并阻断保存', async ({
           resourceId: resource.id,
           model: 'mock-deleted-up',
           type: 'chat',
+          mapping: 'deleted-chat',
           priority: 10,
           weight: 10,
         },

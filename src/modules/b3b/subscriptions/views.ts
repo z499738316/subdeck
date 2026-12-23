@@ -52,11 +52,6 @@ export interface CollectionView {
   subscriptions: string[];
 }
 
-export interface SubscriptionListItem {
-  raw: UpstreamRecord;
-  view: SubscriptionFields;
-}
-
 function text(value: unknown): string {
   return String(value ?? '').trim();
 }
@@ -130,23 +125,26 @@ export function subscriptionDetail(
   };
 }
 
-function matches(raw: UpstreamRecord, view: SubscriptionFields, needle: string): boolean {
+function searchHost(raw: UpstreamRecord): string {
+  return raw?.source === 'local' ? '' : hostOf(raw?.url);
+}
+
+function matchesRaw(raw: UpstreamRecord, needle: string): boolean {
   if (!needle) return true;
-  return [raw?.name, raw?.displayName, raw?.remark, view.host]
+  return [raw?.name, raw?.displayName, raw?.remark, searchHost(raw)]
     .map((value) => text(value).toLowerCase())
     .some((value) => value.includes(needle));
 }
 
-/** 列表过滤 + 固定排序（名称 zh-CN）。 */
+/** 列表过滤 + 固定排序（名称 zh-CN）；只依赖引擎 raw，不查本地库。 */
 export function filterSubscriptions(
-  items: SubscriptionListItem[],
+  raws: UpstreamRecord[],
   query: Record<string, unknown> = {},
-): SubscriptionListItem[] {
+): UpstreamRecord[] {
   const needle = text(query.q).slice(0, 100).toLowerCase();
-  return items
-    .map(({ raw, view }) => ({ raw, view }))
-    .filter(({ raw, view }) => matches(raw, view, needle))
-    .sort((a, b) => a.view.name.localeCompare(b.view.name, 'zh-CN'));
+  return raws
+    .filter((raw) => matchesRaw(raw, needle))
+    .sort((a, b) => text(a?.name).localeCompare(text(b?.name), 'zh-CN'));
 }
 
 export function collectionView(raw: UpstreamRecord): CollectionView {
@@ -171,6 +169,26 @@ export function summaryOf(repo: SubscriptionRepository, raw: UpstreamRecord): Su
   return subscriptionSummary(raw, contextOf(repo, raw));
 }
 
+/** 批量预加载上下文：状态表读一次、隐藏链接读一次、令牌按名称批量查一次。 */
+export function subscriptionSummaries(
+  repo: SubscriptionRepository,
+  raws: UpstreamRecord[],
+): SubscriptionFields[] {
+  const states = repo.listStates();
+  const links = repo.hiddenLinks();
+  const tokens = raws.length
+    ? repo.hasTokens(raws.map((raw) => String(raw?.name || '')))
+    : new Set<string>();
+  return raws.map((raw) => {
+    const name = String(raw?.name || '');
+    return subscriptionSummary(raw, {
+      enabled: states.get(name) !== false,
+      link: links.get(name) || null,
+      hasAccessToken: tokens.has(name),
+    });
+  });
+}
+
 export function applyTokenChange(
   repo: SubscriptionRepository,
   name: string,
@@ -191,8 +209,11 @@ export function tokenChangeLabel(before: string, after: string): string {
 
 export function localSubscriptions(repo: SubscriptionRepository): SubscriptionFields[] {
   const pending = new Set(repo.pendingCleanup().names);
-  return [...repo.localSubscriptionNames()]
+  const names = [...repo.localSubscriptionNames()]
     .filter((name) => !pending.has(name))
-    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
-    .map((name) => summaryOf(repo, { name }));
+    .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+  return subscriptionSummaries(
+    repo,
+    names.map((name) => ({ name })),
+  );
 }

@@ -146,7 +146,7 @@ test('AC-17 分层/接线/迁移：plugin-host 不直接 import b3b，compositio
     .readdirSync(path.join(ROOT, 'src/platform/migrations/sql'))
     .filter((name) => /^\d+_.*\.sql$/.test(name))
     .sort();
-  assert.equal(migrations.at(-1), '013_plugin_display_name.sql');
+  assert.equal(migrations.at(-1), '014_ai_target_mappings.sql');
   assert.equal(migrations.includes('011_plugin_host.sql'), true);
   for (const rel of [
     'src/modules/b3b/subscriptions/host-input.ts',

@@ -7,9 +7,10 @@
  *   用于含费用等敏感聚合数据的只读 GET（AI 成本 CSV 导出）：方法本身是 GET，
  *   不能归入 Cookie-only，也不能沿用“只读 GET 放行”的默认规则。
  * - Cookie-only 高敏面：所有 PAT（含 readwrite）403，仅浏览器 Cookie 会话可用：
- *   备份导出、所有 secrets reveal、所有 token/访问密钥的创建/轮换/删除
- *   （MCP、主机、聚合、状态页、PAT 本身）、主机安装脚本/离线包/安装链接/安装命令、
- *   改密与 2FA、令牌管理、整包配置明文下载、含现有访问密钥/订阅令牌的受保护链接、
+ *   备份导出、所有 secrets reveal、所有 token/访问密钥的创建/轮换/删除/物理清除
+ *   （MCP、主机、聚合、状态页、PAT 本身，含 PAT purge）、主机安装脚本/离线包/
+ *   安装链接/安装命令、改密与 2FA、令牌管理、整包配置明文下载、
+ *   含现有访问密钥/订阅令牌的受保护链接、
  *   会携带已存凭据出站的测试/体检/拉取/同步/可用性端点（settings/ai、AI 模型测试与
  *   拉取、上游密钥、通知渠道、MCP check/test-call、书源体检、资源来源同步、资源
  *   可用性）。
@@ -40,9 +41,10 @@ function routeShape(url: unknown): string {
 const COOKIE_ONLY = new Map<string, Set<string> | null>(
   (
     [
-      // 令牌管理与账号安全
+      // 令牌管理与账号安全（purge 为子路径模板，不会自动继承 :id，须单独登记）
       ['/api/v1/settings/access-tokens', ALL_METHODS],
       ['/api/v1/settings/access-tokens/:id', ALL_METHODS],
+      ['/api/v1/settings/access-tokens/:id/actions/purge', ALL_METHODS],
       ['/api/v1/settings/password', ALL_METHODS],
       ['/api/v1/settings/2fa', ALL_METHODS],
       ['/api/v1/settings/2fa/setup', ALL_METHODS],

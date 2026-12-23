@@ -850,7 +850,14 @@ test('常规模式跳过候选按实际路由位置保留：高优先级跳过�
     addAggregate(env, {
       slug: 'skip-regular',
       targets: [
-        { resourceId: 999999, model: 'ghost', type: 'chat', priority: 20, weight: 10 },
+        {
+          resourceId: 999999,
+          model: 'ghost',
+          mapping: 'ghost',
+          type: 'chat',
+          priority: 20,
+          weight: 10,
+        },
         chatTarget(good, 'up-model', { priority: 10 }),
       ],
       mode: 'regular',
@@ -907,7 +914,14 @@ test('跳过候选 invalid_config：按实际路由顺序保留跳过项位置�
     addAggregate(env, {
       slug: 'skip-config',
       targets: [
-        { resourceId: 999999, model: 'ghost', type: 'chat', priority: 20, weight: 10 },
+        {
+          resourceId: 999999,
+          model: 'ghost',
+          mapping: 'ghost',
+          type: 'chat',
+          priority: 20,
+          weight: 10,
+        },
         chatTarget(good),
       ],
     });

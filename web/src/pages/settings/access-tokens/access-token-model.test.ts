@@ -3,6 +3,8 @@ import { ApiError } from '@/lib/errors';
 import {
   activeCountOf,
   createErrorMessage,
+  purgeDescription,
+  purgeErrorMessage,
   revokeDescription,
   serverFieldErrors,
   statusLabel,
@@ -105,5 +107,28 @@ describe('访问令牌模型：服务端错误映射', () => {
       code: 'validation_failed',
     });
     expect(createErrorMessage(limit)).toContain('令牌上限 50 枚');
+  });
+});
+
+describe('访问令牌模型：删除文案与错误', () => {
+  it('purgeDescription 含名称/权限/永久移除/不可恢复/操作日志保留', () => {
+    expect(purgeDescription(BASE)).toBe(
+      '令牌「CI」· 只读。记录将从列表永久移除，不可恢复；操作日志保留。',
+    );
+    expect(purgeDescription({ ...BASE, name: '自动化', permission: 'readwrite' })).toBe(
+      '令牌「自动化」· 读写。记录将从列表永久移除，不可恢复；操作日志保留。',
+    );
+  });
+
+  it('purgeErrorMessage：404/409 固定文案，其他走通用错误', () => {
+    expect(
+      purgeErrorMessage(new ApiError({ message: '资源不存在', status: 404, code: 'not_found' })),
+    ).toBe('令牌不存在，列表可能已更新');
+    expect(
+      purgeErrorMessage(
+        new ApiError({ message: '仅吊销状态的令牌可删除', status: 409, code: 'conflict' }),
+      ),
+    ).toBe('仅吊销状态的令牌可删除');
+    expect(purgeErrorMessage(new ApiError({ message: '网络错误', status: 0 }))).toBe('网络错误');
   });
 });

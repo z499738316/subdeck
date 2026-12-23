@@ -68,6 +68,7 @@ function usePickerModel(
         resourceId: candidate.resource.id,
         model: candidate.row.model,
         type: candidate.row.effectiveType,
+        mapping: candidate.mapping,
         priority: AI_TARGET_DEFAULT_PRIORITY,
         weight: AI_TARGET_DEFAULT_WEIGHT,
       })),
@@ -121,7 +122,7 @@ export function AiTargetPicker({
       >
         <DialogHeader>
           <DialogTitle>添加目标</DialogTitle>
-          <DialogDescription>按模型行选择；一个聚合可包含多类型。</DialogDescription>
+          <DialogDescription>按对外名选择；一个聚合可包含多类型。</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3">
           <PickerContent

@@ -90,6 +90,7 @@ function assertBuildConfigContract(): void {
   for (const cli of [
     'db-migrate.ts',
     'db-backup.ts',
+    'db-backup-verify.ts',
     'db-restore.ts',
     'backup-decrypt.ts',
     'migrate-2.10.2-to-3.0.ts',

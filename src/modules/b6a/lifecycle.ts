@@ -170,6 +170,7 @@ function launchBackgroundTasks(tasks: BackgroundTasks): void {
   tasks.startHostAlerts();
   tasks.startMonitorScheduler();
   tasks.startMonitorRetention();
+  tasks.startStatusEventRetention();
   tasks.startCertNotices();
   tasks.startMcpBackgroundRefresh();
   tasks.startAggregateExpirySweeper();

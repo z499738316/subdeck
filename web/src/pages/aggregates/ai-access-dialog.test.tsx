@@ -66,8 +66,8 @@ function aiResource(
   } as unknown as Resource;
 }
 
-function target(resourceId: number, model: string, type: string) {
-  return { resourceId, model, type, priority: 10, weight: 10 };
+function target(resourceId: number, model: string, type: string, mapping: string) {
+  return { resourceId, model, type, mapping, priority: 10, weight: 10 };
 }
 
 function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
@@ -81,9 +81,9 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
       mode: 'primary_backup',
       scene: 'all',
       targets: [
-        target(1, 'gpt-upstream', 'chat'),
-        target(1, 'embed-upstream', 'embedding'),
-        target(99, 'gone', 'chat'),
+        target(1, 'gpt-upstream', 'chat', 'chat-a'),
+        target(1, 'embed-upstream', 'embedding', 'emb-a'),
+        target(99, 'gone', 'chat', 'gone'),
       ],
     },
     ruleIds: [],
@@ -153,7 +153,7 @@ describe('AI 聚合接入弹窗', () => {
     const dialog = screen.getByTestId('ai-access-dialog');
     expect(within(dialog).getByRole('heading', { name: 'AI 聚合接入' })).toBeInTheDocument();
     expect(dialog.textContent).toContain('家庭 AI 聚合');
-    expect(dialog.textContent).toContain('主备 · 3 个目标 · 3 个对外名 · 健康 2/3');
+    expect(dialog.textContent).toContain('主备 · 3 个目标 · 2 个对外名 · 健康 2/3');
     expect(dialog.textContent).toContain('/ai/demo-ai');
     expect(dialog.textContent).toContain('/ai/demo-ai/v1');
     expect(dialog.textContent).toContain('访问密钥（必填）');
@@ -166,9 +166,11 @@ describe('AI 聚合接入弹窗', () => {
     const groups = [...models.querySelectorAll('h4')].map((node) => node.textContent);
     expect(groups).toEqual(['对话', '向量']);
     expect(within(models).getAllByRole('list')).toHaveLength(2);
-    for (const name of ['chat-a', 'chat-b', 'emb-a']) {
+    // 方案 B：只有已添加为目标的对外名才展示（行 mappings 的 chat-b 未添加，不列出）。
+    for (const name of ['chat-a', 'emb-a']) {
       expect(models.textContent).toContain(name);
     }
+    expect(models.textContent).not.toContain('chat-b');
     expect(dialog.textContent).not.toContain('gpt-upstream');
     expect(dialog.textContent).not.toContain('embed-upstream');
     expect(dialog.textContent).not.toContain('内部资源 1');

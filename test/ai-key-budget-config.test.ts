@@ -175,10 +175,10 @@ function expectStatus(response: HttpResult, status: number) {
 }
 
 async function assertKb01FullBudget(context: Context, url: string, aiId: number) {
-  const legacy = await listKeys(context, aiId);
-  assert.equal(legacy[0].isLegacy, true);
-  assert.equal(legacy[0].budget, null, '旧密钥无 budget_json 返回 null');
-  assert.equal(Object.hasOwn(legacy[0], 'budget'), true);
+  const initial = await listKeys(context, aiId);
+  assert.equal(initial[0].isLegacy, false);
+  assert.equal(initial[0].budget, null, '初始密钥无 budget_json 返回 null');
+  assert.equal(Object.hasOwn(initial[0], 'budget'), true);
 
   const full = budgetValue({
     enabled: true,
@@ -818,13 +818,14 @@ async function assertKb06CorruptAndDelete(
   assert.equal(recreatedKey.budget, null);
 }
 
-async function assertKb06LegacyAndRules(context: Context, repo: AccessKeyRepository, aiId: number) {
-  const legacy = repo.findRow(
-    aiId,
-    (await listKeys(context, aiId)).find((item) => item.isLegacy)?.id,
-  );
-  assert.ok(legacy);
-  assert.equal(keyRowToIdentity(legacy).budget, null);
+async function assertKb06InitialAndRules(
+  context: Context,
+  repo: AccessKeyRepository,
+  aiId: number,
+) {
+  const initial = repo.findRow(aiId, (await listKeys(context, aiId))[0]?.id);
+  assert.ok(initial);
+  assert.equal(keyRowToIdentity(initial).budget, null);
 
   const rules = await createRulesAggregate(context);
   const rulesKey = (await listKeys(context, rules.id))[0];
@@ -843,5 +844,5 @@ test('KB-06 轮换/启停保留 budget、删除随行删除；auth identity 带 
   const created = await setupKb06Identity(context, repo, ai.id, url);
   await assertKb06RotateAndEnabled(context, repo, ai.id, url, created);
   await assertKb06CorruptAndDelete(context, repo, ai.id, url, created.keyId);
-  await assertKb06LegacyAndRules(context, repo, ai.id);
+  await assertKb06InitialAndRules(context, repo, ai.id);
 });
