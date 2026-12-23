@@ -381,31 +381,26 @@ test('Dependabot PR（含 major）自动启用 squash 合并', () => {
   assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
 });
 
-test('自动更新落后的 Dependabot PR 分支、补跑检查并补启用 auto-merge', () => {
+test('定时为 Dependabot PR 补启用 auto-merge（分支同步交给 merge queue）', () => {
   const update = workflows['dependabot-update-branches.yml'];
   assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]\n\s+schedule:/m);
   assert.match(update, /workflow_dispatch:/);
   assert.match(update, /repos\/\$\{GH_REPO\}\/pulls\?state=open&per_page=100/);
   assert.match(update, /\[ "\$author" = "dependabot\[bot\]" \]/);
   assert.match(update, /\[ "\$head_repo" = "\$GH_REPO" \]/);
-  assert.match(
-    update,
-    /gh api "repos\/\$\{GH_REPO\}\/compare\/\$\{BASE_SHA\}\.\.\.\$\{head_sha\}" --jq '\.behind_by'/,
-  );
-  assert.match(
-    update,
-    /gh api -X PUT "repos\/\$\{GH_REPO\}\/pulls\/\$\{pr\}\/update-branch" -f update_method=merge/,
-  );
-  assert.match(update, /for workflow in ci\.yml e2e\.yml docker-build\.yml codeql\.yml; do/);
-  assert.match(update, /gh workflow run "\$workflow" --repo "\$GH_REPO" --ref "\$head_ref"/);
-  assert.match(update, /gh pr merge "\$pr" --repo "\$GH_REPO" --auto --squash/);
-  assert.doesNotMatch(update, /major_of|is_patch_or_minor|from_major/);
+  assert.doesNotMatch(update, /pulls\/\$\{pr\}\/update-branch|compare\/|gh workflow run/);
   assert.match(update, /if \[ "\$has_auto" != "true" \]; then/);
-  assert.match(
-    update,
-    /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write\s*\n\s+actions: write/,
-  );
-  assert.ok(!update.includes('actions/checkout'), '更新分支 workflow 不应 checkout PR 代码');
+  assert.match(update, /gh pr merge "\$pr" --repo "\$GH_REPO" --auto --squash/);
+  assert.match(update, /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write\s*\n/);
+  assert.ok(!update.includes('actions/checkout'), '补启用 workflow 不应 checkout PR 代码');
+});
+
+test('merge queue 必需的 CI/E2E/Docker 工作流支持 merge_group 事件', () => {
+  for (const name of ['ci.yml', 'e2e.yml', 'docker-build.yml']) {
+    const text = workflows[name];
+    assert.match(text, /^ {2}merge_group:$/m, `${name} 缺少 merge_group 触发`);
+    assert.match(text, /^ {2}pull_request:$/m, `${name} 应保留 pull_request 触发`);
+  }
 });
 
 test('artifact 上传路径不含敏感数据', () => {

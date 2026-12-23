@@ -1,8 +1,6 @@
-# main 更新后自动把落后的 Dependabot PR 更新到最新，并补跑必需检查：
-# 仅处理同仓 dependabot[bot] PR；update-branch（merge 方式）成功后按 PR 分支重新 dispatch
-# CI/E2E/Docker build/CodeQL，并对所有未启用 auto-merge 的 PR 补启用。
-# 定时兜底处理 auto-merge 后 main 前进导致的再次落后
-# （GITHUB_TOKEN 合并产生的 push 事件不会触发 push workflow）。
+# 定时兜底：为同仓 dependabot[bot] 且尚未启用 auto-merge 的开放 PR 补启用
+# gh pr merge --auto --squash。分支同步与合并后验证由 GitHub merge queue 接管
+# （merge queue 基于最新 main 构建 merge group 并重跑必需检查）。
 # 安全基线：不 checkout PR 代码；只调用 GitHub API；仅使用默认 GITHUB_TOKEN。
 name: Dependabot update branches
 
@@ -22,50 +20,24 @@ concurrency:
 
 jobs:
   update-branches:
-    name: Update out-of-date Dependabot PRs
+    name: Enable auto-merge for Dependabot PRs
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
-      actions: write
     steps:
-      - name: Update branch, rerun checks and enable auto-merge
+      - name: Enable auto-merge on Dependabot PRs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          BASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-
           gh api "repos/${GH_REPO}/pulls?state=open&per_page=100" --paginate \
-            --jq '.[] | [.number, .head.sha, .head.ref, .user.login, .head.repo.full_name, .title, (.auto_merge != null)] | @tsv' |
-          while IFS=$'\t' read -r pr head_sha head_ref author head_repo title has_auto; do
+            --jq '.[] | [.number, .user.login, .head.repo.full_name, (.auto_merge != null)] | @tsv' |
+          while IFS=$'\t' read -r pr author head_repo has_auto; do
             [ "$author" = "dependabot[bot]" ] || continue
             [ "$head_repo" = "$GH_REPO" ] || continue
-            behind="$(gh api "repos/${GH_REPO}/compare/${BASE_SHA}...${head_sha}" --jq '.behind_by')"
-            if [ "${behind:-0}" -gt 0 ]; then
-              if ! gh api -X PUT "repos/${GH_REPO}/pulls/${pr}/update-branch" -f update_method=merge >/dev/null; then
-                echo "skip PR #${pr}: update-branch rejected (conflict)"
-                continue
-              fi
-              new_sha="$head_sha"
-              for _ in $(seq 1 30); do
-                new_sha="$(gh api "repos/${GH_REPO}/pulls/${pr}" --jq '.head.sha')"
-                if [ "$new_sha" != "$head_sha" ]; then break; fi
-                sleep 2
-              done
-              if [ "$new_sha" = "$head_sha" ]; then
-                echo "skip PR #${pr}: branch not updated in time"
-                continue
-              fi
-              for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
-                if ! gh workflow run "$workflow" --repo "$GH_REPO" --ref "$head_ref" >/dev/null; then
-                  echo "warn: dispatch ${workflow} failed for PR #${pr}"
-                fi
-              done
-              echo "updated PR #${pr}: ${head_sha:0:8} -> ${new_sha:0:8}, checks dispatched"
-            fi
             if [ "$has_auto" != "true" ]; then
               if gh pr merge "$pr" --repo "$GH_REPO" --auto --squash; then
                 echo "enabled auto-merge for PR #${pr}"
