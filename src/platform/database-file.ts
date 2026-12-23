@@ -7,8 +7,9 @@
  *   或仓库 data；dataDir 自身不允许是符号链接，父级符号链接按 realpath 复检。
  * - busy_timeout 只在显式打开时设置，默认 5000ms。
  * - W1-1：非只读写连接统一 journal_mode=WAL + synchronous=FULL（读回校验，
- *   失败 fail-fast，不静默降级）；SUB_DECK_SQLITE_JOURNAL_MODE=delete 可回退
- *   DELETE+FULL；只读连接不改模式、不创建 sidecar。
+ *   失败 fail-fast，不静默降级；并发首启切换冲突在 busy_timeout 预算内有界重试）；
+ *   SUB_DECK_SQLITE_JOURNAL_MODE=delete 可回退 DELETE+FULL；只读连接不改模式、
+ *   不创建 sidecar。
  * - 错误信息不含绝对路径，便于 CLI 输出脱敏。
  */
 import fs from 'node:fs';
@@ -243,31 +244,76 @@ export function resolveSqliteJournalMode(env: NodeJS.ProcessEnv = process.env): 
   );
 }
 
-function enableJournalMode(db: PlatformDatabase, mode: SqliteJournalMode): void {
+/** journal_mode 切换重试步长；预算与 busy_timeout 对齐，覆盖并发首启的瞬态竞争。 */
+const JOURNAL_MODE_RETRY_DELAY_MS = 100;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isBusyError(err: unknown): boolean {
+  const error = err as { errcode?: number; message?: string } | null | undefined;
+  const message = String(error?.message || '');
+  return (
+    error?.errcode === 5 ||
+    error?.errcode === 6 ||
+    /database is locked|database table is locked|SQLITE_BUSY/i.test(message)
+  );
+}
+
+/**
+ * 切换 journal_mode 并读回校验。
+ *
+ * SQLite 切换 journal_mode 需要独占锁，且为避免死锁**不调用 busy handler**：
+ * 另一个连接正在切换（未完成）时，已设置的 busy_timeout 不生效，PRAGMA 立即抛
+ * SQLITE_BUSY，或静默返回旧模式。并发首次启动（如两个迁移 runner 同时建库）
+ * 必然存在该窗口；对方完成后本方 readback 立即一致（已处目标模式时 PRAGMA 是
+ * 无锁 no-op）。因此 BUSY 与「静默未切换」在 busy_timeout 预算内有界重试；
+ * 其余硬错误（文件系统不支持等）与预算耗尽仍保持原样 fail-fast，不静默降级。
+ */
+function enableJournalMode(
+  db: PlatformDatabase,
+  mode: SqliteJournalMode,
+  busyTimeoutMs: number,
+): void {
   const target = mode === 'wal' ? 'WAL' : 'DELETE';
-  let readback: string;
-  try {
-    const changed = db.prepare(`PRAGMA journal_mode = ${target}`).get() as
-      Record<string, unknown> | undefined;
-    readback = String(changed?.journal_mode ?? '').toLowerCase();
-    if (readback === mode) readback = pragmaScalar(db, 'PRAGMA journal_mode').toLowerCase();
-  } catch (err) {
-    throw new PlatformError(
-      'DATABASE_MODE_UNSUPPORTED',
-      mode === 'wal'
-        ? '数据库无法启用 WAL 日志模式；请使用本地文件系统'
-        : '数据库无法切换到 DELETE 日志模式；请确认没有活动连接',
-      { cause: err },
-    );
+  const deadline = Date.now() + Math.max(busyTimeoutMs, DEFAULT_BUSY_TIMEOUT_MS);
+  let lastCause: unknown;
+  for (;;) {
+    let readback = '';
+    let busy = false;
+    try {
+      const changed = db.prepare(`PRAGMA journal_mode = ${target}`).get() as
+        Record<string, unknown> | undefined;
+      readback = String(changed?.journal_mode ?? '').toLowerCase();
+      if (readback === mode) readback = pragmaScalar(db, 'PRAGMA journal_mode').toLowerCase();
+    } catch (err) {
+      if (!isBusyError(err)) {
+        // 非锁竞争的硬错误不重试：与既有行为一致，立即失败并携带 cause。
+        throw new PlatformError(
+          'DATABASE_MODE_UNSUPPORTED',
+          mode === 'wal'
+            ? '数据库无法启用 WAL 日志模式；请使用本地文件系统'
+            : '数据库无法切换到 DELETE 日志模式；请确认没有活动连接',
+          { cause: err },
+        );
+      }
+      busy = true;
+      lastCause = err;
+    }
+    if (!busy && readback === mode) return;
+    if (!busy) lastCause = new Error(`journal_mode 切换读回为 ${readback || '空'}`);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    sleepSync(Math.min(JOURNAL_MODE_RETRY_DELAY_MS, remaining));
   }
-  if (readback !== mode) {
-    throw new PlatformError(
-      'DATABASE_MODE_UNSUPPORTED',
-      mode === 'wal'
-        ? '数据库不支持 WAL 日志模式；请使用本地文件系统'
-        : '数据库未能切换到 DELETE 日志模式；请确认没有活动连接',
-    );
-  }
+  throw new PlatformError(
+    'DATABASE_MODE_UNSUPPORTED',
+    mode === 'wal'
+      ? '数据库不支持 WAL 日志模式；请使用本地文件系统'
+      : '数据库未能切换到 DELETE 日志模式；请确认没有活动连接',
+    { cause: lastCause },
+  );
 }
 
 function enforceFullSynchronous(db: PlatformDatabase): void {
@@ -313,7 +359,7 @@ export function configureWriteConnection(
 ): void {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   setBusyTimeout(db, timeout);
-  enableJournalMode(db, mode);
+  enableJournalMode(db, mode, timeout);
   enforceFullSynchronous(db);
   tightenSqliteSidecars(databasePath);
 }

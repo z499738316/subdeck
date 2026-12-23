@@ -6,6 +6,7 @@ import {
 } from './attribution-labels';
 import {
   abortStageText,
+  finalStepText,
   modelText,
   resourceText,
   upstreamKeyText,
@@ -21,10 +22,22 @@ function FinalRows({ final }: { final: AttributionFinal }) {
       </AttributionRow>
       <AttributionRow label="错误类别">{errorCategoryLabel(final.errorCategory)}</AttributionRow>
       <AttributionRow label="最终候选">
-        {final.finalCandidateIndex ? `候选 #${final.finalCandidateIndex}` : '未进入候选'}
+        {finalStepText(
+          '候选',
+          final.finalCandidateIndex,
+          '未进入候选',
+          final.finalResourceName,
+          final.finalModel,
+        )}
       </AttributionRow>
       <AttributionRow label="最终尝试">
-        {final.finalAttemptIndex ? `尝试 #${final.finalAttemptIndex}` : '未触达上游'}
+        {finalStepText(
+          '尝试',
+          final.finalAttemptIndex,
+          '未触达上游',
+          final.finalResourceName,
+          final.finalModel,
+        )}
       </AttributionRow>
       <AttributionRow label="最终资源">
         {resourceText(final.finalResourceName, final.finalResourceSlug)}

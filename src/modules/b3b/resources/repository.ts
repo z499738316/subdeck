@@ -265,8 +265,15 @@ function resourceListWhere(query: ResourceListQuery = {}): {
   const params: Array<string | number> = [];
   const kind = String(query.kind || '');
   if (kind) {
-    clauses.push('kind = ?');
-    params.push(kind);
+    // B4：库内迁移残留行 kind 仍为 mihomo_rules，与 rules 同桶（统计/列表同口径）。
+    // 方向只允许「库内旧值 → 标准值」；对外 kind 参数白名单不变，值全部参数绑定。
+    if (kind === 'rules') {
+      clauses.push('kind IN (?, ?)');
+      params.push('rules', 'mihomo_rules');
+    } else {
+      clauses.push('kind = ?');
+      params.push(kind);
+    }
   }
   const ruleType = String(query.ruleType || '');
   if (ruleType) {

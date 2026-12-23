@@ -28,6 +28,15 @@ export function useRevokeAccessToken() {
   });
 }
 
+/** 物理删除已吊销令牌：不可恢复，成功后刷新列表；失败不自动重试。 */
+export function usePurgeAccessToken() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.purgeAccessToken(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.accessTokens }),
+  });
+}
+
 export interface AccessTokenSecretState {
   token: string;
   item: PatTokenView;

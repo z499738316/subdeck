@@ -177,3 +177,26 @@ export function searchPlaceholder(filter: FilterKey): string {
 export function hasActiveFilter(filter: FilterKey, query: string, aiType: AiTypeFilter): boolean {
   return filter !== 'all' || query.trim().length > 0 || aiType !== 'all';
 }
+
+/**
+ * 缩窄态判定（裁决二）：搜索词非空，或任一子筛选生效（规则子类型 / AI 模型类型 /
+ * AI 启用状态）。只选中某个主 tab 不算——此时 tab 计数与结果数本就相等。
+ * 缩窄态下带计数的 tab 计数弱化、工具栏结果数改「匹配 N 个结果」；非缩窄态外观完全不变。
+ */
+export function isNarrowedFilterState(input: {
+  query: string;
+  filter: FilterKey;
+  aiType: AiTypeFilter;
+  aiEnabled: AiEnabledFilter;
+}): boolean {
+  if (input.query.trim().length > 0) return true;
+  if (
+    input.filter === 'rules:proxy' ||
+    input.filter === 'rules:replace' ||
+    input.filter === 'rules:toc'
+  ) {
+    return true;
+  }
+  if (input.aiType !== 'all') return true;
+  return input.aiEnabled !== 'all';
+}

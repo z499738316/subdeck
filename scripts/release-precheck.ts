@@ -109,10 +109,6 @@ function actualVersionMap(root: string): Record<string, string> {
   if (enReadme.ok)
     out['README.en.md current version'] =
       /Current version:\s*\*\*([^*]+)\*\*/.exec(enReadme.text)?.[1] ?? '未找到';
-  const mcp = readRegular(root, 'src/modules/mcp-server/core/constants.ts');
-  if (mcp.ok)
-    out['src/modules/mcp-server/core/constants.ts 兜底版本'] =
-      /packageInfo\.version \|\| '([^']+)'/.exec(mcp.text)?.[1] ?? '未找到';
   const agent = readRegular(root, AGENT_SITE.file);
   if (agent.ok) out[AGENT_SITE.id] = /AGENT_VERSION = '([^']+)'/.exec(agent.text)?.[1] ?? '未找到';
   return out;

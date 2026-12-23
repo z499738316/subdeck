@@ -88,7 +88,10 @@ function benchAccessLogs(db: PlatformDatabase): { medianMs: number; runs: number
           detail: { bench: true },
         },
       });
+      // 有界队列容量 2000（W1-2）：按容量分片 flush，模拟生产持续写入并保留批量落库吞吐语义。
+      if ((index + 1) % 2000 === 0) sink.flush();
     }
+    sink.flush();
   };
   writeBatch(200, 'warm');
   return measure(3, (run) => writeBatch(5000, `run${run}`));

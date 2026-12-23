@@ -315,14 +315,18 @@ function recordingFetch(
   return { fetchImpl, calls };
 }
 
-function assertManualGet(call: FetchCall | undefined, expectedAccept: string) {
+function assertManualGet(
+  call: FetchCall | undefined,
+  expectedAccept: string,
+  expectedUa: string = 'Subdeck-Plugin-Host',
+) {
   assert.ok(call);
   assert.equal(call.init?.method, 'GET');
   assert.equal(call.init?.redirect, 'manual');
   assert.equal(call.init?.body, undefined);
   assert.deepEqual(call.init?.headers, {
     accept: expectedAccept,
-    'user-agent': 'Subdeck-Plugin-Host',
+    'user-agent': expectedUa,
   });
 }
 
@@ -433,7 +437,7 @@ test('downloadGitArchive 成功：API tarball URL、GET/manual/headers 与同平
     direct.calls[0].url,
     `https://api.github.com/repos/example/plugin-repo/tarball/${COMMIT}`,
   );
-  assertManualGet(direct.calls[0], '*/*');
+  assertManualGet(direct.calls[0], '*/*', 'curl/8.11.1');
   let cancels = 0;
   let step = 0;
   const redirected = recordingFetch(() => {
@@ -457,7 +461,7 @@ test('downloadGitArchive 成功：API tarball URL、GET/manual/headers 与同平
     redirected.calls[1].url,
     `https://codeload.github.com/example/plugin-repo/legacy.tar.gz/${COMMIT}`,
   );
-  for (const call of redirected.calls) assertManualGet(call, '*/*');
+  for (const call of redirected.calls) assertManualGet(call, '*/*', 'curl/8.11.1');
 });
 
 test('downloadGitArchive 平台白名单：同平台允许主机与相对路径重定向可用', async () => {
@@ -478,7 +482,7 @@ test('downloadGitArchive 平台白名单：同平台允许主机与相对路径�
     );
     assert.equal(calls[1].url.startsWith('https://'), true);
     assert.equal(calls[1].url.includes('evil.example'), false);
-    for (const call of calls) assertManualGet(call, '*/*');
+    for (const call of calls) assertManualGet(call, '*/*', 'curl/8.11.1');
   }
 });
 
@@ -517,7 +521,7 @@ test('downloadGitArchive 重定向上限 3 次、循环与缺少 location', asyn
   const ok = await downloadGitArchive(GITHUB, COMMIT, three.fetchImpl);
   assert.deepEqual([...ok], [4]);
   assert.equal(three.calls.length, 4);
-  for (const call of three.calls) assertManualGet(call, '*/*');
+  for (const call of three.calls) assertManualGet(call, '*/*', 'curl/8.11.1');
   let fourStep = 0;
   const four = recordingFetch(() => {
     fourStep += 1;

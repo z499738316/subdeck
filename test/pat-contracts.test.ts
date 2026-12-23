@@ -1,5 +1,5 @@
 /*
- * PAT 契约（AC-11）：3 个操作、路径/方法/字段、生成物同步，路由全部受保护。
+ * PAT 契约（AC-11）：4 个操作、路径/方法/字段、生成物同步，路由全部受保护。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,6 +15,7 @@ const PAT_OPERATIONS: Record<string, [string, string]> = {
   accessTokensList: ['GET', '/api/v1/settings/access-tokens'],
   accessTokensCreate: ['POST', '/api/v1/settings/access-tokens'],
   accessTokensRevoke: ['DELETE', '/api/v1/settings/access-tokens/:id'],
+  accessTokensPurge: ['POST', '/api/v1/settings/access-tokens/:id/actions/purge'],
 };
 
 type HttpResult = { statusCode: number; body: string };
@@ -32,9 +33,9 @@ type SchemaView = {
   additionalProperties?: boolean;
 };
 
-test('registry：PAT 3 操作/2 路径，schema 字段与固定掩码', () => {
+test('registry：PAT 4 操作/3 路径，schema 字段与固定掩码', () => {
   const routes = API_ROUTES.filter((route) => route.operationId in PAT_OPERATIONS);
-  assert.equal(routes.length, 3);
+  assert.equal(routes.length, 4);
   for (const route of routes) {
     const [method, url] = PAT_OPERATIONS[route.operationId];
     assert.equal(route.method, method);
@@ -71,6 +72,21 @@ test('OpenAPI/TS 生成物包含 PAT 操作与类型', () => {
     doc.paths['/api/v1/settings/access-tokens/{id}'].delete.operationId,
     'accessTokensRevoke',
   );
+  const purgePath = doc.paths['/api/v1/settings/access-tokens/{id}/actions/purge'];
+  assert.equal(purgePath.post.operationId, 'accessTokensPurge');
+  assert.deepEqual(Object.keys(purgePath.post.responses).sort(), [
+    '204',
+    '401',
+    '403',
+    '404',
+    '405',
+    '409',
+    '413',
+    '415',
+    '422',
+    '500',
+  ]);
+  assert.equal(purgePath.post.responses['204'].content, undefined, 'purge 204 无响应体');
   assert.equal(doc.components.schemas.PatTokenView.properties.mask.const, 'pat_****');
   const types = fs.readFileSync(
     path.join(REPO_ROOT, 'web', 'src', 'lib', 'contracts', 'generated.ts'),
@@ -100,7 +116,7 @@ test('路由 manifest：PAT 路由全部受保护、无 csrf:false/accessLog', a
   const patRoutes = (app.routeManifest as ManifestRoute[]).filter((route) =>
     String(route.url).startsWith('/api/v1/settings/access-tokens'),
   );
-  assert.equal(patRoutes.length, 3);
+  assert.equal(patRoutes.length, 4);
   for (const route of patRoutes) {
     assert.notEqual(route.config.auth, false, `${route.url} 不得公开`);
     assert.notEqual(route.config.csrf, false, `${route.url} 不得跳过 CSRF`);

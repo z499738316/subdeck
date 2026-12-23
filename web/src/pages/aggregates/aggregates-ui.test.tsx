@@ -345,6 +345,37 @@ describe('AggregateToolbar 筛选芯片交互', () => {
   });
 });
 
+describe('AggregateToolbar 「全部」chip 提示三态（AC-04 / K6）', () => {
+  it('ready 态 title 为「不含 MCP 聚合」并经 aria-describedby 读屏；加载中/不可用态回落既有提示', () => {
+    const ready = mount(<AggregateToolbar {...toolbarProps()} />);
+    const readyChip = ready.querySelector('[data-testid="filter-all"]')!;
+    expect(readyChip.getAttribute('title')).toBe('不含 MCP 聚合');
+    expect(readyChip.getAttribute('aria-describedby')).toBe('aggregate-kind-all-hint');
+    expect(document.getElementById('aggregate-kind-all-hint')?.textContent).toBe('不含 MCP 聚合');
+
+    // 普通聚合加载中：「全部」chip 的既有加载提示不得被口径提示覆盖。
+    const loading = mount(<AggregateToolbar {...toolbarProps({ normalState: 'loading' })} />);
+    expect(loading.querySelector('[data-testid="filter-all"]')!.getAttribute('title')).toBe(
+      '普通聚合加载中',
+    );
+    expect(loading.querySelector('[data-testid="filter-rules"]')!.getAttribute('title')).toBe(
+      '普通聚合加载中',
+    );
+
+    // 普通聚合不可用：同上回落既有不可用提示。
+    const failed = mount(<AggregateToolbar {...toolbarProps({ normalState: 'error' })} />);
+    expect(failed.querySelector('[data-testid="filter-all"]')!.getAttribute('title')).toBe(
+      '普通聚合不可用',
+    );
+
+    // MCP 侧未就绪不影响「全部」chip（它取普通聚合状态）：title 仍为口径提示。
+    const mcpLoading = mount(<AggregateToolbar {...toolbarProps({ mcpState: 'loading' })} />);
+    expect(mcpLoading.querySelector('[data-testid="filter-all"]')!.getAttribute('title')).toBe(
+      '不含 MCP 聚合',
+    );
+  });
+});
+
 describe('AggregateToolbar 操作位置', () => {
   it('moves refresh/create into the search toolbar and keeps the page hero action-free', () => {
     const onRefresh = vi.fn();
@@ -1763,4 +1794,46 @@ it('订阅停用、无链接或空 publicPath 时不渲染「打开」', () => {
     const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;
     expect(within(card).queryByRole('link', { name: '打开订阅 sub-a' })).toBeNull();
   }
+});
+
+describe('AggregateToolbar 口径提示与缩窄态（裁决二）', () => {
+  it('「全部」chip 有悬停 title 与读屏提示；非缩窄态计数不弱化且文案为「共 N 个结果」', () => {
+    const container = mount(<AggregateToolbar {...toolbarProps()} />);
+    const allChip = container.querySelector('[data-testid="filter-all"]')!;
+    expect(allChip.getAttribute('title')).toBe('不含 MCP 聚合');
+    expect(allChip.querySelector('.sr-only')?.textContent).toBe('不含 MCP 聚合');
+    expect(allChip.querySelector('.num')).toHaveClass('text-muted');
+    expect(allChip.querySelector('.num')).not.toHaveClass('text-dim');
+    expect(container.textContent).toContain('共 6 个结果');
+    expect(container.textContent).not.toContain('匹配 6 个结果');
+  });
+
+  it('搜索词非空为缩窄态：chip 计数弱化、工具栏改「匹配 N 个结果」，空格搜索不触发', () => {
+    const narrowed = mount(<AggregateToolbar {...toolbarProps({ search: '演示' })} />);
+    const allChip = narrowed.querySelector('[data-testid="filter-all"]')!;
+    expect(allChip.querySelector('.num')).toHaveClass('text-dim');
+    expect(allChip.querySelector('.num')).not.toHaveClass('text-muted');
+    expect(
+      narrowed.querySelector('[data-testid="filter-rules"]')!.querySelector('.num'),
+    ).toHaveClass('text-dim');
+    expect(narrowed.textContent).toContain('匹配 6 个结果');
+    expect(narrowed.textContent).not.toContain('共 6 个结果');
+
+    const blank = mount(<AggregateToolbar {...toolbarProps({ search: '   ' })} />);
+    expect(blank.querySelector('[data-testid="filter-all"]')!.querySelector('.num')).toHaveClass(
+      'text-muted',
+    );
+    expect(blank.textContent).toContain('共 6 个结果');
+  });
+
+  it('加载中/不可用结果数不因缩窄态改变', () => {
+    const loading = mount(
+      <AggregateToolbar {...toolbarProps({ search: '演示', resultCount: 'loading' })} />,
+    );
+    expect(loading.textContent).toContain('加载中…');
+    const unavailable = mount(
+      <AggregateToolbar {...toolbarProps({ search: '演示', resultCount: 'unavailable' })} />,
+    );
+    expect(unavailable.textContent).toContain('— 个结果');
+  });
 });

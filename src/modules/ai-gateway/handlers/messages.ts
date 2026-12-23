@@ -187,6 +187,7 @@ function messagesReport({
 async function forwardMessagesUpstream(context: MessagesForwardContext) {
   const { res, aggregate, body, clientHeaders, signal, onUpstream, onUsage, runtime } = context;
   const stream = body.stream === true;
+  const requestedModel = typeof body.model === 'string' ? body.model : '';
   const metrics = createUsageMetrics({ isStream: stream, requestType: 'messages' });
   const outcome = await requestWithFailoverSeam(aggregate, {
     body,
@@ -206,7 +207,8 @@ async function forwardMessagesUpstream(context: MessagesForwardContext) {
   );
   const secrets: string[] = apiKey ? [apiKey] : [];
   // 客户端可见名是命中条目的对外名（映射）；上游已按命中行 model 发送。
-  const model = hitModel || resource.ai.model;
+  // 兜底口径 = 客户端请求名（非字符串/缺失按空串），与 chat 侧逐字一致。
+  const model = hitModel || requestedModel;
 
   const report = messagesReport({ res, stream, metrics, body, onUsage, model, upstreamModel });
   let failed = false;

@@ -102,7 +102,7 @@ const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '
 // 白名单：每项只改一行，且必须恰好匹配 1 处。
 export const SITES: Site[] = [
   {
-    // 版本唯一事实来源；config.js 的 VERSION 与 mcp-server 都从这里读取。
+    // 版本唯一事实来源；src/infra/config 的 VERSION（含 MCP serverInfo.version）都从这里读取。
     id: 'package.json version',
     file: 'package.json',
     pattern: (cur) => new RegExp(`^  "version": "${escapeRe(cur)}",?$`),
@@ -131,13 +131,6 @@ export const SITES: Site[] = [
     id: 'README.en.md current version',
     file: 'README.en.md',
     pattern: (cur) => new RegExp(`Current version: \\*\\*${escapeRe(cur)}\\*\\*`),
-  },
-  {
-    // package.json 读取失败时 MCP serverInfo.version 的兜底值，须与当前版本一致。
-    // S6-6b-1 起常量位于 mcp-server 私有 core 模块。
-    id: 'src/modules/mcp-server/core/constants.ts 兜底版本',
-    file: 'src/modules/mcp-server/core/constants.ts',
-    pattern: (cur) => new RegExp(`packageInfo\\.version \\|\\| '${escapeRe(cur)}'`),
   },
 ];
 
@@ -246,7 +239,7 @@ export function changelogBlock(
     '',
     '- **（待补：改动要点）**：……',
     '- **不兼容变更（旧 → 新）**：（待补；无则写“无”）',
-    `- **版本**：\`package.json\`、\`package-lock.json\`、\`src/modules/mcp-server/core/constants.ts\` 兜底、\`README.md\`、\`README.en.md\` 统一为 ${version}；\`/health\` 返回 \`{"status":"ok","version":"${version}"}\`，MCP \`serverInfo.version\` 同步。`,
+    `- **版本**：\`package.json\`、\`package-lock.json\`、\`README.md\`、\`README.en.md\` 统一为 ${version}；\`/health\` 返回 \`{"status":"ok","version":"${version}"}\`，MCP \`serverInfo.version\` 同步。`,
     '',
   ];
 }

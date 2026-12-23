@@ -5,13 +5,17 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # main 必需检查要求分支最新；auto 让落后 PR 自动 rebase 后继续等待合并。
+    rebase-strategy: auto
   - package-ecosystem: github-actions
     directory: '/'
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    rebase-strategy: auto
   - package-ecosystem: docker
     directory: '/'
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    rebase-strategy: auto

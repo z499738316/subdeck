@@ -115,7 +115,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['004', '005', '006', '007', '008', '009', '010', '011', '012', '013'],
+    ['004', '005', '006', '007', '008', '009', '010', '011', '012', '013', '014'],
   );
   assert.deepEqual(
     tableNames(upgraded.db).filter(
@@ -147,7 +147,22 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007', '008', '009', '010', '011', '012', '013'],
+    [
+      '001',
+      '002',
+      '003',
+      '004',
+      '005',
+      '006',
+      '007',
+      '008',
+      '009',
+      '010',
+      '011',
+      '012',
+      '013',
+      '014',
+    ],
   );
   again.db.close();
 });
@@ -162,7 +177,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 13);
+  assert.equal(check.skipped.length, 14);
   const countRow = check.db
     .prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'")
     .get();

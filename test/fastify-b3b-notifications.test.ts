@@ -557,3 +557,44 @@ test('F-05 渠道事件数组按首次出现去重', async (t) => {
   assert.equal(duplicate.statusCode, 201, duplicate.payload);
   assert.deepEqual(json(duplicate).data.channel.events, ['host_offline', 'aggregate_expired']);
 });
+
+test('feishu-card 契约：创建/更新 2xx 回显，未知格式 422', async (t) => {
+  const context = await withStub();
+  t.after(() => closeB3b(context));
+  const { db } = context;
+
+  const created = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook Card',
+      type: 'webhook',
+      url: 'https://hooks.example.test/card',
+      bodyFormat: 'feishu-card',
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const view = json(created).data.channel;
+  assert.equal(view.meta.bodyFormat, 'feishu-card');
+  assert.equal(view.meta.hasBodyTemplate, false);
+  const id = view.id;
+  const stored = JSON.parse(
+    decryptOrThrow(requireKey(context), requireChannelRow(db, id).config_encrypted),
+  );
+  assert.equal(stored.bodyFormat, 'feishu-card');
+  assert.equal(stored.bodyTemplate, undefined);
+
+  const kept = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
+    body: { name: 'Hook Card 2' },
+  });
+  assert.equal(kept.statusCode, 200, kept.payload);
+  assert.equal(json(kept).data.channel.meta.bodyFormat, 'feishu-card');
+
+  const bad = await context.request('POST', '/api/v1/notification-channels', {
+    body: {
+      name: 'Hook Xml',
+      type: 'webhook',
+      url: 'https://hooks.example.test/xml',
+      bodyFormat: 'xml',
+    },
+  });
+  assert.equal(bad.statusCode, 422, bad.payload);
+});

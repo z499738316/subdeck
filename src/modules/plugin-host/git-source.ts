@@ -34,6 +34,13 @@ export interface ResolvedRef {
 const OWNER_REPO = /^[A-Za-z0-9_.-]{1,100}$/;
 const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 
+/* 归档下载专用 UA：Gitee /repository/archive 端点按 UA 白名单放行——主流工具 UA
+ * （curl/Wget/空）稳定返回 302 → 同域 blazearchive 签名地址；自命名 UA
+ * （如 Subdeck-Plugin-Host/undici）返回 200 HTML 下载着陆页（含 captcha/login 提示），
+ * 宿主按 tar.gz 解析即报 invalid_package「归档 gzip 解压失败」。
+ * blazearchive 端点与 GitHub tarball/API 端点对 UA 均不敏感，其余请求维持原 UA。 */
+const GIT_ARCHIVE_USER_AGENT = 'curl/8.11.1';
+
 export function validateRepoUrl(raw: unknown): {
   platform: 'github' | 'gitee';
   owner: string;
@@ -317,7 +324,7 @@ export async function downloadGitArchive(
       {
         headers: {
           accept: '*/*',
-          'user-agent': 'Subdeck-Plugin-Host',
+          'user-agent': GIT_ARCHIVE_USER_AGENT,
         },
       },
       session.signal,

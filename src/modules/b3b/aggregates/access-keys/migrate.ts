@@ -4,12 +4,13 @@ import {
   digestOf,
   encryptValue,
   forgetQuota,
+  initialKeyRowValues,
   legacyRowValues,
   requireAggregate,
   secretKeyMissing,
 } from './support.js';
 import type { AccessKeyContext } from './support.js';
-import { ACCESS_KEY_MAX, LEGACY_KEY_NAME, maskSecret } from './model.js';
+import { ACCESS_KEY_MAX, DEFAULT_KEY_NAME, maskSecret } from './model.js';
 import type { PlatformDatabase } from '../../../../types/db.js';
 import type { AggregateKeyRow, MigrationRow } from './repository.js';
 
@@ -20,9 +21,9 @@ interface MigrationError {
 }
 
 function legacyMigrationName(ctx: AccessKeyContext, aggregateId: number): string {
-  if (!ctx.repository.findByName(aggregateId, LEGACY_KEY_NAME)) return LEGACY_KEY_NAME;
+  if (!ctx.repository.findByName(aggregateId, DEFAULT_KEY_NAME)) return DEFAULT_KEY_NAME;
   for (let index = 1; index <= ACCESS_KEY_MAX; index += 1) {
-    const name = index === 1 ? `${LEGACY_KEY_NAME}（旧）` : `${LEGACY_KEY_NAME}（旧 ${index}）`;
+    const name = index === 1 ? `${DEFAULT_KEY_NAME}（旧）` : `${DEFAULT_KEY_NAME}（旧 ${index}）`;
     if (!ctx.repository.findByName(aggregateId, name)) return name;
   }
   throw conflictError('body.accessToken', '默认密钥名称已占用');
@@ -156,6 +157,30 @@ export function assertLegacyTokenUsable(
   if (duplicate) throw conflictError('body.accessToken', '密钥已存在');
 }
 
+/** 新建聚合首枚密钥：写普通密钥行（is_legacy=0）并标记迁移完成，不复用旧密钥迁移语义。 */
+export function createInitialKey(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+  token: unknown,
+): void {
+  const aggregate = requireAggregate(ctx, aggregateId);
+  const text = String(token ?? '');
+  if (!text) {
+    ctx.repository.transaction(() => ctx.repository.setMigrated(aggregate.id, true));
+    return;
+  }
+  if (!ctx.crypto.keyPresent) throw secretKeyMissing();
+  const encrypted = encryptValue(ctx, text);
+  const now = new Date(ctx.clock()).toISOString();
+  ctx.repository.transaction(() => {
+    if (ctx.repository.findByDigest(aggregate.id, encrypted.keyDigest)) {
+      throw conflictError('body.accessToken', '密钥已存在');
+    }
+    ctx.repository.insertRow(initialKeyRowValues(aggregate.id, encrypted, now));
+    ctx.repository.setMigrated(aggregate.id, true);
+  });
+}
+
 /** 旧接口显式提交 accessToken：等同轮换默认密钥（不含明文落库）。 */
 export function syncLegacyToken(ctx: AccessKeyContext, aggregateId: unknown, token: unknown): void {
   const aggregate = requireAggregate(ctx, aggregateId);
@@ -222,7 +247,7 @@ function upsertHiddenLegacyKey(
        last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
        created_at, updated_at)
      VALUES (?, ?, '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
-  ).run(id, LEGACY_KEY_NAME, material.cipher, material.hint, material.digest, now, now);
+  ).run(id, DEFAULT_KEY_NAME, material.cipher, material.hint, material.digest, now, now);
 }
 
 function clearHiddenLegacyToken(db: PlatformDatabase, id: number, now: string): void {

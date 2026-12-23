@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.28.0`（跟随 `package.json`）
+- 契约版本：`4.33.1`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 171 条路径、221 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 172 条路径、222 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -3064,6 +3064,23 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
+#### `POST /api/v1/settings/access-tokens/{id}/actions/purge` — `accessTokensPurge`
+
+- 摘要：删除已吊销访问令牌（物理删除，不可恢复）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `204`：无响应体（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
 #### `GET /api/v1/settings/ai-holidays` — `holidaysGet`
 
 - 摘要：读取节假日日历
@@ -3935,12 +3952,12 @@ supersedes: []
 - `McpServerView`（object{activeTokenCount, allowPrivate, builtin, createdAt, directEnabled, directPath, enabled, envCount, …}）：`activeTokenCount*`: integer；`allowPrivate*`: boolean；`builtin*`: boolean；`createdAt*`: string；`directEnabled*`: boolean；`directPath*`: string；`enabled*`: boolean；`envCount*`: integer；`expiredTokenCount*`: integer；`hasConfig*`: boolean；`headerCount*`: integer；`health*`: object{lastCheckAt, lastError, lastErrorCode, status, toolCount}；…共 34 个字段
 - `McpTokenView`（object{createdAt, enabled, endpointId, endpointType, expiresAt, id, lastUsedAt, name, …}）：`createdAt*`: string；`enabled*`: boolean；`endpointId*`: integer；`endpointType*`: enum("resource" | "aggregation")；`expiresAt*`: string；`id*`: integer；`lastUsedAt*`: string；`name*`: string；`permanent*`: boolean；`prefix*`: string；`profile*`: string；`rateLimit*`: integer；…共 18 个字段
 - `MeResponse`（object{data}）：`data*`: object{authenticated, csrfToken, icpNumber, initialized, policeNumber, username, version}
-- `NotificationChannelCreate`（object{allowInsecureAuth, bodyFormat, bodyTemplate, enabled, events, from, headerName, headerValue, …}）：`allowInsecureAuth`: boolean；`bodyFormat`: enum("standard" | "feishu" | "custom")；`bodyTemplate`: string；`enabled`: boolean；`events`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed")>；`from`: string；`headerName`: string；`headerValue`: string；`host`: string；`name*`: string；`password`: string；`port`: integer；…共 18 个字段
-- `NotificationChannelDraft`（object{allowInsecureAuth, bodyFormat, bodyTemplate, enabled, events, from, headerName, headerValue, …}）：`allowInsecureAuth`: boolean；`bodyFormat`: enum("standard" | "feishu" | "custom")；`bodyTemplate`: string；`enabled`: boolean；`events`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed")>；`from`: string；`headerName`: string；`headerValue`: string；`host`: string；`id`: integer；`name`: string；`password`: string；…共 19 个字段
+- `NotificationChannelCreate`（object{allowInsecureAuth, bodyFormat, bodyTemplate, enabled, events, from, headerName, headerValue, …}）：`allowInsecureAuth`: boolean；`bodyFormat`: enum("standard" | "feishu" | "feishu-card" | "custom")；`bodyTemplate`: string；`enabled`: boolean；`events`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed")>；`from`: string；`headerName`: string；`headerValue`: string；`host`: string；`name*`: string；`password`: string；`port`: integer；…共 18 个字段
+- `NotificationChannelDraft`（object{allowInsecureAuth, bodyFormat, bodyTemplate, enabled, events, from, headerName, headerValue, …}）：`allowInsecureAuth`: boolean；`bodyFormat`: enum("standard" | "feishu" | "feishu-card" | "custom")；`bodyTemplate`: string；`enabled`: boolean；`events`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed")>；`from`: string；`headerName`: string；`headerValue`: string；`host`: string；`id`: integer；`name`: string；`password`: string；…共 19 个字段
 - `NotificationChannelEnabled`（object{enabled}）：`enabled*`: boolean
 - `NotificationChannelListResponse`（object{data}）：`data*`: array<object{configAvailable, createdAt, enabled, events, hasSecret, id, lastTestAt, maskedTarget, …}>
 - `NotificationChannelMutationResponse`（object{data}）：`data*`: object{channel}
-- `NotificationChannelUpdate`（object{allowInsecureAuth, bodyFormat, bodyTemplate, clearBodyTemplate, clearHeaderName, clearHeaderValue, clearPassword, clearSigningSecret, …}）：`allowInsecureAuth`: boolean；`bodyFormat`: enum("standard" | "feishu" | "custom")；`bodyTemplate`: string；`clearBodyTemplate`: boolean；`clearHeaderName`: boolean；`clearHeaderValue`: boolean；`clearPassword`: boolean；`clearSigningSecret`: boolean；`clearUrl`: boolean；`enabled`: boolean；`events`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed")>；`from`: string；…共 24 个字段
+- `NotificationChannelUpdate`（object{allowInsecureAuth, bodyFormat, bodyTemplate, clearBodyTemplate, clearHeaderName, clearHeaderValue, clearPassword, clearSigningSecret, …}）：`allowInsecureAuth`: boolean；`bodyFormat`: enum("standard" | "feishu" | "feishu-card" | "custom")；`bodyTemplate`: string；`clearBodyTemplate`: boolean；`clearHeaderName`: boolean；`clearHeaderValue`: boolean；`clearPassword`: boolean；`clearSigningSecret`: boolean；`clearUrl`: boolean；`enabled`: boolean；`events`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed")>；`from`: string；…共 24 个字段
 - `NotificationChannelView`（object{configAvailable, createdAt, enabled, events, hasSecret, id, lastTestAt, maskedTarget, …}）：`configAvailable*`: boolean；`createdAt*`: string；`enabled*`: boolean；`events*`: array<enum("source_sync_failed" | "subscription_threshold" | "book_source_check_failed" | "ai_gateway_error_burst" | "tvbox_check_failed" | "mcp_check_failed" | "mcp_tools_changed" | "ai_budget_alert" | "service_down" | "service_recovered" | "host_offline" | "host_recovered" | "host_threshold_alert" | "service_cert_expiring" | "aggregate_expiring" | "aggregate_expired" | "backup_succeeded" | "backup_failed" | "subscription_nodes_dropped" | "resource_changed" | "test")>；`hasSecret*`: boolean；`id*`: integer；`lastTestAt*`: string；`maskedTarget*`: string；`meta*`: object{allowInsecureAuth, bodyFormat, from, hasBodyTemplate, hasHeaderValue, hasSigningSecret, headerName, host, …}；`name*`: string；`sendable*`: boolean；`type*`: string；…共 14 个字段
 - `NotificationDeliveryListResponse`（object{data, meta, pagination}）：`data*`: array<object{attempts, channelId, channelName, createdAt, durationMs, eventLabel, eventType, id, …}>；`meta*`: object{retentionDays}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `NotificationDeliveryQuery`（object{page, pageSize}）：`page`: integer；`pageSize`: integer

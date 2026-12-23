@@ -3,7 +3,6 @@ import {
   normalizeAiAuthMode,
   openAiToAnthropicRequest,
 } from '../../../shared/ai/protocol/index.js';
-import { matchedMappingOf } from '../../../shared/ai/models.js';
 import { HttpError } from '../../../infra/errors.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import {
@@ -145,10 +144,14 @@ function resolveResourceKeys(
   }
   const keyEntries = runtime.selectUpstreamKeys(resource);
   if (!keyEntries.length) {
-    state.lastError = new AiUpstreamError(
-      `AI 模型「${resource.name}」没有可用的上游密钥（未配置、已停用或全部冷却）`,
-      { status: 503, retryable: true },
-    );
+    // 同一资源的后续 mapping 目标没有新信息：保留首个真实失败，
+    // 避免「无可用密钥」的池级 503 掩盖前一个候选已记录的上游错误。
+    if (!state.lastError) {
+      state.lastError = new AiUpstreamError(
+        `AI 模型「${resource.name}」没有可用的上游密钥（未配置、已停用或全部冷却）`,
+        { status: 503, retryable: true },
+      );
+    }
     return null;
   }
   return { keyEntries, useMultiKey: true };
@@ -428,8 +431,8 @@ function prepareTargetAttempt(
   const { body, stream, inbound, state, runtime } = context;
   const { resource, row } = candidate;
   const { endpoint, wire } = selection;
-  const bodyView = body as BView | null | undefined;
-  const model = matchedMappingOf(row, bodyView?.model);
+  // 访问日志与归因的「实际模型」= 命中目标的对外名（方案 B：目标即对外名）。
+  const model = candidate.target.mapping;
   const upstreamModel = row.model;
   const keys = resolveResourceKeys(resource, resource.ai, state, runtime);
   if (!keys) return null;

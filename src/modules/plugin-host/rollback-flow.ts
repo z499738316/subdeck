@@ -313,6 +313,9 @@ async function performRollback(
     }
     ctx.runtime.setOperation(id, null);
     cleanupOldVersions(ctx, id, [target.targetVersion, currentVersion]);
+    // 回滚成功即清该插件的更新检查缓存（AC-02）：与升级/卸载路径一致，
+    // 回滚到旧版后徽标按下一次检查更新的真实结果重新出现；失败路径不动缓存。
+    ctx.updateCache.delete(id);
     writeRollbackOkAudit(ctx, id, target.targetVersion, currentVersion, meta);
     return getDetail(ctx, id);
   } catch (err) {

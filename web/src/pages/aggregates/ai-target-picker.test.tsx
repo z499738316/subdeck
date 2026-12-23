@@ -75,6 +75,7 @@ function target(overrides: Partial<AiTargetForm> = {}): AiTargetForm {
     resourceId: 61,
     model: 'chat-a',
     type: 'chat',
+    mapping: 'chat-a',
     priority: '10',
     weight: '10',
     ...overrides,
@@ -104,47 +105,85 @@ function renderPicker(
 }
 
 describe('AiTargetPicker 候选与禁用原因', () => {
-  it('按 AI 模型资源分组，行显示模型、类型与对外名，标题与说明符合 02', () => {
+  it('候选按对外名展开：一个模型行 mappings=2 出两行相邻，行结构符合 02', () => {
     renderPicker();
     const dialog = screen.getByTestId('ai-target-picker');
     expect(within(dialog).getByText('添加目标')).not.toBeNull();
-    expect(within(dialog).getByText('按模型行选择；一个聚合可包含多类型。')).not.toBeNull();
+    expect(within(dialog).getByText('按对外名选择；一个聚合可包含多类型。')).not.toBeNull();
     const group = within(dialog).getByTestId('ai-picker-group-61');
     expect(group.textContent).toContain('模型甲');
-    expect(group.textContent).toContain('chat-a');
-    expect(group.textContent).toContain('family-chat');
-    const checkbox = within(group).getByTestId('ai-target-option-61-chat-a-chat');
-    expect(checkbox).toHaveAccessibleName('添加 模型甲 chat-a 对话');
+    const chatRow = within(group).getByTestId('ai-target-option-61-chat-a-chat-chat-a');
+    const familyRow = within(group).getByTestId('ai-target-option-61-chat-a-chat-family-chat');
+    // 相邻：同一模型行的两个对外名依次展开。
+    const options = [...group.querySelectorAll('input[type="checkbox"]')];
+    expect(options.indexOf(chatRow)).toBeGreaterThanOrEqual(0);
+    expect(options.indexOf(familyRow)).toBe(options.indexOf(chatRow) + 1);
+    // 主标题是对外名；对外名 = 上游名时不显示副标题。
+    expect(chatRow).toHaveAccessibleName('添加 模型甲 chat-a 对话');
+    expect(within(chatRow.closest('label') as HTMLElement).getByText('chat-a')).not.toBeNull();
+    // 对外名 ≠ 上游名时副标题显示上游模型名。
+    const familyLabel = familyRow.closest('label') as HTMLElement;
+    expect(familyRow).toHaveAccessibleName('添加 模型甲 family-chat 对话');
+    expect(within(familyLabel).getByText('chat-a')).not.toBeNull();
+    // 一行一个对外名：不再展示整行 mappings 清单。
+    expect(familyLabel.textContent).not.toContain('、');
   });
 
-  it('已添加/无法唯一定位/资源停用/无密钥/模型行停用均禁用并给原因', () => {
+  it('已添加按四元组禁用：同模型行另一对外名仍可选', () => {
     renderPicker({ targets: [target()] });
     const dialog = screen.getByTestId('ai-target-picker');
-    expect(within(dialog).getByTestId('ai-target-option-61-chat-a-chat')).toBeDisabled();
+    const added = within(dialog).getByTestId('ai-target-option-61-chat-a-chat-chat-a');
+    expect(added).toBeDisabled();
     expect(dialog.textContent).toContain('已添加');
-    expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-row0')).toBeDisabled();
-    expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-row1')).toBeDisabled();
-    expect(dialog.textContent).toContain('无法唯一定位');
-    expect(within(dialog).getByTestId('ai-target-option-63-chat-d-chat')).toBeDisabled();
-    expect(dialog.textContent).toContain('资源停用');
-    expect(within(dialog).getByTestId('ai-target-option-64-chat-k-chat')).toBeDisabled();
-    expect(dialog.textContent).toContain('无可用密钥');
-    expect(within(dialog).getByTestId('ai-target-option-66-off-chat')).toBeDisabled();
-    expect(dialog.textContent).toContain('模型行停用');
-    expect(within(dialog).getByTestId('ai-target-option-62-chat-b-chat')).toBeEnabled();
+    const sibling = within(dialog).getByTestId('ai-target-option-61-chat-a-chat-family-chat');
+    expect(sibling).toBeEnabled();
+    expect(sibling.closest('label')?.textContent).not.toContain('已添加');
   });
+});
 
-  it('选择多个后底部显示数量，添加回填默认优先级/权重', () => {
+describe('AiTargetPicker 禁用原因', () => {
+  it('无法唯一定位/资源停用/无密钥/模型行停用均禁用并给原因', () => {
+    renderPicker();
+    const dialog = screen.getByTestId('ai-target-picker');
+    expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-dup-row0')).toBeDisabled();
+    expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-dup-two-row1')).toBeDisabled();
+    expect(dialog.textContent).toContain('无法唯一定位');
+    expect(within(dialog).getByTestId('ai-target-option-63-chat-d-chat-chat-d')).toBeDisabled();
+    expect(dialog.textContent).toContain('资源停用');
+    expect(within(dialog).getByTestId('ai-target-option-64-chat-k-chat-chat-k')).toBeDisabled();
+    expect(dialog.textContent).toContain('无可用密钥');
+    expect(within(dialog).getByTestId('ai-target-option-66-off-chat-off')).toBeDisabled();
+    expect(dialog.textContent).toContain('模型行停用');
+    expect(within(dialog).getByTestId('ai-target-option-62-chat-b-chat-chat-b')).toBeEnabled();
+  });
+});
+
+describe('AiTargetPicker 添加回传与取消', () => {
+  it('选择多个后底部显示数量，添加回传带 mapping 与默认优先级/权重', () => {
     const { onAdd } = renderPicker();
     const dialog = screen.getByTestId('ai-target-picker');
     expect(within(dialog).getByRole('button', { name: '添加 0 个目标' })).toBeDisabled();
-    fireEvent.click(within(dialog).getByTestId('ai-target-option-61-chat-a-chat'));
-    fireEvent.click(within(dialog).getByTestId('ai-target-option-62-tts-x-tts'));
+    fireEvent.click(within(dialog).getByTestId('ai-target-option-61-chat-a-chat-chat-a'));
+    fireEvent.click(within(dialog).getByTestId('ai-target-option-62-tts-x-tts-tts-x'));
     expect(within(dialog).getByText('已选 2 个')).not.toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '添加 2 个目标' }));
     expect(onAdd).toHaveBeenCalledWith([
-      { resourceId: 61, model: 'chat-a', type: 'chat', priority: '10', weight: '10' },
-      { resourceId: 62, model: 'tts-x', type: 'tts', priority: '10', weight: '10' },
+      {
+        resourceId: 61,
+        model: 'chat-a',
+        type: 'chat',
+        mapping: 'chat-a',
+        priority: '10',
+        weight: '10',
+      },
+      {
+        resourceId: 62,
+        model: 'tts-x',
+        type: 'tts',
+        mapping: 'tts-x',
+        priority: '10',
+        weight: '10',
+      },
     ]);
   });
 
@@ -162,22 +201,34 @@ describe('AiTargetPicker 筛选与搜索', () => {
     const chips = screen.getByRole('group', { name: '类型筛选' });
     expect(chips.className).toContain('overflow-x-auto');
     fireEvent.click(screen.getByTestId('ai-picker-type-embedding'));
-    expect(screen.getByTestId('ai-target-option-61-emb-a-embedding')).not.toBeNull();
-    expect(screen.queryByTestId('ai-target-option-61-chat-a-chat')).toBeNull();
+    expect(screen.getByTestId('ai-target-option-61-emb-a-embedding-emb-a')).not.toBeNull();
+    expect(screen.queryByTestId('ai-target-option-61-chat-a-chat-chat-a')).toBeNull();
     fireEvent.click(screen.getByTestId('ai-picker-type-all'));
-    expect(screen.getByTestId('ai-target-option-61-chat-a-chat')).not.toBeNull();
+    expect(screen.getByTestId('ai-target-option-61-chat-a-chat-chat-a')).not.toBeNull();
   });
 
-  it('搜索资源名/上游模型/对外名；无结果可清除筛选', () => {
+  it('搜对外名只命中该行，搜上游模型命中该行全部对外名，搜资源名命中全部', () => {
     renderPicker();
-    const search = screen.getByLabelText('搜索模型行');
-    fireEvent.change(search, { target: { value: 'tts' } });
-    expect(screen.getByTestId('ai-target-option-62-tts-x-tts')).not.toBeNull();
-    expect(screen.queryByTestId('ai-target-option-61-chat-a-chat')).toBeNull();
+    const search = screen.getByLabelText('搜索对外名');
+    // 搜一个对外名：只命中它自己。
+    fireEvent.change(search, { target: { value: 'family-chat' } });
+    expect(screen.getByTestId('ai-target-option-61-chat-a-chat-family-chat')).not.toBeNull();
+    expect(screen.queryByTestId('ai-target-option-61-chat-a-chat-chat-a')).toBeNull();
+    // 搜上游模型名：命中该行的全部对外名。
+    fireEvent.change(search, { target: { value: 'chat-a' } });
+    expect(screen.getByTestId('ai-target-option-61-chat-a-chat-chat-a')).not.toBeNull();
+    expect(screen.getByTestId('ai-target-option-61-chat-a-chat-family-chat')).not.toBeNull();
+    expect(screen.queryByTestId('ai-target-option-62-chat-b-chat-chat-b')).toBeNull();
+    // 搜资源名：命中该资源的全部候选。
+    fireEvent.change(search, { target: { value: '模型乙' } });
+    expect(screen.getByTestId('ai-target-option-62-tts-x-tts-tts-x')).not.toBeNull();
+    expect(screen.getByTestId('ai-target-option-62-chat-b-chat-chat-b')).not.toBeNull();
+    expect(screen.queryByTestId('ai-target-option-61-emb-a-embedding-emb-a')).toBeNull();
+    // 无结果给清屏入口。
     fireEvent.change(search, { target: { value: '不存在' } });
-    expect(screen.getByText('没有匹配的模型行。')).not.toBeNull();
+    expect(screen.getByText('没有匹配的对外名。')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
-    expect(screen.getByTestId('ai-target-option-61-chat-a-chat')).not.toBeNull();
+    expect(screen.getByTestId('ai-target-option-61-chat-a-chat-chat-a')).not.toBeNull();
   });
 });
 

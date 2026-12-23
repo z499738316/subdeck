@@ -1,12 +1,13 @@
 /*
- * AI 聚合目标（2026-11-27 2.6.0 契约）：mode / targets 的唯一纯函数事实源。
+ * AI 聚合目标（2026-12-22 方案 B 契约）：mode / targets 的唯一纯函数事实源。
  *
- * 目标身份 = resourceId + 上游 model + type；目标直接指向资源的模型行。
- * 一个聚合地址按客户端 model + 入站接口选行，目标池覆盖全部模型类型；
- * 旧配置的 scene 只按旧键读取，不参与校验/路由/展示（缺失或任意值等价 all）。
+ * 目标身份 = resourceId + 上游 model + type + mapping（对外名）；目标直接指向
+ * 资源的模型行，且只服务该行 mappings 中的一个对外名。一个聚合地址按客户端
+ * model + 入站接口选行，目标池覆盖全部模型类型；旧配置的 scene 只按旧键读取，
+ * 不参与校验/路由/展示（缺失或任意值等价 all）。
  * 本模块不 import db：资源由调用方注入 lookupResource(id)，读写路径共用同一套
  * 归一与旧配置派生逻辑；旧键 modelIds/strategy/failover/modelWeights 只在
- * deriveTargetsFromLegacyConfig 里读取一次。
+ * deriveTargetsFromLegacyConfig 里读取一次（派生结果同样每个对外名一条）。
  */
 import { AI_MODEL_TYPES } from './protocol/index.js';
 import { aiModelRows } from './models.js';
@@ -35,6 +36,8 @@ interface AggregateTarget {
   resourceId: number;
   model: string;
   type: string;
+  /** 对外名（客户端 model）：必填，须命中目标行的 mappings 之一。 */
+  mapping: string;
   priority: number;
   weight: number;
 }
@@ -43,6 +46,7 @@ interface TargetLike {
   resourceId?: unknown;
   model?: unknown;
   type?: unknown;
+  mapping?: unknown;
 }
 
 interface ResourceLike {
@@ -92,6 +96,8 @@ export function normalizeTargetWeight(value: unknown) {
  * 写入校验用归一：返回 { target, errors, reasons }。
  * - errors 是直接展示给用户的精确文案（优先级/权重）；
  * - reasons 是目标失效的结构性原因，由调用方拼上「目标 #n」；
+ * - mapping 缺失/空白记为原因「缺少对外名」，不自动补全、不自动展开；
+ *   mapping 是否命中模型行由 resolveTargetRow 校验（需资源上下文）；
  * - options.mode 为 primary_backup 时隐藏字段不产生阻断错误：非法/缺省
  *   priority/weight 静默归一为默认 10，合法原值保留（读路径同口径）。
  * target 始终给出字段形状（best effort），便于调用方继续展示。
@@ -111,6 +117,8 @@ export function normalizeTarget(
   else if (model.length > AI_TARGET_MODEL_MAX) reasons.push('模型名过长');
   const type = trimText(source.type).toLowerCase();
   if (!TYPE_SET.has(type)) reasons.push('类型不合法');
+  const mapping = trimText(source.mapping);
+  if (!mapping) reasons.push('缺少对外名');
   let priority = normalizeTargetPriority(source.priority);
   if (priority === null) {
     priority = AI_TARGET_PRIORITY_DEFAULT;
@@ -126,6 +134,7 @@ export function normalizeTarget(
       resourceId: Number.isInteger(resourceId) ? resourceId : 0,
       model,
       type,
+      mapping,
       priority,
       weight,
     },
@@ -134,16 +143,19 @@ export function normalizeTarget(
   };
 }
 
-/** 目标身份键：聚合内唯一。 */
+/** 目标身份键（四元组）：聚合内唯一；mapping 区分大小写。 */
 export function targetKeyOf(target: TargetLike | null | undefined) {
   return `${Number(target?.resourceId) || 0}\u0000${trimText(target?.model)}\u0000${trimText(
     target?.type,
-  ).toLowerCase()}`;
+  ).toLowerCase()}\u0000${trimText(target?.mapping)}`;
 }
 
 /**
- * 目标 → 唯一模型行。
- * 同一资源内 model+type 多行时无法唯一定位，返回 ambiguous（视为失效）。
+ * 目标 → 唯一模型行 + mapping 合法性。
+ * 同一资源内 model+type 多行时无法唯一定位，返回 ambiguous（视为失效）；
+ * 定位到行后校验 mapping 必须命中该行 mappings（区分大小写、逐字）：
+ * 缺失返回 mapping-missing，不在行内返回 mapping-invalid（资源侧改名/删除
+ * 对外名即失效，不自动改写、不自动删除；恢复后目标自动可用）。
  */
 export function resolveTargetRow(
   target: TargetLike | null | undefined,
@@ -165,6 +177,9 @@ export function resolveTargetRow(
   );
   if (!rows.length) return { ok: false, reason: 'row-missing' };
   if (rows.length > 1) return { ok: false, reason: 'ambiguous' };
+  const mapping = trimText(target.mapping);
+  if (!mapping) return { ok: false, reason: 'mapping-missing' };
+  if (!rows[0].mappings.includes(mapping)) return { ok: false, reason: 'mapping-invalid' };
   return { ok: true, resource, row: rows[0] };
 }
 
@@ -200,17 +215,20 @@ function targetsForResource(
   const out: AggregateTarget[] = [];
   for (const row of aiModelRows(resource.ai)) {
     if (!row.model) continue;
-    const target: AggregateTarget = {
-      resourceId: Number(resource.id),
-      model: row.model,
-      type: row.effectiveType,
-      priority,
-      weight,
-    };
-    const key = targetKeyOf(target);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(target);
+    for (const mapping of row.mappings.length ? row.mappings : [row.model]) {
+      const target: AggregateTarget = {
+        resourceId: Number(resource.id),
+        model: row.model,
+        type: row.effectiveType,
+        mapping,
+        priority,
+        weight,
+      };
+      const key = targetKeyOf(target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(target);
+    }
   }
   return out;
 }
@@ -221,7 +239,8 @@ function targetsForResource(
  * - normal → regular，priority 同 first，weight 10；
  * - weighted/random/round_robin/未知 → regular，全部 priority 10，
  *   weight=clamp(modelWeights[resourceId] ?? 10, 1, 100)；
- * - scene 只按旧键读取并忽略：每个成员资源展开全部模型行（目标池覆盖全部类型）；
+ * - scene 只按旧键读取并忽略：每个成员资源按对外名展开全部模型行
+ *   （目标池覆盖全部类型；一行 mappings=N 展开为 N 条，priority/weight 同值）；
  * - 停用行/资源保留为 target，是否可用由路由层判断。
  */
 export function deriveTargetsFromLegacyConfig(

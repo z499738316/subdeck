@@ -116,6 +116,79 @@ test('归一化：自定义模板保存、留空保留、清除与错误矩阵',
   assert.ok(badFormat.errors.includes('请求体格式不支持'));
 });
 
+test('归一化：feishu-card 保存成功且不写模板；非法变体拒绝', () => {
+  const created = normalize(webhookInput({ bodyFormat: 'feishu-card' }));
+  assert.deepEqual(created.errors, []);
+  assert.equal(normalizedValue(created).config.bodyFormat, 'feishu-card');
+  assert.equal(normalizedValue(created).config.bodyTemplate, undefined);
+
+  const kept = normalize(webhookInput({ name: '改名' }), normalizedValue(created));
+  assert.deepEqual(kept.errors, []);
+  assert.equal(normalizedValue(kept).config.bodyFormat, 'feishu-card');
+
+  for (const bad of ['feishu-card ', 'FEISHU-CARD', 'feishu_card', 'xml']) {
+    const result = normalize(webhookInput({ bodyFormat: bad }));
+    assert.ok(result.errors.includes('请求体格式不支持'), bad);
+    assert.equal(normalizedValue(result).config.bodyFormat, 'standard', bad);
+  }
+});
+
+test('公开投影：feishu-card 渠道回显 bodyFormat 且无模板', () => {
+  const config = {
+    type: 'webhook',
+    url: 'https://hooks.example.test/a',
+    bodyFormat: 'feishu-card',
+  };
+  const crypto = { decryptSecret: () => JSON.stringify(config) };
+  const view = (publicChannel as PublicChannelSeam)(crypto, {
+    id: 2,
+    name: '卡片测试',
+    type: 'webhook',
+    enabled: 1,
+    events: '["source_sync_failed"]',
+    config_encrypted: 'cipher',
+    last_test_at: '',
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+  });
+  assert.ok(view);
+  assert.equal(view.meta.bodyFormat, 'feishu-card');
+  assert.equal(view.meta.hasBodyTemplate, false);
+});
+
+test('投递：feishu-card 卡片 body 按配置发送且签名覆盖卡片', async () => {
+  const receiver = await startReceiver();
+  try {
+    for (const [index, impl] of DELIVERY_IMPLS.entries()) {
+      const card = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
+        channel: {
+          type: 'webhook',
+          config: { url: receiver.url, bodyFormat: 'feishu-card', signingSecret: SECRET },
+        },
+        payload: {
+          eventType: 'service_recovered',
+          objectName: '主机 A',
+          title: '恢复',
+          message: '服务恢复',
+        },
+      });
+      assert.equal(card.ok, true, `impl ${index}`);
+      const request = receiver.requests.at(-1);
+      assert.ok(request, '必须收到卡片请求');
+      const body = JSON.parse(request.body);
+      assert.equal(body.msg_type, 'interactive');
+      assert.equal(body.card.header.template, 'green');
+      const timestamp = request.headers[TIMESTAMP_HEADER.toLowerCase()];
+      const expected = createHmac('sha256', SECRET)
+        .update(`${timestamp}.${request.body}`, 'utf8')
+        .digest('hex');
+      assert.equal(request.headers[SIGNATURE_HEADER.toLowerCase()], `sha256=${expected}`);
+    }
+  } finally {
+    await receiver.close();
+  }
+});
+
 test('公开投影：返回 bodyFormat 与是否已有模板，不返回模板原文', () => {
   const config = {
     type: 'webhook',

@@ -117,16 +117,16 @@ function hasUsableKey(resource: ResourceView, hasEnabledKey: HasEnabledKey) {
   );
 }
 
-/** 目标视角的内部模型视图（编辑/预览/测试用）；不进入 /info。 */
+/** 目标视角的内部模型视图（编辑/预览/测试用）；不进入 /info。每个目标一项（对外名粒度）。 */
 export function listAiAggregateModels(
   aggregate: AggregateView | null | undefined,
   lookupResource: LookupResource,
   hasEnabledKey: HasEnabledKey,
 ) {
   const { entries } = resolvedAggregateTargets(aggregate, lookupResource);
-  return entries.flatMap(({ target, resource, row }) => {
+  return entries.map(({ target, resource, row }): AggregateModelView => {
     const ai = resource.ai || {};
-    const base = {
+    return {
       id: resource.id,
       name: resource.name,
       protocol: ai.protocol || 'anthropic',
@@ -136,16 +136,12 @@ export function listAiAggregateModels(
       priority: target.priority,
       weight: target.weight,
       targetType: row.effectiveType,
-    };
-    return row.mappings.map((mapping): AggregateModelView => ({
-      ...base,
-      model: mapping,
+      model: target.mapping,
       endpointTypes: endpointTypesOf(row),
       modelType: row.effectiveType,
       capabilities: [],
       pricingUnit: aiBillingScopeForRow(ai, row).unit,
-      enabled: base.enabled,
-    }));
+    };
   });
 }
 
@@ -156,7 +152,8 @@ interface GatewayModelItem {
 }
 
 /**
- * /v1/models：资源启用 + 行启用 + 有可用密钥的目标行的全部 mappings；
+ * /v1/models：资源启用 + 行启用 + 有可用密钥的有效目标的对外名（方案 B：
+ * 一个目标一个对外名，只有添加为目标的对外名才列出）；
  * 同一 mapping 跨目标合并 supported_endpoint_types；不按入站类型过滤。
  */
 export function gatewayModelList(
@@ -166,7 +163,7 @@ export function gatewayModelList(
 ) {
   const { entries } = resolvedAggregateTargets(aggregate, lookupResource);
   const grouped = new Map<string, GatewayModelItem>();
-  for (const { resource, row } of entries) {
+  for (const { target, resource, row } of entries) {
     if (!resource.enabled || !row.enabled || !row.model) continue;
     if (!hasUsableKey(resource, hasEnabledKey)) continue;
     const endpointTypes = endpointTypesOf(row);
@@ -174,20 +171,19 @@ export function gatewayModelList(
       ? endpointTypes
       : // 边界：协议配置值按字符串进入公开字段（与 base 的 JSON 序列化结果一致）。
         [(resource.ai?.protocol || 'anthropic') as string];
-    for (const mapping of row.mappings) {
-      const existing = grouped.get(mapping);
-      if (existing) {
-        for (const type of types) {
-          if (!existing.endpointTypes.includes(type)) existing.endpointTypes.push(type);
-        }
-        continue;
+    const mapping = target.mapping;
+    const existing = grouped.get(mapping);
+    if (existing) {
+      for (const type of types) {
+        if (!existing.endpointTypes.includes(type)) existing.endpointTypes.push(type);
       }
-      grouped.set(mapping, {
-        displayName: resource.name,
-        endpointTypes: [...new Set(types)],
-        modelType: row.effectiveType,
-      });
+      continue;
     }
+    grouped.set(mapping, {
+      displayName: resource.name,
+      endpointTypes: [...new Set(types)],
+      modelType: row.effectiveType,
+    });
   }
   return [...grouped.entries()].map(([id, item]): GatewayModelOutput => ({
     type: 'model',
@@ -302,9 +298,7 @@ export function sendGatewayInfo(
     }
   }
   endpoints.models = `/ai/${aggregate.slug}/v1/models`;
-  const targets = entries.flatMap(({ row, target }) =>
-    row.mappings.map((mapping) => ({ name: mapping, type: target.type })),
-  );
+  const targets = entries.map(({ target }) => ({ name: target.mapping, type: target.type }));
   const inboundProtocols = types.has('chat')
     ? ['anthropic', 'openai', 'openai-responses']
     : ['openai'];

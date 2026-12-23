@@ -487,7 +487,11 @@ async function openMcpSubviewFromAiModels(page: Page): Promise<void> {
   await gotoHash(page, '#/ai-models');
   await expect(page.getByTestId('page-resources')).toBeVisible();
   // 1b 反馈：AI 页的类型导航也显示全部类型计数，不因切到 AI 而消失。
-  await expect(page.locator('button:has([data-testid="filter-all"])')).toContainText(/全部\d+/);
+  // 批2 AC-04：「全部」chip 加 sr-only 悬停提示（不含代理订阅与 MCP），innerText 不再「标签+数字」相邻；
+  // 改为标签与计数元素（span.num）分别断言，意图不变。
+  const allChip = page.locator('button:has([data-testid="filter-all"])');
+  await expect(allChip).toContainText(/全部/);
+  await expect(allChip.locator('span.num')).toHaveText(/\d/);
   await expect(page.locator('button:has([data-testid="filter-rules"])')).toContainText(/规则\d+/);
   await expect(page.locator('button:has([data-testid="filter-mcp"])')).toContainText(/MCP\d+/);
   await expect(page.locator('.sd-scene-pill')).toHaveCount(0);

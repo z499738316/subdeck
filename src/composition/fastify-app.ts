@@ -175,6 +175,12 @@ type AppSeams = Parameters<typeof registerRequestId>[0] &
 
 export type BuiltApp = AppSeams & AppBridge;
 
+/**
+ * 访问日志 sink 端口：真实 writer（createAccessLogSink）可带 dispose，
+ * 关闭链末尾 flush 队列；数组收集器等测试 sink 无 dispose 时不参与关闭链。
+ */
+type AccessLogSinkPort = ((record: unknown) => unknown) & { dispose?: () => unknown };
+
 interface BuildAppOptions {
   staticRoot?: string;
   authService?: AuthServicePort | null;
@@ -182,7 +188,7 @@ interface BuildAppOptions {
   sessionCookieName?: string;
   cookieDomain?: string;
   auditSink?: AuditSink;
-  accessLogSink?: NonNullable<Parameters<typeof registerAccessLog>[1]>['sink'];
+  accessLogSink?: AccessLogSinkPort;
   accessLogErrorSink?: NonNullable<Parameters<typeof registerAccessLog>[1]>['errorSink'];
   internalErrorSink?: unknown;
   rateLimitNow?: () => number;
@@ -356,15 +362,36 @@ function createPatGuardOptions({ services, authService, patClock }: PatGuardOpti
   };
 }
 
-function registerServiceLifecycle(app: BuiltApp, services: RuntimeServices | null) {
+function registerServiceLifecycle(
+  app: BuiltApp,
+  services: RuntimeServices | null,
+  accessLogSink?: AccessLogSinkPort,
+) {
   if (
     !services?.dispose &&
     !services?.b3b?.dispose &&
     !services?.b4?.dispose &&
-    !services?.b3c?.dispose
+    !services?.b3c?.dispose &&
+    !accessLogSink?.dispose
   ) {
     return;
   }
+  // 访问日志队列的 flush/终态直写挂 preClose：closing 置位后、server.close() 之前执行，
+  // 不依赖 app.close() 是否在预算内完成（Fastify 的 onClose 排在 server.close() 之后，
+  // 超时路径不会执行；安全审查 C1）。此时新请求已被 503 短路，在途请求完成后走直写。
+  // 两处 dispose 均幂等：onClose 链的兜底调用与 services.b5a.dispose 里的重复调用无害。
+  app.addHook('preClose', async () => {
+    try {
+      services?.b5a?.accessLogWriter?.dispose?.();
+    } catch {
+      /* flush 失败不阻塞关闭链 */
+    }
+    try {
+      accessLogSink?.dispose?.();
+    } catch {
+      /* flush 失败不阻塞关闭链 */
+    }
+  });
   app.addHook('onClose', async () => {
     const steps: Array<(() => unknown) | undefined> = [
       () => services?.pluginHost?.dispose?.(),
@@ -374,6 +401,8 @@ function registerServiceLifecycle(app: BuiltApp, services: RuntimeServices | nul
       () => services?.b3c?.dispose?.(),
       () => services?.b3b?.dispose?.(),
       () => services?.dispose?.(),
+      // 兜底：preClose 已 dispose 时此处幂等返回。
+      () => accessLogSink?.dispose?.(),
     ];
     for (const step of steps) {
       try {
@@ -534,7 +563,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
   const authService = services?.authService || injectedAuthService;
   // `/mcp` 协议处理器同时用于 7 方法路由与 notFound 兜底（TRACE/PROPFIND 等）。
   const mcpProtocolHandler = createMcpHandlerFor(services, internalErrorSink);
-  registerServiceLifecycle(app, services);
+  registerServiceLifecycle(app, services, accessLogSink);
   await registerCrossCutting(app, {
     authService,
     resolveSession,

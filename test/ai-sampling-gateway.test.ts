@@ -12,6 +12,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import { createSampleCollector } from '../src/modules/ai-gateway/sampling/collector.js';
 import { cleanName, truncateCodeUnits } from '../src/modules/ai-gateway/sampling/record.js';
 
@@ -74,6 +75,34 @@ function sseBody() {
   ].join('\n');
 }
 
+function seedSamplingFixture(db: Db, key: B5aContextBase['key'], port: number) {
+  assert.ok(key);
+  const resourceId = seedAiResource(db, {
+    slug: 'sampling-res',
+    name: '采样资源',
+    model: 'up-model',
+    mappings: ['up-model'],
+    protocol: 'openai',
+    baseUrl: `http://127.0.0.1:${port}`,
+  } as SeedResourceOptions);
+  seedUpstreamKey(db, key, resourceId, { key: UPSTREAM_KEY, name: '采样密钥' });
+  seedAiAggregate(db, {
+    slug: SLUG,
+    name: '采样聚合',
+    token: TOKEN,
+    targets: [
+      {
+        resourceId,
+        model: 'up-model',
+        mapping: 'up-model',
+        type: 'chat',
+        priority: 10,
+        weight: 10,
+      },
+    ],
+  } as SeedAggregateOptions);
+}
+
 async function setup(
   t: TestContext,
   {
@@ -101,24 +130,7 @@ async function setup(
   const context = (await createB5aApp({
     fetchImpl: globalThis.fetch,
     ...appOptions,
-    seed: ({ db, key }) => {
-      assert.ok(key);
-      const resourceId = seedAiResource(db, {
-        slug: 'sampling-res',
-        name: '采样资源',
-        model: 'up-model',
-        mappings: ['up-model'],
-        protocol: 'openai',
-        baseUrl: `http://127.0.0.1:${port}`,
-      } as SeedResourceOptions);
-      seedUpstreamKey(db, key, resourceId, { key: UPSTREAM_KEY, name: '采样密钥' });
-      seedAiAggregate(db, {
-        slug: SLUG,
-        name: '采样聚合',
-        token: TOKEN,
-        targets: [{ resourceId, model: 'up-model', type: 'chat', priority: 10, weight: 10 }],
-      } as SeedAggregateOptions);
-    },
+    seed: ({ db, key }) => seedSamplingFixture(db, key, port),
   })) as Context;
   t.after(async () => {
     upstream.closeAllConnections?.();
@@ -221,6 +233,7 @@ test('默认关闭零采样；100% 采样成功请求的字段快照', async (t)
   assert.equal(row.max_tokens, 99);
   assert.equal(row.aggregate_name, '采样聚合');
   assert.equal(row.resource_name, '采样资源');
+  flushAppAccessLogs(context.app);
   const access = context.db
     .prepare('SELECT request_id FROM access_logs ORDER BY id DESC LIMIT 1')
     .get();
@@ -419,6 +432,7 @@ test('写入失败只丢样本：响应、访问日志、用量计数不受影�
   assert.equal(res.statusCode, 200, res.payload);
   await settle();
   assert.equal(calls, 1);
+  flushAppAccessLogs(context.app);
   const access = context.db.prepare('SELECT * FROM access_logs ORDER BY id DESC LIMIT 1').get();
   assert.ok(access);
   assert.equal(access.status, 200);
@@ -446,6 +460,7 @@ test('异步写入拒绝也只丢样本，不产生未处理 rejection', async (
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, 1);
   assert.equal(sampleRows(context.db).length, 0);
+  flushAppAccessLogs(context.app);
   const statusRow = context.db
     .prepare('SELECT status FROM access_logs ORDER BY id DESC LIMIT 1')
     .get();

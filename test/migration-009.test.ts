@@ -183,7 +183,7 @@ test('AC-16 009 只追加：008 基线升级数据不变、新对象默认值正
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['009', '010', '011', '012', '013'],
+      ['009', '010', '011', '012', '013', '014'],
     );
     assert.deepEqual(
       upgraded.skipped.map((item) => item.version),
@@ -199,7 +199,7 @@ test('AC-16 009 只追加：008 基线升级数据不变、新对象默认值正
     assert.deepEqual(again.applied, []);
     assert.deepEqual(
       again.skipped.map((item) => item.version),
-      [...OLD_VERSIONS, '009', '010', '011', '012', '013'],
+      [...OLD_VERSIONS, '009', '010', '011', '012', '013', '014'],
     );
     assertNewSchema(again.db);
   } finally {
@@ -213,7 +213,7 @@ test('AC-16 空库应用 001–010 且再次 initDb 幂等', (t) => {
   try {
     assert.deepEqual(
       first.applied.map((item) => item.version),
-      [...OLD_VERSIONS, '009', '010', '011', '012', '013'],
+      [...OLD_VERSIONS, '009', '010', '011', '012', '013', '014'],
     );
     assertNewSchemaObjects(first.db);
   } finally {
@@ -222,7 +222,7 @@ test('AC-16 空库应用 001–010 且再次 initDb 幂等', (t) => {
   const second = initDb({ dataDir, migrationsDir: SQL_DIR });
   try {
     assert.deepEqual(second.applied, []);
-    assert.equal(second.skipped.length, 13);
+    assert.equal(second.skipped.length, 14);
   } finally {
     second.db.close();
   }
@@ -243,7 +243,7 @@ test('AC-16 旧迁移集（001–008）面对 009 库 fail-fast 且不改库', (
   try {
     assert.equal(
       (check.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n,
-      13,
+      14,
     );
   } finally {
     check.close();
@@ -285,7 +285,7 @@ test('AC-16 备份/恢复往返包含 009 新表/列数据且 manifest 计数一
   const check = initDb({ dataDir: target, migrationsDir: SQL_DIR });
   try {
     assert.deepEqual(check.applied, []);
-    assert.equal(check.skipped.length, 13);
+    assert.equal(check.skipped.length, 14);
     const version = check.db
       .prepare(
         'SELECT version_no, content_hash FROM mcp_aggregation_versions WHERE aggregation_id = 1',
@@ -320,7 +320,7 @@ test('AC-16 回滚演练：009 升级前成对备份可恢复到 007/008 等价�
   const upgraded = initDb({ dataDir: seed.dataDir, migrationsDir: SQL_DIR });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['009', '010', '011', '012', '013'],
+    ['009', '010', '011', '012', '013', '014'],
   );
   upgraded.db.close();
   const rollbackDir = path.join(tempDir(t, 'rollback'), 'data');
@@ -351,7 +351,7 @@ test('AC-16 回滚演练：009 升级前成对备份可恢复到 007/008 等价�
 
 test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA、校验和稳定', () => {
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 13);
+  assert.equal(migrations.length, 14);
   const last = migrations[8];
   assert.equal(last.version, '009');
   assert.equal(last.name, 'key_budgets_mcp_versions');
@@ -389,7 +389,7 @@ test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA
     'key_budgets_mcp_versions',
     '010_plugins.sql',
     '012_drop_l1_plugins.sql',
-    '001–013',
+    '001–014',
     '### mcp_aggregation_versions',
     '### host_plugins',
     'budget_json',
@@ -405,4 +405,22 @@ test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA
     false,
     'schema 文档不得再列 L1 绑定表小节',
   );
+});
+
+test('AC-16 迁移登记：4.30.0 追加 014（聚合目标按对外名展开），不改表结构', () => {
+  const migrations = readMigrations(SQL_DIR);
+  const targetMappings = migrations[13];
+  assert.equal(targetMappings.version, '014');
+  assert.equal(targetMappings.name, 'ai_target_mappings');
+  assert.equal(targetMappings.file, '014_ai_target_mappings.sql');
+  assert.equal(targetMappings.checksum, sha256File(path.join(SQL_DIR, targetMappings.file)));
+  const words = new Set(sqlWords(targetMappings.sql));
+  for (const keyword of FORBIDDEN_SQL_KEYWORDS) assert.equal(words.has(keyword), false, keyword);
+  for (const pattern of [
+    /\bALTER\s+TABLE\b/i,
+    /\bCREATE\s+TABLE\b/i,
+    /\bDROP\s+(?:TABLE|INDEX|COLUMN)\b/i,
+  ]) {
+    assert.equal(pattern.test(targetMappings.sql), false, `014 不得改表结构：${pattern}`);
+  }
 });

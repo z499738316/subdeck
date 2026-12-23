@@ -77,3 +77,23 @@ describe('ResourcesToolbarRow', () => {
     expect(screen.getByTestId('resources-result-count').textContent).toBe('—');
   });
 });
+
+describe('ResourcesToolbarRow · 缩窄态文案（批 2 裁决二）', () => {
+  it('switches to「匹配 N 个结果」only in the narrowed state (裁决二)', () => {
+    const first = renderRow({ narrowed: true, resultCount: 1234 });
+    expect(screen.getByText('匹配 1,234 个结果')).toBeInTheDocument();
+    expect(screen.queryByText('共 1,234 个结果')).toBeNull();
+    first.unmount();
+    // 非缩窄态（缺省）保持原文案。
+    const second = renderRow({ resultCount: 12 });
+    expect(screen.getByText('共 12 个结果')).toBeInTheDocument();
+    second.unmount();
+    // 加载中/不可用分支不因缩窄态改变。
+    const third = renderRow({ narrowed: true, loading: true });
+    expect(screen.getByText('加载中…')).toBeInTheDocument();
+    third.unmount();
+    const fourth = renderRow({ narrowed: true, resultCount: null });
+    expect(screen.getByTestId('resources-result-count').textContent).toBe('—');
+    fourth.unmount();
+  });
+});

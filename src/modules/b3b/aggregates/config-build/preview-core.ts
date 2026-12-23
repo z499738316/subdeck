@@ -118,6 +118,7 @@ interface PreviewAiTarget {
   id: unknown;
   name: unknown;
   model: string;
+  /** 方案 B：每个目标一个对外名；字段名保留数组形态以兼容预览 JSON 结构。 */
   mappings: string[];
   type: string;
   priority: number;
@@ -226,7 +227,7 @@ function previewAiTargets(value: NormalizedAggregateValue, deps: PreviewConfigDe
       id: resource.id,
       name: resource.name,
       model: hit.row.model,
-      mappings: [...hit.row.mappings],
+      mappings: [target.mapping],
       type: hit.row.effectiveType,
       priority: target.priority,
       weight: target.weight,

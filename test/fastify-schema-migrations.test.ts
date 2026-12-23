@@ -114,7 +114,7 @@ test('首次应用：建 schema_migrations、应用 baseline 并记录文件校�
     assert.equal(tables.includes('family_services'), false);
     assert.equal(db.prepare('PRAGMA table_info(resources)').all().length, 47);
     const appliedRows = db.prepare('SELECT version, name, checksum FROM schema_migrations').all();
-    assert.equal(appliedRows.length, 13);
+    assert.equal(appliedRows.length, 14);
     assert.equal(appliedRows[0].version, '001');
     assert.equal(appliedRows[0].name, 'baseline_3_0');
     assert.equal(appliedRows[0].checksum, sha256File(BASELINE_MIGRATION));
@@ -128,10 +128,10 @@ test('重复执行：幂等，记录数与 applied_at 不变且 baseline 表不�
   const before = readAppliedRows(dbPath);
   const second = runCli(['apply', '--data-dir', dataDir]);
   assertExit(second, 0);
-  assert.match(second.stdout, /applied=0 skipped=13/);
+  assert.match(second.stdout, /applied=0 skipped=14/);
   assert.deepEqual(readAppliedRows(dbPath), before);
   withDb(dbPath, (db) => {
-    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count, 13);
+    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count, 14);
     assert.equal(tableNames(db).length, 59);
   });
 });
@@ -242,7 +242,7 @@ test('runner：拒绝非法文件名、重复 version、未知普通文件与 .j
 });
 
 function assertDefaultMigrationSet(migrations: ReturnType<typeof readMigrations>) {
-  assert.equal(migrations.length, 13);
+  assert.equal(migrations.length, 14);
   for (const migration of migrations) {
     assert.deepEqual(Object.keys(migration).sort(), ['checksum', 'file', 'name', 'sql', 'version']);
     assert.equal(migration.checksum, sha256File(path.join(SQL_DIR, migration.file)));
@@ -314,8 +314,26 @@ function assertMigrationSqlContents(migrations: ReturnType<typeof readMigrations
   assert.match(migrations[11].sql, /DROP TABLE IF EXISTS plugins/);
 }
 
-test('runner：默认 SQL 目录为 baseline + 002–013，均不含事务控制/PRAGMA', () => {
+/** 4.30.0 追加 014（聚合目标按对外名展开）：只改写 config.targets，不改表结构。 */
+function assertMigration014Shape(migrations: ReturnType<typeof readMigrations>) {
+  const targetMappings = migrations[13];
+  assert.equal(targetMappings.version, '014');
+  assert.equal(targetMappings.name, 'ai_target_mappings');
+  assert.equal(targetMappings.file, '014_ai_target_mappings.sql');
+  assert.match(targetMappings.sql, /UPDATE aggregates/);
+  assert.match(targetMappings.sql, /json_set\(aggregates\.config, '\$\.targets'/);
+  for (const pattern of [
+    /\bALTER\s+TABLE\b/i,
+    /\bCREATE\s+TABLE\b/i,
+    /\bDROP\s+(?:TABLE|INDEX|COLUMN)\b/i,
+  ]) {
+    assert.equal(pattern.test(targetMappings.sql), false, `014 不得改表结构：${pattern}`);
+  }
+}
+
+test('runner：默认 SQL 目录为 baseline + 002–014，均不含事务控制/PRAGMA', () => {
   const migrations = readMigrations(SQL_DIR);
   assertDefaultMigrationSet(migrations);
   assertMigrationSqlContents(migrations);
+  assertMigration014Shape(migrations);
 });
