@@ -31,11 +31,11 @@ jobs:
           BASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          gh pr list --state open --limit 50 \
-            --json number,author,headRefOid,isCrossRepository \
-            --jq '.[] | select((.author.login == "dependabot" or .author.login == "dependabot[bot]") and .isCrossRepository == false) | "\(.number) \(.headRefOid)"' |
-          while read -r pr head_sha; do
-            [ -n "$pr" ] || continue
+          gh api "repos/${GH_REPO}/pulls?state=open&per_page=100" --paginate \
+            --jq '.[] | [.number, .head.sha, .user.login, .head.repo.full_name] | @tsv' |
+          while IFS=$'\t' read -r pr head_sha author head_repo; do
+            [ "$author" = "dependabot[bot]" ] || continue
+            [ "$head_repo" = "$GH_REPO" ] || continue
             behind="$(gh api "repos/${GH_REPO}/compare/${BASE_SHA}...${head_sha}" --jq '.behind_by')"
             if [ "${behind:-0}" -gt 0 ]; then
               gh pr comment "$pr" --body '@dependabot rebase'
