@@ -17,7 +17,7 @@ const CI_WORKFLOWS = [
 ];
 const CONTROLLED_WORKFLOWS = ['nightly.yml'];
 const RELEASE_WORKFLOWS = ['docker-publish.yml'];
-const AUTOMATION_WORKFLOWS = ['dependabot-notices.yml'];
+const AUTOMATION_WORKFLOWS = ['dependabot-notices.yml', 'dependabot-auto-merge.yml'];
 const WORKFLOWS = [
   ...CI_WORKFLOWS,
   ...CONTROLLED_WORKFLOWS,
@@ -112,7 +112,10 @@ test('CI workflow 不含禁用写法', () => {
 test('所有 checkout 关闭凭据持久化', () => {
   for (const [name, text] of Object.entries(workflows)) {
     const blocks = checkoutBlocks(text);
-    assert.ok(blocks.length > 0, `${name} 未找到 checkout`);
+    if (blocks.length === 0) {
+      assert.equal(name, 'dependabot-auto-merge.yml', `${name} 未找到 checkout`);
+      continue;
+    }
     for (const block of blocks)
       assert.match(block, /persist-credentials:\s*false/, `${name} checkout 未关闭凭据持久化`);
   }
@@ -357,6 +360,23 @@ test('Dependabot PR 自动同步许可证清单与基础镜像引用并重新触
   assert.match(sync, /permissions:\s*\n\s+contents: write\s*\n\s+actions: write/);
   for (const name of ['ci.yml', 'e2e.yml', 'docker-build.yml', 'codeql.yml'])
     assert.match(workflows[name], /^ {2}workflow_dispatch:$/m);
+});
+
+test('Dependabot patch/minor PR 自动启用 squash 合并，major 保持人工审核', () => {
+  const autoMerge = workflows['dependabot-auto-merge.yml'];
+  assert.match(autoMerge, /^ {2}pull_request_target:/m);
+  assert.match(autoMerge, /github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'/);
+  assert.match(
+    autoMerge,
+    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+  );
+  assert.match(autoMerge, /uses: dependabot\/fetch-metadata@[0-9a-f]{40}/);
+  assert.match(autoMerge, /update-type == 'version-update:semver-patch'/);
+  assert.match(autoMerge, /update-type == 'version-update:semver-minor'/);
+  assert.match(autoMerge, /gh pr merge --auto --squash "\$PR_URL"/);
+  assert.doesNotMatch(autoMerge, /semver-major/);
+  assert.match(autoMerge, /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write/);
+  assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
 });
 
 test('artifact 上传路径不含敏感数据', () => {
