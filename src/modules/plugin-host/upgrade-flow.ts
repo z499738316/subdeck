@@ -191,6 +191,9 @@ async function performUpgrade(
   });
   ctx.runtime.setOperation(id, null);
   cleanupOldVersions(ctx, id, [prepared.manifest.version, record.manifest.version]);
+  // 升级成功即清该插件的更新检查缓存（AC-02）：列表不再残留「可升级」徽标，
+  // 下一次手动检查更新按真实版本重新判定；失败路径不动缓存。
+  ctx.updateCache.delete(id);
   state.rolledBack = false;
   writeUpgradeAudit(ctx, id, prepared, staged.lockfileSha256, record, meta);
   return getDetail(ctx, id);

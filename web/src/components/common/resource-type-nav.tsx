@@ -17,15 +17,24 @@ function centerActiveChip(container: HTMLDivElement | null): void {
   container.scrollLeft = Math.min(Math.max(target, 0), max);
 }
 
+/** 资源页「全部」tab 口径提示（裁决二）：只在悬停与读屏出现，不加常驻说明。 */
+const ALL_HINT_ID = 'resource-type-nav-all-hint';
+
 /** 资源类型主导航：资源页与 MCP 类型子视图共用；默认 push，保证浏览器返回可用。 */
 export function ResourceTypeNav({
   active,
   counts,
   onNavigate,
+  countDimmed,
+  allHint,
 }: {
   active: ResourceFilterKey;
   counts?: FilterCounts;
   onNavigate?: (to: string) => void;
+  /** 缩窄态：带计数的 chip 计数降为次要色（透传 FilterChip）。 */
+  countDimmed?: boolean;
+  /** 「全部」chip 的悬停/读屏口径提示（如「不含代理订阅与 MCP」）；缺省不渲染。 */
+  allHint?: string;
 }) {
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -44,16 +53,27 @@ export function ResourceTypeNav({
       aria-label="资源类型筛选"
     >
       <div className="flex w-max items-center gap-2">
-        {RESOURCE_FILTERS.map((item) => (
-          <FilterChip
-            key={item.key}
-            active={active === item.key}
-            count={counts ? (counts[item.key] ?? '—') : undefined}
-            onClick={() => go(item.to)}
-          >
-            <span data-testid={`filter-${item.key}`}>{item.label}</span>
-          </FilterChip>
-        ))}
+        {RESOURCE_FILTERS.map((item) => {
+          const isAll = item.key === 'all';
+          return (
+            <FilterChip
+              key={item.key}
+              active={active === item.key}
+              count={counts ? (counts[item.key] ?? '—') : undefined}
+              onClick={() => go(item.to)}
+              countDimmed={countDimmed}
+              title={isAll ? allHint : undefined}
+              describedById={isAll && allHint ? ALL_HINT_ID : undefined}
+            >
+              <span data-testid={`filter-${item.key}`}>{item.label}</span>
+              {isAll && allHint ? (
+                <span id={ALL_HINT_ID} className="sr-only">
+                  {allHint}
+                </span>
+              ) : null}
+            </FilterChip>
+          );
+        })}
       </div>
     </div>
   );

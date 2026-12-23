@@ -47,6 +47,7 @@ describe('ResourceTypeNav', () => {
     renderWithProviders(<ResourceTypeNav active="rules" counts={{ all: 12, rules: 0 }} />, {
       route: '/rules',
     });
+    // 未传 allHint 时按钮文本只有标签与计数（读屏提示不渲染）。
     expect(screen.getByTestId('filter-all').closest('button')?.textContent).toBe('全部12');
     expect(screen.getByTestId('filter-rules').closest('button')?.textContent).toBe('规则0');
     expect(screen.getByTestId('filter-tvbox_json').closest('button')?.textContent).toBe('TVBox—');
@@ -76,6 +77,53 @@ describe('ResourceTypeNav', () => {
   });
 });
 
+describe('ResourceTypeNav · 「全部」提示与计数弱化（批 2 裁决二）', () => {
+  it('shows the all-chip hover/screen-reader hint only when allHint is provided', () => {
+    const { unmount } = renderWithProviders(
+      <ResourceTypeNav active="rules" counts={{ all: 2, rules: 1 }} allHint="不含代理订阅与 MCP" />,
+      { route: '/rules' },
+    );
+    const allChip = screen.getByTestId('filter-all').closest('button')!;
+    expect(allChip).toHaveAttribute('title', '不含代理订阅与 MCP');
+    expect(allChip).toHaveAttribute('aria-describedby', 'resource-type-nav-all-hint');
+    expect(document.getElementById('resource-type-nav-all-hint')?.textContent).toBe(
+      '不含代理订阅与 MCP',
+    );
+    expect(screen.getByTestId('filter-rules').closest('button')).not.toHaveAttribute('title');
+    unmount();
+    // 缺省不渲染提示（MCP 子视图不受影响）。
+    renderWithProviders(<ResourceTypeNav active="mcp" />, { route: '/mcp' });
+    const plainChip = screen.getByTestId('filter-all').closest('button')!;
+    expect(plainChip).not.toHaveAttribute('title');
+    expect(plainChip).not.toHaveAttribute('aria-describedby');
+    expect(screen.getByTestId('filter-all').closest('button')?.textContent).toBe('全部');
+  });
+
+  it('dims chip counts only when countDimmed is set', () => {
+    const { unmount } = renderWithProviders(
+      <ResourceTypeNav active="rules" counts={{ all: 2, rules: 1 }} />,
+      { route: '/rules' },
+    );
+    expect(screen.getByTestId('filter-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-muted',
+    );
+    unmount();
+    renderWithProviders(
+      <ResourceTypeNav active="rules" counts={{ all: 2, rules: 1 }} countDimmed />,
+      { route: '/rules' },
+    );
+    const dimmed = screen.getByTestId('filter-all').closest('button')!.querySelector('.num');
+    expect(dimmed).toHaveClass('text-dim');
+    expect(dimmed).not.toHaveClass('text-muted');
+    // chip 仍可点击、aria-pressed 不受弱化影响。
+    expect(screen.getByTestId('filter-all').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(screen.getByTestId('filter-all').closest('button')).toBeEnabled();
+  });
+});
+
 describe('ResourcesFilterBar', () => {
   it('keeps the rule sub-filters under the shared resource type nav', () => {
     renderWithProviders(
@@ -98,5 +146,53 @@ describe('ResourcesFilterBar', () => {
       'aria-pressed',
       'true',
     );
+  });
+});
+
+describe('ResourcesFilterBar · 缩窄态计数弱化（批 2 裁决二）', () => {
+  it('dims counts across the main nav and AI type filters when countDimmed is set', () => {
+    renderWithProviders(
+      <ResourcesFilterBar
+        filter="ai_model"
+        aiType="all"
+        counts={{ all: 5, rules: 1 }}
+        aiCounts={{ ...aiCounts, all: 3, chat: 2 }}
+        onAiTypeChange={vi.fn()}
+        countDimmed
+      />,
+      { route: '/ai-models' },
+    );
+    expect(screen.getByTestId('filter-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-dim',
+    );
+    expect(
+      screen.getByTestId('filter-ai-all').closest('button')!.querySelector('.num'),
+    ).toHaveClass('text-dim');
+    expect(
+      screen.getByTestId('filter-ai-chat').closest('button')!.querySelector('.num'),
+    ).toHaveClass('text-dim');
+    expect(screen.getByTestId('filter-all').closest('button')).toHaveAttribute(
+      'title',
+      '不含代理订阅与 MCP',
+    );
+  });
+
+  it('keeps counts muted when countDimmed is omitted', () => {
+    renderWithProviders(
+      <ResourcesFilterBar
+        filter="all"
+        aiType="all"
+        counts={{ all: 5, rules: 1 }}
+        aiCounts={{ ...aiCounts, all: 3 }}
+        onAiTypeChange={vi.fn()}
+      />,
+      { route: '/' },
+    );
+    expect(screen.getByTestId('filter-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-muted',
+    );
+    expect(
+      screen.getByTestId('filter-all').closest('button')!.querySelector('.num'),
+    ).not.toHaveClass('text-dim');
   });
 });

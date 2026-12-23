@@ -12,7 +12,7 @@ export const ACCESS_KEY_NAME_MAX = 40;
 export const ACCESS_KEY_REMARK_MAX = 120;
 export const ACCESS_KEY_VALUE_MIN = 16;
 export const ACCESS_KEY_VALUE_MAX = 128;
-export const LEGACY_KEY_NAME = '默认密钥';
+export const DEFAULT_KEY_NAME = '默认密钥';
 
 export type QuotaKey = 'rpm' | 'tpm' | 'concurrency';
 

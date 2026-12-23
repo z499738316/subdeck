@@ -38,6 +38,7 @@ import {
   filterSubscriptions,
   localSubscriptions,
   subscriptionDetail,
+  subscriptionSummaries,
   summaryOf,
   tokenChangeLabel,
 } from './views.js';
@@ -263,12 +264,13 @@ async function overview(ctx: ServiceContext): Promise<SubscriptionsOverview> {
         : [];
     const subscriptions =
       subscriptionsResult.status === 'fulfilled'
-        ? subscriptionsResult.value
-            .filter((raw) => {
+        ? subscriptionSummaries(
+            repo,
+            subscriptionsResult.value.filter((raw) => {
               const name = String(raw?.name || '').trim();
               return Boolean(name && !pending.has(name));
-            })
-            .map((raw) => summaryOf(repo, raw))
+            }),
+          )
         : localSubscriptions(ctx.repo);
     const reached =
       collectionsResult.status === 'fulfilled' && subscriptionsResult.status === 'fulfilled';
@@ -296,12 +298,12 @@ async function list(
       const name = String(raw?.name || '').trim();
       return Boolean(name && !pending.has(name));
     });
-    const items = filterSubscriptions(
-      raws.map((raw) => ({ raw, view: summaryOf(repo, raw) })),
-      query,
-    );
-    const slice = items.slice((page - 1) * pageSize, page * pageSize).map((item) => item.view);
-    return { items: slice, pagination: paginationOf({ page, pageSize, total: items.length }) };
+    const ordered = filterSubscriptions(raws, query);
+    const slice = ordered.slice((page - 1) * pageSize, page * pageSize);
+    return {
+      items: subscriptionSummaries(repo, slice),
+      pagination: paginationOf({ page, pageSize, total: ordered.length }),
+    };
   });
 }
 

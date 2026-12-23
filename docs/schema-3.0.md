@@ -1467,7 +1467,7 @@ supersedes: []
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
 
-### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–013）
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–014）
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1477,7 +1477,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–013）
+### 迁移清单（001–014）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1494,3 +1494,4 @@ supersedes: []
 | 011 | `plugin_host`（`011_plugin_host.sql`） | 新增 L2 插件宿主三张表 `host_plugins`、`host_plugin_versions`、`host_plugin_configs`（含 `config_cipher` 密文列；只增不删；旧备份恢复后自动应用 011 为空列表） |
 | 012 | `drop_l1_plugins`（`012_drop_l1_plugins.sql`） | 4.26.0 移除 L1 受限转换插件：`DROP TABLE IF EXISTS plugin_aggregate_bindings`（先子表，持两外键与索引）、`DROP TABLE IF EXISTS plugins`（后父表）；生产两表 0 行零数据损失；幂等、无事务/PRAGMA；回滚需成对恢复发布前备份（旧 4.25.0 遇 012 fail-fast） |
 | 013 | `plugin_display_name`（`013_plugin_display_name.sql`） | 插件自定义显示名：`host_plugins` 加可空列 `display_name`（无默认值、不回填、不改既有列）；升级/回滚/启停/重启/宿主重启保留，卸载随行删除；回退到不含 013 的旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast，禁止仅退镜像或手工删列） |
+| 014 | `ai_target_mappings`（`014_ai_target_mappings.sql`） | AI 聚合目标按对外名展开（方案 B）：`kind='ai'` 聚合 `config.targets` 中无 `mapping` 的目标按其唯一定位模型行的 `mappings` 逐个展开（每对外名一条、按 mappings 顺序连续占原位置、priority/weight 复制；行缺 mappings 回退 `[model]`；定位不到行或多行匹配的原样保留为失效）；已有 `mapping` 的目标原样保留；不改表结构、不动 mode/budget/访问密钥/slug/旧键/updated_at/revision；幂等（全部已有 mapping 时零变化）、失败整体回滚；迁移为升级必跑项，跳过时无 `mapping` 的目标一律判失效（网关 404/503），回滚禁止只退镜像（须成对恢复发布前备份，旧代码会把 `mapping` 当未知字段拒绝、把同行两目标当重复） |

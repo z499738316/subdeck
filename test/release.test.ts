@@ -46,8 +46,6 @@ const FIXTURE = {
   ].join('\n'),
   'README.md': '# Sub-Deck\n\n当前版本：**1.2.3**（以 `package.json` 为准）\n',
   'README.en.md': '# Sub-Deck\n\nCurrent version: **1.2.3** (source of truth: `package.json`).\n',
-  'src/modules/mcp-server/core/constants.ts':
-    "// 1.2.3 起新增兜底（历史注释不改）\nexport const V = packageInfo.version || '1.2.3';\n",
   'src/shared/agent-version.ts':
     "export const AGENT_VERSION_PATTERN = /^\\d+\\.\\d+\\.\\d+$/;\nexport const AGENT_VERSION = '1.2.3';\n",
   'CHANGELOG.md': [
@@ -162,7 +160,7 @@ test('非法版本：格式错误、等于、小于当前版本均报错且不�
   });
 });
 
-test('计划：6 类位点各恰好 1 处，lock 只改根与 packages[""] 两行', () => {
+test('计划：5 类位点各恰好 1 处，lock 只改根与 packages[""] 两行', () => {
   withFixture({}, (dir) => {
     const plan = planRelease({ root: dir, version: '1.3.0', date: DATE });
     const sites = plan.edits.map((e) => `${e.file}:${e.line}`).sort();
@@ -172,7 +170,7 @@ test('计划：6 类位点各恰好 1 处，lock 只改根与 packages[""] 两�
       'package-lock.json:3',
       'package-lock.json:8',
     ];
-    expected.push('package.json:3', 'src/modules/mcp-server/core/constants.ts:2');
+    expected.push('package.json:3');
     assert.deepEqual(sites, expected.sort());
     const lockFile = plan.files.get('package-lock.json');
     assert.ok(lockFile);
@@ -180,15 +178,6 @@ test('计划：6 类位点各恰好 1 处，lock 只改根与 packages[""] 两�
     assert.deepEqual(lock, [
       ['  "version": "1.2.3",', '  "version": "1.3.0",'],
       ['      "version": "1.2.3",', '      "version": "1.3.0",'],
-    ]);
-    const mcpFile = plan.files.get('src/modules/mcp-server/core/constants.ts');
-    assert.ok(mcpFile);
-    const mcp = changedLines(FIXTURE['src/modules/mcp-server/core/constants.ts'], mcpFile);
-    assert.deepEqual(mcp, [
-      [
-        "export const V = packageInfo.version || '1.2.3';",
-        "export const V = packageInfo.version || '1.3.0';",
-      ],
     ]);
   });
 });
@@ -240,9 +229,9 @@ test('CHANGELOG：有 ### 未发布 时合并进新版本段并移除未发布�
 test('位点 0 匹配或多匹配：整体报错且不做任何部分写入', () => {
   const cases = {
     'README 0 处': { 'README.md': '# Sub-Deck\n\n当前版本：1.2.3\n' },
-    'mcp 多处': {
-      'src/modules/mcp-server/core/constants.ts':
-        "packageInfo.version || '1.2.3';\npackageInfo.version || '1.2.3';\n",
+    'README 多处': {
+      'README.md':
+        '# Sub-Deck\n\n当前版本：**1.2.3**（以 `package.json` 为准）\n\n当前版本：**1.2.3**\n',
     },
     'lock 根多处': {
       'package-lock.json': FIXTURE['package-lock.json'].replace(

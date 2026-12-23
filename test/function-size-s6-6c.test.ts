@@ -127,11 +127,11 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 136],
+  ['b3b', 138],
   ['b3c', 53],
   ['b5a', 10],
   ['b5b/mcp', 52],
-  ['b6a', 24],
+  ['b6a', 25],
   ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
@@ -144,8 +144,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['monitor-hosts', 5],
   ['rule-formats', 1],
   ['proxy', 1],
-  ['mcp-server', 1],
-  ['plugin-host', 84],
+  ['plugin-host', 85],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {
@@ -196,7 +195,7 @@ function assertScannedCollections(scanned: Set<string>) {
 }
 
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
-  assertScannedRange(scanned, path.join(ROOT, 'src/infra'), 11, 'src/infra');
+  assertScannedRange(scanned, path.join(ROOT, 'src/infra'), 12, 'src/infra');
   assertScannedRange(scanned, path.join(ROOT, 'src/composition'), 9, 'src/composition');
   assertScannedRange(scanned, path.join(ROOT, 'src/entry'), 1, 'src/entry');
 }

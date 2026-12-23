@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Link2, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StatusLamp, type LampStatus } from '@/components/common/status-lamp';
@@ -33,50 +33,61 @@ function resourceName(resolution: AiTargetResolution): string {
   return resolution.resource?.name || '未知资源';
 }
 
-function ariaTarget(resolution: AiTargetResolution, duplicate: boolean, groupKey: string): string {
-  const label = `${resourceName(resolution)} ${resolution.target.model} ${aiTypeShort(resolution.target.type)}`;
-  return duplicate ? `${label}，对外名 ${groupKey}` : label;
-}
-
-function MappingReference({ mappings }: { mappings: string[] }) {
-  const visible = mappings.slice(0, 3);
-  return (
-    <span className="truncate font-mono text-meta text-dim" title="对外名仅作参考，主备按顺序选择">
-      对外名（仅参考）：{visible.join('、')}
-      {mappings.length > 3 ? ` +${mappings.length - 3}` : ''}
-    </span>
-  );
+/** 无障碍对象名：「{对外名}，{资源名} {上游模型名}」，上游名恒包含。 */
+function ariaTarget(resolution: AiTargetResolution): string {
+  const mapping = resolution.target.mapping.trim() || '—';
+  return `${mapping}，${resourceName(resolution)} ${resolution.target.model}`;
 }
 
 function TargetIdentity({
   resolution,
-  duplicate,
-  view,
+  showMapping,
 }: {
   resolution: AiTargetResolution;
-  duplicate: boolean;
-  view: 'grouped' | 'ordered';
+  showMapping: boolean;
 }) {
-  const mappings = resolution.row?.mappings || [];
+  const mapping = resolution.target.mapping.trim();
+  const upstream = resolution.target.model;
+  const upstreamDiffers = upstream !== mapping;
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="truncate text-body font-medium text-text" title={resourceName(resolution)}>
-        {resourceName(resolution)}
-      </span>
-      <span className="truncate font-mono text-meta text-muted" title={resolution.target.model}>
-        {resolution.target.model}
-      </span>
-      {view === 'ordered' && mappings.length ? <MappingReference mappings={mappings} /> : null}
-      {view === 'grouped' && duplicate ? (
-        <span
-          className="inline-flex items-center gap-1 text-meta text-muted"
-          title="优先级与权重在多个对外名下同步"
-          aria-label="同一目标，优先级与权重在多个对外名下同步"
-        >
-          <Link2 aria-hidden className="size-3" />
-          同一目标
-        </span>
-      ) : null}
+      {showMapping ? (
+        <>
+          <span
+            className="line-clamp-2 break-all font-mono text-body text-text"
+            title={mapping || '—'}
+          >
+            {mapping || '—'}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
+            <span className="truncate" title={resourceName(resolution)}>
+              {resourceName(resolution)}
+            </span>
+            {upstreamDiffers ? (
+              <>
+                <span aria-hidden>·</span>
+                <span className="truncate font-mono" title={upstream}>
+                  {upstream}
+                </span>
+              </>
+            ) : null}
+          </span>
+        </>
+      ) : (
+        <>
+          <span
+            className="truncate text-body font-medium text-text"
+            title={resourceName(resolution)}
+          >
+            {resourceName(resolution)}
+          </span>
+          {upstreamDiffers ? (
+            <span className="truncate font-mono text-meta text-muted" title={upstream}>
+              {upstream}
+            </span>
+          ) : null}
+        </>
+      )}
       {resolution.issue ? (
         <span className="text-meta text-danger">{AI_TARGET_ISSUE_TEXT[resolution.issue]}</span>
       ) : null}
@@ -107,7 +118,6 @@ function NumberField({
   invalid,
   error,
   onChange,
-  onCommit,
   className,
 }: {
   label: string;
@@ -118,7 +128,6 @@ function NumberField({
   invalid: boolean;
   error: string;
   onChange: (value: string) => void;
-  onCommit: () => void;
   className?: string;
 }) {
   const errorId = invalid ? `${testId}-error` : undefined;
@@ -135,7 +144,6 @@ function NumberField({
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        onBlur={onCommit}
       />
       {invalid ? (
         <span id={errorId} className="text-meta text-danger">
@@ -203,7 +211,7 @@ function RowActions({
   onRemove: () => void;
 }) {
   const key = targetKeyOf(resolution.target);
-  const name = `${resourceName(resolution)} ${resolution.target.model}`;
+  const name = ariaTarget(resolution);
   return (
     <div
       className={cn(
@@ -218,7 +226,7 @@ function RowActions({
         variant="danger-outline"
         size="icon-sm"
         data-testid={`ai-target-remove-${groupKey}-${key}`}
-        aria-label={view === 'grouped' ? `移除目标 ${name}（所有对外名）` : `移除目标 ${name}`}
+        aria-label={`移除目标 ${name}`}
         onClick={onRemove}
       >
         <Trash2 aria-hidden className="size-3.5" />
@@ -232,13 +240,13 @@ export interface AiTargetRowProps {
   index: number;
   groupKey: string;
   mode: 'primary_backup' | 'regular';
-  duplicate: boolean;
+  /** 是否渲染对外名主标题：主备恒显示，常规仅「需要处理」区显示。 */
+  showMapping: boolean;
   showErrors: boolean;
   first: boolean;
   last: boolean;
   onPriority: (value: string) => void;
   onWeight: (value: string) => void;
-  onCommit: () => void;
   onMove: (offset: number) => void;
   onRemove: () => void;
 }
@@ -251,7 +259,6 @@ function RangeFields({
   groupKey,
   onPriority,
   onWeight,
-  onCommit,
 }: {
   target: AiTargetForm;
   invalid: boolean;
@@ -260,7 +267,6 @@ function RangeFields({
   groupKey: string;
   onPriority: (value: string) => void;
   onWeight: (value: string) => void;
-  onCommit: () => void;
 }) {
   const key = targetKeyOf(target);
   return (
@@ -274,7 +280,6 @@ function RangeFields({
         invalid={isTargetRangeInvalid(target.priority) && (showErrors || target.priority !== '')}
         error={PRIORITY_ERROR}
         onChange={onPriority}
-        onCommit={onCommit}
         className="xl:col-start-4 xl:row-start-1"
       />
       <NumberField
@@ -286,7 +291,6 @@ function RangeFields({
         invalid={isTargetRangeInvalid(target.weight) && (showErrors || target.weight !== '')}
         error={WEIGHT_ERROR}
         onChange={onWeight}
-        onCommit={onCommit}
         className="xl:col-start-5 xl:row-start-1"
       />
     </>
@@ -297,19 +301,17 @@ function RowFields({
   resolution,
   groupKey,
   mode,
-  duplicate,
   showErrors,
   first,
   last,
   onPriority,
   onWeight,
-  onCommit,
   onMove,
   onRemove,
-}: Omit<AiTargetRowProps, 'index'>) {
+}: Omit<AiTargetRowProps, 'index' | 'showMapping'>) {
   const target = resolution.target;
   const invalid = Boolean(resolution.issue);
-  const aria = ariaTarget(resolution, duplicate, groupKey);
+  const aria = ariaTarget(resolution);
   const view = aiTargetViewOf(mode);
   return (
     <div className="col-span-3 flex min-w-0 flex-wrap items-end gap-2 xl:contents">
@@ -325,7 +327,6 @@ function RowFields({
           groupKey={groupKey}
           onPriority={onPriority}
           onWeight={onWeight}
-          onCommit={onCommit}
         />
       ) : null}
       <RowActions
@@ -360,19 +361,18 @@ function StatusCell({
   );
 }
 
-/** 目标行：视图由模式派生；主备 5 列（顺序/参考名/上下移），常规 7 列（优先级/权重）。 */
+/** 目标行：视图由模式派生；主备 5 列（顺序/上下移），常规 7 列（优先级/权重）。 */
 export function AiTargetRow({
   resolution,
   index,
   groupKey,
   mode,
-  duplicate,
+  showMapping,
   showErrors,
   first,
   last,
   onPriority,
   onWeight,
-  onCommit,
   onMove,
   onRemove,
 }: AiTargetRowProps) {
@@ -395,20 +395,18 @@ export function AiTargetRow({
         {index + 1}
       </span>
       <div className="min-w-0 xl:col-start-2 xl:row-start-1">
-        <TargetIdentity resolution={resolution} duplicate={duplicate} view={view} />
+        <TargetIdentity resolution={resolution} showMapping={showMapping} />
       </div>
       <StatusCell resolution={resolution} view={view} />
       <RowFields
         resolution={resolution}
         groupKey={groupKey}
         mode={mode}
-        duplicate={duplicate}
         showErrors={showErrors}
         first={first}
         last={last}
         onPriority={onPriority}
         onWeight={onWeight}
-        onCommit={onCommit}
         onMove={onMove}
         onRemove={onRemove}
       />

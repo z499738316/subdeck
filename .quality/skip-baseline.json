@@ -164,6 +164,15 @@
       "category": "optional"
     },
     {
+      "file": "test/db-backup-verify.test.ts",
+      "kind": "test-option",
+      "subject": "P2-4 读取失败如实报原因：EACCES 不报成「缺失」（降权到 nobody 真实复现）",
+      "condition": "canRunAsNobody() ? false : '需要 root 才能降权复现 EACCES'",
+      "count": 1,
+      "reason": "非 root 用户时跳过（需 root 降权到 nobody 才能真实复现 EACCES 的用例；root 环境必跑、不跳过）",
+      "category": "optional"
+    },
+    {
       "file": "test/dockerfile-open-source.test.ts",
       "kind": "test-option",
       "subject": "entrypoint 仅在允许根内创建数据目录并清理 socket",

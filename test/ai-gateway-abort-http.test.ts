@@ -132,7 +132,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 5000) {
 async function findAccessRow(
   pathname: string,
   predicate: (entry: AccessRow) => boolean = () => true,
-  attempts = 40,
+  attempts = 80,
 ) {
   for (let index = 0; index < attempts; index += 1) {
     const listed = await api(
@@ -252,7 +252,7 @@ async function setupAggregate() {
         models: [
           {
             model: `mock-model-${RUN}`,
-            mappings: [`mock-model-${RUN}`, 'client-model'],
+            mappings: ['client-model', '`mock-model-${RUN}`'],
             type: 'chat',
           },
         ],

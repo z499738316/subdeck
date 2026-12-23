@@ -538,11 +538,62 @@ describe('AiModelsView · AI 模型卡片', () => {
 
   it('类型导航常驻显示全部类型计数（未就绪段用 —）', async () => {
     await renderView({ resources: [clusterA] });
-    expect(chipText('filter-all')).toBe('全部2');
+    expect(chipText('filter-all')).toBe('全部不含代理订阅与 MCP2');
     expect(chipText('filter-rules')).toBe('规则—');
     expect(chipText('filter-ai_model')).toBe('AI 模型2');
     expect(chipText('filter-subscriptions')).toBe('代理订阅0');
     expect(chipText('filter-mcp')).toBe('MCP3');
+  });
+});
+
+describe('AiModelsView · 「全部」提示与缩窄态口径', () => {
+  it('「全部」tab 有悬停 title 与读屏提示；非缩窄态计数不弱化且文案为「共 N 个模型」', async () => {
+    await renderView({ resources: [clusterA], pagination: paginationOf(1) });
+    const allChip = element('filter-all').closest('button')!;
+    expect(allChip).toHaveAttribute('title', '不含代理订阅与 MCP');
+    expect(allChip.querySelector('.sr-only')?.textContent).toBe('不含代理订阅与 MCP');
+    expect(allChip.querySelector('.num')).toHaveClass('text-muted');
+    expect(allChip.querySelector('.num')).not.toHaveClass('text-dim');
+    expect(screenText('ai-models-result-count')).toBe('共 1 个模型');
+    // 类型/状态 chips 同样不弱化。
+    expect(element('filter-ai-type-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-muted',
+    );
+  });
+
+  it('缩窄态：计数弱化且工具栏改「匹配 N 个模型」，清除筛选后恢复', async () => {
+    await renderView({
+      resources: [clusterA],
+      pagination: paginationOf(1),
+      initialQuery: 'demo',
+    });
+    expect(screenText('ai-models-result-count')).toBe('匹配 1 个模型');
+    const allChip = element('filter-all').closest('button')!;
+    expect(allChip.querySelector('.num')).toHaveClass('text-dim');
+    expect(allChip.querySelector('.num')).not.toHaveClass('text-muted');
+    expect(element('filter-ai-type-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-dim',
+    );
+    expect(element('filter-ai-enabled-all').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-dim',
+    );
+    // chip 本身仍可点击、标签不变。
+    expect(allChip).toBeEnabled();
+    expect(chipText('filter-all')).toBe('全部不含代理订阅与 MCP2');
+  });
+
+  it('仅类型筛选也触发缩窄态；无搜索词时同样弱化', async () => {
+    await renderView({
+      resources: [clusterA],
+      pagination: paginationOf(1),
+      initialType: 'chat',
+    });
+    expect(screenText('ai-models-result-count')).toBe('匹配 1 个模型');
+    expect(element('filter-all').closest('button')!.querySelector('.num')).toHaveClass('text-dim');
+    // 启用状态 chips 无弱化豁免：同组一起弱化。
+    expect(element('filter-ai-enabled-on').closest('button')!.querySelector('.num')).toHaveClass(
+      'text-dim',
+    );
   });
 });
 

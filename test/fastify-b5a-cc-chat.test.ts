@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { rawRequest } from './helpers/b4-raw-http.ts';
+import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import {
   accessLogRows,
   closeB5a,
@@ -55,6 +56,8 @@ type TargetSeed = {
   resourceId: number;
   model: string;
   type: string;
+  /** 对外名：须命中资源行 mappings 之一（方案 B）。 */
+  mapping: string;
   priority: number;
   weight: number;
 };
@@ -115,6 +118,27 @@ function requireRow(db: B5aContext['db'], sql: string, ...params: Array<string |
 }
 
 // 批次 10j：chat 夹具播种抽成 helper（行为不变，控制 setup 函数体长度）。
+function defaultChatTargets(r1: number, r2: number): TargetSeed[] {
+  return [
+    {
+      resourceId: r1,
+      model: 'up-one',
+      type: 'chat',
+      mapping: 'model-one',
+      priority: 10,
+      weight: 10,
+    },
+    {
+      resourceId: r2,
+      model: 'up-two',
+      type: 'chat',
+      mapping: 'model-two',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+}
+
 function seedChatWorld(
   { db, key }: B5aSeedEnv,
   keyCount: number,
@@ -157,10 +181,7 @@ function seedChatWorld(
   seedAiAggregate(db, {
     slug: 'chat-agg',
     token: 'chat-token',
-    targets: targets || [
-      { resourceId: r1, model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-      { resourceId: r2, model: 'up-two', type: 'chat', priority: 10, weight: 10 },
-    ],
+    targets: targets || defaultChatTargets(r1, r2),
   } as SeedAggregateOptions);
 }
 
@@ -269,7 +290,10 @@ test('B5a-AC-03：候选故障转移与候选序号', async (t) => {
   });
   assert.equal(response.statusCode, 200, response.payload);
   assert.equal(JSON.parse(response.payload).choices[0].message.content, 'second');
-  const row = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  const row = accessLogRows(env.context.db, {
+    slug: 'chat-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  }).at(-1);
   assert.ok(row, '缺少访问日志');
   const detail = JSON.parse(row.detail);
   assert.equal(detail.candidate_index, 2);
@@ -347,7 +371,10 @@ test('B5a-AC-03：同候选多密钥轮换，401 冷却 300s、成功清冷却',
   assert.ok(Date.parse(keyRows[0].cooldown_until as string) >= now + 300_000 - 1000);
   assert.equal(keyRows[0].failure_count, 1);
   assert.equal(keyRows[1].cooldown_until, null);
-  const lastLog = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  const lastLog = accessLogRows(env.context.db, {
+    slug: 'chat-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  }).at(-1);
   assert.ok(lastLog, '缺少访问日志');
   const detail = JSON.parse(lastLog.detail);
   assert.equal(detail.upstream_key_id > 0, true);
@@ -398,6 +425,7 @@ test('B5a-AC-03：chat SSE 首帧后断开记 499 且不写用量计数', async 
   let aborted = null;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));
+    flushAppAccessLogs(env.context.app);
     aborted = accessLogRows(env.context.db, { slug: 'chat-agg' }).find(
       (row: AccessRow) => row.status === 499,
     );
@@ -435,8 +463,8 @@ test('B5a-AC-03：目标冷却使用注入 clock（fake clock 下冷却目标跳
     ),
   });
   const targets = [
-    { ...action(1), model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-    { ...action(2), model: 'up-two', type: 'chat', priority: 10, weight: 10 },
+    { ...action(1), model: 'up-one', type: 'chat', mapping: 'model-one', priority: 10, weight: 10 },
+    { ...action(2), model: 'up-two', type: 'chat', mapping: 'model-two', priority: 10, weight: 10 },
   ];
   env.context.db
     .prepare('UPDATE aggregates SET config = ? WHERE slug = ?')
@@ -462,6 +490,41 @@ test('B5a-AC-03：目标冷却使用注入 clock（fake clock 下冷却目标跳
   assert.equal(hits - afterFirst - 1, 2, '冷却到期后应重新尝试两个目标');
 });
 
+// 常规模式权重抽样夹具：资源 2 映射改写为 model-one，聚合改为 regular 同映射双目标。
+function seedWeightedSamplingFixture(db: B5aContext['db']) {
+  const id = (slug: string) =>
+    Number(requireRow(db, 'SELECT id FROM resources WHERE slug = ?', slug).id);
+  const r2 = requireRow(db, 'SELECT ai_models FROM resources WHERE slug = ?', 'chat-res-2');
+  const models = JSON.parse(r2.ai_models as string);
+  models[0].mappings = ['model-one'];
+  db.prepare('UPDATE resources SET ai_models = ? WHERE slug = ?').run(
+    JSON.stringify(models),
+    'chat-res-2',
+  );
+  const targets: TargetSeed[] = [
+    {
+      resourceId: id('chat-res-1'),
+      model: 'up-one',
+      type: 'chat',
+      mapping: 'model-one',
+      priority: 10,
+      weight: 10,
+    },
+    {
+      resourceId: id('chat-res-2'),
+      model: 'up-two',
+      type: 'chat',
+      mapping: 'model-one',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+  db.prepare('UPDATE aggregates SET config = ? WHERE slug = ?').run(
+    JSON.stringify({ mode: 'regular', targets }),
+    'chat-agg',
+  );
+}
+
 test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) => {
   let hits = 0;
   const env = await setup(t, {
@@ -478,25 +541,7 @@ test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) =
       sendJson(res, 500, { error: { message: 'boom' } });
     },
   });
-  const id = (slug: string) =>
-    Number(requireRow(env.context.db, 'SELECT id FROM resources WHERE slug = ?', slug).id);
-  const r2 = requireRow(
-    env.context.db,
-    'SELECT ai_models FROM resources WHERE slug = ?',
-    'chat-res-2',
-  );
-  const models = JSON.parse(r2.ai_models as string);
-  models[0].mappings = ['model-one'];
-  env.context.db
-    .prepare('UPDATE resources SET ai_models = ? WHERE slug = ?')
-    .run(JSON.stringify(models), 'chat-res-2');
-  const targets = [
-    { resourceId: id('chat-res-1'), model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-    { resourceId: id('chat-res-2'), model: 'up-two', type: 'chat', priority: 10, weight: 10 },
-  ];
-  env.context.db
-    .prepare('UPDATE aggregates SET config = ? WHERE slug = ?')
-    .run(JSON.stringify({ mode: 'regular', targets }), 'chat-agg');
+  seedWeightedSamplingFixture(env.context.db);
 
   const { setAiGatewayRandomSource } = await import('../src/modules/ai-gateway/state.js');
   setAiGatewayRandomSource(() => 0); // 旧全局随机源先选第一个候选
@@ -541,7 +586,10 @@ test('B5a-AC-03：chat SSE 结束 data: [DONE]，非 POST 405', async (t) => {
   assert.equal(response.status, 200);
   assert.equal(response.headers['content-type'], 'text/event-stream; charset=utf-8');
   assert.match(response.text, /data: \[DONE\]/);
-  const log = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  const log = accessLogRows(env.context.db, {
+    slug: 'chat-agg',
+    flush: () => flushAppAccessLogs(env.context.app),
+  }).at(-1);
   assert.ok(log, '缺少访问日志');
   assert.equal(log.is_stream, 1);
 });

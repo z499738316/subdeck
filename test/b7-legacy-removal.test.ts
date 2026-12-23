@@ -755,7 +755,7 @@ function assertInfraCompositionEntryMigratedDirs() {
     [...INFRA_REMAINING_JS].sort(),
     'src/infra 不得残留 .js',
   );
-  assert.equal(infra.filter((name) => name.endsWith('.ts')).length, 11, 'src/infra 必须 11 个 .ts');
+  assert.equal(infra.filter((name) => name.endsWith('.ts')).length, 12, 'src/infra 必须 12 个 .ts');
   assert.equal(infra.filter((name) => name.endsWith('.js')).length, 0, 'src/infra 必须 0 个 .js');
   assert.deepEqual(
     composition.filter((name) => name.endsWith('.js')),
@@ -861,8 +861,8 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(topJs, [], 'b6a 顶层不得残留 .js（无兼容文件/双轨）');
   assert.equal(
     topTs,
-    17,
-    'b6a 顶层必须恰为 17 个 .ts（B 批 2/3 新增 notify-delivery-queue.ts、C2 新增 mcp-patrol.ts）',
+    18,
+    'b6a 顶层必须恰为 18 个 .ts（B 批 2/3 新增 notify-delivery-queue.ts、C2 新增 mcp-patrol.ts、4.30 体检批 1 新增 tasks-status-events.ts）',
   );
   const publicEntries = fs.readdirSync(path.join(dir, 'public'), { withFileTypes: true });
   const publicJs = publicEntries
@@ -882,8 +882,8 @@ function assertB6aMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    24,
-    'b6a 递归 .ts 必须恰为 24 个（顶层 17 + public 7）',
+    25,
+    'b6a 递归 .ts 必须恰为 25 个（顶层 18 + public 7）',
   );
 }
 
@@ -948,10 +948,10 @@ function assertB3bAggregatesTopLevelTsOnly(expectedTs: number) {
 }
 
 function assertB3bAggregatesMigratedTsOnly() {
-  assertB3bAggregatesTopLevelTsOnly(17);
+  assertB3bAggregatesTopLevelTsOnly(18);
   // 批次 5d：aggregates 递归 54 个 .ts（13 + access-keys 6 + config-build 6 + 5d 29）、0 个 .js；
   // resources 见 assertB3bResourcesMigratedDirs（5f 起递归 45/45）。
-  assertModuleDirTsOnly('b3b/aggregates', 59);
+  assertModuleDirTsOnly('b3b/aggregates', 60);
 }
 
 // 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
@@ -1103,7 +1103,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('b4', 21);
   // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 47/47 .ts。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
-  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 10);
+  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 11);
   assertB3bTopLevelTsOnly(8);
   assertB3bAggregatesMigratedTsOnly();
   // 批次 5f：resources 递归 47/47 .ts、0 .js。

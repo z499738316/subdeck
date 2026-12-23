@@ -67,8 +67,8 @@ function aiResource(
   } as unknown as Resource;
 }
 
-function target(resourceId: number, model: string, type: string) {
-  return { resourceId, model, type, priority: 10, weight: 10 };
+function target(resourceId: number, model: string, type: string, mapping = model) {
+  return { resourceId, model, type, mapping, priority: 10, weight: 10 };
 }
 
 function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
@@ -82,7 +82,10 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     config: {
       mode: 'primary_backup',
       scene: 'all',
-      targets: [target(1, 'gpt-4o', 'chat'), target(1, 'text-embedding-3', 'embedding')],
+      targets: [
+        target(1, 'gpt-4o', 'chat', 'gpt-4o'),
+        target(1, 'text-embedding-3', 'embedding', 'emb-small'),
+      ],
     },
     ruleIds: [],
     rulePolicies: {},
@@ -187,10 +190,10 @@ describe('AI 聚合卡片内容', () => {
     expect(lines[0].textContent).toBe('家庭 AI 聚合说明');
     expect(lines[1].textContent).toBe('主备');
 
-    // 数据区 1 行 3 格：目标 / 对外名 / 健康。
+    // 数据区 1 行 3 格：目标 / 对外名 / 健康。对外名数 = 有效目标对外名去重。
     expect(factsOf(51)).toEqual([
       ['目标', '2'],
-      ['对外名', '3'],
+      ['对外名', '2'],
       ['健康', '2/2'],
     ]);
     const progress = within(card).getByTestId('card-facts-51-progress');
@@ -287,7 +290,10 @@ describe('AI 聚合卡片空目标与健康', () => {
   it('marks all unavailable targets with 0/N and 无可用目标', () => {
     cardElement(
       aiAggregate({
-        config: { mode: 'primary_backup', targets: [target(2, 'gpt-4o-mini', 'chat')] },
+        config: {
+          mode: 'primary_backup',
+          targets: [target(2, 'gpt-4o-mini', 'chat', 'chat-mini')],
+        },
       }),
       [disabledResource],
     );
@@ -340,7 +346,7 @@ describe('AI 聚合卡片第一行到期徽标（AC-02）', () => {
     // 健康数据区仍按现状显示。
     expect(factsOf(51)).toEqual([
       ['目标', '2'],
-      ['对外名', '3'],
+      ['对外名', '2'],
       ['健康', '2/2'],
     ]);
   });

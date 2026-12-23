@@ -37,17 +37,23 @@ function chipTitle(state: SourceState, label: string): string | undefined {
   return `${label}${state === 'loading' ? '加载中' : '不可用'}`;
 }
 
+/** 聚合页「全部」tab 口径提示（裁决二）：只在悬停与读屏出现，不加常驻说明。 */
+const ALL_HINT_ID = 'aggregate-kind-all-hint';
+const ALL_CHIP_TITLE = '不含 MCP 聚合';
+
 function KindChips({
   kind,
   counts,
   normalState,
   mcpState,
+  countDimmed,
   onChange,
 }: {
   kind: AggregateFilter;
   counts: ChipCounts;
   normalState: SourceState;
   mcpState: SourceState;
+  countDimmed?: boolean;
   onChange: (kind: AggregateFilter) => void;
 }) {
   return (
@@ -58,19 +64,33 @@ function KindChips({
     >
       {FILTERS.map((filter) => {
         const isMcp = filter.key === 'mcp';
+        const isAll = filter.key === 'all';
         const state = isMcp ? mcpState : normalState;
         const raw = counts[filter.key];
         const count = state === 'ready' && raw !== undefined ? raw : '—';
+        // 「全部」chip：ready 态用口径提示（裁决二）；加载中/不可用态回落既有 chipTitle，
+        // 保持「加载中与不可用时的既有提示不变」（01 AC-04）。
+        const title =
+          isAll && state === 'ready'
+            ? ALL_CHIP_TITLE
+            : chipTitle(state, isMcp ? 'MCP 聚合' : '普通聚合');
         return (
           <FilterChip
             key={filter.key}
             active={filter.key === kind}
             count={count}
-            title={chipTitle(state, isMcp ? 'MCP 聚合' : '普通聚合')}
+            title={title}
+            describedById={isAll ? ALL_HINT_ID : undefined}
+            countDimmed={countDimmed}
             testId={`filter-${filter.key}`}
             onClick={() => onChange(filter.key)}
           >
             {filter.label}
+            {isAll ? (
+              <span id={ALL_HINT_ID} className="sr-only">
+                {ALL_CHIP_TITLE}
+              </span>
+            ) : null}
           </FilterChip>
         );
       })}
@@ -151,16 +171,21 @@ function createLabel(kind: AggregateFilter): string {
   return `新建${aggregateTypeName(kind)}`;
 }
 
-function resultCountText(resultCount: AggregateToolbarProps['resultCount']): string {
+/** 结果数措辞（裁决二）：缩窄态（搜索词非空）用「匹配 N 个结果」；加载中/不可用不变。 */
+function resultCountText(
+  resultCount: AggregateToolbarProps['resultCount'],
+  narrowed: boolean,
+): string {
   if (resultCount === 'loading') return '加载中…';
   if (resultCount === 'unavailable') return '— 个结果';
-  return `共 ${resultCount} 个结果`;
+  return narrowed ? `匹配 ${resultCount} 个结果` : `共 ${resultCount} 个结果`;
 }
 
 function SearchRow({
   kind,
   search,
   resultCount,
+  narrowed,
   refreshing,
   onSearchChange,
   onRefresh,
@@ -168,7 +193,7 @@ function SearchRow({
 }: Pick<
   AggregateToolbarProps,
   'kind' | 'search' | 'resultCount' | 'refreshing' | 'onSearchChange' | 'onRefresh' | 'onCreate'
->) {
+> & { narrowed: boolean }) {
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       <SearchInput
@@ -180,7 +205,7 @@ function SearchRow({
         className="w-full flex-none md:w-[var(--layout-search-w)] md:min-w-0"
       />
       <span className="text-meta text-muted" aria-live="polite">
-        {resultCountText(resultCount)}
+        {resultCountText(resultCount, narrowed)}
       </span>
       <span className="text-hint text-dim max-md:hidden">筛选与搜索会写入 URL，可直接分享。</span>
       <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
@@ -238,6 +263,8 @@ export function AggregateToolbar({
   onCreate,
 }: AggregateToolbarProps) {
   const ai = kind === 'ai';
+  // 缩窄态（裁决二）：聚合页只有搜索词非空一种；不加 props，组件内直接计算。
+  const narrowed = search.trim() !== '';
   return (
     <div className="flex flex-col">
       <PageHero title={ai ? 'AI 聚合' : '聚合'} />
@@ -250,6 +277,7 @@ export function AggregateToolbar({
           counts={counts}
           normalState={normalState}
           mcpState={mcpState}
+          countDimmed={narrowed}
           onChange={onKindChange}
         />
         <PageToolbar ariaLabel="聚合搜索" className="mb-6">
@@ -257,6 +285,7 @@ export function AggregateToolbar({
             kind={kind}
             search={search}
             resultCount={resultCount}
+            narrowed={narrowed}
             refreshing={refreshing}
             onSearchChange={onSearchChange}
             onRefresh={onRefresh}

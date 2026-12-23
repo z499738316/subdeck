@@ -148,3 +148,15 @@ export function revokeErrorMessage(error: unknown): string {
   if (status === 404) return '令牌不存在，列表可能已更新';
   return errorMessage(error);
 }
+
+/** 删除确认文案：强调物理删除不可恢复，操作日志保留。 */
+export function purgeDescription(item: PatTokenView): string {
+  return `令牌「${item.name}」· ${permissionLabel(item.permission)}。记录将从列表永久移除，不可恢复；操作日志保留。`;
+}
+
+export function purgeErrorMessage(error: unknown): string {
+  const status = (error as { status?: number })?.status;
+  if (status === 404) return '令牌不存在，列表可能已更新';
+  if (status === 409) return '仅吊销状态的令牌可删除';
+  return errorMessage(error);
+}

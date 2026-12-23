@@ -24,8 +24,29 @@ export const EXPIRY_REMINDER_DAYS_MAX = 60;
 export const EXPIRY_REMINDER_DAYS_DEFAULT = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// SQL 排除的安全余量：SQLite 毫秒舍入与 julianday 浮点误差 < 2ms，1s 裕量下只会多选不会漏选。
+const SQL_EXCLUSION_MARGIN_MS = 1_000;
 // eslint-disable-next-line no-control-regex -- 有意剥离 C0/DEL 控制字符
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
+
+/** 严格 ISO-UTC（Z 结尾、含秒、可选 3 位毫秒）形态；无时区/空格分隔/偏移/RFC2822 等一律进候选。 */
+const ISO_UTC_SHAPE_SQL = `(
+      expires_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'
+      OR expires_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
+    )`;
+
+/**
+ * 候选谓词：只排除「严格 ISO-UTC 且 SQLite 可解析且解析时刻晚于 cutoff」的行，其余进候选交 JS 终审。
+ * cutoff 为 ? 绑定；julianday() 须先减 Unix 纪元儒略日 2440587.5（冻结字面量）再乘 86400000 换 Unix 毫秒。
+ */
+function sqlFutureExclusion(cutoffMs: number): { clause: string; args: [number] } {
+  return {
+    clause: `AND NOT (${ISO_UTC_SHAPE_SQL}
+      AND julianday(expires_at) IS NOT NULL
+      AND (julianday(expires_at) - 2440587.5) * 86400000.0 > ?)`,
+    args: [cutoffMs],
+  };
+}
 
 interface ExpirySource {
   label: string;
@@ -157,6 +178,25 @@ function writeState(
   ).run(Number(id), String(expiresAt), String(kind), attemptAt, sentAt);
 }
 
+/**
+ * 集合级清理续期后的旧到期时间去重键（SEC-13；远离临期的续期行也清理，AC-05 k 行）。
+ * 覆盖面为「启用 + expires_at 非空」全集：与旧的逐行 prune 相比，不可解析文本行现在也清理旧键（明示不等价项）。
+ */
+function pruneExpiryStateSetLevel(db: PlatformDatabase, source: ExpirySource): void {
+  try {
+    db.prepare(
+      `DELETE FROM ${source.stateTable} AS state
+        WHERE EXISTS (SELECT 1 FROM ${source.objectTable} AS obj
+          WHERE obj.id = state.${source.idColumn} AND obj.enabled = 1
+            AND obj.expires_at IS NOT NULL AND obj.expires_at <> '')
+        AND state.expires_at <> (SELECT obj.expires_at FROM ${source.objectTable} AS obj
+          WHERE obj.id = state.${source.idColumn})`,
+    ).run();
+  } catch {
+    /* 清理失败只会多保留旧键 */
+  }
+}
+
 /** 到期时间变化（续期）后清理旧键；按对象清理，保持状态有界（SEC-13）。 */
 export function pruneExpiryState(
   db: PlatformDatabase,
@@ -281,7 +321,7 @@ function maybeNotifyExpiring(
 
 /**
  * 到期前提醒扫描（普通聚合 + MCP 聚合）；可注入 nowMs / reminderDays / dispatch。
- * 只处理启用且到期时间有效的记录；已到期记录交给到期扫描处理。
+ * 候选在查询内筛选（宁可多选不可漏选），JS 终审；checked 为候选行数（允许不等价的内部统计）。
  */
 export function runAggregateExpiringNotices({
   db,
@@ -302,19 +342,21 @@ export function runAggregateExpiringNotices({
   let checked = 0;
   for (const table of Object.keys(SOURCES)) {
     const source = SOURCES[table];
+    // 集合级清理旧到期时间去重状态（候选收窄后无法再逐行覆盖，含远离临期的行）。
+    pruneExpiryStateSetLevel(db, source);
     const kindSelect = source.kindColumn ? `, ${source.kindColumn} AS kind` : ", '' AS kind";
+    const exclusion = sqlFutureExclusion(nowMs + days * DAY_MS + SQL_EXCLUSION_MARGIN_MS);
     const rows = db
       .prepare(
         `SELECT id, name, expires_at${kindSelect} FROM ${table}
-          WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
+          WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> '' ${exclusion.clause}`,
       )
-      .all() as ExpiryObjectRow[];
+      .all(...exclusion.args) as ExpiryObjectRow[];
     for (const row of rows) {
       checked += 1;
       try {
         const expiresAt = parseTime(row.expires_at);
         if (!expiresAt) continue;
-        pruneExpiryState(db, table, row.id, row.expires_at);
         const remainingMs = expiresAt - nowMs;
         if (remainingMs <= 0) continue;
         const remainingDays = Math.ceil(remainingMs / DAY_MS);
@@ -542,10 +584,13 @@ export function expireAggregateRows(ctx: ExpirySweepContext, table: string, now:
     table === 'aggregates'
       ? 'id, name, slug, expires_at, kind'
       : "id, name, slug, expires_at, '' AS kind";
+  // 只排除 SQL 解析时刻晚于 now+1s 的严格 ISO-UTC 行；被排除行 JS 亦判 > now，行为一致。
+  const exclusion = sqlFutureExclusion(now + SQL_EXCLUSION_MARGIN_MS);
   const rows = ctx.db
     .prepare(
-      `SELECT ${columns} FROM ${table} WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
+      `SELECT ${columns} FROM ${table}
+        WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> '' ${exclusion.clause}`,
     )
-    .all() as ExpireRow[];
+    .all(...exclusion.args) as ExpireRow[];
   for (const row of rows) expireRow(ctx, table, row, now);
 }

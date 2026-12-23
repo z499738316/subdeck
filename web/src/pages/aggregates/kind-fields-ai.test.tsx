@@ -129,6 +129,7 @@ function target(overrides: Partial<AiTargetForm> = {}): AiTargetForm {
     resourceId: 61,
     model: 'chat-a',
     type: 'chat',
+    mapping: 'chat-a',
     priority: '20',
     weight: '10',
     ...overrides,
@@ -231,12 +232,12 @@ describe('AI 编辑器：主备字段与模式切换', () => {
   it('主备隐藏优先级与权重但保留值；常规显示并可编辑', () => {
     const targets = [target({ priority: '35', weight: '70' })];
     renderFields(formWith({ aiTargets: targets }));
-    expect(screen.queryByTestId('ai-priority-chat-a-61-chat-a-chat')).toBeNull();
-    expect(screen.queryByTestId('ai-weight-chat-a-61-chat-a-chat')).toBeNull();
-    expect(screen.getByTestId('ai-target-row-ordered-61-chat-a-chat')).not.toBeNull();
+    expect(screen.queryByTestId('ai-priority-chat-a-61-chat-a-chat-chat-a')).toBeNull();
+    expect(screen.queryByTestId('ai-weight-chat-a-61-chat-a-chat-chat-a')).toBeNull();
+    expect(screen.getByTestId('ai-target-row-ordered-61-chat-a-chat-chat-a')).not.toBeNull();
     renderFields(formWith({ aiTargets: targets, aiMode: 'regular' }));
-    expect(screen.getByTestId('ai-priority-chat-a-61-chat-a-chat')).toHaveValue('35');
-    expect(screen.getByTestId('ai-weight-chat-a-61-chat-a-chat')).toHaveValue('70');
+    expect(screen.getByTestId('ai-priority-chat-a-61-chat-a-chat-chat-a')).toHaveValue('35');
+    expect(screen.getByTestId('ai-weight-chat-a-61-chat-a-chat-chat-a')).toHaveValue('70');
   });
 
   it('模式切换视图跟随并播报，搜索与未保存值保留', () => {
@@ -260,7 +261,7 @@ describe('AI 编辑器：主备字段与模式切换', () => {
     expect(screen.getByTestId('ai-announcer').textContent).toContain(
       '已切换为常规模式，目标按对外名分组',
     );
-    expect(screen.getByTestId('ai-priority-chat-a-61-chat-a-chat')).toHaveValue('35');
+    expect(screen.getByTestId('ai-priority-chat-a-61-chat-a-chat-chat-a')).toHaveValue('35');
     const back = formWith({ aiTargets: [target({ priority: '35', weight: '70' })] });
     view.rerender(
       <AiFields
@@ -275,45 +276,54 @@ describe('AI 编辑器：主备字段与模式切换', () => {
     expect(screen.getByTestId('ai-announcer').textContent).toContain(
       '已切换为主备模式，目标按顺序排列',
     );
-    expect(screen.queryByTestId('ai-priority-chat-a-61-chat-a-chat')).toBeNull();
+    expect(screen.queryByTestId('ai-priority-chat-a-61-chat-a-chat-chat-a')).toBeNull();
   });
 });
 
 describe('AI 目标工作台：按对外名分组（常规）', () => {
-  it('组顺序等于 targets 首次出现，同一目标在多组出现并标记', () => {
+  it('组顺序等于 targets 首次出现，每个目标只入自己的对外名组', () => {
     const form = formWith({
       aiMode: 'regular',
       aiTargets: [
         target(),
-        target({ model: 'emb-a', type: 'embedding', priority: '10' }),
-        target({ resourceId: 62, model: 'chat-b', priority: '10', weight: '20' }),
+        target({ model: 'emb-a', type: 'embedding', mapping: 'emb-a', priority: '10' }),
+        target({
+          resourceId: 62,
+          model: 'chat-b',
+          mapping: 'chat-b',
+          priority: '10',
+          weight: '20',
+        }),
       ],
     });
     renderFields(form);
     const groups = [...document.querySelectorAll<HTMLElement>('[data-testid^="ai-target-group-"]')];
     expect(groups.map((group) => group.dataset.testid)).toEqual([
       'ai-target-group-chat-a',
-      'ai-target-group-family-chat',
       'ai-target-group-emb-a',
       'ai-target-group-chat-b',
     ]);
-    expect(screen.getAllByText('同一目标')).toHaveLength(2);
     const chatGroup = screen.getByTestId('ai-target-group-chat-a');
-    expect(within(chatGroup).getByTestId('ai-priority-chat-a-61-chat-a-chat')).toHaveValue('20');
+    expect(within(chatGroup).getByTestId('ai-priority-chat-a-61-chat-a-chat-chat-a')).toHaveValue(
+      '20',
+    );
   });
 
-  it('权重同步目标的其他对外名，失焦后播报一次「已同步目标」', () => {
+  it('权重只写入当前行，失焦无同步播报', () => {
     const form = formWith({
       aiMode: 'regular',
-      aiTargets: [target(), target({ model: 'emb-a', type: 'embedding', priority: '10' })],
+      aiTargets: [
+        target(),
+        target({ model: 'emb-a', type: 'embedding', mapping: 'emb-a', priority: '10' }),
+      ],
     });
     const { patch } = renderFields(form);
-    const weight = screen.getByTestId('ai-weight-chat-a-61-chat-a-chat');
+    const weight = screen.getByTestId('ai-weight-chat-a-61-chat-a-chat-chat-a');
     fireEvent.change(weight, { target: { value: '40' } });
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets[0].weight).toBe('40');
     fireEvent.blur(weight);
-    expect(screen.getByTestId('ai-announcer').textContent).toContain('已同步目标');
+    expect(screen.getByTestId('ai-announcer').textContent).not.toContain('已同步目标');
   });
 });
 
@@ -323,8 +333,8 @@ describe('AI 目标工作台：全部类型与搜索', () => {
       aiMode: 'regular',
       aiTargets: [
         target(),
-        target({ model: 'emb-a', type: 'embedding', priority: '10' }),
-        target({ resourceId: 62, model: 'chat-b', priority: '10' }),
+        target({ model: 'emb-a', type: 'embedding', mapping: 'emb-a', priority: '10' }),
+        target({ resourceId: 62, model: 'chat-b', mapping: 'chat-b', priority: '10' }),
       ],
     });
     renderFields(form);
@@ -339,7 +349,7 @@ describe('AI 目标工作台：全部类型与搜索', () => {
     renderFields(
       formWith({
         aiMode: 'regular',
-        aiTargets: [target(), target({ model: 'emb-a', type: 'embedding' })],
+        aiTargets: [target(), target({ model: 'emb-a', type: 'embedding', mapping: 'emb-a' })],
       }),
     );
     const search = screen.getByTestId('ai-target-search');
@@ -365,25 +375,27 @@ describe('AI 目标工作台：按顺序视图（主备）', () => {
   const orderedForm = formWith({
     aiTargets: [
       target(),
-      target({ model: 'emb-a', type: 'embedding', priority: '10' }),
-      target({ resourceId: 62, model: 'chat-b', priority: '10' }),
+      target({ model: 'emb-a', type: 'embedding', mapping: 'emb-a', priority: '10' }),
+      target({ resourceId: 62, model: 'chat-b', mapping: 'chat-b', priority: '10' }),
     ],
   });
 
-  it('主备默认即按顺序，展示列表说明、顺序号与对外名参考', () => {
+  it('主备默认即按顺序，行以对外名为主标题，顺序号与列表说明沿用', () => {
     renderFields(orderedForm);
     expect(screen.getByTestId('ai-target-list').dataset.view).toBe('ordered');
     expect(screen.getByTestId('ai-target-mode-note').textContent).toBe(
       '按顺序：从上到下尝试，首个可用为主。',
     );
-    expect(screen.getByText(/对外名（仅参考）：chat-a、family-chat/)).not.toBeNull();
-    expect(screen.getByTestId('ai-target-row-ordered-61-chat-a-chat').textContent).toContain('1');
+    const row = screen.getByTestId('ai-target-row-ordered-61-chat-a-chat-chat-a');
+    expect(row.textContent).toContain('chat-a');
+    expect(row.textContent).toContain('1');
+    expect(screen.queryByText(/对外名（仅参考）/)).toBeNull();
   });
 
   it('上移/下移修改 targets 顺序并播报，首末禁用', () => {
     const { patch } = renderFields(orderedForm);
-    expect(screen.getByTestId('ai-target-up-ordered-61-chat-a-chat')).toBeDisabled();
-    fireEvent.click(screen.getByTestId('ai-target-down-ordered-61-chat-a-chat'));
+    expect(screen.getByTestId('ai-target-up-ordered-61-chat-a-chat-chat-a')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('ai-target-down-ordered-61-chat-a-chat-chat-a'));
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets[0].model).toBe('emb-a');
     expect(screen.getByTestId('ai-announcer').textContent).toContain('已下移，当前第 2 个');
@@ -394,34 +406,37 @@ describe('AI 目标工作台：主备移除与焦点', () => {
   const orderedForm = formWith({
     aiTargets: [
       target(),
-      target({ model: 'emb-a', type: 'embedding', priority: '10' }),
-      target({ resourceId: 62, model: 'chat-b', priority: '10' }),
+      target({ model: 'emb-a', type: 'embedding', mapping: 'emb-a', priority: '10' }),
+      target({ resourceId: 62, model: 'chat-b', mapping: 'chat-b', priority: '10' }),
     ],
   });
 
   it('移除后焦点落到下一行移除按钮并播报剩余数量', () => {
     const { patch } = renderFields(orderedForm);
-    fireEvent.click(screen.getByTestId('ai-target-remove-ordered-61-chat-a-chat'));
+    fireEvent.click(screen.getByTestId('ai-target-remove-ordered-61-chat-a-chat-chat-a'));
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets).toHaveLength(2);
     expect(screen.getByTestId('ai-announcer').textContent).toContain('已移除目标，剩 2 个');
     expect(document.activeElement).toBe(
-      screen.getByTestId('ai-target-remove-ordered-61-emb-a-embedding'),
+      screen.getByTestId('ai-target-remove-ordered-61-emb-a-embedding-emb-a'),
     );
   });
 
   it('移除最后一个目标后焦点回到添加目标', () => {
     renderFields(formWith({ aiTargets: [target()] }));
-    fireEvent.click(screen.getByTestId('ai-target-remove-ordered-61-chat-a-chat'));
+    fireEvent.click(screen.getByTestId('ai-target-remove-ordered-61-chat-a-chat-chat-a'));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '添加目标' }));
   });
 });
 
-describe('AI 目标工作台：失效与资源状态', () => {
-  it('失效目标置顶需要处理组，阻断说明并提供移除全部', () => {
+describe('AI 目标工作台：失效目标', () => {
+  it('失效目标置顶需要处理组，Alert 引导恢复或移除后重新添加', () => {
     const form = formWith({
       aiMode: 'regular',
-      aiTargets: [target({ resourceId: 999 }), target({ resourceId: 62, model: 'chat-b' })],
+      aiTargets: [
+        target({ resourceId: 999 }),
+        target({ resourceId: 62, model: 'chat-b', mapping: 'chat-b' }),
+      ],
     });
     const { patch } = renderFields(form);
     const invalidGroup = screen.getByTestId('ai-target-invalid-group');
@@ -429,22 +444,41 @@ describe('AI 目标工作台：失效与资源状态', () => {
     expect(within(invalidGroup).getAllByText('目标已失效').length).toBeGreaterThan(0);
     expect(within(invalidGroup).getByText('资源已删除或不是 AI 模型')).not.toBeNull();
     expect(
-      within(invalidGroup).getByTestId('ai-priority-needs-action-999-chat-a-chat'),
+      within(invalidGroup).getByTestId('ai-priority-needs-action-999-chat-a-chat-chat-a'),
     ).toBeDisabled();
     expect(screen.getByText('有 1 个目标需要处理')).not.toBeNull();
+    expect(screen.getByText('在资源里恢复对外名，或移除后重新添加。')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '移除全部失效目标' }));
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets).toHaveLength(1);
     expect(call?.[0].aiTargets[0].resourceId).toBe(62);
   });
 
+  it('缺少对外名与对外名失配标记失效并显示原因', () => {
+    renderFields(
+      formWith({
+        aiMode: 'regular',
+        aiTargets: [target({ mapping: '' }), target({ mapping: 'gone-name' })],
+      }),
+    );
+    const invalidGroup = screen.getByTestId('ai-target-invalid-group');
+    expect(within(invalidGroup).getByText('缺少对外名')).not.toBeNull();
+    expect(within(invalidGroup).getByText('对外名不存在于该模型行')).not.toBeNull();
+    expect(screen.getByText('有 2 个目标需要处理')).not.toBeNull();
+  });
+
   it('无法唯一定位标记失效', () => {
     renderFields(
-      formWith({ aiMode: 'regular', aiTargets: [target({ resourceId: 65, model: 'dup' })] }),
+      formWith({
+        aiMode: 'regular',
+        aiTargets: [target({ resourceId: 65, model: 'dup', mapping: 'dup' })],
+      }),
     );
     expect(screen.getByTestId('ai-target-invalid-group').textContent).toContain('无法唯一定位');
   });
+});
 
+describe('AI 目标工作台：资源加载状态', () => {
   it('资源加载中显示骨架并禁用添加', () => {
     renderFields(formWith({ aiTargets: [target({ resourceId: 999 })] }), {
       resourcesState: { loading: true, error: false, retry: vi.fn() },
@@ -470,22 +504,29 @@ describe('AI 目标工作台：失效与资源状态', () => {
 });
 
 describe('AI 目标选择器与添加流程', () => {
-  it('按资源分组列出模型行，禁用原因可读，选择后回填默认优先级/权重', () => {
+  it('按资源分组列出对外名候选，禁用原因可读，选择后回传带 mapping', () => {
     const { patch } = renderFields(formWith());
     fireEvent.click(screen.getByRole('button', { name: '添加目标' }));
     const dialog = screen.getByTestId('ai-target-picker');
-    expect(within(dialog).getByText('按模型行选择；一个聚合可包含多类型。')).not.toBeNull();
+    expect(within(dialog).getByText('按对外名选择；一个聚合可包含多类型。')).not.toBeNull();
     expect(within(dialog).getByTestId('ai-picker-group-61').textContent).toContain('模型甲');
-    expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-row0')).toBeDisabled();
-    expect(within(dialog).getByTestId('ai-target-option-63-chat-d-chat')).toBeDisabled();
-    expect(within(dialog).getByTestId('ai-target-option-64-chat-k-chat')).toBeDisabled();
-    expect(within(dialog).getByTestId('ai-target-option-66-off-chat')).toBeDisabled();
-    fireEvent.click(within(dialog).getByTestId('ai-target-option-61-chat-a-chat'));
+    expect(within(dialog).getByTestId('ai-target-option-65-dup-chat-dup-row0')).toBeDisabled();
+    expect(within(dialog).getByTestId('ai-target-option-63-chat-d-chat-chat-d')).toBeDisabled();
+    expect(within(dialog).getByTestId('ai-target-option-64-chat-k-chat-chat-k')).toBeDisabled();
+    expect(within(dialog).getByTestId('ai-target-option-66-off-chat-off')).toBeDisabled();
+    fireEvent.click(within(dialog).getByTestId('ai-target-option-61-chat-a-chat-chat-a'));
     expect(within(dialog).getByText('已选 1 个')).not.toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '添加 1 个目标' }));
     const call = patch.mock.calls.find(([next]) => Array.isArray(next.aiTargets));
     expect(call?.[0].aiTargets).toEqual([
-      { resourceId: 61, model: 'chat-a', type: 'chat', priority: '10', weight: '10' },
+      {
+        resourceId: 61,
+        model: 'chat-a',
+        type: 'chat',
+        mapping: 'chat-a',
+        priority: '10',
+        weight: '10',
+      },
     ]);
     expect(screen.getByTestId('ai-announcer').textContent).toContain('已添加 1 个目标');
     expect(screen.queryByTestId('ai-target-picker')).toBeNull();
@@ -574,11 +615,11 @@ describe('AI 编辑器错误汇总与焦点', () => {
       errors: ['优先级需为 1–100 的整数', '权重需为 1–100 的整数'],
       showErrors: true,
     });
-    const priority = screen.getByTestId('ai-priority-chat-a-61-chat-a-chat');
+    const priority = screen.getByTestId('ai-priority-chat-a-61-chat-a-chat-chat-a');
     expect(priority).toHaveAttribute('aria-invalid', 'true');
     fireEvent.click(screen.getByRole('button', { name: '优先级需为 1–100 的整数' }));
     expect(document.activeElement).toBe(priority);
-    const weight = screen.getByTestId('ai-weight-chat-a-61-chat-a-chat');
+    const weight = screen.getByTestId('ai-weight-chat-a-61-chat-a-chat-chat-a');
     fireEvent.click(screen.getByRole('button', { name: '权重需为 1–100 的整数' }));
     expect(document.activeElement).toBe(weight);
   });
@@ -589,7 +630,7 @@ describe('AI 编辑器错误汇总与焦点', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /目标 #1：/ }));
     expect(document.activeElement).toBe(
-      screen.getByTestId('ai-target-remove-needs-action-999-chat-a-chat'),
+      screen.getByTestId('ai-target-remove-needs-action-999-chat-a-chat-chat-a'),
     );
   });
 });

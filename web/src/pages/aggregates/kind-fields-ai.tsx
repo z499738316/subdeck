@@ -69,7 +69,7 @@ function AiTargetAlerts({
     return (
       <Alert tone="danger" title={`有 ${invalidCount} 个目标需要处理`}>
         <div className="flex flex-wrap items-center gap-2">
-          <span>保存前请移除或修复。</span>
+          <span>在资源里恢复对外名，或移除后重新添加。</span>
           <Button variant="danger-outline" size="sm" onClick={onRemoveInvalid}>
             移除全部失效目标
           </Button>

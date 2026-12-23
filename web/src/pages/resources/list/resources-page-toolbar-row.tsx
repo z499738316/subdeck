@@ -46,10 +46,13 @@ function ResourceViewToggle({
   );
 }
 
-function toolbarCountText(loading: boolean, resultCount: number | null): string {
+/** 结果数措辞（裁决二）：缩窄态用「匹配 N 个结果」区分口径；加载中/不可用不变。 */
+function toolbarCountText(loading: boolean, resultCount: number | null, narrowed: boolean): string {
   if (loading) return '加载中…';
   if (resultCount === null) return '—';
-  return `共 ${formatNumber(resultCount)} 个结果`;
+  return narrowed
+    ? `匹配 ${formatNumber(resultCount)} 个结果`
+    : `共 ${formatNumber(resultCount)} 个结果`;
 }
 
 function ToolbarActions({
@@ -94,6 +97,7 @@ export function ResourcesToolbarRow({
   onViewChange,
   resultCount,
   loading,
+  narrowed = false,
   onRefresh,
   refreshing,
   onCreate,
@@ -107,6 +111,8 @@ export function ResourcesToolbarRow({
   /** 服务端完整匹配总数；null 表示统计不可用。 */
   resultCount: number | null;
   loading: boolean;
+  /** 缩窄态：结果数措辞改为「匹配 N 个结果」（裁决二）。 */
+  narrowed?: boolean;
   onRefresh: () => void;
   refreshing: boolean;
   onCreate: () => void;
@@ -127,7 +133,7 @@ export function ResourcesToolbarRow({
         aria-live="polite"
         data-testid="resources-result-count"
       >
-        {toolbarCountText(loading, resultCount)}
+        {toolbarCountText(loading, resultCount, narrowed)}
       </span>
       <ToolbarActions
         view={view}

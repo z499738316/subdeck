@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.28.0",
+    "version": "4.33.1",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -3484,6 +3484,128 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/settings/access-tokens/{id}/actions/purge": {
+      "post": {
+        "operationId": "accessTokensPurge",
+        "summary": "删除已吊销访问令牌（物理删除，不可恢复）",
+        "responses": {
+          "204": {
+            "description": "成功"
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/resources": {
@@ -37267,7 +37389,7 @@
           },
           "bodyFormat": {
             "type": "string",
-            "enum": ["standard", "feishu", "custom"]
+            "enum": ["standard", "feishu", "feishu-card", "custom"]
           },
           "bodyTemplate": {
             "type": "string",
@@ -37373,7 +37495,7 @@
           },
           "bodyFormat": {
             "type": "string",
-            "enum": ["standard", "feishu", "custom"]
+            "enum": ["standard", "feishu", "feishu-card", "custom"]
           },
           "bodyTemplate": {
             "type": "string",
@@ -37497,7 +37619,7 @@
           },
           "bodyFormat": {
             "type": "string",
-            "enum": ["standard", "feishu", "custom"]
+            "enum": ["standard", "feishu", "feishu-card", "custom"]
           },
           "bodyTemplate": {
             "type": "string",
