@@ -17,15 +17,24 @@ import {
   uniqueSuffix,
   type Fixtures,
 } from '../helpers/e2e-helpers';
+import {
+  installPluginApi,
+  makePluginZip,
+  pluginId,
+  uninstallPluginApi,
+} from '../helpers/plugin-package';
 
 /*
- * W3-3 axe 扩样（02-ui §6.1）：
- * - 六页默认态：1440×900 / 390×844 × 浅色 / 深色（24 次扫描）；
+ * W3-3 axe 扩样（02-ui §6.1）+ 4b a11y 全站扩样（01 §3）：
+ * - 页面默认态：原七页（login、/、aggregates、settings、logs、mcp、plugins）+
+ *   新增页（ai、monitor 主机、monitor/services、stats 别名路由、plugins 详情、subscriptions/new 空态）
+ *   × 1440×900 / 390×844 × 浅色 / 深色；
  * - 关键弹窗：聚合编辑、新建资源、资源设置、设置通知渠道编辑 × 1440 浅/深 + 390 浅；
  * - 表单错误态：新建资源校验错误、聚合表单校验错误 × 同上 3 组合；
  * 判定：critical/serious 与 BASELINE 精确比对（基线保持为空；新增键、节点数超出、未收敛、
  * 过期、impact 不一致均失败）；moderate/minor 只输出统计不阻断；
- * 不新增 axe exclude/include/disable、不隐藏 DOM；失败输出仅输出脱敏后的页面/视口/主题/状态/规则/target。
+ * 不新增 axe exclude/include/disable、不隐藏 DOM；失败输出仅输出脱敏后的页面/视口/主题/状态/规则/target；
+ * 插件详情页扫描宿主外壳（iframe 内部由插件自带，不扫）。
  */
 
 const PREFIX = `R1-T-AX-${uniqueSuffix()}-`;
@@ -212,16 +221,55 @@ async function scanPage(page: Page, pageName: string, fixtures: Fixtures | null)
 let api: APIRequestContext;
 let fixtures: Fixtures;
 let baseURLRef: string | undefined;
+/** 4b 扩样夹具：监控主机/服务、插件详情页插件（插件详情扫描用，用例内安装、afterAll 卸载）。 */
+let monitorHostId: number | null = null;
+let monitorServiceId: number | null = null;
+let pluginDetailId: string | null = null;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
   baseURLRef = baseURL;
   api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
+  // 监控页默认态需要至少一条主机与服务，否则页面渲染空态（仍可扫，但与真实使用形态不符）。
+  const host = await api.post('/api/v1/hosts', {
+    data: { name: `${PREFIX}host`, group: 'e2e', tags: ['axe'] },
+  });
+  expect(host.status(), await host.text()).toBe(201);
+  monitorHostId = (await host.json()).data.id;
+  const monitor = await api.post('/api/v1/monitors', {
+    data: {
+      name: `${PREFIX}mon`,
+      type: 'tcp',
+      target: '192.0.2.10:9',
+      intervalSeconds: 300,
+      timeoutSeconds: 1,
+      retries: 0,
+      group: 'e2e',
+    },
+  });
+  expect(monitor.status(), await monitor.text()).toBe(201);
+  monitorServiceId = (await monitor.json()).data.id;
 });
 
 test.afterAll(async () => {
-  if (api) await api.delete(`/api/v1/plugins/rules-append-example`);
+  if (pluginDetailId) await uninstallPluginApi(api, pluginDetailId).catch(() => undefined);
+  if (monitorServiceId !== null) {
+    const removed = await api.delete(
+      `/api/v1/monitors/${monitorServiceId}?confirmName=${encodeURIComponent(`${PREFIX}mon`)}`,
+    );
+    expect([200, 204, 404], `删除监控服务失败：${await removed.text()}`).toContain(
+      removed.status(),
+    );
+  }
+  if (monitorHostId !== null) {
+    const removed = await api.delete(
+      `/api/v1/hosts/${monitorHostId}?confirmName=${encodeURIComponent(`${PREFIX}host`)}`,
+    );
+    expect([200, 204, 404], `删除监控主机失败：${await removed.text()}`).toContain(
+      removed.status(),
+    );
+  }
   if (fixtures) {
     const leftovers = await cleanupFixtures(api, fixtures);
     expect(leftovers, '清理失败项').toEqual([]);
@@ -324,21 +372,94 @@ const PAGE_DEFS = [
       await expect(page.getByTestId('plugins-add')).toBeVisible();
     },
   },
+  {
+    name: 'AI 助手 #/ai',
+    hash: '#/ai',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-ai')).toBeVisible();
+      // 配置加载完成后才有聊天区（pending 时只渲染骨架）。
+      await expect(page.getByTestId('ai-message-list')).toBeVisible();
+      await expect(page.getByTestId('action-send-ai')).toBeVisible();
+    },
+  },
+  {
+    name: '监控主机 #/monitor',
+    hash: '#/monitor',
+    auth: true,
+    ready: async (page: Page) => {
+      // 进入 #/monitor 后自动跳到 #/monitor/hosts。
+      await expect(page).toHaveURL(/#\/monitor\/hosts$/);
+      await expect(page.getByTestId('page-monitor')).toBeVisible();
+      await expect(page.getByTestId('page-monitor-hosts')).toBeVisible();
+      await expect(page.getByTestId('hosts-tab')).toBeVisible();
+    },
+  },
+  {
+    name: '监控服务 #/monitor/services',
+    hash: '#/monitor/services',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-monitor')).toBeVisible();
+      await expect(page.getByTestId('page-monitor-services')).toBeVisible();
+    },
+  },
+  {
+    name: '统计 #/stats',
+    hash: '#/stats',
+    auth: true,
+    ready: async (page: Page) => {
+      // 与 #/logs 同一 LogsPage 的别名路由；两路由都保留扫描以守住分叉。
+      await expect(page.getByTestId('page-logs')).toBeVisible();
+      await expect(page.getByTestId('tab-traffic')).toBeVisible();
+      await expect(page.getByTestId('traffic-targets')).toBeVisible();
+    },
+  },
+  {
+    name: '订阅编辑器空态 #/subscriptions/new',
+    hash: '#/subscriptions/new',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-subscription')).toBeVisible();
+      await expect(page.getByTestId('subscription-editor-title')).toBeVisible();
+    },
+  },
+  {
+    name: '资源编辑器 #/r/<id>',
+    hash: () => `#/r/${fixtures.ruleProxy.id}`,
+    scanHash: '#/r/<id>',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('resource-editor-header')).toBeVisible();
+      await expect(page.getByTestId('editor-save')).toBeVisible();
+    },
+  },
+  {
+    name: 'Profile 编辑器 #/profile/<id>',
+    hash: () => `#/profile/${fixtures.aggProfile.id}`,
+    scanHash: '#/profile/<id>',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-profile')).toBeVisible();
+    },
+  },
 ];
 
 for (const def of PAGE_DEFS) {
   test(`${def.name}：1440/390 × 浅/深默认态`, async ({ browser }) => {
     test.setTimeout(150_000);
+    const hash = typeof def.hash === 'function' ? def.hash() : def.hash;
+    const scanHash = def.scanHash ?? hash;
     for (const viewport of VIEWPORTS) {
       for (const theme of THEMES) {
         await withPage(
           browser,
           viewport,
           theme,
-          def.hash,
+          hash,
           async (page) => {
             await def.ready(page);
-            await scanPage(page, `${def.hash} ${viewport.key} ${theme}`, fixtures);
+            await scanPage(page, `${scanHash} ${viewport.key} ${theme}`, fixtures);
           },
           def.auth,
         );
@@ -346,6 +467,36 @@ for (const def of PAGE_DEFS) {
     }
   });
 }
+
+test('插件详情 #/plugins/<示例插件>：1440/390 × 浅/深默认态（宿主外壳，iframe 内部不扫）', async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  // 官方示例形态的插件夹具：动态生成（文档口径：测试插件仅在测试运行时生成，不入仓库），
+  // id 固定前缀便于清理；安装后启用并启动，扫描「运行中 + 已嵌入插件页」状态。
+  const id = pluginId('e2e-axe');
+  const name = 'E2E axe 详情插件';
+  const installed = await installPluginApi(api, makePluginZip({ id, name, menuLabel: 'axe 菜单' }));
+  expect(installed.status, JSON.stringify(installed.error)).toBe(201);
+  pluginDetailId = id;
+
+  try {
+    for (const viewport of VIEWPORTS) {
+      for (const theme of THEMES) {
+        await withPage(browser, viewport, theme, `#/plugins/${id}`, async (page) => {
+          // 就绪判定：页面外壳 + 插件 iframe 可见（正常运行并嵌入插件页，不是加载/停用/异常占位态）。
+          await expect(page.getByTestId('page-plugin')).toBeVisible();
+          const frame = page.getByTestId(`plugin-frame-${id}`);
+          await expect(frame).toBeVisible();
+          await scanPage(page, `#/plugins/<id> ${viewport.key} ${theme}`, fixtures);
+        });
+      }
+    }
+  } finally {
+    await uninstallPluginApi(api, id).catch(() => undefined);
+    pluginDetailId = null;
+  }
+});
 
 const DIALOG_COMBOS: Array<{ viewport: Viewport; theme: Theme }> = [
   { viewport: VIEWPORTS[0], theme: 'light' },

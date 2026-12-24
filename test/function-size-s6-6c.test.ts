@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { parseFunctions } from '../scripts/lib/function-size.ts';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC_FILE_RE = /\.(js|mjs|cjs|ts)$/;
@@ -120,51 +121,70 @@ function assertScannedRange(
 
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与文件数。
 const SCANNED_MODULE_DIRS: Array<[string, number]> = [
-  ['auth', 10],
-  ['settings', 9],
-  ['audit-detail', 6],
-  ['logs', 14],
-  ['profile', 14],
-  ['holidays', 14],
-  ['b4', 21],
-  ['b3b', 138],
-  ['b3c', 53],
-  ['b5a', 10],
-  ['b5b/mcp', 52],
-  ['b6a', 25],
-  ['ai-gateway', 65],
-  ['ai-assistant', 8],
-  ['ai-tools', 42],
-  ['backup', 19],
-  ['tvbox', 17],
-  ['vm-metrics', 9],
-  ['monitor-services', 9],
-  ['legado', 6],
-  ['notifications', 5],
-  ['monitor-hosts', 5],
-  ['rule-formats', 1],
-  ['proxy', 1],
-  ['plugin-host', 85],
+  ['auth', dirTs('src/modules/auth')],
+  ['settings', dirTs('src/modules/settings')],
+  ['audit-detail', dirTs('src/modules/audit-detail')],
+  ['logs', dirTs('src/modules/logs')],
+  ['profile', dirTs('src/modules/profile')],
+  ['holidays', dirTs('src/modules/holidays')],
+  ['b4', dirTs('src/modules/b4')],
+  ['b3b', dirTs('src/modules/b3b')],
+  ['b3c', dirTs('src/modules/b3c')],
+  ['b5a', dirTs('src/modules/b5a')],
+  ['b5b/mcp', dirTs('src/modules/b5b/mcp')],
+  ['b6a', dirTs('src/modules/b6a')],
+  ['ai-gateway', dirTs('src/modules/ai-gateway')],
+  ['ai-assistant', dirTs('src/modules/ai-assistant')],
+  ['ai-tools', dirTs('src/modules/ai-tools')],
+  ['backup', dirTs('src/modules/backup')],
+  ['tvbox', dirTs('src/modules/tvbox')],
+  ['vm-metrics', dirTs('src/modules/vm-metrics')],
+  ['monitor-services', dirTs('src/modules/monitor-services')],
+  ['legado', dirTs('src/modules/legado')],
+  ['notifications', dirTs('src/modules/notifications')],
+  ['monitor-hosts', dirTs('src/modules/monitor-hosts')],
+  ['rule-formats', dirTs('src/modules/rule-formats')],
+  ['proxy', dirTs('src/modules/proxy')],
+  ['plugin-host', dirTs('src/modules/plugin-host')],
 ];
 
-function assertScannedCollections(scanned: Set<string>) {
+function assertScannedSharedCollections(scanned: Set<string>) {
   // src/shared 顶层 35 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 9（批次 2/3a/3b/3c + D 批共享脱敏拆分）。
   // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入存量覆盖断言。
-  assertScannedRange(scanned, path.join(ROOT, 'src/shared'), 35, 'src/shared 顶层');
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/shared'),
+    dirTopTs('src/shared'),
+    'src/shared 顶层',
+  );
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/shared/ai/protocol'),
-    18,
+    dirTs('src/shared/ai/protocol'),
     'src/shared/ai/protocol',
   );
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/shared/ai/holidays'),
-    4,
+    dirTs('src/shared/ai/holidays'),
     'src/shared/ai/holidays',
   );
-  assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
-  assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 9, 'src/shared/ai 顶层');
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/shared/ai/pricing'),
+    dirTs('src/shared/ai/pricing'),
+    'src/shared/ai/pricing',
+  );
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/shared/ai'),
+    dirTopTs('src/shared/ai'),
+    'src/shared/ai 顶层',
+  );
+}
+
+function assertScannedCollections(scanned: Set<string>) {
+  assertScannedSharedCollections(scanned);
   // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 modules .ts 必须进入长函数扫描集合。
   for (const [dir, expected] of SCANNED_MODULE_DIRS) {
     assertScannedRange(
@@ -179,25 +199,35 @@ function assertScannedCollections(scanned: Set<string>) {
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/contracts'),
-    54,
+    dirTs('src/http/fastify/contracts'),
     'src/http/fastify/contracts',
   );
-  // 批次 7c/7d：routes 42 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
+  // 批次 7c/7d 起：routes 必须进入 src 长函数扫描集合（函数 ≤60）；015 起为 46 个。
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/routes'),
-    45,
+    dirTs('src/http/fastify/routes'),
     'src/http/fastify/routes',
   );
   // 批次 7e：fastify 顶层 22 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
-  assertScannedRange(scanned, path.join(ROOT, 'src/http/fastify'), 22, 'src/http/fastify 顶层');
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/http/fastify'),
+    dirTopTs('src/http/fastify'),
+    'src/http/fastify 顶层',
+  );
   assertInfraCompositionEntryScanned(scanned);
 }
 
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
-  assertScannedRange(scanned, path.join(ROOT, 'src/infra'), 12, 'src/infra');
-  assertScannedRange(scanned, path.join(ROOT, 'src/composition'), 9, 'src/composition');
-  assertScannedRange(scanned, path.join(ROOT, 'src/entry'), 1, 'src/entry');
+  assertScannedRange(scanned, path.join(ROOT, 'src/infra'), dirTs('src/infra'), 'src/infra');
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/composition'),
+    dirTs('src/composition'),
+    'src/composition',
+  );
+  assertScannedRange(scanned, path.join(ROOT, 'src/entry'), dirTs('src/entry'), 'src/entry');
 }
 
 test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', () => {

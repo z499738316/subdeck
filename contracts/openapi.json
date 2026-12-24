@@ -8345,6 +8345,429 @@
         }
       }
     },
+    "/api/v1/aggregates/{id}/speedtest": {
+      "post": {
+        "operationId": "aggregateSpeedtestTrigger",
+        "summary": "触发聚合节点测速（后台作业）",
+        "responses": {
+          "202": {
+            "description": "已接受",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateSpeedtestTriggerResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateEmptyBody"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "aggregateSpeedtestView",
+        "summary": "查询测速状态与每节点最近结果",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateSpeedtestViewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/aggregates/{id}/speedtest/retest": {
+      "post": {
+        "operationId": "aggregateSpeedtestRetest",
+        "summary": "重测单个节点",
+        "responses": {
+          "202": {
+            "description": "已接受",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateSpeedtestRetestResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateSpeedtestRetestBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/aggregates/{id}/speedtest/history": {
+      "get": {
+        "operationId": "aggregateSpeedtestHistory",
+        "summary": "查询单节点最近测速记录",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateSpeedtestHistoryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/aggregates/{id}/content-cache": {
       "delete": {
         "operationId": "aggregateClearContentCache",
@@ -35151,6 +35574,327 @@
         "additionalProperties": false,
         "properties": {}
       },
+      "AggregateSpeedtestViewResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "lastRunSeq", "lastMeasuredAt", "availability", "nodes"],
+            "properties": {
+              "status": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["running", "jobId", "done", "total", "startedAt"],
+                "properties": {
+                  "running": {
+                    "type": "boolean"
+                  },
+                  "jobId": {
+                    "type": ["string", "null"]
+                  },
+                  "done": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "startedAt": {
+                    "type": ["integer", "null"]
+                  }
+                }
+              },
+              "lastRunSeq": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "lastMeasuredAt": {
+                "type": ["string", "null"]
+              },
+              "availability": {
+                "type": "string",
+                "enum": ["available", "no_content", "no_nodes"]
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "nodeName",
+                    "protocol",
+                    "tcpOnly",
+                    "duplicates",
+                    "latest",
+                    "history"
+                  ],
+                  "properties": {
+                    "nodeName": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string"
+                    },
+                    "tcpOnly": {
+                      "type": "boolean"
+                    },
+                    "duplicates": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "latest": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": [
+                        "nodeName",
+                        "protocol",
+                        "layer",
+                        "latencyMs",
+                        "ok",
+                        "failure",
+                        "measuredAt"
+                      ],
+                      "properties": {
+                        "nodeName": {
+                          "type": "string"
+                        },
+                        "protocol": {
+                          "type": "string"
+                        },
+                        "layer": {
+                          "type": "string",
+                          "enum": ["tcp", "tunnel"]
+                        },
+                        "latencyMs": {
+                          "type": ["integer", "null"],
+                          "minimum": 0
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "failure": {
+                          "type": "string",
+                          "enum": [
+                            "",
+                            "blocked",
+                            "timeout",
+                            "refused",
+                            "reset",
+                            "dns",
+                            "tls",
+                            "proxy",
+                            "auth",
+                            "target",
+                            "invalid",
+                            "aborted",
+                            "other"
+                          ]
+                        },
+                        "measuredAt": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "history": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "nodeName",
+                          "protocol",
+                          "layer",
+                          "latencyMs",
+                          "ok",
+                          "failure",
+                          "measuredAt"
+                        ],
+                        "properties": {
+                          "nodeName": {
+                            "type": "string"
+                          },
+                          "protocol": {
+                            "type": "string"
+                          },
+                          "layer": {
+                            "type": "string",
+                            "enum": ["tcp", "tunnel"]
+                          },
+                          "latencyMs": {
+                            "type": ["integer", "null"],
+                            "minimum": 0
+                          },
+                          "ok": {
+                            "type": "boolean"
+                          },
+                          "failure": {
+                            "type": "string",
+                            "enum": [
+                              "",
+                              "blocked",
+                              "timeout",
+                              "refused",
+                              "reset",
+                              "dns",
+                              "tls",
+                              "proxy",
+                              "auth",
+                              "target",
+                              "invalid",
+                              "aborted",
+                              "other"
+                            ]
+                          },
+                          "measuredAt": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AggregateSpeedtestTriggerResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["jobId", "total"],
+            "properties": {
+              "jobId": {
+                "type": "string"
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "AggregateSpeedtestRetestBody": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "AggregateSpeedtestRetestResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["started"],
+            "properties": {
+              "started": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AggregateSpeedtestHistoryQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "AggregateSpeedtestHistoryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["nodeName", "records"],
+            "properties": {
+              "nodeName": {
+                "type": "string"
+              },
+              "records": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "nodeName",
+                    "protocol",
+                    "layer",
+                    "latencyMs",
+                    "ok",
+                    "failure",
+                    "measuredAt"
+                  ],
+                  "properties": {
+                    "nodeName": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string"
+                    },
+                    "layer": {
+                      "type": "string",
+                      "enum": ["tcp", "tunnel"]
+                    },
+                    "latencyMs": {
+                      "type": ["integer", "null"],
+                      "minimum": 0
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "failure": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "blocked",
+                        "timeout",
+                        "refused",
+                        "reset",
+                        "dns",
+                        "tls",
+                        "proxy",
+                        "auth",
+                        "target",
+                        "invalid",
+                        "aborted",
+                        "other"
+                      ]
+                    },
+                    "measuredAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "AggregateIdParams": {
         "type": "object",
         "additionalProperties": false,
@@ -58378,7 +59122,8 @@
           "bookSourceCheckAutoEnabled",
           "bookSourceCheckIntervalHours",
           "versionRetentionCount",
-          "versionRetentionDays"
+          "versionRetentionDays",
+          "speedtestTarget"
         ],
         "additionalProperties": false,
         "properties": {
@@ -58452,6 +59197,9 @@
           },
           "versionRetentionDays": {
             "type": "integer"
+          },
+          "speedtestTarget": {
+            "type": "string"
           }
         }
       },
@@ -58552,6 +59300,10 @@
             "type": "integer",
             "minimum": 30,
             "maximum": 365
+          },
+          "speedtestTarget": {
+            "type": "string",
+            "maxLength": 2000
           }
         }
       },
@@ -58600,7 +59352,8 @@
                   "bookSourceCheckAutoEnabled",
                   "bookSourceCheckIntervalHours",
                   "versionRetentionCount",
-                  "versionRetentionDays"
+                  "versionRetentionDays",
+                  "speedtestTarget"
                 ],
                 "additionalProperties": false,
                 "properties": {
@@ -58674,6 +59427,9 @@
                   },
                   "versionRetentionDays": {
                     "type": "integer"
+                  },
+                  "speedtestTarget": {
+                    "type": "string"
                   }
                 }
               },

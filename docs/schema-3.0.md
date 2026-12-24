@@ -73,6 +73,7 @@ supersedes: []
 | `subscription_content_cache` | derived | reset | 订阅内容快照（重置） |
 | `subscription_node_stats` | derived | — | 订阅节点质量统计（只存计数摘要，4.9.0 新增，重置） |
 | `subscription_node_stats_state` | derived | — | 订阅节点统计失败/通知冷却状态（4.9.0 新增，重置） |
+| `subscription_speedtest_results` | derived | — | 订阅节点测速结果（节点显示名/协议/层级/延迟/成败/失败类别；不存地址端口凭据；015 新增，重置） |
 | `subscription_states` | config | copy | 订阅启停 |
 | `tvbox_check_runs` | derived | reset | TVBox 体检批次（重置） |
 | `tvbox_checks` | derived | reset | TVBox 体检（重置） |
@@ -1098,6 +1099,26 @@ supersedes: []
 索引：`idx_subscription_node_stats_state_notified` (aggregate_id ASC, last_notified_at ASC)
 外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
 
+### subscription_speedtest_results
+
+> 领域：derived；迁移 015（订阅节点测速）；重置
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| aggregate_id | INTEGER | 是 | — | FK → aggregates(id) ON DELETE CASCADE |
+| node_name | TEXT | 是 | — | 节点显示名（归一化后，1–200 字符）；不保存地址/端口/凭据及其哈希 |
+| protocol | TEXT | 是 | — | 节点声明的小写协议名（1–32 字符） |
+| layer | TEXT | 是 | 'tcp' | tcp / tunnel |
+| latency_ms | INTEGER | 否 | — | 成功时的延迟毫秒；失败为 NULL |
+| ok | INTEGER | 是 | 1 | 0/1 |
+| failure | TEXT | 是 | '' | 固定枚举：''/blocked/timeout/refused/reset/dns/tls/proxy/auth/target/invalid/aborted/other |
+| run_seq | INTEGER | 是 | 0 | 轮次序号（每次触发/重测递增，起点取库中最大值） |
+| measured_at | TEXT | 是 | — | ISO 时间 |
+
+索引：`idx_subscription_speedtest_node` (aggregate_id ASC, node_name ASC, layer ASC, run_seq DESC, measured_at DESC, id DESC)；`idx_subscription_speedtest_time` (aggregate_id ASC, run_seq DESC, measured_at DESC, id DESC)
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE
+
 ### subscription_states
 
 > 领域：config；2.10.2 迁移：copy
@@ -1467,7 +1488,7 @@ supersedes: []
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
 
-### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–014）
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–015）
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1477,7 +1498,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–014）
+### 迁移清单（001–015）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1495,3 +1516,4 @@ supersedes: []
 | 012 | `drop_l1_plugins`（`012_drop_l1_plugins.sql`） | 4.26.0 移除 L1 受限转换插件：`DROP TABLE IF EXISTS plugin_aggregate_bindings`（先子表，持两外键与索引）、`DROP TABLE IF EXISTS plugins`（后父表）；生产两表 0 行零数据损失；幂等、无事务/PRAGMA；回滚需成对恢复发布前备份（旧 4.25.0 遇 012 fail-fast） |
 | 013 | `plugin_display_name`（`013_plugin_display_name.sql`） | 插件自定义显示名：`host_plugins` 加可空列 `display_name`（无默认值、不回填、不改既有列）；升级/回滚/启停/重启/宿主重启保留，卸载随行删除；回退到不含 013 的旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast，禁止仅退镜像或手工删列） |
 | 014 | `ai_target_mappings`（`014_ai_target_mappings.sql`） | AI 聚合目标按对外名展开（方案 B）：`kind='ai'` 聚合 `config.targets` 中无 `mapping` 的目标按其唯一定位模型行的 `mappings` 逐个展开（每对外名一条、按 mappings 顺序连续占原位置、priority/weight 复制；行缺 mappings 回退 `[model]`；定位不到行或多行匹配的原样保留为失效）；已有 `mapping` 的目标原样保留；不改表结构、不动 mode/budget/访问密钥/slug/旧键/updated_at/revision；幂等（全部已有 mapping 时零变化）、失败整体回滚；迁移为升级必跑项，跳过时无 `mapping` 的目标一律判失效（网关 404/503），回滚禁止只退镜像（须成对恢复发布前备份，旧代码会把 `mapping` 当未知字段拒绝、把同行两目标当重复） |
+| 015 | `subscription_speedtest`（`015_subscription_speedtest.sql`） | 订阅节点测速结果表：新表 `subscription_speedtest_results`（`aggregate_id` 外键 `ON DELETE CASCADE`、节点显示名/协议/层级/延迟/成败/失败类别固定枚举/时间，全部 NOT NULL 或显式可空 + CHECK）与两个索引（每节点最近记录、聚合时间线）；只增不改，不动任何既有表列；每节点每层级保留最近 20 条由写入路径滚动删除；隐私口径：不保存服务器地址、端口、认证信息、路径、SNI 及其哈希；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast） |

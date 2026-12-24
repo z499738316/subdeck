@@ -12,6 +12,7 @@ import {
   runtimeDependencyKeys,
 } from './helpers/runtime-deps.ts';
 import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.ts';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 /*
  * A0 依赖治理：package.json 与 lockfile 根依赖一致、运行时 import 只能解析到
@@ -131,7 +132,11 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
     .filter((name) => name.endsWith('.ts'))
     .sort();
   const files = allFiles.filter((name) => !name.startsWith('__probe'));
-  assert.equal(files.length, 9, 'src/shared/ai 顶层必须恰为 9 个 .ts（负向探针除外）');
+  assert.equal(
+    files.length,
+    dirTopTs('src/shared/ai'),
+    'src/shared/ai 顶层必须恰为 9 个 .ts（负向探针除外）',
+  );
   // 导入白名单对顶层全部 .ts 生效（含负向探针），确保 node:fs 等新增 import 必被报出。
   for (const name of allFiles) {
     const rel = `src/shared/ai/${name}`;
@@ -158,7 +163,11 @@ function assertContractsRuntimeDeps(runtime: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
+  assert.equal(
+    contractsTs.length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 必须恰为 54 个 .ts（含 L2 5 个）',
+  );
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -191,7 +200,11 @@ function assertRoutesRuntimeDeps(runtime: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
+  assert.equal(
+    routesTs.length,
+    dirTs('src/http/fastify/routes'),
+    'routes 必须恰为 46 个 .ts（含 L2 4 个 + 015 测速路由）',
+  );
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -277,7 +290,11 @@ function assertFastifyTopRuntimeDeps(runtime: Set<string>) {
     )
     .map((entry) => `src/http/fastify/${entry.name}`)
     .sort();
-  assert.equal(topTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    topTs.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   for (const rel of topTs) {
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
     const allowed = allowedByFile.get(rel) || [];
@@ -434,7 +451,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 138],
+  ['b3b', 152],
   ['b3c', 53],
   ['b5a', 10],
   ['b5b', 52],
@@ -528,6 +545,9 @@ const BACKUP_PROCESS_ENV = ['src/modules/backup/passphrase.ts', 'src/modules/bac
 const TVBOX_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/tvbox/core/json.ts', ['node:crypto']],
   ['src/modules/tvbox/service.ts', ['node:net']],
+  ['src/modules/b3b/aggregates/speedtest/probe-handshakes.ts', ['node:net']],
+  ['src/modules/b3b/aggregates/speedtest/probe-tcp.ts', ['node:net']],
+  ['src/modules/b3b/aggregates/speedtest/probe-tunnel.ts', ['node:net', 'node:tls']],
 ];
 // 批次 10h：monitor-services/legado/notifications/monitor-hosts 既有 node 内置逐文件登记（不全局放行）。
 const MONITOR_BATCH_NODE_IMPORTS: Array<[string, string[]]> = [
@@ -555,7 +575,7 @@ const EXTRA_NODE_IMPORTS = [
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 130 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 递归 25 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 递归 25 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -613,7 +633,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...EXTRA_NODE_IMPORTS,
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 638, '638 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 652, '652 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('依赖治理负向自测：未声明/devDependency 运行时 import 与 lockfile 不一致必须拒绝', () => {

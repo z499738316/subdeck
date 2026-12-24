@@ -51,6 +51,7 @@ function settings(partial: Partial<SettingsView> = {}): SettingsView {
     resourceChangeCooldownHours: 6,
     versionRetentionCount: 50,
     versionRetentionDays: 180,
+    speedtestTarget: '',
     ...partial,
   };
 }

@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 172 条路径、222 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 175 条路径、226 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -451,6 +451,66 @@ supersedes: []
   - `404`：`ApiError`（错误响应）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/aggregates/{id}/speedtest` — `aggregateSpeedtestView`
+
+- 摘要：查询测速状态与每节点最近结果
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AggregateSpeedtestViewResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/aggregates/{id}/speedtest` — `aggregateSpeedtestTrigger`
+
+- 摘要：触发聚合节点测速（后台作业）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AggregateEmptyBody`（`application/json`，必填）
+- 响应：
+  - `202`：`AggregateSpeedtestTriggerResponse`（已接受）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/aggregates/{id}/speedtest/history` — `aggregateSpeedtestHistory`
+
+- 摘要：查询单节点最近测速记录
+- 参数：`path` 参数 `id`（string，必填）；`query` 参数 `name`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AggregateSpeedtestHistoryResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/aggregates/{id}/speedtest/retest` — `aggregateSpeedtestRetest`
+
+- 摘要：重测单个节点
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AggregateSpeedtestRetestBody`（`application/json`，必填）
+- 响应：
+  - `202`：`AggregateSpeedtestRetestResponse`（已接受）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
   - `500`：`ApiError`（服务器内部错误）
 
 #### `GET /api/v1/aggregates/{id}/versions` — `aggregateVersionsList`
@@ -3719,7 +3779,7 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 361 个组件 schema（`*` 表示必填字段）：
+共 367 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
@@ -3761,6 +3821,12 @@ supersedes: []
 - `AggregateProfileDownloadResponse`（string）：string
 - `AggregateProfilePreviewResponse`（object{data}）：`data*`: object{content, contentType, kind, linksPrepared, skipped, stats, tokensMasked, warnings}
 - `AggregateRestoreResponse`（object{data}）：`data*`: object{aggregate, restoredFromVersionNo, version}
+- `AggregateSpeedtestHistoryQuery`（object{name}）：`name*`: string
+- `AggregateSpeedtestHistoryResponse`（object{data}）：`data*`: object{nodeName, records}
+- `AggregateSpeedtestRetestBody`（object{name}）：`name*`: string
+- `AggregateSpeedtestRetestResponse`（object{data}）：`data*`: object{started}
+- `AggregateSpeedtestTriggerResponse`（object{data}）：`data*`: object{jobId, total}
+- `AggregateSpeedtestViewResponse`（object{data}）：`data*`: object{availability, lastMeasuredAt, lastRunSeq, nodes, status}
 - `AggregateStateResponse`（object{data}）：`data*`: object{aggregate}
 - `AggregateUpdate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, groups, …}；`enabled`: boolean；`expiresAt`: string；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
 - `AggregateVersionDetailResponse`（object{data}）：`data*`: object{actor, content, contentBytes, contentFormat, contentHash, createdAt, id, isCurrent, …}
@@ -4049,8 +4115,8 @@ supersedes: []
 - `ResourcesListQuery`（object{enabled, kind, model, page, pageSize, q, ruleType}）：`enabled`: enum("all" | "on" | "off")；`kind`: enum("rules" | "tvbox_json" | "legado_book_source" | "opml" | "raw" | "ai_model")；`model`: enum("chat" | "embedding" | "rerank" | "tts" | "asr" | "image" | "video" | "moderation")；`page`: integer；`pageSize`: integer；`q`: string；`ruleType`: enum("proxy" | "replace" | "toc")
 - `RuleFormatPreviewResponse`（object{data}）：`data*`: object{content, contentType, format, lastModified, skipped, stats}
 - `SettingsResponse`（object{data}）：`data*`: object{publicBase, retentionCleanup, settings}
-- `SettingsUpdate`（object{aggregateExpiryReminderDays, aiApiKey, aiBaseUrl, aiBudgetEnforcement, aiModel, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, …}）：`aggregateExpiryReminderDays`: integer；`aiApiKey`: string；`aiBaseUrl`: string；`aiBudgetEnforcement`: boolean；`aiModel`: string；`aiThinkingMinMaxTokens`: string；`aiThinkingMode`: enum("" | "off" | "passthrough")；`aiThinkingOverride`: enum("none" | "always" | "never")；`autoEnabled`: boolean；`bookSourceCheckAutoEnabled`: boolean；`bookSourceCheckIntervalHours`: enum(24 | 72 | 168)；`expireDays`: integer；…共 22 个字段
-- `SettingsView`（object{aggregateExpiryReminderDays, aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiBudgetEnforcement, aiModel, aiThinkingMinMaxTokens, aiThinkingMode, …}）：`aggregateExpiryReminderDays*`: integer；`aiApiKeyMask*`: string；`aiApiKeySet*`: boolean；`aiBaseUrl*`: string；`aiBudgetEnforcement*`: boolean；`aiModel*`: string；`aiThinkingMinMaxTokens*`: string；`aiThinkingMode*`: enum("" | "off" | "passthrough")；`aiThinkingOverride*`: enum("none" | "always" | "never")；`autoEnabled*`: boolean；`bookSourceCheckAutoEnabled*`: boolean；`bookSourceCheckIntervalHours*`: integer；…共 23 个字段
+- `SettingsUpdate`（object{aggregateExpiryReminderDays, aiApiKey, aiBaseUrl, aiBudgetEnforcement, aiModel, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, …}）：`aggregateExpiryReminderDays`: integer；`aiApiKey`: string；`aiBaseUrl`: string；`aiBudgetEnforcement`: boolean；`aiModel`: string；`aiThinkingMinMaxTokens`: string；`aiThinkingMode`: enum("" | "off" | "passthrough")；`aiThinkingOverride`: enum("none" | "always" | "never")；`autoEnabled`: boolean；`bookSourceCheckAutoEnabled`: boolean；`bookSourceCheckIntervalHours`: enum(24 | 72 | 168)；`expireDays`: integer；…共 23 个字段
+- `SettingsView`（object{aggregateExpiryReminderDays, aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiBudgetEnforcement, aiModel, aiThinkingMinMaxTokens, aiThinkingMode, …}）：`aggregateExpiryReminderDays*`: integer；`aiApiKeyMask*`: string；`aiApiKeySet*`: boolean；`aiBaseUrl*`: string；`aiBudgetEnforcement*`: boolean；`aiModel*`: string；`aiThinkingMinMaxTokens*`: string；`aiThinkingMode*`: enum("" | "off" | "passthrough")；`aiThinkingOverride*`: enum("none" | "always" | "never")；`autoEnabled*`: boolean；`bookSourceCheckAutoEnabled*`: boolean；`bookSourceCheckIntervalHours*`: integer；…共 24 个字段
 - `SetupRequest`（object{password, username}）：`password*`: string；`username*`: string
 - `SubscriptionCheckItem`（object{attention, checkState, configChanged, currentSignature, displayName, enabled, engineReady, expire, …}）：`attention*`: object{any, expireHit, flowHit, reasons}；`checkState*`: enum("checked" | "local" | "running" | "never" | "config_changed" | "failed" | "unknown")；`configChanged*`: boolean；`currentSignature*`: string；`displayName*`: string；`enabled*`: boolean；`engineReady*`: boolean；`expire*`: object{daysLeft, expired, known, noExpiry, sourceAt, stale, value}；`host*`: string；`lastSuccessAt*`: string；`latest*`: object{checkedAt, configSignature, contentType, displayName, download, errorCode, errorKind, errorLabel, …}；`mergeSources*`: enum("" | "localFirst" | "remoteFirst")；…共 23 个字段
 - `SubscriptionCreate`（object{accessToken, clearAccessToken, content, displayName, mergeSources, name, noCache, noFlow, …}）：`accessToken`: string；`clearAccessToken`: boolean；`content`: string；`displayName`: string；`mergeSources`: enum("" | "localFirst" | "remoteFirst")；`name*`: string；`noCache`: boolean；`noFlow`: boolean；`process`: array<unknown>；`remark`: string；`source`: enum("local" | "remote")；`subUserinfo`: string；…共 15 个字段

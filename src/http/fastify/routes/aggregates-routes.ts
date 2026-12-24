@@ -21,6 +21,7 @@ import {
   handleVersions,
 } from './aggregates-handlers.js';
 import { registerKeyRoutes } from './aggregates-key-routes.js';
+import { registerSpeedtestRoutes } from './aggregates-speedtest-routes.js';
 
 const S = SCHEMAS;
 const EMPTY_QUERY = S.AggregateEmptyQuery;
@@ -272,4 +273,5 @@ export function registerAggregatesRoutes(app: RouteApp, context: RegisterContext
   registerBudgetRoutes(app, ctx);
   registerKeyRoutes(app, ctx);
   registerLinkRoutes(app, ctx);
+  registerSpeedtestRoutes(app, ctx);
 }
