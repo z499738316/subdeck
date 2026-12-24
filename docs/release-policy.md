@@ -12,7 +12,7 @@ supersedes: []
 
 ## 1. 支持线与支持窗口
 
-- **当前支持线**：`4.33.x`（取 `package.json` 的 `major.minor`，即当前线 `major.minor.x`）。
+- **当前支持线**：`4.34.x`（取 `package.json` 的 `major.minor`，即当前线 `major.minor.x`）。
 - 新 `minor` 版本发布后，旧 `major.minor` 线停止安全支持；当前只维护一条支持线，**不设并行 LTS 分支**。若未来需要独立 LTS 分支或固定时长支持窗口，须由项目所有者单独确认并在本页更新。
 - 安全修复范围、漏洞报告方式与 best effort 响应目标（确认收到与评估节点）见 `SECURITY.md`；英文摘要见 `docs/en/security.md` 的 Supported versions。`SECURITY.md` 的支持版本表与 `docs/en/security.md` 的 `current <major.minor>.x line` 必须与本页支持线一致。
 - 预发布版本适合评估与受控自托管，不承诺生产支持；旧版本不再支持，升级前先备份。
