@@ -15,6 +15,12 @@ import { fileURLToPath } from 'node:url';
 import type { BuiltApp, RouteManifestEntry } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
+import {
+  API_ROUTES_COUNT,
+  OPENAPI_OPERATIONS,
+  OPENAPI_PATHS,
+  routeSubset,
+} from './helpers/structure-baseline.ts';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type ManifestConfig = {
@@ -152,15 +158,18 @@ function assertNoExternalGatewayPaths(paths: string[]) {
   }
 }
 
-test('B5b-AC-09：registry MCP 41 操作/28 路径，operationId 唯一且成功 schema 齐全', () => {
+test('B5b-AC-09：registry 226 操作/175 路径，MCP 41 操作/28 路径，operationId 唯一且成功 schema 齐全', () => {
   const routes = mcpRoutes();
-  assert.equal(API_ROUTES.length, 222);
-  assert.equal(routes.length, 41);
-  assert.equal(new Set(routes.map((route) => route.path)).size, 28);
+  assert.equal(API_ROUTES.length, API_ROUTES_COUNT);
+  assert.equal(routes.length, routeSubset('b5bMcp').operations);
+  assert.equal(new Set(routes.map((route) => route.path)).size, routeSubset('b5bMcp').paths);
   assert.deepEqual(new Set(routes.map((route) => route.path)), new Set(MCP_PATHS));
   const ids = routes.map((route) => route.operationId);
-  assert.equal(new Set(ids).size, 41);
-  assert.equal(new Set(routes.map((route) => `${route.method} ${route.path}`)).size, 41);
+  assert.equal(new Set(ids).size, routeSubset('b5bMcp').operations);
+  assert.equal(
+    new Set(routes.map((route) => `${route.method} ${route.path}`)).size,
+    routeSubset('b5bMcp').operations,
+  );
   for (const route of routes) {
     assert.match(route.operationId, /^mcp[A-Z][A-Za-z0-9]+$/, route.operationId);
     if (String(route.success.status) === '204') {
@@ -179,15 +188,15 @@ test('B5b-AC-09：registry MCP 41 操作/28 路径，operationId 唯一且成功
   );
 });
 
-test('B5b-AC-09：OpenAPI 172 路径/222 操作，MCP 28/41，无外部/旧路径', () => {
+test('B5b-AC-09：OpenAPI 175 路径/226 操作，MCP 28/41，无外部/旧路径', () => {
   const doc = JSON.parse(repoFile('contracts/openapi.json'));
   const paths = Object.keys(doc.paths);
-  assert.equal(paths.length, 172);
-  assert.equal(countOperations(doc.paths), 222);
+  assert.equal(paths.length, OPENAPI_PATHS);
+  assert.equal(countOperations(doc.paths), OPENAPI_OPERATIONS);
   const pkg = JSON.parse(repoFile('package.json'));
   assert.equal(doc.info.version, pkg.version);
   const mcpPaths = paths.filter((item) => item.startsWith(MCP_PREFIX));
-  assert.equal(mcpPaths.length, 28);
+  assert.equal(mcpPaths.length, routeSubset('b5bMcp').paths);
   assert.equal(
     mcpPaths.reduce((sum, item) => sum + Object.keys(doc.paths[item]).length, 0),
     41,
@@ -239,9 +248,12 @@ test('B5b-AC-09：契约生成两次逐字节一致且与 committed 一致', () 
     );
     const doc = JSON.parse(runs[0].openapi);
     const paths = Object.keys(doc.paths);
-    assert.equal(paths.length, 172);
-    assert.equal(countOperations(doc.paths), 222);
-    assert.equal(paths.filter((item) => item.startsWith(MCP_PREFIX)).length, 28);
+    assert.equal(paths.length, OPENAPI_PATHS);
+    assert.equal(countOperations(doc.paths), OPENAPI_OPERATIONS);
+    assert.equal(
+      paths.filter((item) => item.startsWith(MCP_PREFIX)).length,
+      routeSubset('b5bMcp').paths,
+    );
     assert.deepEqual(
       new Set(paths.filter((item) => item.startsWith(MCP_PREFIX))),
       new Set(MCP_OPENAPI_PATHS),
@@ -252,17 +264,17 @@ test('B5b-AC-09：契约生成两次逐字节一致且与 committed 一致', () 
   }
 });
 
-test('B5b-AC-09：路由 manifest 管理面根 224（222 操作 + 2 HEAD 别名），MCP 41 路由/28 路径全受保护', async (t: TestContext) => {
+test('B5b-AC-09：路由 manifest 管理面根 228（226 操作 + 2 HEAD 别名），MCP 41 路由/28 路径全受保护', async (t: TestContext) => {
   const ctx = (await createB5bApp()) as Context;
   t.after(() => closeB5b(ctx));
   const manifest = ctx.app.routeManifest;
   const root = manifest.filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  assert.equal(root.length, 222);
+  assert.equal(root.length, API_ROUTES_COUNT);
   assert.equal(
     root.flatMap((route) => route.methods.map((method) => String(method).toUpperCase())).length,
-    224,
+    API_ROUTES_COUNT + 2,
   );
   assert.equal(
     manifest.some((route) => route.url.startsWith('/deck')),
@@ -270,8 +282,11 @@ test('B5b-AC-09：路由 manifest 管理面根 224（222 操作 + 2 HEAD 别名�
     '4.1 起不得注册 /deck 副本',
   );
   const mcpRoot = root.filter((route) => stripConstraint(route.url).startsWith(MCP_PREFIX));
-  assert.equal(mcpRoot.length, 41);
-  assert.equal(new Set(mcpRoot.map((route) => stripConstraint(route.url))).size, 28);
+  assert.equal(mcpRoot.length, routeSubset('b5bMcp').operations);
+  assert.equal(
+    new Set(mcpRoot.map((route) => stripConstraint(route.url))).size,
+    routeSubset('b5bMcp').paths,
+  );
   assert.deepEqual(operationSet(mcpRoot), operationSet(mcpRoutes()));
   for (const route of mcpRoot) {
     assert.notEqual(route.config?.auth, false, route.url);

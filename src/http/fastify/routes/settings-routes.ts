@@ -3,6 +3,8 @@
  * 只做 HTTP 编排：严格 schema、审计、no-store；业务规则在 3.0 服务里。
  */
 import { createApiError } from '../errors.js';
+import { HttpError } from '../../../infra/errors.js';
+import { resolveSafeTarget } from '../../../infra/outbound-http.js';
 import { clearSessionCookie } from '../auth-routes.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import {
@@ -138,6 +140,25 @@ function registerGetSettings(app: RouteApp, context: RouteContext) {
   );
 }
 
+/** 探测目标必须通过统一出站校验且为 https（T2）：拒绝按字段错误返回 422，不回显地址。 */
+async function assertSpeedtestTarget(value: string): Promise<void> {
+  let protocol: string;
+  try {
+    protocol = (await resolveSafeTarget(value)).protocol;
+  } catch {
+    protocol = '';
+  }
+  if (protocol !== 'https:') {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: [
+        // 路径约定与 settings 校验一致：`body.<field>`。
+        { path: 'body.speedtestTarget', message: '探测目标必须是可通过出站校验的公网 https 地址' },
+      ],
+    });
+  }
+}
+
 function registerPutSettings(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings',
@@ -150,6 +171,18 @@ function registerPutSettings(app: RouteApp, context: RouteContext) {
     },
     async (request, reply) => {
       const service = context.services.settingsService;
+      // 探测目标保存时走统一出站校验链（resolveSafeTarget；只允许 https，T2）。
+      if (
+        request.body &&
+        typeof request.body === 'object' &&
+        Object.prototype.hasOwnProperty.call(request.body, 'speedtestTarget')
+      ) {
+        const value = String(
+          (request.body as Record<string, unknown>).speedtestTarget ?? '',
+        ).trim();
+        // 空串 = 恢复默认（与写路径口径一致）：不跑目标校验；默认值是固定的公网 https 地址。
+        if (value) await assertSpeedtestTarget(value);
+      }
       const { before, after, retentionCleanup } = service.update(request.body || {});
       const username = await adminUsername(context);
       const detail = settingsUpdateAudit(before, after, {

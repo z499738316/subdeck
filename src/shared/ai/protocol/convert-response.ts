@@ -51,6 +51,9 @@ export function openAiResponseToAnthropic(
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   const message = choice?.message || {};
   const content: AiContentBlock[] = [];
+  // A29：上游 reasoning_content 映射为 thinking 块（无签名），位于正文/工具块之前。
+  const reasoning = typeof message.reasoning_content === 'string' ? message.reasoning_content : '';
+  if (reasoning) content.push({ type: 'thinking', thinking: reasoning });
   const text = openAiPartsToText(message.content);
   if (text) content.push({ type: 'text', text });
 

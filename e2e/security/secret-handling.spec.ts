@@ -471,10 +471,12 @@ async function openKeysDialog(page: Page, aggregate: { id: number }) {
   return dialog;
 }
 
-test('SEC-12 非 profile 聚合已有密钥可被识别，轮换后链接同步', async ({ page }) => {
+/** SEC-12 前置：新建带既有密钥的非 profile 聚合，并断言其公开链接必须鉴权。 */
+async function createProtectedAggregate(existingToken: string): Promise<{
+  aggregate: Awaited<ReturnType<typeof createAggregate>>;
+  publicPath: string;
+}> {
   const postfix = uniqueSuffix();
-  const existingToken = `R1-T-agg-existing-${postfix}`;
-  fixtures.secrets.push(existingToken);
   const aggregate = await createAggregate(api, {
     name: `${PREFIX}已有密钥聚合-${postfix}`,
     slug: `${PREFIX.toLowerCase()}existing-agg-${postfix}`,
@@ -485,13 +487,52 @@ test('SEC-12 非 profile 聚合已有密钥可被识别，轮换后链接同步'
     enabled: true,
   });
   const publicPath = `/rules/proxy/${aggregate.slug}`;
+  expect([401, 403, 404], '已有密钥的聚合公开链接必须鉴权').toContain(
+    (await api.get(publicPath)).status(),
+  );
+  expect((await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status()).toBe(
+    200,
+  );
+  return { aggregate, publicPath };
+}
+
+/** SEC-12 后置：轮换首枚普通密钥，登记新 secret，并断言旧 token 失效、新 secret 生效。 */
+async function rotateFirstKeyAndAssert(
+  aggregateId: number,
+  publicPath: string,
+  existingToken: string,
+): Promise<void> {
+  // 4.33.1 起新建聚合首枚密钥写普通行（isLegacy=false），不再复用旧令牌迁移语义
+  const keys = (await (await api.get(`/api/v1/aggregates/${aggregateId}/keys`)).json()) as {
+    data: Array<{ id: number; isLegacy: boolean }>;
+  };
+  const initial = keys.data.find((item) => !item.isLegacy);
+  expect(initial?.id, '创建时提交的 accessToken 应写为首枚普通密钥').toBeGreaterThan(0);
+  expect(
+    keys.data.some((item) => item.isLegacy),
+    '新建聚合不应产生旧密钥',
+  ).toBe(false);
+  const keyId = initial?.id;
+  const rotated = await api.post(`/api/v1/aggregates/${aggregateId}/keys/${keyId}/rotate`, {
+    data: {},
+  });
+  expect(rotated.status(), await rotated.text()).toBe(200);
+  const newSecret = ((await rotated.json()) as { data: { secret: string } }).data.secret;
+  // 拿到新 secret 立即登记（与原顺序一致），保证后续断言失败时清理仍能覆盖。
+  fixtures.secrets.push(newSecret);
+  expect([401, 403, 404], '轮换后旧 token 应失效').toContain(
+    (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
+  );
+  expect((await api.get(`${publicPath}?token=${encodeURIComponent(newSecret)}`)).status()).toBe(
+    200,
+  );
+}
+
+test('SEC-12 非 profile 聚合已有密钥可被识别，轮换后链接同步', async ({ page }) => {
+  const existingToken = `R1-T-agg-existing-${uniqueSuffix()}`;
+  fixtures.secrets.push(existingToken);
+  const { aggregate, publicPath } = await createProtectedAggregate(existingToken);
   try {
-    expect([401, 403, 404], '已有密钥的聚合公开链接必须鉴权').toContain(
-      (await api.get(publicPath)).status(),
-    );
-    expect(
-      (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
-    ).toBe(200);
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginApi(page.request);
     await gotoHash(page, '#/aggregates?kind=rules');
@@ -505,29 +546,7 @@ test('SEC-12 非 profile 聚合已有密钥可被识别，轮换后链接同步'
     await expect(dialog).toBeHidden();
     await expectNoLeak(page, '已有密钥聚合');
 
-    // 4.33.1 起新建聚合首枚密钥写普通行（isLegacy=false），不再复用旧令牌迁移语义
-    const keys = (await (await api.get(`/api/v1/aggregates/${aggregate.id}/keys`)).json()) as {
-      data: Array<{ id: number; isLegacy: boolean }>;
-    };
-    const initial = keys.data.find((item) => !item.isLegacy);
-    expect(initial?.id, '创建时提交的 accessToken 应写为首枚普通密钥').toBeGreaterThan(0);
-    expect(
-      keys.data.some((item) => item.isLegacy),
-      '新建聚合不应产生旧密钥',
-    ).toBe(false);
-    const keyId = initial?.id;
-    const rotated = await api.post(`/api/v1/aggregates/${aggregate.id}/keys/${keyId}/rotate`, {
-      data: {},
-    });
-    expect(rotated.status(), await rotated.text()).toBe(200);
-    const newSecret = ((await rotated.json()) as { data: { secret: string } }).data.secret;
-    fixtures.secrets.push(newSecret);
-    expect([401, 403, 404], '轮换后旧 token 应失效').toContain(
-      (await api.get(`${publicPath}?token=${encodeURIComponent(existingToken)}`)).status(),
-    );
-    expect((await api.get(`${publicPath}?token=${encodeURIComponent(newSecret)}`)).status()).toBe(
-      200,
-    );
+    await rotateFirstKeyAndAssert(aggregate.id, publicPath, existingToken);
   } finally {
     const removedAgg = await deleteEntity(api, `${BASE_PATH}/api/v1/aggregates/${aggregate.id}`);
     expect([200, 204, 404]).toContain(removedAgg.status);

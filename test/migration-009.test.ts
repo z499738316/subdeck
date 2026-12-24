@@ -14,6 +14,12 @@ import { encryptCiphertext, generateSecretKey, sha256File } from '../src/platfor
 import { readMigrations } from '../src/platform/migrations/runner.js';
 import { FORBIDDEN_SQL_KEYWORDS, sqlWords } from '../src/platform/migrations/sql-guard.js';
 import { PlatformError } from '../src/platform/errors.js';
+import {
+  MIGRATION_COUNT,
+  MIGRATION_VERSIONS,
+  FULL_CHAIN_TABLE_COUNT,
+  tablesAt,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SQL_DIR = path.join(ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
@@ -121,7 +127,7 @@ function seed008(t: TestContext) {
   const before = initDb({ dataDir, migrationsDir: oldMigrationsDir(t) });
   try {
     seedBaselineRows(before.db, key);
-    assert.equal(tableNames(before.db).length, 55);
+    assert.equal(tableNames(before.db).length, tablesAt('008'));
     assert.equal(columns(before.db, 'aggregate_access_keys').includes('budget_json'), false);
     assert.equal(columns(before.db, 'mcp_aggregations').includes('revision'), false);
     assert.equal(tableNames(before.db).includes('mcp_aggregation_versions'), false);
@@ -146,7 +152,7 @@ function assertLegacyUnchanged(db: Database, seed: ReturnType<typeof seed008>) {
 }
 
 function assertNewSchemaObjects(db: Database) {
-  assert.equal(tableNames(db).length, 59);
+  assert.equal(tableNames(db).length, FULL_CHAIN_TABLE_COUNT);
   assert.equal(tableNames(db).includes('plugins'), false);
   assert.equal(tableNames(db).includes('plugin_aggregate_bindings'), false);
   assert.equal(tableNames(db).includes('mcp_aggregation_versions'), true);
@@ -183,7 +189,7 @@ test('AC-16 009 只追加：008 基线升级数据不变、新对象默认值正
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['009', '010', '011', '012', '013', '014'],
+      MIGRATION_VERSIONS.slice(8),
     );
     assert.deepEqual(
       upgraded.skipped.map((item) => item.version),
@@ -199,7 +205,7 @@ test('AC-16 009 只追加：008 基线升级数据不变、新对象默认值正
     assert.deepEqual(again.applied, []);
     assert.deepEqual(
       again.skipped.map((item) => item.version),
-      [...OLD_VERSIONS, '009', '010', '011', '012', '013', '014'],
+      [...MIGRATION_VERSIONS],
     );
     assertNewSchema(again.db);
   } finally {
@@ -213,7 +219,7 @@ test('AC-16 空库应用 001–010 且再次 initDb 幂等', (t) => {
   try {
     assert.deepEqual(
       first.applied.map((item) => item.version),
-      [...OLD_VERSIONS, '009', '010', '011', '012', '013', '014'],
+      [...MIGRATION_VERSIONS],
     );
     assertNewSchemaObjects(first.db);
   } finally {
@@ -222,7 +228,7 @@ test('AC-16 空库应用 001–010 且再次 initDb 幂等', (t) => {
   const second = initDb({ dataDir, migrationsDir: SQL_DIR });
   try {
     assert.deepEqual(second.applied, []);
-    assert.equal(second.skipped.length, 14);
+    assert.equal(second.skipped.length, MIGRATION_COUNT);
   } finally {
     second.db.close();
   }
@@ -243,7 +249,7 @@ test('AC-16 旧迁移集（001–008）面对 009 库 fail-fast 且不改库', (
   try {
     assert.equal(
       (check.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n,
-      14,
+      15,
     );
   } finally {
     check.close();
@@ -275,7 +281,7 @@ test('AC-16 备份/恢复往返包含 009 新表/列数据且 manifest 计数一
   createBackup({ dataDir, backupDir, appVersion: '4.22.0' });
   const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.integrity.integrity, 'ok');
-  assert.equal(manifest.table_count, 59);
+  assert.equal(manifest.table_count, FULL_CHAIN_TABLE_COUNT);
   assert.equal(manifest.row_counts.mcp_aggregation_versions, 1);
   const target = path.join(tempDir(t, 'restore'), 'data');
   fs.mkdirSync(target, { recursive: true });
@@ -285,7 +291,7 @@ test('AC-16 备份/恢复往返包含 009 新表/列数据且 manifest 计数一
   const check = initDb({ dataDir: target, migrationsDir: SQL_DIR });
   try {
     assert.deepEqual(check.applied, []);
-    assert.equal(check.skipped.length, 14);
+    assert.equal(check.skipped.length, MIGRATION_COUNT);
     const version = check.db
       .prepare(
         'SELECT version_no, content_hash FROM mcp_aggregation_versions WHERE aggregation_id = 1',
@@ -315,12 +321,12 @@ test('AC-16 回滚演练：009 升级前成对备份可恢复到 007/008 等价�
   const backupDir = path.join(tempDir(t, 'pre009-backup'), 'bundle');
   createBackup({ dataDir: seed.dataDir, backupDir, appVersion: '4.22.0' });
   const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, 'manifest.json'), 'utf8'));
-  assert.equal(manifest.table_count, 55);
+  assert.equal(manifest.table_count, tablesAt('008'));
   assert.equal(manifest.secret_key.present, true);
   const upgraded = initDb({ dataDir: seed.dataDir, migrationsDir: SQL_DIR });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['009', '010', '011', '012', '013', '014'],
+    MIGRATION_VERSIONS.slice(8),
   );
   upgraded.db.close();
   const rollbackDir = path.join(tempDir(t, 'rollback'), 'data');
@@ -328,7 +334,7 @@ test('AC-16 回滚演练：009 升级前成对备份可恢复到 007/008 等价�
   restoreBackup({ backupDir, dataDir: rollbackDir, force: true });
   const db = new Database(path.join(rollbackDir, 'subdeck.db'), { readOnly: true });
   try {
-    assert.equal(tableNames(db).length, 55);
+    assert.equal(tableNames(db).length, tablesAt('008'));
     assert.equal(tableNames(db).includes('mcp_aggregation_versions'), false);
     assert.equal(columns(db, 'aggregate_access_keys').includes('budget_json'), false);
     assert.equal(columns(db, 'mcp_aggregations').includes('revision'), false);
@@ -351,7 +357,7 @@ test('AC-16 回滚演练：009 升级前成对备份可恢复到 007/008 等价�
 
 test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA、校验和稳定', () => {
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 14);
+  assert.equal(migrations.length, MIGRATION_COUNT);
   const last = migrations[8];
   assert.equal(last.version, '009');
   assert.equal(last.name, 'key_budgets_mcp_versions');
@@ -389,7 +395,7 @@ test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA
     'key_budgets_mcp_versions',
     '010_plugins.sql',
     '012_drop_l1_plugins.sql',
-    '001–014',
+    '001–015',
     '### mcp_aggregation_versions',
     '### host_plugins',
     'budget_json',

@@ -1,6 +1,6 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 222 条操作（B3a 39 + B3b 65 + B3c 19 + B4 36 + B5a 1 + B5b 41 + 插件宿主 L2 20 + PAT purge 1；L1 10 操作已于 4.26.0 移除）、公开集合 5、无 csrf:false、
+ * 226 条操作（B3a 39 + B3b 69 + B3c 19 + B4 36 + B5a 1 + B5b 41 + 插件宿主 L2 20 + PAT purge 1；L1 10 操作已于 4.26.0 移除）、公开集合 5、无 csrf:false、
  * 旧路径 404、405+Allow、响应 schema 严格。4.1 起只注册根路径，无 /deck 副本。
  */
 import assert from 'node:assert/strict';
@@ -15,6 +15,7 @@ import type { BuiltApp, RouteManifestEntry } from '../src/composition/fastify-ap
 import { buildApp } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
+import { API_ROUTES_COUNT, OPENAPI_OPERATIONS } from './helpers/structure-baseline.ts';
 
 type InjectedResponse = {
   statusCode: number;
@@ -216,7 +217,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 222);
+    assert.equal(operations, OPENAPI_OPERATIONS);
     assert.equal(doc.servers, undefined);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     assert.equal(doc.info.version, pkg.version);
@@ -234,8 +235,8 @@ function assertRootManifest(app: { routeManifest: ManifestRoute[] }): ManifestRo
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
-  assert.equal(root.length, 222);
-  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, 224);
+  assert.equal(root.length, API_ROUTES_COUNT);
+  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, API_ROUTES_COUNT + 2);
   assert.equal(
     app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
@@ -298,7 +299,7 @@ function assertResponseSchemas(root: ManifestRoute[]): void {
   }
 }
 
-test('路由集合：根 224（222 操作 + 2 HEAD 别名）、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：根 228（226 操作 + 2 HEAD 别名）、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
   const context = (await createB3aApp()) as B3aContext;
   t.after(() => closeB3a(context));
   const root = assertRootManifest(context.app);

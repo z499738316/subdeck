@@ -20,6 +20,7 @@ import { AI_TOOL_REGISTRY } from '../src/modules/ai-tools/core.js';
 import { createBuiltinService } from '../src/modules/b5b/mcp/profiles.js';
 import { createFixture, removeDir, sha256File, sha256Text } from './fixtures/2.10.2/seed.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
+import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type HttpResult = Awaited<ReturnType<B5bContext['request']>>;
@@ -140,12 +141,12 @@ function openReadOnly(filePath: string) {
   return new Database(filePath, { readOnly: true });
 }
 
-test('B5b-AC-08：3.0 baseline 56 表、10 张 mcp 表列数与 integrity_check', (t: TestContext) => {
+test('B5b-AC-08：3.0 baseline 57 表、10 张 mcp 表列数与 integrity_check', (t: TestContext) => {
   const dir = makeTempDir(t, 'subdeck-b5b-data-baseline-');
   const { db } = initDb({ dataDir: dir });
   try {
     const tables = listTables(db);
-    assert.equal(tables.length, 59);
+    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT);
     assert.ok(tables.includes('schema_migrations'), '缺少 schema_migrations');
     // 无新增 mcp 功能表：集合与 9 张清单完全一致；
     // 4.5.0 的 mcp_aggregate_expiry_notice_state 是通知去重状态表，不计入 mcp 功能表。
@@ -365,7 +366,7 @@ function assertMigratedDerived(targetDb: Database, fixture: Fixture) {
 
 test('B5b-AC-08：2.10.2 迁移保留 8 张 mcp 资产表、重置缓存与 marker、密文可解', (t: TestContext) => {
   const { fixture, targetDb, fixtureDb } = migrateFixture(t);
-  assert.equal(listTables(targetDb).length, 59);
+  assert.equal(listTables(targetDb).length, FULL_CHAIN_TABLE_COUNT);
   assert.equal(requireRow(targetDb, 'PRAGMA integrity_check').integrity_check, 'ok');
 
   // 8 张 copy 表计数与源一致。

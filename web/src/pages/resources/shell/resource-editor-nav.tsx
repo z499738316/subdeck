@@ -34,6 +34,9 @@ export function ResourceEditorNav({
           <TabsTrigger
             key={item.id}
             value={item.id}
+            // panel id 由 ResourceEditorShell 的 SectionPanels 渲染（editor-section-<id>）；
+            // 显式指定 aria-controls，避免 Radix 自动生成指向不存在元素的值。
+            aria-controls={`editor-section-${item.id}`}
             data-testid={`tab-${item.id}`}
             onFocus={scrollIntoViewOnFocus}
           >

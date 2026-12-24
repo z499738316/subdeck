@@ -10,6 +10,12 @@ import { fileURLToPath } from 'node:url';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
 import { seedAiResource } from './helpers/b3b-seed.ts';
+import {
+  API_ROUTES_COUNT,
+  OPENAPI_OPERATIONS,
+  OPENAPI_PATHS,
+  routeSubset,
+} from './helpers/structure-baseline.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type HttpResult = {
@@ -108,26 +114,26 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：根 224（222 操作 + 2 HEAD 别名）、B3b 恰 65、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：根 228（226 操作 + 2 HEAD 别名）、B3b 恰 69、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = (await createB3bApp()) as Context;
   t.after(() => closeB3b(ctx));
   const apiRoutes = (ctx.app.routeManifest as ManifestRoute[]).filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  assert.equal(apiRoutes.length, 222);
+  assert.equal(apiRoutes.length, API_ROUTES_COUNT);
   assert.equal(
     apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
       .length,
-    224,
+    API_ROUTES_COUNT + 2,
   );
   assert.equal(
     ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
     '4.1 起不得注册 /deck 副本',
   );
-  assert.equal(API_ROUTES.length, 222);
+  assert.equal(API_ROUTES.length, API_ROUTES_COUNT);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
-  assert.equal(b3bOps.length, 65);
+  assert.equal(b3bOps.length, routeSubset('b3b').operations);
   const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
   assert.deepEqual([...new Set(headRoutes.map((route) => route.url))].sort(), [
     '/api/v1/hosts/:id/install-script',
@@ -249,6 +255,8 @@ const EXPECTED_RATE_ROUTES = new Set([
   'POST /api/v1/resources/:id/tvbox-templates/preview',
   'POST /api/v1/aggregates/preview',
   'POST /api/v1/aggregates/:id/links',
+  'POST /api/v1/aggregates/:id/speedtest',
+  'POST /api/v1/aggregates/:id/speedtest/retest',
   'POST /api/v1/aggregates/:id/actions/prepare-links',
   'POST /api/v1/aggregates/:id/keys/:keyId/link',
   'POST /api/v1/subscriptions/preview',
@@ -311,7 +319,7 @@ function collectRateLimitedRoutes(routeManifest: ManifestRoute[]) {
 
 function assertMcpRateLimits(routeManifest: ManifestRoute[]) {
   const mcpRoutes = routeManifest.filter((route) => route.url.startsWith('/api/v1/mcp/'));
-  assert.equal(mcpRoutes.length, 41);
+  assert.equal(mcpRoutes.length, routeSubset('b5bMcp').operations);
   for (const route of mcpRoutes) {
     assert.ok(route.config?.rateLimit, `${route.url} 缺少 rateLimit`);
     assert.equal(route.config.rateLimit.key, 'ip', `${route.url} 限流键必须为 ip`);
@@ -347,15 +355,15 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   await assertRateLimitExhaustion(ctx, pathname);
 });
 
-test('OpenAPI committed 产物：172 路径/222 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：175 路径/226 操作、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).reduce(
     (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 172);
-  assert.equal(operations, 222);
+  assert.equal(Object.keys(doc.paths).length, OPENAPI_PATHS);
+  assert.equal(operations, OPENAPI_OPERATIONS);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(doc.info.version, pkg.version);
   assert.equal(

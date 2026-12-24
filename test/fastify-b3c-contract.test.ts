@@ -9,6 +9,12 @@ import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js'
 import { closeB3c, createB3cApp, json } from './helpers/b3c-app.ts';
 import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c-stubs.ts';
 import { bookSource, seedBookSourceResource } from './helpers/b3c-seed.ts';
+import {
+  API_ROUTES_COUNT,
+  OPENAPI_OPERATIONS,
+  OPENAPI_PATHS,
+  routeSubset,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const B3C_PREFIXES = [
@@ -66,20 +72,20 @@ async function makeApp(t: TestContext): Promise<B3cContext> {
   return ctx as B3cContext;
 }
 
-test('registry：222 操作/172 路径，B3c 恰 18，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
-  assert.equal(API_ROUTES.length, 222);
+test('registry：226 操作/175 路径，B3c 恰 18，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+  assert.equal(API_ROUTES.length, API_ROUTES_COUNT);
   const b3c = API_ROUTES.filter((route) => isB3c(route.path));
-  assert.equal(b3c.length, 19);
-  assert.equal(new Set(b3c.map((route) => route.path)).size, 18);
+  assert.equal(b3c.length, routeSubset('b3c').operations);
+  assert.equal(new Set(b3c.map((route) => route.path)).size, routeSubset('b3c').paths);
   const ctx = await makeApp(t);
   const apiRoutes = ctx.app.routeManifest.filter(
     (route) => route.url.startsWith('/api/v1/') && (route.config as RouteConfig)?.external !== true,
   );
-  assert.equal(apiRoutes.length, 222);
+  assert.equal(apiRoutes.length, API_ROUTES_COUNT);
   assert.equal(
     apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
       .length,
-    224,
+    API_ROUTES_COUNT + 2,
   );
   assert.equal(
     ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
@@ -188,15 +194,15 @@ test('Location 指向 /api/v1 当前前缀', async (t) => {
   await ctx.request('POST', `/api/v1/check-runs/${json(root).data.id}/actions/cancel`);
 });
 
-test('OpenAPI：172 路径/222 操作（B3c 18 路径/19 操作）、无 /deck、CSV content、pricing 恰一条', () => {
+test('OpenAPI：175 路径/226 操作（B3c 18 路径/19 操作）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.keys(doc.paths).reduce(
     (sum: number, pathname: string) => sum + Object.keys(doc.paths[pathname]).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 172);
-  assert.equal(operations, 222);
+  assert.equal(Object.keys(doc.paths).length, OPENAPI_PATHS);
+  assert.equal(operations, OPENAPI_OPERATIONS);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,
@@ -213,7 +219,7 @@ test('OpenAPI：172 路径/222 操作（B3c 18 路径/19 操作）、无 /deck�
       relative.startsWith('/api/v1/ai/models/actions/')
     );
   });
-  assert.equal(b3cPaths.length, 18);
+  assert.equal(b3cPaths.length, routeSubset('b3c').paths);
   const exportResponse = doc.paths['/api/v1/check-runs/{id}/export'].get.responses['200'];
   assert.ok(exportResponse.content['text/csv']);
   const componentDetails = Object.keys(
