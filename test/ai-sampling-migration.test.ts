@@ -13,6 +13,11 @@ import { restoreBackup } from '../src/platform/restore.js';
 import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { applyMigrations, readMigrations } from '../src/platform/migrations/runner.js';
+import {
+  MIGRATION_COUNT,
+  MIGRATION_VERSIONS,
+  tableColumnCount,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SQL_DIR = path.join(ROOT, 'dist/src/platform/migrations/sql');
@@ -44,7 +49,7 @@ function oldMigrationsDir(t: TestContext) {
 
 function assertFreshSamplesSchema(db: ReturnType<typeof initDb>['db']) {
   const columns = db.prepare('PRAGMA table_info(ai_request_samples)').all();
-  assert.equal(columns.length, 33);
+  assert.equal(columns.length, tableColumnCount('ai_request_samples'));
   const sqlRow = db
     .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_request_samples'")
     .get();
@@ -81,22 +86,7 @@ test('空库应用 007–009：表/索引/CHECK、记录与幂等', (t) => {
   try {
     assert.deepEqual(
       first.applied.map((item) => item.version),
-      [
-        '001',
-        '002',
-        '003',
-        '004',
-        '005',
-        '006',
-        '007',
-        '008',
-        '009',
-        '010',
-        '011',
-        '012',
-        '013',
-        '014',
-      ],
+      [...MIGRATION_VERSIONS],
     );
     assertFreshSamplesSchema(first.db);
   } finally {
@@ -105,7 +95,7 @@ test('空库应用 007–009：表/索引/CHECK、记录与幂等', (t) => {
   const second = initDb({ dataDir });
   try {
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skipped.length, 14);
+    assert.equal(second.skipped.length, MIGRATION_COUNT);
   } finally {
     second.db.close();
   }
@@ -153,7 +143,7 @@ test('4.10.0 等价库升级：只应用 007–009，既有数据逐行不变、
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['007', '008', '009', '010', '011', '012', '013', '014'],
+      ['007', '008', '009', '010', '011', '012', '013', '014', '015'],
     );
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM aggregates ORDER BY id').all(), aggregates);
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM settings ORDER BY key').all(), settings);
@@ -176,7 +166,7 @@ test('旧迁移集面对 007 库：MIGRATION_FILE_MISSING fail-fast，库不被�
   );
   const check = initDb({ dataDir });
   try {
-    assert.equal(check.skipped.length, 14);
+    assert.equal(check.skipped.length, MIGRATION_COUNT);
   } finally {
     check.db.close();
   }
@@ -216,7 +206,7 @@ test('迁移 runner 幂等：二次 apply 记录不变', (t) => {
   const databasePath = path.join(makeTempDir(t, 'subdeck-sampling-cli-'), 'subdeck.db');
   const first = applyMigrations({ databasePath, migrationsDir: SQL_DIR });
   const second = applyMigrations({ databasePath, migrationsDir: SQL_DIR });
-  assert.equal(first.applied.length, 14);
+  assert.equal(first.applied.length, MIGRATION_COUNT);
   assert.equal(second.applied.length, 0);
-  assert.equal(second.skipped.length, 14);
+  assert.equal(second.skipped.length, MIGRATION_COUNT);
 });

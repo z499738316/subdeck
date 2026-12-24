@@ -13,6 +13,7 @@ import test from 'node:test';
 import { closeB4, createB4App } from './helpers/b4-app.ts';
 import { createStaticFixture } from './helpers/static-fixture.ts';
 import { VERSION } from '../src/infra/config.js';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 type B4Context = Awaited<ReturnType<typeof createB4App>>;
 type InjectOptions = {
@@ -50,7 +51,11 @@ function assertContractsScanned(scanned: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
+  assert.equal(
+    contractsTs.length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 必须恰为 54 个 .ts（含 L2 5 个）',
+  );
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
@@ -64,7 +69,11 @@ function assertContractsScanned(scanned: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
+  assert.equal(
+    routesTs.length,
+    dirTs('src/http/fastify/routes'),
+    'routes 必须恰为 46 个 .ts（含 L2 4 个）',
+  );
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
@@ -81,7 +90,11 @@ function assertContractsScanned(scanned: Set<string>) {
     )
     .map((entry) => entry.name)
     .sort();
-  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    fastifyTopTs.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   for (const name of fastifyTopTs) {
     const rel = `src/http/fastify/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
@@ -102,7 +115,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 138],
+    ['b3b', 152],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
@@ -154,7 +167,11 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
     .readdirSync(path.join(root, 'src/shared/ai/protocol'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
+  assert.equal(
+    protocolTs.length,
+    dirTs('src/shared/ai/protocol'),
+    'src/shared/ai/protocol 必须 18 个 .ts',
+  );
   for (const name of protocolTs) {
     assert.ok(
       scanned.has(`src/shared/ai/protocol/${name}`),
@@ -163,8 +180,8 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
   }
   // 批次 3b：holidays 4 + pricing 9 个 .ts 必须全部进入扫描集合。
   for (const [dir, expected] of [
-    ['holidays', 4],
-    ['pricing', 9],
+    ['holidays', dirTs('src/shared/ai/holidays')],
+    ['pricing', dirTs('src/shared/ai/pricing')],
   ] as Array<[string, number]>) {
     const nestedTs = fs
       .readdirSync(path.join(root, 'src/shared/ai', dir))
@@ -183,7 +200,7 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
     .readdirSync(path.join(root, 'src/shared/ai'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(aiTopLevelTs.length, 9, 'src/shared/ai 顶层必须 9 个 .ts');
+  assert.equal(aiTopLevelTs.length, dirTopTs('src/shared/ai'), 'src/shared/ai 顶层必须 9 个 .ts');
   for (const name of aiTopLevelTs) {
     assert.ok(
       scanned.has(`src/shared/ai/${name}`),

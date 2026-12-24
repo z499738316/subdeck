@@ -15,6 +15,7 @@ import {
   type JsonRecord,
   type SubscriptionHostHarness,
 } from './helpers/plugin-host-subscriptions.ts';
+import { MIGRATION_LATEST } from './helpers/structure-baseline.ts';
 
 const C0 = 'proxies:\n- name: zz-ps-node-c0\n  type: ss\n';
 const C1 = 'proxies:\n- name: zz-ps-node-c1\n  type: ss\n';
@@ -436,7 +437,7 @@ async function assertOnlineRestoreEmpty(
     .prepare('SELECT version FROM schema_migrations ORDER BY version')
     .all()
     .map((row) => String((row as { version?: unknown }).version));
-  assert.equal(migrations.at(-1), '014');
+  assert.equal(migrations.at(-1), MIGRATION_LATEST);
   assert.equal(fs.existsSync(path.join(target, 'substore')), false);
 }
 
@@ -570,7 +571,7 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all()
       .map((row) => String((row as { version?: unknown }).version));
-    assert.equal(versions.at(-1), '014');
+    assert.equal(versions.at(-1), '015');
     assert.equal(versions.includes('011'), true);
   } finally {
     db.close();

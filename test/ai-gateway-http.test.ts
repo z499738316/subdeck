@@ -1052,32 +1052,94 @@ function handleMockChatPart5(res: http.ServerResponse, origin: string) {
     });
     return;
   }
+  if (upstreamMode === 'chat-reasoning-json') {
+    handleMockChatReasoningJson(res);
+    return;
+  }
+  if (upstreamMode === 'chat-reasoning-sse') {
+    handleMockChatReasoningSse(res);
+    return;
+  }
   if (upstreamMode === 'chat-sse-usage-penultimate') {
-    // AI 日志 e2e 专用：usage 出现在倒数第二帧（部分上游的行为），
-    // 验证逐帧 last-wins 采集不依赖 usage 一定在最后一帧。
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.end(
-      `data: ${JSON.stringify({
-        id: 'chatcmpl-usage',
-        object: 'chat.completion.chunk',
-        choices: [{ index: 0, delta: { content: 'po' }, finish_reason: null }],
-      })}\n\n` +
-        `data: ${JSON.stringify({
-          id: 'chatcmpl-usage',
-          object: 'chat.completion.chunk',
-          choices: [],
-          usage: { prompt_tokens: 10, completion_tokens: 5 },
-        })}\n\n` +
-        `data: ${JSON.stringify({
-          id: 'chatcmpl-usage',
-          object: 'chat.completion.chunk',
-          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-        })}\n\n` +
-        'data: [DONE]\n\n',
-    );
+    handleMockChatUsagePenultimate(res);
     return;
   }
   handleMockChatPart6(res, origin);
+}
+
+function handleMockChatReasoningJson(res: http.ServerResponse) {
+  // A29：非流式 OpenAI 上游返回 reasoning_content，Anthropic 客户端应看到 thinking 块。
+  sendJson(res, 200, {
+    id: 'chatcmpl-reasoning',
+    object: 'chat.completion',
+    model: 'gpt-mock-real',
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: 'assistant',
+          content: '答案是 4',
+          reasoning_content: '先算 2+2',
+        },
+        finish_reason: 'stop',
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5 },
+  });
+}
+
+function handleMockChatReasoningSse(res: http.ServerResponse) {
+  // A29：流式 OpenAI 上游 reasoning_content 增量 → Anthropic thinking_delta。
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.end(
+    `data: ${JSON.stringify({
+      id: 'chatcmpl-reasoning-sse',
+      object: 'chat.completion.chunk',
+      choices: [
+        {
+          index: 0,
+          delta: { role: 'assistant', reasoning_content: '先算' },
+          finish_reason: null,
+        },
+      ],
+    })}\n\n` +
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-reasoning-sse',
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: { reasoning_content: ' 2+2' }, finish_reason: null }],
+      })}\n\n` +
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-reasoning-sse',
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: { content: '答案是 4' }, finish_reason: 'stop' }],
+      })}\n\n` +
+      'data: [DONE]\n\n',
+  );
+}
+
+function handleMockChatUsagePenultimate(res: http.ServerResponse) {
+  // AI 日志 e2e 专用：usage 出现在倒数第二帧（部分上游的行为），
+  // 验证逐帧 last-wins 采集不依赖 usage 一定在最后一帧。
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.end(
+    `data: ${JSON.stringify({
+      id: 'chatcmpl-usage',
+      object: 'chat.completion.chunk',
+      choices: [{ index: 0, delta: { content: 'po' }, finish_reason: null }],
+    })}\n\n` +
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-usage',
+        object: 'chat.completion.chunk',
+        choices: [],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      })}\n\n` +
+      `data: ${JSON.stringify({
+        id: 'chatcmpl-usage',
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+      })}\n\n` +
+      'data: [DONE]\n\n',
+  );
 }
 
 function handleMockChatPart6(res: http.ServerResponse, origin: string) {
@@ -5321,6 +5383,200 @@ test('D-01 转换：Anthropic 入站 + OpenAI 上游，非流式与合成 SSE �
   assert.equal(streamRow.detail.upstream_response_model, 'gpt-mock-real');
   assertNoSecrets(streamRow);
 });
+
+/** A29 专用资源：OpenAI 上游 + Anthropic 入站（独立 slug，不依赖其他用例创建顺序）。 */
+let a29Ready: Promise<void> | null = null;
+function createA29Resources(): Promise<void> {
+  a29Ready = a29Ready || createA29Aggregates();
+  return a29Ready;
+}
+
+/** 创建一个 A29 ai_model 资源 + 聚合，返回聚合创建断言。 */
+async function createA29Aggregate(
+  name: string,
+  resourceSlug: string,
+  aggregateSlug: string,
+  protocol: 'openai' | 'anthropic',
+): Promise<void> {
+  const resource = await api('/api/v1/resources', {
+    method: 'POST',
+    body: {
+      name,
+      slug: resourceSlug,
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol,
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['client-model', 'mock-model'], type: 'chat' }],
+        auth: protocol === 'openai' ? 'bearer' : 'x-api-key',
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/v1/aggregates', {
+    method: 'POST',
+    body: {
+      name: `${name} Aggregate`,
+      slug: aggregateSlug,
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: {
+        modelIds: [resource.json.data.resource.id],
+        strategy: 'first',
+        failover: false,
+      },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+}
+
+async function createA29Aggregates(): Promise<void> {
+  // A29 count_tokens 对照资源：Anthropic 上游（mock /v1/messages/count_tokens → 231），
+  // 独立 slug，避免其他用例的失败冷却让转发回退本地估算。
+  await createA29Aggregate(
+    'A29 Reasoning Mock',
+    'a29-conv-openai',
+    'http-ai-a29-reasoning',
+    'openai',
+  );
+  await createA29Aggregate(
+    'A29 CountTokens Mock',
+    'a29-ct-anthropic',
+    'http-ai-a29-count',
+    'anthropic',
+  );
+}
+
+test('A29 HTTP 网关：OpenAI 上游 reasoning_content 转为 thinking（流式与非流式）', async () => {
+  await createA29Resources();
+  const slug = 'http-ai-a29-reasoning';
+  // ① 非流式：content[0] 为 thinking 块，无 signature。
+  upstreamMode = 'chat-reasoning-json';
+  const plain = await gateway('/v1/messages', {
+    method: 'POST',
+    slug,
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: '2+2=?' }],
+    },
+  });
+  assert.equal(plain.response.status, 200, plain.text);
+  assert.equal(plain.json.type, 'message');
+  assert.equal(plain.json.content[0].type, 'thinking');
+  assert.equal(plain.json.content[0].thinking, '先算 2+2');
+  assert.equal('signature' in plain.json.content[0], false);
+  assert.equal(plain.json.content[1].type, 'text');
+  assert.equal(plain.json.content[1].text, '答案是 4');
+
+  // ② 流式：thinking_delta 增量、无 signature_delta。
+  upstreamMode = 'chat-reasoning-sse';
+  const streamed = await gateway('/v1/messages', {
+    method: 'POST',
+    slug,
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      stream: true,
+      messages: [{ role: 'user', content: '2+2=?' }],
+    },
+  });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  const thinkingDeltas = streamed.text
+    .split('\n\n')
+    .filter((block) => block.includes('"thinking_delta"'))
+    .map((block) =>
+      JSON.parse(
+        block
+          .split('\n')
+          .find((l) => l.startsWith('data:'))!
+          .slice(5),
+      ),
+    );
+  assert.deepEqual(
+    thinkingDeltas.map((frame) => frame.delta.thinking),
+    ['先算', ' 2+2'],
+  );
+  assert.doesNotMatch(streamed.text, /signature_delta/, '合成流不得出现 signature_delta');
+  const textDelta = streamed.text.split('\n\n').find((block) => block.includes('"text_delta"'));
+  assert.ok(textDelta);
+  assert.match(textDelta, /答案是 4/);
+});
+
+test('A29 HTTP 网关：请求侧 thinking/redacted_thinking 不下发 OpenAI 上游，count_tokens 不变', async () => {
+  await createA29Resources();
+  const slug = 'http-ai-a29-reasoning';
+  upstreamMode = 'chat-usage-ok';
+  const thinkingMessages = [
+    {
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: '内部推理', signature: 'SIG-ABC' },
+        { type: 'redacted_thinking', data: 'xxxx' },
+        { type: 'text', text: '继续' },
+      ],
+    },
+    { role: 'user', content: 'hi' },
+  ];
+  const result = await gateway('/v1/messages', {
+    method: 'POST',
+    slug,
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', max_tokens: 100, messages: thinkingMessages },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assertThinkingStripped(lastRequest().body);
+  assert.match(JSON.stringify(lastRequest().body.messages), /继续/, '正文正常下发');
+
+  // count_tokens 请求与响应保持现状（thinking: disabled、生成参数剥离不回归）。
+  // 使用 A29 专属 Anthropic 上游聚合，避免其他用例的失败冷却干扰转发判定。
+  upstreamMode = 'ok';
+  const body = {
+    model: 'client-model',
+    max_tokens: 100,
+    stream: true,
+    messages: [{ role: 'user', content: 'hello' }],
+  };
+  const count = await gateway('/v1/messages/count_tokens', {
+    method: 'POST',
+    slug: 'http-ai-a29-count',
+    headers: { 'x-access-token': TOKEN },
+    body,
+  });
+  assert.equal(count.response.status, 200, count.text);
+  assert.deepEqual(count.json, { input_tokens: 231 });
+  assert.equal(lastRequest().url, '/v1/messages/count_tokens');
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
+});
+
+/** 断言转发到 OpenAI 上游的请求体不含 thinking/redacted_thinking 内容与签名。 */
+function assertThinkingStripped(sent: Record<string, unknown>) {
+  const messages = sent.messages as Array<{ role: string; content: unknown }> | undefined;
+  assert.ok(Array.isArray(messages));
+  const assistantMessage = messages.find((m) => m.role === 'assistant');
+  assert.ok(assistantMessage, 'assistant 消息仍在请求中');
+  assert.equal(
+    JSON.stringify(assistantMessage.content).includes('内部推理'),
+    false,
+    'thinking 内容不得下发 OpenAI 上游',
+  );
+  assert.equal(
+    JSON.stringify(assistantMessage.content).includes('SIG-ABC'),
+    false,
+    'thinking 签名不得下发',
+  );
+  assert.equal(
+    JSON.stringify(sent).includes('redacted_thinking'),
+    false,
+    'redacted_thinking 块不得下发',
+  );
+}
 
 test('D-01 转换：OpenAI 入站 + Anthropic 上游，非流式与合成 SSE 的 model 均为对外名', async () => {
   const path = '/ai/http-ai/v1/chat/completions';

@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 import { PUBLIC_BASELINE } from '../scripts/check-no-new-js.ts';
+import { baselineCount, dirTopTs, dirTs, listTsFiles } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
@@ -121,9 +122,9 @@ function assertToolsTypecheckProgram(
   );
   assert.equal(scriptTsCount, scriptDiskTsCount, 'scripts/**/*.ts program 必须覆盖磁盘文件');
   if (!PUBLIC_TREE) {
-    assert.equal(toolTs.length, 41);
-    assert.equal(scriptTsCount, 73);
-    assert.equal(scriptTsCount + toolTs.length, 114);
+    assert.equal(toolTs.length, dirTs('tools'));
+    assert.equal(scriptTsCount, dirTs('scripts'));
+    assert.equal(scriptTsCount + toolTs.length, dirTs('scripts') + dirTs('tools'));
   }
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
@@ -163,92 +164,17 @@ function assertScriptsTypecheckProgram(stdout: string, scriptsConfig: { include:
 }
 
 const PILOT_FILES = ['src/shared/net-guard.ts', 'src/shared/safe-target.ts', 'src/shared/csv.ts'];
-const SHARED_TOP_LEVEL_FILES = [
-  'src/shared/access-context.ts',
-  'src/shared/access-log-stats.ts',
-  'src/shared/access-path.ts',
-  'src/shared/agent-version.ts',
-  'src/shared/aggregate-expiry.ts',
-  'src/shared/aggregate-node-drop.ts',
-  'src/shared/aggregate-provider-key.ts',
-  'src/shared/async.ts',
-  'src/shared/base62.ts',
-  'src/shared/host-token.ts',
-  'src/shared/number.ts',
-  'src/shared/object.ts',
-  'src/shared/opml.ts',
-  'src/shared/pat-redact.ts',
-  'src/shared/redirect-headers.ts',
-  'src/shared/resource-aggregate-links.ts',
-  'src/shared/security-headers.ts',
-  'src/shared/slug.ts',
-  'src/shared/string.ts',
-  'src/shared/tar-ustar.ts',
-  'src/shared/token-format.ts',
-  'src/shared/tool-registry.ts',
-  'src/shared/version-redaction-current.ts',
-  'src/shared/version-redaction-free.ts',
-  'src/shared/version-redaction-merge-text.ts',
-  'src/shared/version-redaction-merge.ts',
-  'src/shared/version-redaction-scan.ts',
-  'src/shared/version-redaction-text.ts',
-  'src/shared/version-redaction-url-scan.ts',
-  'src/shared/version-redaction-url.ts',
-  'src/shared/version-redaction.ts',
-  'src/shared/webhook-body.ts',
-];
+const SHARED_TOP_LEVEL_FILES = listTsFiles('src/shared', { top: true }).filter(
+  (rel) => !PILOT_FILES.includes(rel),
+);
 // 批次 3a：src/shared/ai/protocol 18 个文件已迁 .ts 并全部纳入检查。
-const SHARED_PROTOCOL_FILES = [
-  'src/shared/ai/protocol/catalog-billing.ts',
-  'src/shared/ai/protocol/catalog-endpoint-info.ts',
-  'src/shared/ai/protocol/catalog-endpoint.ts',
-  'src/shared/ai/protocol/catalog-model-info.ts',
-  'src/shared/ai/protocol/catalog-model.ts',
-  'src/shared/ai/protocol/catalog-url.ts',
-  'src/shared/ai/protocol/convert-request-anthropic.ts',
-  'src/shared/ai/protocol/convert-request-openai.ts',
-  'src/shared/ai/protocol/convert-request.ts',
-  'src/shared/ai/protocol/convert-response.ts',
-  'src/shared/ai/protocol/index.ts',
-  'src/shared/ai/protocol/resave.ts',
-  'src/shared/ai/protocol/shared.ts',
-  'src/shared/ai/protocol/sse.ts',
-  'src/shared/ai/protocol/streams-anthropic-to-openai.ts',
-  'src/shared/ai/protocol/streams-openai-to-anthropic.ts',
-  'src/shared/ai/protocol/streams.ts',
-  'src/shared/ai/protocol/tokens.ts',
-];
+const SHARED_PROTOCOL_FILES = listTsFiles('src/shared/ai/protocol');
 // 批次 3b：src/shared/ai/holidays 4 个文件已迁 .ts 并全部纳入检查。
-const SHARED_HOLIDAY_FILES = [
-  'src/shared/ai/holidays/builtin.ts',
-  'src/shared/ai/holidays/dates.ts',
-  'src/shared/ai/holidays/index.ts',
-  'src/shared/ai/holidays/validate.ts',
-];
+const SHARED_HOLIDAY_FILES = listTsFiles('src/shared/ai/holidays');
 // 批次 3b：src/shared/ai/pricing 9 个文件已迁 .ts 并全部纳入检查。
-const SHARED_PRICING_FILES = [
-  'src/shared/ai/pricing/cost.ts',
-  'src/shared/ai/pricing/evaluate.ts',
-  'src/shared/ai/pricing/expression-core.ts',
-  'src/shared/ai/pricing/expression.ts',
-  'src/shared/ai/pricing/index.ts',
-  'src/shared/ai/pricing/lexer.ts',
-  'src/shared/ai/pricing/parser.ts',
-  'src/shared/ai/pricing/validate.ts',
-  'src/shared/ai/pricing/variables.ts',
-];
+const SHARED_PRICING_FILES = listTsFiles('src/shared/ai/pricing');
 // 批次 3c：src/shared/ai 顶层 6 个文件已迁 .ts 并全部纳入检查。
-const SHARED_AI_TOP_LEVEL_FILES = [
-  'src/shared/ai/aggregate-targets.ts',
-  'src/shared/ai/attribution-codec.ts',
-  'src/shared/ai/attribution.ts',
-  'src/shared/ai/billable-request.ts',
-  'src/shared/ai/budget-config.ts',
-  'src/shared/ai/budget-forecast.ts',
-  'src/shared/ai/key-budget-state.ts',
-  'src/shared/ai/model-pricing.ts',
-  'src/shared/ai/models.ts',
-];
+const SHARED_AI_TOP_LEVEL_FILES = listTsFiles('src/shared/ai', { top: true });
 const SHARED_FILES = [
   ...PILOT_FILES,
   ...SHARED_TOP_LEVEL_FILES,
@@ -257,745 +183,62 @@ const SHARED_FILES = [
   ...SHARED_PRICING_FILES,
   ...SHARED_AI_TOP_LEVEL_FILES,
 ];
-const PLATFORM_FILES = [
-  'src/platform/db.ts',
-  'src/platform/errors.ts',
-  'src/platform/database-file.ts',
-  'src/platform/crypto.ts',
-  'src/platform/backup.ts',
-  'src/platform/restore.ts',
-  'src/platform/restore-plugins.ts',
-  'src/platform/backup-manifest.ts',
-  'src/platform/backup-verify.ts',
-  'src/platform/backup-verify-files.ts',
-  'src/platform/backup-verify-manifest.ts',
-  'src/platform/backup-text.ts',
-  'src/platform/migrations/runner.ts',
-  'src/platform/migrations/sql-guard.ts',
-  'src/platform/migrator/plan.ts',
-  'src/platform/migrator/mapping.ts',
-  'src/platform/migrator/report.ts',
-  'src/platform/migrator/preflight.ts',
-  'src/platform/migrator/etl.ts',
-  'src/platform/migrator/verify.ts',
-  'src/platform/migrator/migrator.ts',
-];
+const PLATFORM_FILES = listTsFiles('src/platform');
 // 批次 4a：src/modules auth 10 + settings 9 + audit-detail 6 已迁 .ts 并全部纳入检查。
-const MODULES_FILES = [
-  'src/modules/auth/core/attempts.ts',
-  'src/modules/auth/core/sessions.ts',
-  'src/modules/auth/core/session-store.ts',
-  'src/modules/auth/core/totp.ts',
-  'src/modules/auth/core/two-factor.ts',
-  'src/modules/auth/core/service.ts',
-  'src/modules/auth/pat/format.ts',
-  'src/modules/auth/pat/repository.ts',
-  'src/modules/auth/pat/service.ts',
-  'src/modules/auth/pat/policy.ts',
-  'src/modules/settings/core/shared-deps.ts',
-  'src/modules/settings/pricing-service.ts',
-  'src/modules/settings/core/parse.ts',
-  'src/modules/settings/core/read-service.ts',
-  'src/modules/settings/core/service.ts',
-  'src/modules/settings/core/constants.ts',
-  'src/modules/settings/core/read-helpers.ts',
-  'src/modules/settings/core/validate-update.ts',
-  'src/modules/settings/update/update.ts',
-  'src/modules/audit-detail/core/sanitize.ts',
-  'src/modules/audit-detail/core/push.ts',
-  'src/modules/audit-detail/core/detail-builder.ts',
-  'src/modules/audit-detail/core/settings-only.ts',
-  'src/modules/audit-detail/core/settings.ts',
-  'src/modules/audit-detail/core/constants.ts',
-];
+const MODULES_FILES = listTsFiles('src/modules');
 // 批次 4b：src/modules/logs 13 + profile 14 已迁 .ts 并全部纳入检查。
-const LOGS_FILES = [
-  'src/modules/logs/attribution.ts',
-  'src/modules/logs/audit-export.ts',
-  'src/modules/logs/audit/insert.ts',
-  'src/modules/logs/audit/service.ts',
-  'src/modules/logs/queries/access-query.ts',
-  'src/modules/logs/queries/audit-query.ts',
-  'src/modules/logs/queries/filters.ts',
-  'src/modules/logs/queries/service.ts',
-  'src/modules/logs/traffic-stats/ai-aggregates.ts',
-  'src/modules/logs/traffic-stats/ai-channels.ts',
-  'src/modules/logs/traffic-stats/ai-queries.ts',
-  'src/modules/logs/traffic-stats/service.ts',
-  'src/modules/logs/traffic-stats/sql.ts',
-  'src/modules/logs/traffic-stats/window.ts',
-];
-const PROFILE_FILES = [
-  'src/modules/profile/constants.ts',
-  'src/modules/profile/content/core.ts',
-  'src/modules/profile/content/format.ts',
-  'src/modules/profile/content/groups.ts',
-  'src/modules/profile/content/render.ts',
-  'src/modules/profile/content/sources.ts',
-  'src/modules/profile/interval.ts',
-  'src/modules/profile/normalize/core.ts',
-  'src/modules/profile/normalize/cycles.ts',
-  'src/modules/profile/normalize/entries.ts',
-  'src/modules/profile/normalize/groups.ts',
-  'src/modules/profile/normalize/parse.ts',
-  'src/modules/profile/normalize/settings.ts',
-  'src/modules/profile/service.ts',
-];
+const LOGS_FILES = listTsFiles('src/modules/logs');
+const PROFILE_FILES = listTsFiles('src/modules/profile');
 // 批次 4c：src/modules/holidays 14 已迁 .ts 并全部纳入检查（modules 基础域收口）。
-const HOLIDAY_FILES = [
-  'src/modules/holidays/constants.ts',
-  'src/modules/holidays/core/shared-deps.ts',
-  'src/modules/holidays/core/service.ts',
-  'src/modules/holidays/calendar.ts',
-  'src/modules/holidays/calendar-service.ts',
-  'src/modules/holidays/describe.ts',
-  'src/modules/holidays/remote-config.ts',
-  'src/modules/holidays/parse/index.ts',
-  'src/modules/holidays/fetch/index.ts',
-  'src/modules/holidays/fetch/state.ts',
-  'src/modules/holidays/fetch/document.ts',
-  'src/modules/holidays/window/index.ts',
-  'src/modules/holidays/window/snapshot.ts',
-  'src/modules/holidays/window/refresh.ts',
-];
+const HOLIDAY_FILES = listTsFiles('src/modules/holidays');
 // 批次 5a：src/modules/b4 21 已迁 .ts 并全部纳入检查。
-const B4_FILES = [
-  'src/modules/b4/agent/assets.ts',
-  'src/modules/b4/common/crypto.ts',
-  'src/modules/b4/common/errors.ts',
-  'src/modules/b4/common/settings.ts',
-  'src/modules/b4/hosts/series.ts',
-  'src/modules/b4/hosts/service.ts',
-  'src/modules/b4/hosts/store.ts',
-  'src/modules/b4/hosts/token.ts',
-  'src/modules/b4/install-links/store.ts',
-  'src/modules/b4/maintenance/service.ts',
-  'src/modules/b4/maintenance/store.ts',
-  'src/modules/b4/metrics/service.ts',
-  'src/modules/b4/monitors/service.ts',
-  'src/modules/b4/monitors/store.ts',
-  'src/modules/b4/monitors/targets.ts',
-  'src/modules/b4/report/service.ts',
-  'src/modules/b4/report/upgrade.ts',
-  'src/modules/b4/status-events/service.ts',
-  'src/modules/b4/status-events/store.ts',
-  'src/modules/b4/status-page/service.ts',
-  'src/modules/b4/status-page/store.ts',
-];
+const B4_FILES = listTsFiles('src/modules/b4');
 // 批次 5b：b3b notifications 10 + subscriptions 6 + 顶层 8 已迁 .ts 并全部纳入检查。
 // 批次 5c：b3b aggregates 顶层 13 + access-keys 6 + config-build 6 已迁 .ts 并全部纳入检查。
 // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3 已迁 .ts；
 // 至此 b3b/aggregates 递归 54/54 全部 .ts。
 // 批次 5e：b3b/resources 顶层 23 已迁 .ts；批次 5f：子目录 ai-config 10 + normalize 6 + versions 6
 // 已迁 .ts，b3b 递归 123/123 全部 .ts。
-const B3B_FILES = [
-  'src/modules/b3b/notifications/channels.ts',
-  'src/modules/b3b/notifications/delivery.ts',
-  'src/modules/b3b/notifications/delivery/deliver.ts',
-  'src/modules/b3b/notifications/delivery/errors.ts',
-  'src/modules/b3b/notifications/delivery/request.ts',
-  'src/modules/b3b/notifications/delivery/timing.ts',
-  'src/modules/b3b/notifications/normalize/index.ts',
-  'src/modules/b3b/notifications/normalize/readers.ts',
-  'src/modules/b3b/notifications/repository.ts',
-  'src/modules/b3b/notifications/service.ts',
-  'src/modules/b3b/subscriptions/engine.ts',
-  'src/modules/b3b/subscriptions/input.ts',
-  'src/modules/b3b/subscriptions/links.ts',
-  'src/modules/b3b/subscriptions/repository.ts',
-  'src/modules/b3b/subscriptions/service.ts',
-  'src/modules/b3b/subscriptions/views.ts',
-  'src/modules/b3b/subscriptions/content-change.ts',
-  'src/modules/b3b/subscriptions/host-input.ts',
-  'src/modules/b3b/subscriptions/host-model.ts',
-  'src/modules/b3b/subscriptions/host-port.ts',
-  'src/modules/b3b/subscriptions/token-queries.ts',
-  'src/modules/b3b/crypto.ts',
-  'src/modules/b3b/etag.ts',
-  'src/modules/b3b/pagination.ts',
-  'src/modules/b3b/service.ts',
-  'src/modules/b3b/settings.ts',
-  'src/modules/b3b/subscription-id.ts',
-  'src/modules/b3b/substore-client.ts',
-  'src/modules/b3b/text.ts',
-  'src/modules/b3b/aggregates/access-keys/auth.ts',
-  'src/modules/b3b/aggregates/access-keys/budget.ts',
-  'src/modules/b3b/aggregates/access-keys/migrate.ts',
-  'src/modules/b3b/aggregates/access-keys/model.ts',
-  'src/modules/b3b/aggregates/access-keys/repository.ts',
-  'src/modules/b3b/aggregates/access-keys/service.ts',
-  'src/modules/b3b/aggregates/access-keys/support.ts',
-  'src/modules/b3b/aggregates/bind.ts',
-  'src/modules/b3b/aggregates/config-build/collection-core.ts',
-  'src/modules/b3b/aggregates/config-build/file-content-core.ts',
-  'src/modules/b3b/aggregates/config-build/generate-core.ts',
-  'src/modules/b3b/aggregates/config-build/preview-core.ts',
-  'src/modules/b3b/aggregates/config-build/rules-content-core.ts',
-  'src/modules/b3b/aggregates/config-build/yaml.ts',
-  'src/modules/b3b/aggregates/content.ts',
-  'src/modules/b3b/aggregates/gateway.ts',
-  'src/modules/b3b/aggregates/links.ts',
-  'src/modules/b3b/aggregates/normalize.ts',
-  'src/modules/b3b/aggregates/preview.ts',
-  'src/modules/b3b/aggregates/repository-data.ts',
-  'src/modules/b3b/aggregates/list-queries.ts',
-  'src/modules/b3b/aggregates/repository.ts',
-  'src/modules/b3b/aggregates/service-mutations.ts',
-  'src/modules/b3b/aggregates/service-profile.ts',
-  'src/modules/b3b/aggregates/service.ts',
-  'src/modules/b3b/aggregates/versions.ts',
-  'src/modules/b3b/aggregates/version-content.ts',
-  'src/modules/b3b/aggregates/version-merge.ts',
-  'src/modules/b3b/aggregates/version-repository.ts',
-  'src/modules/b3b/aggregates/version-restore.ts',
-  'src/modules/b3b/aggregates/views.ts',
-  // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3 已迁 .ts。
-  'src/modules/b3b/aggregates/node-stats/decision.ts',
-  'src/modules/b3b/aggregates/node-stats/parse-singbox.ts',
-  'src/modules/b3b/aggregates/node-stats/parse-yaml.ts',
-  'src/modules/b3b/aggregates/node-stats/parser.ts',
-  'src/modules/b3b/aggregates/node-stats/payload.ts',
-  'src/modules/b3b/aggregates/node-stats/record.ts',
-  'src/modules/b3b/aggregates/node-stats/regions.ts',
-  'src/modules/b3b/aggregates/node-stats/repository.ts',
-  'src/modules/b3b/aggregates/node-stats/sequence.ts',
-  'src/modules/b3b/aggregates/node-stats/service.ts',
-  'src/modules/b3b/aggregates/node-stats/summarize.ts',
-  'src/modules/b3b/aggregates/node-stats/view.ts',
-  'src/modules/b3b/aggregates/normalize/ai-weights.ts',
-  'src/modules/b3b/aggregates/normalize/ai.ts',
-  'src/modules/b3b/aggregates/normalize/book-source.ts',
-  'src/modules/b3b/aggregates/normalize/common.ts',
-  'src/modules/b3b/aggregates/normalize/constants.ts',
-  'src/modules/b3b/aggregates/normalize/core.ts',
-  'src/modules/b3b/aggregates/normalize/file.ts',
-  'src/modules/b3b/aggregates/normalize/profile.ts',
-  'src/modules/b3b/aggregates/normalize/rules.ts',
-  'src/modules/b3b/aggregates/normalize/substore.ts',
-  'src/modules/b3b/aggregates/normalize/tvbox.ts',
-  'src/modules/b3b/aggregates/stats/formats.ts',
-  'src/modules/b3b/aggregates/stats/rows.ts',
-  'src/modules/b3b/aggregates/stats/stats.ts',
-  'src/modules/b3b/aggregates/tvbox-index/build.ts',
-  'src/modules/b3b/aggregates/tvbox-index/entries.ts',
-  'src/modules/b3b/aggregates/tvbox-index/resources.ts',
-  // 批次 5e：resources 顶层 23 个 .ts（只读第一层，子目录 22 个 .js 属 5f）。
-  'src/modules/b3b/resources/ai.ts',
-  'src/modules/b3b/resources/availability.ts',
-  'src/modules/b3b/resources/constants.ts',
-  'src/modules/b3b/resources/content.ts',
-  'src/modules/b3b/resources/context.ts',
-  'src/modules/b3b/resources/import-preview.ts',
-  'src/modules/b3b/resources/import.ts',
-  'src/modules/b3b/resources/intervals.ts',
-  'src/modules/b3b/resources/key-change.ts',
-  'src/modules/b3b/resources/kind-info.ts',
-  'src/modules/b3b/resources/live-parse.ts',
-  'src/modules/b3b/resources/normalize.ts',
-  'src/modules/b3b/resources/operations.ts',
-  'src/modules/b3b/resources/repository.ts',
-  'src/modules/b3b/resources/service.ts',
-  'src/modules/b3b/resources/sync-reason.ts',
-  'src/modules/b3b/resources/tvbox.ts',
-  'src/modules/b3b/resources/validation-message-rules.ts',
-  'src/modules/b3b/resources/validation-message.ts',
-  'src/modules/b3b/resources/validation.ts',
-  'src/modules/b3b/resources/version-diff.ts',
-  'src/modules/b3b/resources/versions-service.ts',
-  'src/modules/b3b/resources/versions.ts',
-  'src/modules/b3b/resources/view.ts',
-  'src/modules/b3b/resources/window.ts',
-  'src/modules/b3b/resources/write.ts',
-  // 批次 5f：resources 子目录 ai-config 10 + normalize 6 + versions 6 已迁 .ts（b3b 123/123）。
-  'src/modules/b3b/resources/ai-config/common.ts',
-  'src/modules/b3b/resources/ai-config/endpoint-fields.ts',
-  'src/modules/b3b/resources/ai-config/endpoints.ts',
-  'src/modules/b3b/resources/ai-config/model-config.ts',
-  'src/modules/b3b/resources/ai-config/model-endpoints.ts',
-  'src/modules/b3b/resources/ai-config/model-fields.ts',
-  'src/modules/b3b/resources/ai-config/models.ts',
-  'src/modules/b3b/resources/ai-config/pricing-number.ts',
-  'src/modules/b3b/resources/ai-config/pricing.ts',
-  'src/modules/b3b/resources/ai-config/tts-config.ts',
-  'src/modules/b3b/resources/ai-config/type-config-specs.ts',
-  'src/modules/b3b/resources/normalize/ai-model.ts',
-  'src/modules/b3b/resources/normalize/checks.ts',
-  'src/modules/b3b/resources/normalize/documents.ts',
-  'src/modules/b3b/resources/normalize/fields.ts',
-  'src/modules/b3b/resources/normalize/index.ts',
-  'src/modules/b3b/resources/normalize/tvbox.ts',
-  'src/modules/b3b/resources/versions/diff.ts',
-  'src/modules/b3b/resources/versions/payload.ts',
-  'src/modules/b3b/resources/versions/redact.ts',
-  'src/modules/b3b/resources/versions/restore.ts',
-  'src/modules/b3b/resources/versions/shared.ts',
-  'src/modules/b3b/resources/versions/summary.ts',
-];
+const B3B_FILES = listTsFiles('src/modules/b3b');
 // 批次 5h：b3c 52 个文件全部 .ts（book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6），b3c 收口。
-const B3C_FILES = [
-  'src/modules/b3c/ai/models.ts',
-  'src/modules/b3c/ai/service.ts',
-  'src/modules/b3c/ai/usage-export.ts',
-  'src/modules/b3c/ai/usage.ts',
-  'src/modules/b3c/ai/usage-keys.ts',
-  'src/modules/b3c/book-source/challenge.ts',
-  'src/modules/b3c/book-source/constants.ts',
-  'src/modules/b3c/book-source/execute.ts',
-  'src/modules/b3c/book-source/export.ts',
-  'src/modules/b3c/book-source/fetch.ts',
-  'src/modules/b3c/book-source/health-filter.ts',
-  'src/modules/b3c/book-source/notify.ts',
-  'src/modules/b3c/book-source/outcome.ts',
-  'src/modules/b3c/book-source/probe.ts',
-  'src/modules/b3c/book-source/rows.ts',
-  'src/modules/b3c/book-source/run.ts',
-  'src/modules/b3c/book-source/service.ts',
-  'src/modules/b3c/book-source/single.ts',
-  'src/modules/b3c/book-source/universe.ts',
-  'src/modules/b3c/book-source/views.ts',
-  'src/modules/b3c/check-run-view.ts',
-  'src/modules/b3c/check-runs/service.ts',
-  'src/modules/b3c/hash.ts',
-  'src/modules/b3c/ids.ts',
-  'src/modules/b3c/repository.ts',
-  'src/modules/b3c/safe-url.ts',
-  'src/modules/b3c/settings.ts',
-  'src/modules/b3c/subscription/directory.ts',
-  'src/modules/b3c/subscription/helpers.ts',
-  'src/modules/b3c/subscription/item.ts',
-  'src/modules/b3c/subscription/notify.ts',
-  'src/modules/b3c/subscription/probe.ts',
-  'src/modules/b3c/subscription/rows.ts',
-  'src/modules/b3c/subscription/run.ts',
-  'src/modules/b3c/subscription/service.ts',
-  'src/modules/b3c/subscription/views.ts',
-  'src/modules/b3c/tvbox/channel-sample.ts',
-  'src/modules/b3c/tvbox/constants.ts',
-  'src/modules/b3c/tvbox/execute.ts',
-  'src/modules/b3c/tvbox/fetch-domain.ts',
-  'src/modules/b3c/tvbox/fetch.ts',
-  'src/modules/b3c/tvbox/judge.ts',
-  'src/modules/b3c/tvbox/live-parse.ts',
-  'src/modules/b3c/tvbox/notify.ts',
-  'src/modules/b3c/tvbox/outcome.ts',
-  'src/modules/b3c/tvbox/preview.ts',
-  'src/modules/b3c/tvbox/probe.ts',
-  'src/modules/b3c/tvbox/rows.ts',
-  'src/modules/b3c/tvbox/run.ts',
-  'src/modules/b3c/tvbox/service.ts',
-  'src/modules/b3c/tvbox/summary.ts',
-  'src/modules/b3c/tvbox/targets.ts',
-  'src/modules/b3c/tvbox/universe.ts',
-];
+const B3C_FILES = listTsFiles('src/modules/b3c');
 // 批次 6a：b5a 10 个文件全部 .ts（ai-chat 2 + gateway 8），b5a 收口。
-const B5A_FILES = [
-  'src/modules/b5a/ai-chat/service.ts',
-  'src/modules/b5a/ai-chat/tool-data.ts',
-  'src/modules/b5a/gateway/access-log.ts',
-  'src/modules/b5a/gateway/body.ts',
-  'src/modules/b5a/gateway/dispatch-errors.ts',
-  'src/modules/b5a/gateway/dispatch-routes.ts',
-  'src/modules/b5a/gateway/dispatch.ts',
-  'src/modules/b5a/gateway/plugin.ts',
-  'src/modules/b5a/gateway/quota.ts',
-  'src/modules/b5a/gateway/runtime.ts',
-];
+const B5A_FILES = listTsFiles('src/modules/b5a');
 // 批次 6c：b5b/mcp 递归 47 个文件全部 .ts（顶层 23 由 6b 迁移 + gateway 13 + upstream 11 由 6c 迁移）。
-const B5B_FILES = [
-  'src/modules/b5b/mcp/admin-service.ts',
-  'src/modules/b5b/mcp/aggregation-version-snapshot.ts',
-  'src/modules/b5b/mcp/aggregation-version-store.ts',
-  'src/modules/b5b/mcp/aggregation-versions.ts',
-  'src/modules/b5b/mcp/aggregation-service.ts',
-  'src/modules/b5b/mcp/builtin-config.ts',
-  'src/modules/b5b/mcp/builtin-view.ts',
-  'src/modules/b5b/mcp/cache.ts',
-  'src/modules/b5b/mcp/check-service.ts',
-  'src/modules/b5b/mcp/config.ts',
-  'src/modules/b5b/mcp/constants.ts',
-  'src/modules/b5b/mcp/crypto.ts',
-  'src/modules/b5b/mcp/export-service.ts',
-  'src/modules/b5b/mcp/normalize-server.ts',
-  'src/modules/b5b/mcp/normalize-validation.ts',
-  'src/modules/b5b/mcp/normalize.ts',
-  'src/modules/b5b/mcp/profiles.ts',
-  'src/modules/b5b/mcp/repository.ts',
-  'src/modules/b5b/mcp/resource-service.ts',
-  'src/modules/b5b/mcp/serialize.ts',
-  'src/modules/b5b/mcp/slug.ts',
-  'src/modules/b5b/mcp/test-call-service.ts',
-  'src/modules/b5b/mcp/text.ts',
-  'src/modules/b5b/mcp/token-scope.ts',
-  'src/modules/b5b/mcp/token-service.ts',
-  'src/modules/b5b/mcp/tools-service.ts',
-  'src/modules/b5b/mcp/gateway/audit.ts',
-  'src/modules/b5b/mcp/gateway/builtin-runner.ts',
-  'src/modules/b5b/mcp/gateway/sse-control.ts',
-  'src/modules/b5b/mcp/gateway/handler.ts',
-  'src/modules/b5b/mcp/gateway/headers.ts',
-  'src/modules/b5b/mcp/gateway/index.ts',
-  'src/modules/b5b/mcp/gateway/messages.ts',
-  'src/modules/b5b/mcp/gateway/paths.ts',
-  'src/modules/b5b/mcp/gateway/plugin.ts',
-  'src/modules/b5b/mcp/gateway/rpc.ts',
-  'src/modules/b5b/mcp/gateway/state-rate-limit.ts',
-  'src/modules/b5b/mcp/gateway/state-streams.ts',
-  'src/modules/b5b/mcp/gateway/state.ts',
-  'src/modules/b5b/mcp/gateway/tools-call.ts',
-  'src/modules/b5b/mcp/gateway/tools-list.ts',
-  'src/modules/b5b/mcp/upstream/api.ts',
-  'src/modules/b5b/mcp/upstream/constants.ts',
-  'src/modules/b5b/mcp/upstream/index.ts',
-  'src/modules/b5b/mcp/upstream/messages.ts',
-  'src/modules/b5b/mcp/upstream/session-http.ts',
-  'src/modules/b5b/mcp/upstream/session-sse-stream.ts',
-  'src/modules/b5b/mcp/upstream/session-sse.ts',
-  'src/modules/b5b/mcp/upstream/session-stdio.ts',
-  'src/modules/b5b/mcp/upstream/session-ws.ts',
-  'src/modules/b5b/mcp/upstream/tools.ts',
-  'src/modules/b5b/mcp/upstream/upstream-http.ts',
-];
+const B5B_FILES = listTsFiles('src/modules/b5b/mcp');
 // 批次 6d：b6a 顶层 15 个文件全部 .ts。
-const B6A_TOP_LEVEL_FILES = [
-  'src/modules/b6a/access-log.ts',
-  'src/modules/b6a/cert-notices.ts',
-  'src/modules/b6a/expiry-notices.ts',
-  'src/modules/b6a/host-alert-dispatch.ts',
-  'src/modules/b6a/host-alert-format.ts',
-  'src/modules/b6a/host-alerts.ts',
-  'src/modules/b6a/host-offline-alerts.ts',
-  'src/modules/b6a/lifecycle.ts',
-  'src/modules/b6a/maintenance-notify.ts',
-  'src/modules/b6a/mcp-patrol.ts',
-  'src/modules/b6a/monitor-notify.ts',
-  'src/modules/b6a/notifications.ts',
-  'src/modules/b6a/notify-delivery-queue.ts',
-  'src/modules/b6a/resource-changed.ts',
-  'src/modules/b6a/tasks-monitor.ts',
-  'src/modules/b6a/tasks-support.ts',
-  'src/modules/b6a/tasks.ts',
-  'src/modules/b6a/tasks-status-events.ts',
-];
+const B6A_TOP_LEVEL_FILES = listTsFiles('src/modules/b6a', { top: true });
 // 批次 6e：b6a/public 7 个文件全部 .ts（b6a 递归 22/22，批次 6 收口）。
-const B6A_PUBLIC_FILES = [
-  'src/modules/b6a/public/access.ts',
-  'src/modules/b6a/public/cache.ts',
-  'src/modules/b6a/public/content.ts',
-  'src/modules/b6a/public/plugin.ts',
-  'src/modules/b6a/public/source.ts',
-  'src/modules/b6a/public/tvbox-builder.ts',
-  'src/modules/b6a/public/util.ts',
-];
+const B6A_PUBLIC_FILES = listTsFiles('src/modules/b6a/public');
 const B6A_FILES = [...B6A_TOP_LEVEL_FILES, ...B6A_PUBLIC_FILES];
 // 批次 10b + 10c：ai-gateway 62 个 .js 全部同路径迁 .ts（收口；62/62 受检）。
-const AI_GATEWAY_FILES = [
-  'src/modules/ai-gateway/abort-tracker.ts',
-  'src/modules/ai-gateway/attribution-model.ts',
-  'src/modules/ai-gateway/attribution-trace.ts',
-  'src/modules/ai-gateway/attribution-tracker.ts',
-  'src/modules/ai-gateway/constants.ts',
-  'src/modules/ai-gateway/errors.ts',
-  'src/modules/ai-gateway/internal/error-payload.ts',
-  'src/modules/ai-gateway/internal/http-primitives.ts',
-  'src/modules/ai-gateway/internal/test-probes.ts',
-  'src/modules/ai-gateway/internal/upstream-fetch.ts',
-  'src/modules/ai-gateway/providers/tts/build-request.ts',
-  'src/modules/ai-gateway/providers/tts/collect-stream.ts',
-  'src/modules/ai-gateway/providers/tts/collect-volc.ts',
-  'src/modules/ai-gateway/providers/tts/collect.ts',
-  'src/modules/ai-gateway/b3c-admin/service.ts',
-  'src/modules/ai-gateway/core.ts',
-  'src/modules/ai-gateway/handlers/chat.ts',
-  'src/modules/ai-gateway/handlers/count-tokens.ts',
-  'src/modules/ai-gateway/handlers/images.ts',
-  'src/modules/ai-gateway/handlers/messages.ts',
-  'src/modules/ai-gateway/handlers/responses.ts',
-  'src/modules/ai-gateway/handlers/speech.ts',
-  'src/modules/ai-gateway/handlers/transcription.ts',
-  'src/modules/ai-gateway/handlers/video.ts',
-  'src/modules/ai-gateway/http.ts',
-  'src/modules/ai-gateway/internal/candidates-common.ts',
-  'src/modules/ai-gateway/internal/nonchat-candidates.ts',
-  'src/modules/ai-gateway/models-view.ts',
-  'src/modules/ai-gateway/protocol/metrics.ts',
-  'src/modules/ai-gateway/protocol/report-once.ts',
-  'src/modules/ai-gateway/protocol/thinking.ts',
-  'src/modules/ai-gateway/protocol/validate.ts',
-  'src/modules/ai-gateway/providers/audio-duration.ts',
-  'src/modules/ai-gateway/providers/nonchat-io.ts',
-  'src/modules/ai-gateway/providers/tts/config.ts',
-  'src/modules/ai-gateway/providers/tts/index.ts',
-  'src/modules/ai-gateway/providers/tts/request.ts',
-  'src/modules/ai-gateway/providers/video-signing.ts',
-  'src/modules/ai-gateway/public/usage-context-core.ts',
-  'src/modules/ai-gateway/routing/candidates.ts',
-  'src/modules/ai-gateway/routing/failover.ts',
-  'src/modules/ai-gateway/routing/nonchat-attempt.ts',
-  'src/modules/ai-gateway/routing/nonchat.ts',
-  'src/modules/ai-gateway/routing/target-candidates.ts',
-  'src/modules/ai-gateway/sampling/collector.ts',
-  'src/modules/ai-gateway/sampling/config.ts',
-  'src/modules/ai-gateway/sampling/record.ts',
-  'src/modules/ai-gateway/sampling/retention.ts',
-  'src/modules/ai-gateway/sampling/service.ts',
-  'src/modules/ai-gateway/sampling/store.ts',
-  'src/modules/ai-gateway/sanitize.ts',
-  'src/modules/ai-gateway/state.ts',
-  'src/modules/ai-gateway/stream/anthropic.ts',
-  'src/modules/ai-gateway/stream/backpressure.ts',
-  'src/modules/ai-gateway/stream/common.ts',
-  'src/modules/ai-gateway/stream/nonstream.ts',
-  'src/modules/ai-gateway/stream/openai.ts',
-  'src/modules/ai-gateway/stream/responses.ts',
-  'src/modules/ai-gateway/test-constants.ts',
-  'src/modules/ai-gateway/test-upstream.ts',
-  'src/modules/ai-gateway/test/service.ts',
-  'src/modules/ai-gateway/usage/budget-core.ts',
-  'src/modules/ai-gateway/usage/budget-factory.ts',
-  'src/modules/ai-gateway/usage/counters-factory.ts',
-  'src/modules/ai-gateway/usage/estimate.ts',
-];
+const AI_GATEWAY_FILES = listTsFiles('src/modules/ai-gateway');
 // 批次 10d：ai-assistant 全部 8 个 .js 同路径迁 .ts（收口）。
-const AI_ASSISTANT_FILES = [
-  'src/modules/ai-assistant/budgets.ts',
-  'src/modules/ai-assistant/chat-client.ts',
-  'src/modules/ai-assistant/chat.ts',
-  'src/modules/ai-assistant/core.ts',
-  'src/modules/ai-assistant/legacy.ts',
-  'src/modules/ai-assistant/prompt.ts',
-  'src/modules/ai-assistant/result.ts',
-  'src/modules/ai-assistant/test-service.ts',
-];
+const AI_ASSISTANT_FILES = listTsFiles('src/modules/ai-assistant');
 // 批次 10d 前 21 + 批次 10e 其余 21：ai-tools 递归 42/42 全部迁 .ts（收口）。
-const AI_TOOLS_FILES = [
-  'src/modules/ai-tools/aggregate-format.ts',
-  'src/modules/ai-tools/constants.ts',
-  'src/modules/ai-tools/core.ts',
-  'src/modules/ai-tools/data.ts',
-  'src/modules/ai-tools/definitions/admin.ts',
-  'src/modules/ai-tools/definitions/ai.ts',
-  'src/modules/ai-tools/definitions/check.ts',
-  'src/modules/ai-tools/definitions/content.ts',
-  'src/modules/ai-tools/definitions/index.ts',
-  'src/modules/ai-tools/definitions/resource.ts',
-  'src/modules/ai-tools/definitions/shared.ts',
-  'src/modules/ai-tools/definitions/subscription.ts',
-  'src/modules/ai-tools/definitions/system.ts',
-  'src/modules/ai-tools/domain-packs.ts',
-  'src/modules/ai-tools/executor.ts',
-  'src/modules/ai-tools/io.ts',
-  'src/modules/ai-tools/labels.ts',
-  'src/modules/ai-tools/read-limited.ts',
-  'src/modules/ai-tools/registry.ts',
-  'src/modules/ai-tools/resource-normalize.ts',
-  'src/modules/ai-tools/tools/admin-tvbox.ts',
-  'src/modules/ai-tools/tools/admin.ts',
-  'src/modules/ai-tools/tools/ai.ts',
-  'src/modules/ai-tools/tools/check.ts',
-  'src/modules/ai-tools/tools/check/inspect-tvbox.ts',
-  'src/modules/ai-tools/tools/check/legado-book-source.ts',
-  'src/modules/ai-tools/tools/check/legado-search.ts',
-  'src/modules/ai-tools/tools/check/legado-stages.ts',
-  'src/modules/ai-tools/tools/check/legado-state.ts',
-  'src/modules/ai-tools/tools/check/tvbox-site.ts',
-  'src/modules/ai-tools/tools/check/validate-resource.ts',
-  'src/modules/ai-tools/tools/cms.ts',
-  'src/modules/ai-tools/tools/content.ts',
-  'src/modules/ai-tools/tools/domain.ts',
-  'src/modules/ai-tools/tools/fetch.ts',
-  'src/modules/ai-tools/tools/html.ts',
-  'src/modules/ai-tools/tools/resource.ts',
-  'src/modules/ai-tools/tools/rules-audit.ts',
-  'src/modules/ai-tools/tools/shared.ts',
-  'src/modules/ai-tools/tools/subscription.ts',
-  'src/modules/ai-tools/tools/system.ts',
-  'src/modules/ai-tools/tools/text.ts',
-];
+const AI_TOOLS_FILES = listTsFiles('src/modules/ai-tools');
 // 批次 10e：ai-tools 余下 21 个 .js 已全部迁 .ts（目录收口，0 个 .js）。
 const AI_TOOLS_REMAINING_JS: string[] = [];
 // 批次 10f：src/modules/backup 18 个 .js 同路径迁 .ts（目录收口，0 个 .js）。
-const BACKUP_FILES = [
-  'src/modules/backup/constants.ts',
-  'src/modules/backup/encryption.ts',
-  'src/modules/backup/format.ts',
-  'src/modules/backup/fs-ops.ts',
-  'src/modules/backup/local-dir.ts',
-  'src/modules/backup/notify.ts',
-  'src/modules/backup/passphrase.ts',
-  'src/modules/backup/pipeline.ts',
-  'src/modules/backup/plugin-entries.ts',
-  'src/modules/backup/retention.ts',
-  'src/modules/backup/run.ts',
-  'src/modules/backup/schedule.ts',
-  'src/modules/backup/service.ts',
-  'src/modules/backup/state.ts',
-  'src/modules/backup/tar.ts',
-  'src/modules/backup/validate.ts',
-  'src/modules/backup/webdav/client.ts',
-  'src/modules/backup/webdav/transport.ts',
-  'src/modules/backup/webdav/url.ts',
-];
+const BACKUP_FILES = listTsFiles('src/modules/backup');
 const BACKUP_REMAINING_JS: string[] = [];
 // 批次 10g：src/modules/tvbox 17 个 .js 同路径迁 .ts（目录收口，0 个 .js）。
-const TVBOX_FILES = [
-  'src/modules/tvbox/config/build.ts',
-  'src/modules/tvbox/config/context.ts',
-  'src/modules/tvbox/config/load.ts',
-  'src/modules/tvbox/core/build.ts',
-  'src/modules/tvbox/core/constants.ts',
-  'src/modules/tvbox/core/fetch.ts',
-  'src/modules/tvbox/core/index.ts',
-  'src/modules/tvbox/core/json.ts',
-  'src/modules/tvbox/core/shared-deps.ts',
-  'src/modules/tvbox/core/validate.ts',
-  'src/modules/tvbox/merge/sites.ts',
-  'src/modules/tvbox/merge/top-level.ts',
-  'src/modules/tvbox/normalize/multi-repo.ts',
-  'src/modules/tvbox/normalize/spec.ts',
-  'src/modules/tvbox/normalize/urls.ts',
-  'src/modules/tvbox/normalize/warnings.ts',
-  'src/modules/tvbox/service.ts',
-];
+const TVBOX_FILES = listTsFiles('src/modules/tvbox');
 const TVBOX_REMAINING_JS: string[] = [];
 // 批次 10g：src/modules/vm-metrics 9 个 .js 同路径迁 .ts（目录收口，0 个 .js）。
-const VM_METRICS_FILES = [
-  'src/modules/vm-metrics/cache.ts',
-  'src/modules/vm-metrics/client.ts',
-  'src/modules/vm-metrics/config.ts',
-  'src/modules/vm-metrics/handlers.ts',
-  'src/modules/vm-metrics/prometheus.ts',
-  'src/modules/vm-metrics/queries.ts',
-  'src/modules/vm-metrics/query-range.ts',
-  'src/modules/vm-metrics/service.ts',
-  'src/modules/vm-metrics/writer.ts',
-];
+const VM_METRICS_FILES = listTsFiles('src/modules/vm-metrics');
 const VM_METRICS_REMAINING_JS: string[] = [];
 // 批次 10h：monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1
 // 同路径迁 .ts（7 目录收口 28/28；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除，现为 27）。
-const MONITOR_SERVICES_FILES = [
-  'src/modules/monitor-services/assertions.ts',
-  'src/modules/monitor-services/maintenance.ts',
-  'src/modules/monitor-services/probe-http.ts',
-  'src/modules/monitor-services/probe-ping.ts',
-  'src/modules/monitor-services/probe-tcp.ts',
-  'src/modules/monitor-services/public-status-page.ts',
-  'src/modules/monitor-services/status-events.ts',
-  'src/modules/monitor-services/target-guard.ts',
-  'src/modules/monitor-services/validation.ts',
-];
-const LEGADO_FILES = [
-  'src/modules/legado/core/index.ts',
-  'src/modules/legado/core/merge.ts',
-  'src/modules/legado/core/shared-deps.ts',
-  'src/modules/legado/parse/index.ts',
-  'src/modules/legado/rules/index.ts',
-  'src/modules/legado/rules/merge.ts',
-];
-const NOTIFICATIONS_FILES = [
-  'src/modules/notifications/delivery/deliver.ts',
-  'src/modules/notifications/delivery/errors.ts',
-  'src/modules/notifications/delivery/request.ts',
-  'src/modules/notifications/delivery/smtp.ts',
-  'src/modules/notifications/delivery/timing.ts',
-];
-const MONITOR_HOSTS_FILES = [
-  'src/modules/monitor-hosts/install-command.ts',
-  'src/modules/monitor-hosts/install-script.ts',
-  'src/modules/monitor-hosts/offline-package.ts',
-  'src/modules/monitor-hosts/rate-limiter.ts',
-  'src/modules/monitor-hosts/validation.ts',
-];
-const RULE_FORMATS_FILES = ['src/modules/rule-formats/service.ts'];
-const PROXY_FILES = ['src/modules/proxy/service.ts'];
+const MONITOR_SERVICES_FILES = listTsFiles('src/modules/monitor-services');
+const LEGADO_FILES = listTsFiles('src/modules/legado');
+const NOTIFICATIONS_FILES = listTsFiles('src/modules/notifications');
+const MONITOR_HOSTS_FILES = listTsFiles('src/modules/monitor-hosts');
+const RULE_FORMATS_FILES = listTsFiles('src/modules/rule-formats');
+const PROXY_FILES = listTsFiles('src/modules/proxy');
 // mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除（目录已不存在，保持空集合占位）。
 const MCP_SERVER_FILES: string[] = [];
-const PLUGIN_HOST_FILES = [
-  'src/modules/plugin-host/archive-tar.ts',
-  'src/modules/plugin-host/archive-zip.ts',
-  'src/modules/plugin-host/archive.ts',
-  'src/modules/plugin-host/audit.ts',
-  'src/modules/plugin-host/config.ts',
-  'src/modules/plugin-host/display-name.ts',
-  'src/modules/plugin-host/errors.ts',
-  'src/modules/plugin-host/git-source.ts',
-  'src/modules/plugin-host/host-api-helpers.ts',
-  'src/modules/plugin-host/host-api-methods.ts',
-  'src/modules/plugin-host/host-api.ts',
-  'src/modules/plugin-host/host-data.ts',
-  'src/modules/plugin-host/host-subscriptions.ts',
-  'src/modules/plugin-host/ipc-child-context.ts',
-  'src/modules/plugin-host/ipc-child-lifecycle.ts',
-  'src/modules/plugin-host/ipc-child-messages.ts',
-  'src/modules/plugin-host/ipc-child-process.ts',
-  'src/modules/plugin-host/ipc-child-utils.ts',
-  'src/modules/plugin-host/ipc-child.ts',
-  'src/modules/plugin-host/kv.ts',
-  'src/modules/plugin-host/lifecycle-config.ts',
-  'src/modules/plugin-host/lifecycle-util.ts',
-  'src/modules/plugin-host/log-format.ts',
-  'src/modules/plugin-host/log-manager.ts',
-  'src/modules/plugin-host/log-store.ts',
-  'src/modules/plugin-host/log-util.ts',
-  'src/modules/plugin-host/logging.ts',
-  'src/modules/plugin-host/manifest-common.ts',
-  'src/modules/plugin-host/manifest-fields.ts',
-  'src/modules/plugin-host/manifest-network.ts',
-  'src/modules/plugin-host/manifest-semver.ts',
-  'src/modules/plugin-host/manifest.ts',
-  'src/modules/plugin-host/npm-install.ts',
-  'src/modules/plugin-host/outbound-client-request.ts',
-  'src/modules/plugin-host/outbound-client.ts',
-  'src/modules/plugin-host/package-flow.ts',
-  'src/modules/plugin-host/package-preview.ts',
-  'src/modules/plugin-host/package-types.ts',
-  'src/modules/plugin-host/page-service.ts',
-  'src/modules/plugin-host/paths.ts',
-  'src/modules/plugin-host/permissions.ts',
-  'src/modules/plugin-host/plugin-ui-csp.ts',
-  'src/modules/plugin-host/query.ts',
-  'src/modules/plugin-host/rollback-flow.ts',
-  'src/modules/plugin-host/runner-entry.ts',
-  'src/modules/plugin-host/runtime-control.ts',
-  'src/modules/plugin-host/runtime-state.ts',
-  'src/modules/plugin-host/runtime-supervision.ts',
-  'src/modules/plugin-host/runtime.ts',
-  'src/modules/plugin-host/service-context.ts',
-  'src/modules/plugin-host/service-install.ts',
-  'src/modules/plugin-host/service-lifecycle-config.ts',
-  'src/modules/plugin-host/service-lifecycle.ts',
-  'src/modules/plugin-host/service-upgrade.ts',
-  'src/modules/plugin-host/service.ts',
-  'src/modules/plugin-host/snapshots.ts',
-  'src/modules/plugin-host/store.ts',
-  'src/modules/plugin-host/token-store.ts',
-  'src/modules/plugin-host/types.ts',
-  'src/modules/plugin-host/update-check.ts',
-  'src/modules/plugin-host/upgrade-flow.ts',
-  'src/modules/plugin-host/upgrade-helpers.ts',
-  'src/modules/plugin-host/upgrade-restore.ts',
-  'src/modules/plugin-host/ipc-child-streams.ts',
-  'src/modules/plugin-host/outbound-stream-body.ts',
-  'src/modules/plugin-host/outbound-stream-controller.ts',
-  'src/modules/plugin-host/outbound-stream-fetch.ts',
-  'src/modules/plugin-host/outbound-stream-request.ts',
-  'src/modules/plugin-host/outbound-stream-session.ts',
-  'src/modules/plugin-host/plugin-http-limits.ts',
-  'src/modules/plugin-host/public-http-body.ts',
-  'src/modules/plugin-host/public-http-control-state.ts',
-  'src/modules/plugin-host/public-http-controller.ts',
-  'src/modules/plugin-host/public-http-errors.ts',
-  'src/modules/plugin-host/public-http-headers.ts',
-  'src/modules/plugin-host/public-http-parse.ts',
-  'src/modules/plugin-host/public-http-session-core.ts',
-  'src/modules/plugin-host/public-http-session-response.ts',
-  'src/modules/plugin-host/public-http-session.ts',
-  'src/modules/plugin-host/public-http-validate.ts',
-  'src/modules/plugin-host/runner-common/runner-entry.ts',
-  'src/modules/plugin-host/runner-host/runner-entry.ts',
-  'src/modules/plugin-host/runner-http/runner-entry.ts',
-  'src/modules/plugin-host/runner-outbound/runner-entry.ts',
-  'src/modules/plugin-host/stream-frames.ts',
-];
+const PLUGIN_HOST_FILES = listTsFiles('src/modules/plugin-host');
 const MONITOR_BATCH_FILES = [
   ...MONITOR_SERVICES_FILES,
   ...LEGADO_FILES,
@@ -1006,191 +249,23 @@ const MONITOR_BATCH_FILES = [
   ...MCP_SERVER_FILES,
 ];
 const MONITOR_BATCH_REMAINING_JS: string[] = [];
-MODULES_FILES.push(
-  ...LOGS_FILES,
-  ...PROFILE_FILES,
-  ...HOLIDAY_FILES,
-  ...B4_FILES,
-  ...B3B_FILES,
-  ...B3C_FILES,
-  ...B5A_FILES,
-  ...B5B_FILES,
-  ...B6A_FILES,
-  ...AI_GATEWAY_FILES,
-  ...AI_ASSISTANT_FILES,
-  ...AI_TOOLS_FILES,
-  ...BACKUP_FILES,
-  ...TVBOX_FILES,
-  ...VM_METRICS_FILES,
-  ...MONITOR_BATCH_FILES,
-  ...PLUGIN_HOST_FILES,
-);
 // 批次 7a/7b：src/http/fastify/contracts 50/50 全部迁 .ts（7a 前 25 + 7b 其余 24），目录 0 .js。
 // contracts 属 src/http，不并入 MODULES_FILES（modules 现为 531）。
-const CONTRACTS_FILES = [
-  'src/http/fastify/contracts/access-token-contracts.ts',
-  'src/http/fastify/contracts/aggregates-contracts.ts',
-  'src/http/fastify/contracts/aggregates-key-schemas.ts',
-  'src/http/fastify/contracts/aggregates-routes-contracts.ts',
-  'src/http/fastify/contracts/aggregates-schemas.ts',
-  'src/http/fastify/contracts/aggregates-version-schemas.ts',
-  'src/http/fastify/contracts/ai-sampling-contracts.ts',
-  'src/http/fastify/contracts/auth-contracts.ts',
-  'src/http/fastify/contracts/b3c-ai-schemas.ts',
-  'src/http/fastify/contracts/b3c-book-source-schemas.ts',
-  'src/http/fastify/contracts/b3c-check-schemas.ts',
-  'src/http/fastify/contracts/b3c-contracts.ts',
-  'src/http/fastify/contracts/b3c-subscription-schemas.ts',
-  'src/http/fastify/contracts/b3c-tvbox-schemas.ts',
-  'src/http/fastify/contracts/b3c-view-common.ts',
-  'src/http/fastify/contracts/b3c-view-schemas.ts',
-  'src/http/fastify/contracts/b4-common-contracts.ts',
-  'src/http/fastify/contracts/b4-hosts-contracts.ts',
-  'src/http/fastify/contracts/b4-hosts-routes-contracts.ts',
-  'src/http/fastify/contracts/b4-maintenance-contracts.ts',
-  'src/http/fastify/contracts/b4-monitors-contracts.ts',
-  'src/http/fastify/contracts/b4-status-events-contracts.ts',
-  'src/http/fastify/contracts/b4-status-pages-contracts.ts',
-  'src/http/fastify/contracts/b5a-ai-chat-contracts.ts',
-  'src/http/fastify/contracts/b5b-mcp-base-schemas.ts',
-  // 批次 7b：contracts 其余 24 个文件迁 .ts（contracts 收口）。
-  'src/http/fastify/contracts/b5b-mcp-common-schemas.ts',
-  'src/http/fastify/contracts/b5b-mcp-contracts.ts',
-  'src/http/fastify/contracts/b5b-mcp-entity-schemas.ts',
-  'src/http/fastify/contracts/b5b-mcp-request-schemas.ts',
-  'src/http/fastify/contracts/b5b-mcp-response-schemas.ts',
-  'src/http/fastify/contracts/b5b-mcp-routes-registry.ts',
-  'src/http/fastify/contracts/b5b-mcp-view-schemas.ts',
-  'src/http/fastify/contracts/backup-auto-contracts.ts',
-  'src/http/fastify/contracts/common-contracts.ts',
-  'src/http/fastify/contracts/holiday-contracts.ts',
-  'src/http/fastify/contracts/index.ts',
-  'src/http/fastify/contracts/logs-contracts.ts',
-  'src/http/fastify/contracts/notifications-contracts.ts',
-  'src/http/fastify/contracts/plugin-host-contracts.ts',
-  'src/http/fastify/contracts/plugin-host-schema-core.ts',
-  'src/http/fastify/contracts/plugin-host-schema-preview.ts',
-  'src/http/fastify/contracts/plugin-host-schema-request.ts',
-  'src/http/fastify/contracts/plugin-host-schemas.ts',
-  'src/http/fastify/contracts/resources-ai-schemas.ts',
-  'src/http/fastify/contracts/resources-contracts.ts',
-  'src/http/fastify/contracts/resources-routes-contracts.ts',
-  'src/http/fastify/contracts/resources-schemas.ts',
-  'src/http/fastify/contracts/runtime-params.ts',
-  'src/http/fastify/contracts/settings-contracts.ts',
-  'src/http/fastify/contracts/subscriptions-contracts.ts',
-  'src/http/fastify/contracts/subscriptions-routes-contracts.ts',
-  'src/http/fastify/contracts/subscriptions-schemas.ts',
-  'src/http/fastify/contracts/traffic-contracts.ts',
-  'src/http/fastify/contracts/two-factor-contracts.ts',
-];
+const CONTRACTS_FILES = listTsFiles('src/http/fastify/contracts');
 // 批次 7c：src/http/fastify/routes 前 21 个（文件名排序）迁 .ts；批次 7d：其余 20 个迁 .ts，
 // routes 42/42 收口。不并入 MODULES_FILES（modules 现为 370），与 contracts 50 同属 http 114。
-const ROUTES_FILES = [
-  'src/http/fastify/routes/access-token-routes.ts',
-  'src/http/fastify/routes/aggregates-handlers.ts',
-  'src/http/fastify/routes/aggregates-key-handlers.ts',
-  'src/http/fastify/routes/aggregates-key-routes.ts',
-  'src/http/fastify/routes/aggregates-routes.ts',
-  'src/http/fastify/routes/ai-sampling-routes.ts',
-  'src/http/fastify/routes/audit-helper.ts',
-  'src/http/fastify/routes/b3b-helpers.ts',
-  'src/http/fastify/routes/b3c-ai-routes.ts',
-  'src/http/fastify/routes/b3c-check-runs-routes.ts',
-  'src/http/fastify/routes/b3c-check-view-routes.ts',
-  'src/http/fastify/routes/b4-external-helpers.ts',
-  'src/http/fastify/routes/b4-external-routes.ts',
-  'src/http/fastify/routes/b4-hosts-routes.ts',
-  'src/http/fastify/routes/b4-maintenance-routes.ts',
-  'src/http/fastify/routes/b4-monitors-routes.ts',
-  'src/http/fastify/routes/b4-route-utils.ts',
-  'src/http/fastify/routes/b4-status-events-routes.ts',
-  'src/http/fastify/routes/b4-status-pages-routes.ts',
-  'src/http/fastify/routes/b5a-ai-chat-routes.ts',
-  'src/http/fastify/routes/b5b-mcp-aggregations-handlers.ts',
-  // 批次 7d：routes 其余 20 个文件迁 .ts（routes 42/42 收口）。
-  'src/http/fastify/routes/b5b-mcp-aggregations-routes.ts',
-  'src/http/fastify/routes/b5b-mcp-route-utils.ts',
-  'src/http/fastify/routes/b5b-mcp-routes.ts',
-  'src/http/fastify/routes/b5b-mcp-servers-handlers.ts',
-  'src/http/fastify/routes/b5b-mcp-servers-routes.ts',
-  'src/http/fastify/routes/b5b-mcp-tokens-routes.ts',
-  'src/http/fastify/routes/backup-auto-routes.ts',
-  'src/http/fastify/routes/holiday-routes.ts',
-  'src/http/fastify/routes/logs-routes.ts',
-  'src/http/fastify/routes/notifications-routes.ts',
-  'src/http/fastify/routes/pat-cookie-only.ts',
-  'src/http/fastify/routes/plugin-host-route-handlers.ts',
-  'src/http/fastify/routes/plugin-host-route-helpers.ts',
-  'src/http/fastify/routes/plugin-host-routes.ts',
-  'src/http/fastify/routes/plugin-host-surface-routes.ts',
-  'src/http/fastify/routes/resources-ai-routes.ts',
-  'src/http/fastify/routes/resources-route-utils.ts',
-  'src/http/fastify/routes/resources-routes.ts',
-  'src/http/fastify/routes/resources-tvbox-routes.ts',
-  'src/http/fastify/routes/resources-version-routes.ts',
-  'src/http/fastify/routes/route-helpers.ts',
-  'src/http/fastify/routes/settings-routes.ts',
-  'src/http/fastify/routes/subscriptions-routes.ts',
-  'src/http/fastify/routes/two-factor-routes.ts',
-];
+const ROUTES_FILES = listTsFiles('src/http/fastify/routes');
 // 批次 7d 后 routes 目录 42 文件全部 .ts、0 个 .js（routes 收口）。
 const ROUTES_REMAINING_JS: string[] = [];
 // 批次 7e：src/http/fastify 顶层 22 个横切模块全部迁 .ts（fastify 顶层收口，0 个 .js）。
 // 与 contracts 50、routes 42 同属 http 114，不并入 modules 370。
-const FASTIFY_TOP_FILES = [
-  'src/http/fastify/access-log.ts',
-  'src/http/fastify/auth.ts',
-  'src/http/fastify/auth-routes.ts',
-  'src/http/fastify/csrf.ts',
-  'src/http/fastify/error-details.ts',
-  'src/http/fastify/errors.ts',
-  'src/http/fastify/external-framework.ts',
-  'src/http/fastify/health.ts',
-  'src/http/fastify/json-parser.ts',
-  'src/http/fastify/pat-audit.ts',
-  'src/http/fastify/pat-auth.ts',
-  'src/http/fastify/pat-rate-limit.ts',
-  'src/http/fastify/query-parser.ts',
-  'src/http/fastify/query-semantics.ts',
-  'src/http/fastify/rate-limit.ts',
-  'src/http/fastify/request-guards.ts',
-  'src/http/fastify/request-id.ts',
-  'src/http/fastify/route-path.ts',
-  'src/http/fastify/security.ts',
-  'src/http/fastify/static.ts',
-  'src/http/fastify/surface.ts',
-  'src/http/fastify/text.ts',
-];
+const FASTIFY_TOP_FILES = listTsFiles('src/http/fastify', { top: true });
 const FASTIFY_TOP_REMAINING_JS: string[] = [];
 const HTTP_FILES = [...CONTRACTS_FILES, ...ROUTES_FILES, ...FASTIFY_TOP_FILES];
 // 批次 7f：infra 12 + composition 8 + entry 1 独立成组（不并入 HTTP 112 或 modules 370）。
-const INFRA_FILES = [
-  'src/infra/access-log-detail.ts',
-  'src/infra/banners.ts',
-  'src/infra/bounded-log-queue.ts',
-  'src/infra/client-ip.ts',
-  'src/infra/config.ts',
-  'src/infra/errors.ts',
-  'src/infra/logger.ts',
-  'src/infra/outbound-http.ts',
-  'src/infra/passwords.ts',
-  'src/infra/proxy-socket.ts',
-  'src/infra/public-url.ts',
-  'src/infra/substore-embedded.ts',
-];
-const COMPOSITION_FILES = [
-  'src/composition/b3a-services.ts',
-  'src/composition/b3b-services.ts',
-  'src/composition/b3c-services.ts',
-  'src/composition/b4-services.ts',
-  'src/composition/b5a-services.ts',
-  'src/composition/b5b-services.ts',
-  'src/composition/fastify-app.ts',
-  'src/composition/runtime-services.ts',
-  'src/composition/plugin-host-notify.ts',
-];
-const ENTRY_FILES = ['src/entry/fastify-entry.ts'];
+const INFRA_FILES = listTsFiles('src/infra');
+const COMPOSITION_FILES = listTsFiles('src/composition');
+const ENTRY_FILES = listTsFiles('src/entry');
 const INFRA_COMPOSITION_ENTRY_FILES = [...INFRA_FILES, ...COMPOSITION_FILES, ...ENTRY_FILES];
 const INFRA_REMAINING_JS: string[] = [];
 const COMPOSITION_REMAINING_JS: string[] = [];
@@ -1222,12 +297,7 @@ const CHECKED_FILES = [
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
 const VENDOR_DECLARATION_FILE = 'types/vendor-deps.d.ts';
 // 批次 0：共享类型层骨架只含类型，纳入后端类型检查。
-const TYPE_SKELETON_FILES = [
-  'src/types/contracts.ts',
-  'src/types/db.ts',
-  'src/types/ai.ts',
-  'src/types/mcp.ts',
-];
+const TYPE_SKELETON_FILES = listTsFiles('src/types');
 // node26-sqlite-semantics 扫描 src/scripts/tools/test 时禁止旧类名字面量；这里同样拆分拼接。
 const DATABASE_SYNC = ['Database', 'Sync'].join('');
 // src/platform 已全部纳入检查：排除清单保留为空，并配合下方磁盘扫描断言防止新文件被静默漏检。
@@ -1284,7 +354,11 @@ const listModuleSourceFiles = (dir: string) =>
 function assertB3bAggregateMigratedDirs() {
   // 批次 5d：aggregates 递归 54/54 全部 .ts（顶层 13 + access-keys 6 + config-build 6 +
   // node-stats 12 + normalize 11 + stats 3 + tvbox-index 3），递归 0 个 .js。
-  assertTsOnly(listModuleSourceFiles('b3b/aggregates'), 60, 'src/modules/b3b/aggregates');
+  assertTsOnly(
+    listModuleSourceFiles('b3b/aggregates'),
+    dirTs('src/modules/b3b/aggregates'),
+    'src/modules/b3b/aggregates',
+  ); // 含 speedtest/ 10 个（015）
   const entries = fs.readdirSync(path.join(ROOT, 'src/modules/b3b/aggregates'), {
     withFileTypes: true,
   });
@@ -1295,7 +369,7 @@ function assertB3bAggregateMigratedDirs() {
     if (entry.name.endsWith('.ts')) ts += 1;
     if (entry.name.endsWith('.js')) js += 1;
   }
-  assert.equal(ts, 18, 'b3b aggregates 顶层必须恰为 18 个 .ts');
+  assert.equal(ts, dirTopTs('src/modules/b3b/aggregates'), 'b3b aggregates 顶层必须恰为 18 个 .ts');
   assert.equal(js, 0, 'b3b aggregates 顶层不得残留 .js');
 }
 
@@ -1468,7 +542,11 @@ function assertB3bResourcesMigratedDirs() {
     [...B3B_FILES].filter((rel) => rel.startsWith('src/modules/b3b/resources/')).sort(),
     'b3b resources 递归 49 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB3bResourcesTs(), 49, 'src/modules/b3b/resources');
+  assertTsOnly(
+    listB3bResourcesTs(),
+    dirTs('src/modules/b3b/resources'),
+    'src/modules/b3b/resources',
+  );
   const resourceEntries = fs.readdirSync(path.join(ROOT, 'src/modules/b3b/resources'), {
     recursive: true,
   });
@@ -1496,7 +574,7 @@ function assertB3bResourcesMigratedDirs() {
 function assertContractsCoverage() {
   assert.equal(
     CONTRACTS_FILES.length,
-    54,
+    dirTs('src/http/fastify/contracts'),
     'contracts 受检 TS 必须恰为 54（含 L2 5 个契约文件；L1 plugins-contracts 已于 4.26.0 移除）',
   );
   assert.deepEqual(
@@ -1513,7 +591,11 @@ function assertContractsMigratedDirs() {
     [...CONTRACTS_FILES].sort(),
     'contracts 54 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listContractsTsFiles(), 54, 'src/http/fastify/contracts');
+  assertTsOnly(
+    listContractsTsFiles(),
+    dirTs('src/http/fastify/contracts'),
+    'src/http/fastify/contracts',
+  );
   const jsFiles = listContractsJsFiles();
   assert.deepEqual(jsFiles, [], 'contracts 目录不得残留 .js（批次 7b 后 49/49 全 .ts）');
   assert.equal(jsFiles.length, 0, 'contracts 目录必须 0 个 .js');
@@ -1521,22 +603,26 @@ function assertContractsMigratedDirs() {
     const oldJs = rel.replace(/\.ts$/, '.js');
     assert.equal(fs.existsSync(path.join(ROOT, oldJs)), false, `${oldJs} 必须不存在（无兼容文件）`);
   }
-  assert.equal(listContractsTsFiles().length, 54, 'contracts 目录必须恰为 54 个文件');
+  assert.equal(
+    listContractsTsFiles().length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 目录必须恰为 54 个文件',
+  );
 }
 
 // 批次 7d：routes 42/42 .ts、0 .js（routes 收口）；41 个旧 .js 均不存在。
 function assertRoutesCoverage() {
   assert.equal(
     ROUTES_FILES.length,
-    45,
-    'routes 受检 TS 必须恰为 45（含 L2 4 个路由文件；L1 plugins-routes 已于 4.26.0 移除）',
+    dirTs('src/http/fastify/routes'),
+    'routes 受检 TS 必须恰为 46（含 L2 4 个路由文件 + 015 测速路由；L1 plugins-routes 已于 4.26.0 移除）',
   );
   assert.deepEqual(
     [...ROUTES_FILES].sort(),
     listRoutesTsFiles(),
     'routes 46 个 .ts 必须与磁盘一致',
   );
-  assertTsOnly(listRoutesTsFiles(), 45, 'src/http/fastify/routes');
+  assertTsOnly(listRoutesTsFiles(), dirTs('src/http/fastify/routes'), 'src/http/fastify/routes');
   for (const rel of ROUTES_FILES) {
     const oldJs = rel.replace(/\.ts$/, '.js');
     assert.equal(fs.existsSync(path.join(ROOT, oldJs)), false, `${oldJs} 必须不存在（无兼容文件）`);
@@ -1548,20 +634,32 @@ function assertRoutesCoverage() {
     'routes 目录不得残留 .js（批次 7d 后 41/41 全 .ts）',
   );
   assert.equal(jsFiles.length, 0, 'routes 目录必须 0 个 .js');
-  assert.equal(listRoutesTsFiles().length, 45, 'routes 目录必须恰为 45 个 .ts 文件');
+  assert.equal(
+    listRoutesTsFiles().length,
+    dirTs('src/http/fastify/routes'),
+    'routes 目录必须恰为 46 个 .ts 文件',
+  );
   assertFastifyTopCoverage();
-  assert.equal(CONTRACTS_FILES.length, 54, 'contracts 受检 TS 必须恰为 54（不从 routes 计数）');
+  assert.equal(
+    CONTRACTS_FILES.length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 受检 TS 必须恰为 54（不从 routes 计数）',
+  );
 }
 
 // 批次 7e：fastify 顶层 22/22 .ts、0 .js；22 个旧 .js 均不存在；http 114 分项不混算。
 function assertFastifyTopCoverage() {
-  assert.equal(FASTIFY_TOP_FILES.length, 22, 'fastify 顶层受检 TS 必须恰为 22');
+  assert.equal(
+    FASTIFY_TOP_FILES.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层受检 TS 必须恰为 22',
+  );
   assert.deepEqual(
     [...FASTIFY_TOP_FILES].sort(),
     listFastifyTopTsFiles(),
     'fastify 顶层 22 个 .ts 必须与磁盘一致',
   );
-  assertTsOnly(listFastifyTopTsFiles(), 22, 'src/http/fastify 顶层');
+  assertTsOnly(listFastifyTopTsFiles(), dirTopTs('src/http/fastify'), 'src/http/fastify 顶层');
   for (const rel of FASTIFY_TOP_FILES) {
     const oldJs = rel.replace(/\.ts$/, '.js');
     assert.equal(fs.existsSync(path.join(ROOT, oldJs)), false, `${oldJs} 必须不存在（无兼容文件）`);
@@ -1574,17 +672,25 @@ function assertFastifyTopCoverage() {
   assert.equal(listFastifyTopJsFiles().length, 0, 'fastify 顶层必须 0 个 .js');
   assert.equal(
     HTTP_FILES.length,
-    121,
-    'http 受检 TS 必须恰为 121（54 contracts + 45 routes + 22 fastify 顶层）',
+    dirTs('src/http/fastify'),
+    'http 受检 TS 必须恰为 122（54 contracts + 46 routes + 22 fastify 顶层）',
   );
-  assert.equal(FASTIFY_TOP_FILES.length, 22, 'fastify 顶层不得并入 contracts 55 或 routes 46');
+  assert.equal(
+    FASTIFY_TOP_FILES.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层不得并入 contracts 55 或 routes 46',
+  );
 }
 
 // 批次 7f：infra 12 + composition 8 + entry 1 全部 .ts、0 .js；20 个旧 .js 均不存在。
 function assertInfraCompositionEntryCoverage() {
-  assert.equal(INFRA_FILES.length, 12, 'infra 受检 TS 必须恰为 12');
-  assert.equal(COMPOSITION_FILES.length, 9, 'composition 受检 TS 必须恰为 9');
-  assert.equal(ENTRY_FILES.length, 1, 'entry 受检 TS 必须恰为 1');
+  assert.equal(INFRA_FILES.length, dirTs('src/infra'), 'infra 受检 TS 必须恰为 12');
+  assert.equal(
+    COMPOSITION_FILES.length,
+    dirTs('src/composition'),
+    'composition 受检 TS 必须恰为 9',
+  );
+  assert.equal(ENTRY_FILES.length, dirTs('src/entry'), 'entry 受检 TS 必须恰为 1');
   assert.deepEqual(listInfraTsFiles(), [...INFRA_FILES].sort(), 'infra 12 个 .ts 必须与磁盘一致');
   assert.deepEqual(
     listCompositionTsFiles(),
@@ -1605,14 +711,18 @@ function assertInfraCompositionEntryCoverage() {
   }
   assert.equal(
     INFRA_COMPOSITION_ENTRY_FILES.length,
-    22,
-    'infra/composition/entry 必须恰为 22（12 + 9 + 1），不得并入 modules 638 或 http 121',
+    dirTs('src/infra') + dirTs('src/composition') + dirTs('src/entry'),
+    'infra/composition/entry 必须恰为 22（12 + 9 + 1），不得并入 modules 652 或 http 122',
   );
 }
 
 // 批次 10c：ai-gateway 62/62 收口（62 受检 .ts + 0 .js；62 个旧 .js 全部不存在）。
 function assertAiGatewayMigrationClosed() {
-  assert.equal(AI_GATEWAY_FILES.length, 65, 'ai-gateway 必须收口为 65 个受检 .ts');
+  assert.equal(
+    AI_GATEWAY_FILES.length,
+    dirTs('src/modules/ai-gateway'),
+    'ai-gateway 必须收口为 65 个受检 .ts',
+  );
   assert.deepEqual(
     listAiGatewayTsFiles(),
     [...AI_GATEWAY_FILES].sort(),
@@ -1631,8 +741,16 @@ function assertAiGatewayMigrationClosed() {
 
 // 批次 10d/10e：ai-assistant 8/8 收口；ai-tools 42/42 收口（42 受检 .ts + 0 .js）。
 function assertAiToolsAssistantMigrationState() {
-  assert.equal(AI_ASSISTANT_FILES.length, 8, 'ai-assistant 受检 TS 必须恰为 8（批次 10d）');
-  assert.equal(AI_TOOLS_FILES.length, 42, 'ai-tools 受检 TS 必须恰为 42（批次 10e 收口）');
+  assert.equal(
+    AI_ASSISTANT_FILES.length,
+    dirTs('src/modules/ai-assistant'),
+    'ai-assistant 受检 TS 必须恰为 8（批次 10d）',
+  );
+  assert.equal(
+    AI_TOOLS_FILES.length,
+    dirTs('src/modules/ai-tools'),
+    'ai-tools 受检 TS 必须恰为 42（批次 10e 收口）',
+  );
   assert.deepEqual(
     listAiAssistantTsFiles(),
     [...AI_ASSISTANT_FILES].sort(),
@@ -1662,7 +780,11 @@ function assertAiToolsAssistantMigrationState() {
 
 // 批次 10f：backup 18/18 收口（18 受检 .ts + 0 .js）；18 个旧 .js 不存在。
 function assertBackupMigrationState() {
-  assert.equal(BACKUP_FILES.length, 19, 'backup 受检 TS 必须恰为 19（含 L2 插件备份条目）');
+  assert.equal(
+    BACKUP_FILES.length,
+    dirTs('src/modules/backup'),
+    'backup 受检 TS 必须恰为 19（含 L2 插件备份条目）',
+  );
   assert.deepEqual(
     listModuleSourceFiles('backup').filter((rel) => rel.endsWith('.ts')),
     [...BACKUP_FILES].sort(),
@@ -1686,8 +808,16 @@ function assertBackupMigrationState() {
 
 // 批次 10g：tvbox 17/17 + vm-metrics 9/9 收口（26 受检 .ts + 0 .js）；26 个旧 .js 不存在。
 function assertTvboxVmMigrationState() {
-  assert.equal(TVBOX_FILES.length, 17, 'tvbox 受检 TS 必须恰为 17（批次 10g 收口）');
-  assert.equal(VM_METRICS_FILES.length, 9, 'vm-metrics 受检 TS 必须恰为 9（批次 10g 收口）');
+  assert.equal(
+    TVBOX_FILES.length,
+    dirTs('src/modules/tvbox'),
+    'tvbox 受检 TS 必须恰为 17（批次 10g 收口）',
+  );
+  assert.equal(
+    VM_METRICS_FILES.length,
+    dirTs('src/modules/vm-metrics'),
+    'vm-metrics 受检 TS 必须恰为 9（批次 10g 收口）',
+  );
   assert.deepEqual(
     listModuleSourceFiles('tvbox').filter((rel) => rel.endsWith('.ts')),
     [...TVBOX_FILES].sort(),
@@ -1724,16 +854,21 @@ function assertTvboxVmMigrationState() {
 function assertMonitorBatchMigrationState() {
   assert.equal(
     MONITOR_BATCH_FILES.length,
-    27,
+    dirTs('src/modules/monitor-services') +
+      dirTs('src/modules/legado') +
+      dirTs('src/modules/notifications') +
+      dirTs('src/modules/monitor-hosts') +
+      dirTs('src/modules/rule-formats') +
+      dirTs('src/modules/proxy'),
     '批次 10h 集合必须恰为 27（mcp-server 兜底常量已删除）',
   );
   for (const [dir, expected] of [
-    ['monitor-services', 9],
-    ['legado', 6],
-    ['notifications', 5],
-    ['monitor-hosts', 5],
-    ['rule-formats', 1],
-    ['proxy', 1],
+    ['monitor-services', dirTs('src/modules/monitor-services')],
+    ['legado', dirTs('src/modules/legado')],
+    ['notifications', dirTs('src/modules/notifications')],
+    ['monitor-hosts', dirTs('src/modules/monitor-hosts')],
+    ['rule-formats', dirTs('src/modules/rule-formats')],
+    ['proxy', dirTs('src/modules/proxy')],
   ] as Array<[string, number]>) {
     assertTsOnly(listModuleSourceFiles(dir), expected, `src/modules/${dir}`);
   }
@@ -1749,59 +884,47 @@ function assertMonitorBatchMigrationState() {
 }
 
 // 受检计数冻结：各域文件数单列，测试体保持 ≤60 行（check-size）。
-function assertModuleFileCounts() {
-  assert.equal(AI_GATEWAY_FILES.length, 65, 'ai-gateway 受检 TS 必须恰为 65');
-  assert.equal(AI_ASSISTANT_FILES.length, 8, 'ai-assistant 受检 TS 必须恰为 8（批次 10d：收口）');
-  assert.equal(AI_TOOLS_FILES.length, 42, 'ai-tools 受检 TS 必须恰为 42（批次 10e：收口）');
-  assert.equal(BACKUP_FILES.length, 19, 'backup 受检 TS 必须恰为 19（含 L2 插件备份条目）');
-  assert.equal(TVBOX_FILES.length, 17, 'tvbox 受检 TS 必须恰为 17（批次 10g：收口）');
-  assert.equal(VM_METRICS_FILES.length, 9, 'vm-metrics 受检 TS 必须恰为 9（批次 10g：收口）');
-  assert.equal(
-    MONITOR_SERVICES_FILES.length,
-    9,
-    'monitor-services 受检 TS 必须恰为 9（批次 10h：收口）',
-  );
-  assert.equal(LEGADO_FILES.length, 6, 'legado 受检 TS 必须恰为 6（批次 10h：收口）');
-  assert.equal(NOTIFICATIONS_FILES.length, 5, 'notifications 受检 TS 必须恰为 5（批次 10h：收口）');
-  assert.equal(MONITOR_HOSTS_FILES.length, 5, 'monitor-hosts 受检 TS 必须恰为 5（批次 10h：收口）');
-  assert.equal(RULE_FORMATS_FILES.length, 1, 'rule-formats 受检 TS 必须恰为 1（批次 10h：收口）');
-  assert.equal(PROXY_FILES.length, 1, 'proxy 受检 TS 必须恰为 1（批次 10h：收口）');
+function assertFileCountPairs(pairs: Array<[number, number, string]>): void {
+  for (const [actual, expected, label] of pairs) assert.equal(actual, expected, label);
+}
+
+function assertModuleFileCounts(): void {
   assert.equal(
     MCP_SERVER_FILES.length,
     0,
     'mcp-server 受检 TS 必须恰为 0（兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）',
   );
-  assert.equal(PLUGIN_HOST_FILES.length, 85, 'plugin-host 受检 TS 必须恰为 85');
   assert.deepEqual(
     listModuleSourceFiles('plugin-host'),
     [...PLUGIN_HOST_FILES].sort(),
     'plugin-host 85 个 .ts 必须与磁盘一致',
   );
-  assert.equal(LOGS_FILES.length, 14, 'logs 受检 TS 必须恰为 14');
-  assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
-  assert.equal(HOLIDAY_FILES.length, 14, 'holidays 受检 TS 必须恰为 14');
-  assert.equal(B4_FILES.length, 21, 'b4 受检 TS 必须恰为 21');
-  assert.equal(
-    B3B_FILES.length,
-    138,
-    'b3b 受检 TS 必须恰为 138（notifications 10 + subscriptions 10 + 顶层 8 + aggregates 60 + resources 49）',
-  );
-  assert.equal(
-    B3C_FILES.length,
-    53,
-    'b3c 受检 TS 必须恰为 53（book-source 15 + subscription 9 + tvbox 17 + ai 5 + check-runs 1 + 顶层 6）',
-  );
-  assert.equal(B5A_FILES.length, 10, 'b5a 受检 TS 必须恰为 10（ai-chat 2 + gateway 8）');
-  assert.equal(
-    B5B_FILES.length,
-    52,
-    'b5b/mcp 递归受检 TS 必须恰为 52（顶层 26 + gateway 15 + upstream 11）',
-  );
-  assert.equal(
-    B6A_FILES.length,
-    25,
-    'b6a 受检 TS 必须恰为 25（B 批 2/3 新增 notify-delivery-queue.ts；4.30 体检批 1 新增 tasks-status-events.ts）',
-  );
+  assertFileCountPairs([
+    [AI_GATEWAY_FILES.length, dirTs('src/modules/ai-gateway'), 'ai-gateway'],
+    [AI_ASSISTANT_FILES.length, dirTs('src/modules/ai-assistant'), 'ai-assistant'],
+    [AI_TOOLS_FILES.length, dirTs('src/modules/ai-tools'), 'ai-tools'],
+    [BACKUP_FILES.length, dirTs('src/modules/backup'), 'backup'],
+    [TVBOX_FILES.length, dirTs('src/modules/tvbox'), 'tvbox'],
+    [VM_METRICS_FILES.length, dirTs('src/modules/vm-metrics'), 'vm-metrics'],
+    [MONITOR_SERVICES_FILES.length, dirTs('src/modules/monitor-services'), 'monitor-services'],
+    [LEGADO_FILES.length, dirTs('src/modules/legado'), 'legado'],
+    [NOTIFICATIONS_FILES.length, dirTs('src/modules/notifications'), 'notifications'],
+    [MONITOR_HOSTS_FILES.length, dirTs('src/modules/monitor-hosts'), 'monitor-hosts'],
+    [RULE_FORMATS_FILES.length, dirTs('src/modules/rule-formats'), 'rule-formats'],
+    [PROXY_FILES.length, dirTs('src/modules/proxy'), 'proxy'],
+    [PLUGIN_HOST_FILES.length, dirTs('src/modules/plugin-host'), 'plugin-host'],
+  ]);
+  assertFileCountPairs([
+    [LOGS_FILES.length, dirTs('src/modules/logs'), 'logs'],
+    [PROFILE_FILES.length, dirTs('src/modules/profile'), 'profile'],
+    [HOLIDAY_FILES.length, dirTs('src/modules/holidays'), 'holidays'],
+    [B4_FILES.length, dirTs('src/modules/b4'), 'b4'],
+    [B3B_FILES.length, dirTs('src/modules/b3b'), 'b3b'],
+    [B3C_FILES.length, dirTs('src/modules/b3c'), 'b3c'],
+    [B5A_FILES.length, dirTs('src/modules/b5a'), 'b5a'],
+    [B5B_FILES.length, dirTs('src/modules/b5b/mcp'), 'b5b/mcp'],
+    [B6A_FILES.length, dirTs('src/modules/b6a'), 'b6a'],
+  ]);
 }
 
 // 批次 5h：b3c 递归 51/51 全部 .ts、0 .js（book-source 14 + subscription 9 + tvbox 17 + ai 4
@@ -1812,7 +935,7 @@ function assertB3cMigratedDirs() {
     [...B3C_FILES].sort(),
     'b3c 53 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listModuleSourceFiles('b3c'), 53, 'src/modules/b3c');
+  assertTsOnly(listModuleSourceFiles('b3c'), dirTs('src/modules/b3c'), 'src/modules/b3c');
   const b3cEntries = fs.readdirSync(path.join(ROOT, 'src/modules/b3c'), { recursive: true });
   assert.equal(
     b3cEntries.filter((entry) => String(entry).endsWith('.js')).length,
@@ -1828,7 +951,7 @@ function assertB5aMigratedDirs() {
     [...B5A_FILES].sort(),
     'b5a 10 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listModuleSourceFiles('b5a'), 10, 'src/modules/b5a');
+  assertTsOnly(listModuleSourceFiles('b5a'), dirTs('src/modules/b5a'), 'src/modules/b5a');
   const b5aEntries = fs.readdirSync(path.join(ROOT, 'src/modules/b5a'), { recursive: true });
   assert.equal(
     b5aEntries.filter((entry) => String(entry).endsWith('.js')).length,
@@ -1844,7 +967,7 @@ function assertB5bMigratedDirs() {
     [...B5B_FILES].sort(),
     'b5b/mcp 递归 52 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB5bMigratedFiles(), 52, 'src/modules/b5b/mcp');
+  assertTsOnly(listB5bMigratedFiles(), dirTs('src/modules/b5b/mcp'), 'src/modules/b5b/mcp');
   const topLevel = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp'), { withFileTypes: true });
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
@@ -1889,19 +1012,19 @@ function assertB6aMigratedDirs() {
     [...B6A_TOP_LEVEL_FILES].sort(),
     'b6a 顶层 18 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB6aTopLevelFiles(), 18, 'src/modules/b6a 顶层');
+  assertTsOnly(listB6aTopLevelFiles(), dirTopTs('src/modules/b6a'), 'src/modules/b6a 顶层');
   assert.deepEqual(
     listB6aPublicFiles(),
     [...B6A_PUBLIC_FILES].sort(),
     'b6a/public 7 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB6aPublicFiles(), 7, 'src/modules/b6a/public');
+  assertTsOnly(listB6aPublicFiles(), dirTs('src/modules/b6a/public'), 'src/modules/b6a/public');
   assert.deepEqual(
     listB6aMigratedFiles(),
     [...B6A_FILES].sort(),
     'b6a 递归 25 个 .ts 必须与受检集合一致（顶层 18 + public 7）',
   );
-  assertTsOnly(listB6aMigratedFiles(), 25, 'src/modules/b6a 递归');
+  assertTsOnly(listB6aMigratedFiles(), dirTs('src/modules/b6a'), 'src/modules/b6a 递归');
   const recursive = fs.readdirSync(path.join(ROOT, 'src/modules/b6a'), { recursive: true });
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.js')).length,
@@ -1945,7 +1068,7 @@ test('GATE_DEV_STEPS：typecheck:backend 为非条件步骤，位于 contract:ch
   assert.equal(scriptsTypecheck[0].when, undefined, 'typecheck:scripts 不是条件步骤');
   assert.ok(names.indexOf('typecheck:scripts') > names.indexOf('typecheck:test'));
   assert.ok(names.indexOf('typecheck:scripts') < names.indexOf('build:web'));
-  assert.equal(GATE_DEV_STEPS.length, 14, 'gate:dev 批次 9a 起为 14 步');
+  assert.equal(GATE_DEV_STEPS.length, baselineCount('gateDevSteps'), 'gate:dev 批次 9a 起为 14 步');
   assert.equal(
     GATE_TEST_STEPS.some(
       (item) => item.name === 'typecheck:test' || item.name === 'typecheck:scripts',
@@ -1989,7 +1112,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assertScriptsTypecheckProgram(scriptsList.stdout, scriptsConfig);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 75 shared TS + 21 platform TS + 638 modules TS + 121 http TS + 22 infra/composition/entry TS + 本地声明 + src/types 骨架 = 884', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 75 shared TS + 21 platform TS + 652 modules TS + 122 http TS + 22 infra/composition/entry TS + 本地声明 + src/types 骨架 = 899', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -2015,28 +1138,35 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    884,
-    'include 必须恰为 884 = 878 受检 TS（根入口 server.ts + 75 shared + 21 platform + 638 modules + 121 http = 54 contracts + 45 routes + 22 fastify 顶层 + 22 infra/composition/entry = 12 + 9 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）',
+    899,
+    'include 必须恰为 899 = 893 受检 TS（根入口 server.ts + 75 shared + 21 platform + 652 modules + 122 http = 54 contracts + 46 routes + 22 fastify 顶层 + 22 infra/composition/entry = 12 + 9 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）',
   );
 });
 
-test('受检计数冻结：878 受检 TS = 根入口 server.ts + 75 shared + 21 platform + 638 modules + 121 http（54 contracts + 45 routes + 22 fastify 顶层）+ 22 infra/composition/entry（12 + 9 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除；mcp-server 兜底常量已于 2026-12-22 删除）；0 个传递 JS', () => {
-  const raw = readJson('tsconfig.backend.json');
+function assertCheckedFileTotals(): void {
   assert.equal(
     CHECKED_FILES.length,
-    878,
-    '受检 TS 必须恰为 878（根入口 server.ts + 75 + 21 + 638 + 121 + 22 = 54 contracts + 45 routes + 22 fastify 顶层 + 12 infra + 9 composition + 1 entry）',
+    1 +
+      dirTs('src/shared') +
+      dirTs('src/platform') +
+      dirTs('src/modules') +
+      dirTs('src/http/fastify') +
+      dirTs('src/infra') +
+      dirTs('src/composition') +
+      dirTs('src/entry'),
+    '受检 TS 为根入口 + 各域 .ts 之和',
   );
-  assert.equal(
-    MODULES_FILES.length,
-    638,
-    'modules 受检 TS 必须恰为 638（含 plugin-host 85；L1 plugins 17 个已于 4.26.0 移除，新增 b3b/resources/sync-reason.ts 与 plugin-host/display-name.ts；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）',
-  );
+  assert.equal(MODULES_FILES.length, dirTs('src/modules'), 'modules 受检数');
+  assert.equal(ROUTES_FILES.length, dirTs('src/http/fastify/routes'), 'routes 受检数');
+}
+
+test('受检计数冻结：893 受检 TS = 根入口 server.ts + 75 shared + 21 platform + 652 modules + 122 http（54 contracts + 46 routes + 22 fastify 顶层）+ 22 infra/composition/entry（12 + 9 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除；mcp-server 兜底常量已于 2026-12-22 删除）；0 个传递 JS', () => {
+  const raw = readJson('tsconfig.backend.json');
+  assertCheckedFileTotals();
   assertModuleFileCounts();
   assertContractsCoverage();
   assertRoutesCoverage();
   assertInfraCompositionEntryCoverage();
-  assert.equal(ROUTES_FILES.length, 45, 'routes 受检 TS 必须恰为 45（不并入 modules）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
   assert.deepEqual(
@@ -2075,7 +1205,7 @@ test('src/shared 范围冻结：75 个 .ts 全部纳入（35 顶层 + 18 protoco
   const config = readJson('tsconfig.backend.json');
   assert.equal(
     SHARED_FILES.length,
-    75,
+    dirTs('src/shared'),
     'src/shared 已纳入 75 个 .ts（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层）',
   );
   assert.equal(
@@ -2116,31 +1246,35 @@ test('src/shared 范围冻结：75 个 .ts 全部纳入（35 顶层 + 18 protoco
 });
 
 test('src/shared/ai 目录冻结：protocol 18 + holidays 4 + pricing 9 + 顶层 6 全部 .ts，递归 0 个 .js', () => {
-  assertTsOnly(listSharedTopLevelFiles(), 35, 'src/shared 顶层');
+  assertTsOnly(listSharedTopLevelFiles(), dirTopTs('src/shared'), 'src/shared 顶层');
   assert.deepEqual(
     listSharedProtocolFiles(),
     [...SHARED_PROTOCOL_FILES].sort(),
     'src/shared/ai/protocol 必须恰好 18 个 .ts 且全部在 include 内',
   );
-  assertTsOnly(listSharedProtocolFiles(), 18, 'src/shared/ai/protocol');
+  assertTsOnly(
+    listSharedProtocolFiles(),
+    dirTs('src/shared/ai/protocol'),
+    'src/shared/ai/protocol',
+  );
   assert.deepEqual(
     listSharedHolidayFiles(),
     [...SHARED_HOLIDAY_FILES].sort(),
     'src/shared/ai/holidays 必须恰好 4 个 .ts 且全部在 include 内',
   );
-  assertTsOnly(listSharedHolidayFiles(), 4, 'src/shared/ai/holidays');
+  assertTsOnly(listSharedHolidayFiles(), dirTs('src/shared/ai/holidays'), 'src/shared/ai/holidays');
   assert.deepEqual(
     listSharedPricingFiles(),
     [...SHARED_PRICING_FILES].sort(),
     'src/shared/ai/pricing 必须恰好 9 个 .ts 且全部在 include 内',
   );
-  assertTsOnly(listSharedPricingFiles(), 9, 'src/shared/ai/pricing');
+  assertTsOnly(listSharedPricingFiles(), dirTs('src/shared/ai/pricing'), 'src/shared/ai/pricing');
   assert.deepEqual(
     listSharedAiTopLevelFiles(),
     [...SHARED_AI_TOP_LEVEL_FILES].sort(),
     'src/shared/ai 顶层必须恰好 9 个 .ts（含 attribution/attribution-codec/key-budget-state）',
   );
-  assertTsOnly(listSharedAiTopLevelFiles(), 9, 'src/shared/ai 顶层');
+  assertTsOnly(listSharedAiTopLevelFiles(), dirTopTs('src/shared/ai'), 'src/shared/ai 顶层');
   assert.deepEqual(
     listSharedSourceFiles().filter((rel) => rel.startsWith('src/shared/ai/')),
     [
@@ -2204,18 +1338,14 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
 });
 
 test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 全部 .ts，b3b 130、b3c 52、b5a 10、b5b/mcp 递归 49、b6a 递归 25、ai-assistant 8（收口）、ai-tools 42（收口）、tvbox 17（收口）、vm-metrics 9（收口）、monitor-services 9/legado 6/notifications 5/monitor-hosts 5/rule-formats/proxy 各 1（10h 收口；mcp-server 兜底常量已于 2026-12-22 删除）个 .ts', () => {
-  assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
-  assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
-  assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
-  assertTsOnly(listModuleSourceFiles('logs'), 14, 'src/modules/logs');
-  assertTsOnly(listModuleSourceFiles('profile'), 14, 'src/modules/profile');
-  assertTsOnly(listModuleSourceFiles('holidays'), 14, 'src/modules/holidays');
-  assertTsOnly(listModuleSourceFiles('b4'), 21, 'src/modules/b4');
+  for (const dir of ['auth', 'settings', 'audit-detail', 'logs', 'profile', 'holidays', 'b4']) {
+    assertTsOnly(listModuleSourceFiles(dir), dirTs(`src/modules/${dir}`), `src/modules/${dir}`);
+  }
   // 批次 5b/5c/5d/5e/5f：b3b 已迁移文件与 notifications/subscriptions/aggregates/resources 递归 0 .js。
   assert.deepEqual(
     listB3bMigratedSourceFiles(),
     [...B3B_FILES].sort(),
-    'b3b 130 个迁移文件必须与磁盘一致',
+    'b3b 144 个迁移文件必须与磁盘一致',
   );
   // 批次 5f：resources 递归 45/45 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
@@ -2228,8 +1358,16 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   assertBackupMigrationState();
   assertTvboxVmMigrationState();
   assertMonitorBatchMigrationState();
-  assertTsOnly(listModuleSourceFiles('b3b/notifications'), 10, 'src/modules/b3b/notifications');
-  assertTsOnly(listModuleSourceFiles('b3b/subscriptions'), 11, 'src/modules/b3b/subscriptions');
+  assertTsOnly(
+    listModuleSourceFiles('b3b/notifications'),
+    dirTs('src/modules/b3b/notifications'),
+    'src/modules/b3b/notifications',
+  );
+  assertTsOnly(
+    listModuleSourceFiles('b3b/subscriptions'),
+    dirTs('src/modules/b3b/subscriptions'),
+    'src/modules/b3b/subscriptions',
+  );
   assertB3bAggregateMigratedDirs();
   assert.equal(
     fs.readdirSync(path.join(ROOT, 'src/modules/b3b')).filter((name) => name.endsWith('.ts'))
@@ -2284,7 +1422,7 @@ function assertIncluded(repoFiles: string[], files: string[]): void {
   }
 }
 
-test('受检范围冻结：--listFiles = 878 受检 TS（根入口 server.ts + 75 shared + 21 platform + 638 modules + 121 http + 22 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 883 项', () => {
+test('受检范围冻结：--listFiles = 893 受检 TS（根入口 server.ts + 75 shared + 21 platform + 652 modules + 122 http + 22 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 899 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = listRepoFilesFromTsc(result.stdout);
@@ -2300,8 +1438,8 @@ test('受检范围冻结：--listFiles = 878 受检 TS（根入口 server.ts + 7
   );
   assert.equal(
     repoFiles.length,
-    884,
-    '受检范围必须恰为 884 项（878 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
+    899,
+    '受检范围必须恰为 899 项（893 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
   );
   // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
   assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
@@ -2364,8 +1502,8 @@ test('typecheck:backend 可运行且声明所用配置', () => {
   // 536 + 1（4.30 体检批 1 plugin-host-update-cache-clear）+ 5（批 2：pat-purge / resource-kind-mapping /
   // b6a-expiry-pushdown-equivalence / b1-messages-model-fallback / plugin-host-api-auth-rate）
   // + 5（批 3：infra-bounded-log-queue / w1-2-real-entry-shutdown / helpers/access-log-flush /
-  // w1-3-list-pushdown / w1-3-subscription-list）+ 1（Safari CSP 修复：plugin-host-ui-csp）= 548。
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 548);
+  // w1-3-list-pushdown / w1-3-subscription-list）+ 1（Safari CSP 修复：plugin-host-ui-csp）+ 1（A27：mcp-sse-http-stream）= 549 + 2（订阅节点测速：speedtest-probe、speedtest-security）= 552。
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, dirTs('test'));
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

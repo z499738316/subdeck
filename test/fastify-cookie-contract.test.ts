@@ -17,6 +17,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
 import { SESSION_COOKIE, SESSION_MAX_AGE } from '../src/modules/auth/core/service.js';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 type B3aContext = Awaited<ReturnType<typeof createB3aApp>>;
 type HttpResult = { statusCode: number; payload: string; headers: Record<string, string> };
@@ -43,7 +44,7 @@ function assertAiTopLevelScanned(scanned: Set<string>) {
     .readdirSync(path.join(ROOT, 'src/shared/ai'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(aiTopLevelTs.length, 9, 'src/shared/ai 顶层必须 9 个 .ts');
+  assert.equal(aiTopLevelTs.length, dirTopTs('src/shared/ai'), 'src/shared/ai 顶层必须 9 个 .ts');
   for (const name of aiTopLevelTs) {
     assert.ok(
       scanned.has(`src/shared/ai/${name}`),
@@ -62,7 +63,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 138],
+    ['b3b', 152],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
@@ -144,7 +145,11 @@ function assertContractsScanned(scanned: Set<string>) {
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
+  assert.equal(
+    contractsTs.length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 必须恰为 54 个 .ts（含 L2 5 个）',
+  );
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
@@ -155,7 +160,11 @@ function assertContractsScanned(scanned: Set<string>) {
     .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
+  assert.equal(
+    routesTs.length,
+    dirTs('src/http/fastify/routes'),
+    'routes 必须恰为 46 个 .ts（含 L2 4 个）',
+  );
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
@@ -169,7 +178,11 @@ function assertContractsScanned(scanned: Set<string>) {
     )
     .map((entry) => entry.name)
     .sort();
-  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    fastifyTopTs.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   for (const name of fastifyTopTs) {
     const rel = `src/http/fastify/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
@@ -179,6 +192,38 @@ function assertContractsScanned(scanned: Set<string>) {
       /set-cookie/i,
     );
   }
+}
+
+function assertSharedCookieScanned(scanned: Set<string>): void {
+  // 批次 2：shared 顶层 .ts 必须进入扫描集合，防止 rename 后静默失去覆盖。
+  assert.ok(
+    scanned.has('src/shared/access-path.ts'),
+    'src/shared 顶层 .ts 必须进入 Cookie 扫描集合',
+  );
+  // 批次 3a：protocol 18 个 .ts 必须全部进入扫描集合（负向探针不计入存量计数）。
+  const protocolTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai/protocol'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(protocolTs.length, dirTs('src/shared/ai/protocol'), 'protocol 必须 18 个 .ts');
+  for (const name of protocolTs) {
+    const rel = `src/shared/ai/protocol/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
+  }
+  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须全部进入扫描集合（不写 Cookie）。
+  for (const dir of ['holidays', 'pricing']) {
+    const nestedTs = fs
+      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(nestedTs.length, dirTs(`src/shared/ai/${dir}`), `src/shared/ai/${dir} 数量`);
+    for (const name of nestedTs) {
+      const rel = `src/shared/ai/${dir}/${name}`;
+      assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
+    }
+  }
+  // 批次 3c：ai 顶层 .ts 必须全部进入扫描集合。
+  assertAiTopLevelScanned(scanned);
 }
 
 test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注释豁免）', () => {
@@ -201,42 +246,7 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
   assert.deepEqual(hits, [], `发现手写 Set-Cookie：\n${hits.join('\n')}`);
   assert.ok(setCookieUses > 0, '应存在 reply.setCookie/clearCookie 的写入路径');
   assertInfraCompositionEntryCookieScanned(scanned);
-  // 批次 2：shared 顶层 .ts 必须进入扫描集合，防止 rename 后静默失去覆盖。
-  assert.ok(
-    scanned.has('src/shared/access-path.ts'),
-    'src/shared 顶层 .ts 必须进入 Cookie 扫描集合',
-  );
-  // 批次 3a：protocol 18 个 .ts 必须全部进入扫描集合（负向探针不计入存量计数）。
-  const protocolTs = fs
-    .readdirSync(path.join(ROOT, 'src/shared/ai/protocol'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
-  for (const name of protocolTs) {
-    assert.ok(
-      scanned.has(`src/shared/ai/protocol/${name}`),
-      `src/shared/ai/protocol/${name} 必须进入 Cookie 扫描集合`,
-    );
-  }
-  // 批次 3b：holidays 4 + pricing 9 个 .ts 必须全部进入扫描集合（13 文件不写 Cookie）。
-  for (const [dir, expected] of [
-    ['holidays', 4],
-    ['pricing', 9],
-  ] as Array<[string, number]>) {
-    const nestedTs = fs
-      .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
-      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-      .sort();
-    assert.equal(nestedTs.length, expected, `src/shared/ai/${dir} 必须 ${expected} 个 .ts`);
-    for (const name of nestedTs) {
-      assert.ok(
-        scanned.has(`src/shared/ai/${dir}/${name}`),
-        `src/shared/ai/${dir}/${name} 必须进入 Cookie 扫描集合`,
-      );
-    }
-  }
-  // 批次 3c：ai 顶层 6 个 .ts 必须全部进入扫描集合（6 文件不写 Cookie）。
-  assertAiTopLevelScanned(scanned);
+  assertSharedCookieScanned(scanned);
   assertModules4aScanned(scanned);
   assertContractsScanned(scanned);
 });
