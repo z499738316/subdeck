@@ -340,6 +340,81 @@ const PAGE_QUERY = obj({
   pageSize: int({ minimum: 1, maximum: 200 }),
 });
 
+/** 订阅节点测速（015）：失败类别固定枚举；不返回地址/端口/凭据字段（T6）。 */
+const SPEEDTEST_FAILURE = str({
+  enum: [
+    '',
+    'blocked',
+    'timeout',
+    'refused',
+    'reset',
+    'dns',
+    'tls',
+    'proxy',
+    'auth',
+    'target',
+    'invalid',
+    'aborted',
+    'other',
+  ],
+});
+const SPEEDTEST_LAYER = str({ enum: ['tcp', 'tunnel'] });
+const SPEEDTEST_RECORD = obj(
+  {
+    nodeName: str(),
+    protocol: str(),
+    layer: SPEEDTEST_LAYER,
+    latencyMs: nullable(int({ minimum: 0 })),
+    ok: bool(),
+    failure: SPEEDTEST_FAILURE,
+    measuredAt: str(),
+  },
+  ['nodeName', 'protocol', 'layer', 'latencyMs', 'ok', 'failure', 'measuredAt'],
+);
+const SPEEDTEST_NODE = obj(
+  {
+    nodeName: str(),
+    protocol: str(),
+    tcpOnly: bool(),
+    duplicates: int({ minimum: 1 }),
+    latest: nullable(SPEEDTEST_RECORD),
+    history: arr(SPEEDTEST_RECORD),
+  },
+  ['nodeName', 'protocol', 'tcpOnly', 'duplicates', 'latest', 'history'],
+);
+const SPEEDTEST_STATUS = obj(
+  {
+    running: bool(),
+    jobId: nullable(str()),
+    done: int({ minimum: 0 }),
+    total: int({ minimum: 0 }),
+    startedAt: nullable(int()),
+  },
+  ['running', 'jobId', 'done', 'total', 'startedAt'],
+);
+const SPEEDTEST_VIEW = obj(
+  {
+    status: SPEEDTEST_STATUS,
+    lastRunSeq: int({ minimum: 0 }),
+    lastMeasuredAt: nullableString,
+    availability: str({ enum: ['available', 'no_content', 'no_nodes'] }),
+    nodes: arr(SPEEDTEST_NODE),
+  },
+  ['status', 'lastRunSeq', 'lastMeasuredAt', 'availability', 'nodes'],
+);
+const SPEEDTEST_VIEW_RESPONSE = obj({ data: SPEEDTEST_VIEW }, ['data']);
+const SPEEDTEST_TRIGGER_RESPONSE = obj(
+  { data: obj({ jobId: str(), total: int({ minimum: 0 }) }, ['jobId', 'total']) },
+  ['data'],
+);
+const SPEEDTEST_RETEST_BODY = obj({ name: str({ maxLength: 200 }) }, ['name']);
+const SPEEDTEST_RETEST_RESPONSE = obj({ data: obj({ started: bool() }, ['started']) }, ['data']);
+const SPEEDTEST_HISTORY_QUERY = obj({ name: str({ maxLength: 200 }) }, ['name']);
+const SPEEDTEST_HISTORY_RESPONSE = obj(
+  { data: obj({ nodeName: str(), records: arr(SPEEDTEST_RECORD) }, ['nodeName', 'records']) },
+  ['data'],
+);
+
 export const SCHEMAS = Object.freeze({
   ...KEY_SCHEMAS,
   AggregateView: AGGREGATE_VIEW,
@@ -368,6 +443,12 @@ export const SCHEMAS = Object.freeze({
   AggregateDiffQuery: DIFF_QUERY,
   AggregateEmptyQuery: EMPTY_QUERY,
   AggregateEmptyBody: EMPTY_BODY,
+  AggregateSpeedtestViewResponse: SPEEDTEST_VIEW_RESPONSE,
+  AggregateSpeedtestTriggerResponse: SPEEDTEST_TRIGGER_RESPONSE,
+  AggregateSpeedtestRetestBody: SPEEDTEST_RETEST_BODY,
+  AggregateSpeedtestRetestResponse: SPEEDTEST_RETEST_RESPONSE,
+  AggregateSpeedtestHistoryQuery: SPEEDTEST_HISTORY_QUERY,
+  AggregateSpeedtestHistoryResponse: SPEEDTEST_HISTORY_RESPONSE,
   AggregateIdParams: ID_PARAMS,
   AggregateVersionParams: VERSION_PARAMS,
   AggregatePaginationQuery: PAGINATION_QUERY,

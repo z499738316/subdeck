@@ -257,6 +257,8 @@ function aggregateGridProps(args: {
     onClearFilters: data.clearFilters,
     onEdit: targets.openEditor,
     onFormats: targets.setFormatsTarget,
+    // 测速入口：打开订阅链接弹窗（弹窗内触发，02-ui §4 流程 1）。
+    onSpeedTest: targets.setFormatsTarget,
     onTvboxCheck: targets.setChecksTarget,
     onAiInfo: targets.setAiTarget,
     onKeys: targets.setKeysTarget,

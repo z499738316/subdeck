@@ -214,6 +214,10 @@ function applyAiKeyAndRetention(deps: SettingsWriteDeps, input: Record<string, u
     );
     if (value !== null) setSetting('version_retention_days', String(value));
   }
+  if (typeof input.speedtestTarget === 'string') {
+    // 节点测速探测目标（015）：空串恢复默认；https/私网校验在保存入口走统一出站校验链。
+    setSetting('speedtest_target', input.speedtestTarget.trim());
+  }
 }
 
 /**

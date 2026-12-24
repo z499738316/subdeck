@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 import { resolveDistDir } from '../scripts/build-backend.ts';
+import { baselineCount } from './helpers/structure-baseline.ts';
 
 /*
  * 批次 0 构建路径契约（选 B：tsc -> dist）：
@@ -282,7 +283,7 @@ test('gate:dev 必含非条件 build:backend，且排在 build:web 之后、chec
   assert.equal(scriptsTypecheck[0].when, undefined, 'typecheck:scripts 不是条件步骤');
   assert.ok(names.indexOf('typecheck:scripts') > names.indexOf('typecheck:test'));
   assert.ok(names.indexOf('typecheck:scripts') < names.indexOf('build:web'));
-  assert.equal(GATE_DEV_STEPS.length, 14, 'gate:dev 批次 9a 起为 14 步');
+  assert.equal(GATE_DEV_STEPS.length, baselineCount('gateDevSteps'), 'gate:dev 步骤数');
   assert.equal(
     GATE_TEST_STEPS.some((item) => item.name === 'typecheck:scripts'),
     false,

@@ -20,11 +20,12 @@ import {
   isResponseFor,
   jsonRpcRequest,
   parseJsonMessage,
+  parseSseBlock,
   readBodyLimited,
   requestHeaders,
-  sseEvents,
 } from './messages.js';
 import type { RpcMessage } from './messages.js';
+import { appendSseText } from './session-sse-stream.js';
 import type { McpConfig } from '../config.js';
 
 /** HttpSession 注入需求（resolveDeps 产物/测试同形子集均可）。 */
@@ -61,14 +62,7 @@ async function readHttpMessage(
 ): Promise<RpcMessage | null> {
   const contentType = String(response.headers.get('content-type') || '');
   if (contentType.includes('text/event-stream')) {
-    const text = await readBodyLimited(session.deps, response);
-    if (signal.aborted) throw httpTimeoutError();
-    for (const event of sseEvents(text)) {
-      if (event.event && event.event !== 'message') continue;
-      const parsed = parseJsonMessage(event.data);
-      if (isResponseFor(parsed, message.id)) return parsed;
-    }
-    throw new UpstreamError('upstream_protocol_error', '上游事件流没有返回 JSON-RPC 响应');
+    return readSseResponseFor(session, response, message, signal);
   }
   const text = await readBodyLimited(session.deps, response);
   if (signal.aborted) throw httpTimeoutError();
@@ -76,6 +70,111 @@ async function readHttpMessage(
   const parsed = parseJsonMessage(text);
   if (!parsed) throw new UpstreamError('upstream_protocol_error', '上游返回非 JSON 内容');
   return parsed;
+}
+
+/**
+ * A27：HTTP 上游 SSE 响应流式增量解析——边读边按事件匹配请求 id，命中即返回并中止读取，
+ * 不再整读正文；超时经 signal 在读流过程中生效。复用 SseSession 流的换行归一语义
+ * （LF/CRLF/CR 跨块），保留单事件上限与累计上限安全语义。
+ */
+async function readSseResponseFor(
+  session: HttpSession,
+  response: UpstreamResponse,
+  message: RpcMessage,
+  signal: AbortSignal,
+): Promise<RpcMessage | null> {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new UpstreamError('upstream_protocol_error', '上游事件流为空');
+  }
+  const eventLimit = Number(session.deps.MCP_UPSTREAM_SSE_EVENT_LIMIT) || 1024 * 1024;
+  let cancelled = false;
+  const stopReading = async () => {
+    if (cancelled) return;
+    cancelled = true;
+    try {
+      await reader.cancel();
+    } catch {
+      /* ignore */
+    }
+  };
+  try {
+    const decoder = new TextDecoder();
+    const state = { buffer: '', pendingCr: false };
+    const onAbort = () => void stopReading();
+    signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      while (true) {
+        if (signal.aborted) throw httpTimeoutError();
+        const { done, value } = await reader.read();
+        if (done) break;
+        appendSseText(state, decoder.decode(value, { stream: true }));
+        const reply = await matchSseBuffer(session, state, message, eventLimit, stopReading);
+        if (reply !== undefined) return reply;
+      }
+      // EOF 尾块 flush：响应无结尾空行且流结束仍可完成匹配。
+      appendSseText(state, decoder.decode());
+      if (state.buffer.trim()) {
+        const reply = matchSseBlock(session, state.buffer, message, eventLimit);
+        if (reply) return reply;
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  } catch (err) {
+    await stopReading();
+    throw err;
+  }
+  await stopReading();
+  throw new UpstreamError('upstream_protocol_error', '上游事件流没有返回 JSON-RPC 响应');
+}
+
+/** 匹配单个完整 SSE 块：非 message/空 data 忽略，data 超限抛错，命中请求 id 返回响应。 */
+function matchSseBlock(
+  session: HttpSession,
+  block: string,
+  message: RpcMessage,
+  eventLimit: number,
+): RpcMessage | null {
+  const parsed = parseSseBlock(block);
+  if (!parsed.data || (parsed.event && parsed.event !== 'message')) return null;
+  if (parsed.data.length > eventLimit) {
+    throw new UpstreamError('upstream_response_too_large', '上游 SSE 事件超过 1 MB');
+  }
+  const reply = parseJsonMessage(parsed.data);
+  return isResponseFor(reply, message.id) ? reply : null;
+}
+
+/** 消费缓冲中所有完整块：命中返回响应，超限抛错（先中止读取），未命中返回 undefined。 */
+async function matchSseBuffer(
+  session: HttpSession,
+  state: { buffer: string; pendingCr: boolean },
+  message: RpcMessage,
+  eventLimit: number,
+  stopReading: () => Promise<void>,
+): Promise<RpcMessage | undefined> {
+  let index = state.buffer.indexOf('\n\n');
+  while (index !== -1) {
+    const block = state.buffer.slice(0, index);
+    state.buffer = state.buffer.slice(index + 2);
+    index = state.buffer.indexOf('\n\n');
+    try {
+      const reply = matchSseBlock(session, block, message, eventLimit);
+      if (reply) {
+        await stopReading();
+        return reply;
+      }
+    } catch (err) {
+      await stopReading();
+      throw err;
+    }
+  }
+  // 未闭合缓冲超限（对齐 SseSession 语义，含前缀余量）：中止读取。
+  if (state.buffer.length > eventLimit + 64 * 1024) {
+    await stopReading();
+    throw new UpstreamError('upstream_response_too_large', '上游 SSE 事件超过 1 MB');
+  }
+  return undefined;
 }
 
 function remainingOrThrow(

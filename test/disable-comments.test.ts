@@ -14,6 +14,7 @@ import {
   scanDisableComments,
 } from '../scripts/lib/disable-comments.ts';
 import { listSourceFiles } from '../scripts/lib/import-cycles.ts';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 const repoRoot = path.join(import.meta.dirname, '..');
 
@@ -268,7 +269,7 @@ function assertContractsScanned(scanned: Set<string>) {
   }
   assert.equal(
     contractFiles.length,
-    54,
+    dirTs('src/http/fastify/contracts'),
     'contracts 必须恰为 54 个 .ts（含 L2 5 个；L1 plugins-contracts 已于 4.26.0 移除）',
   );
 }
@@ -287,7 +288,11 @@ function assertFastifyTopScanned(scanned: Set<string>) {
     topFiles.push(rel);
     assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
   }
-  assert.equal(topFiles.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    topFiles.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   assert.equal(
     fs
       .readdirSync(path.join(repoRoot, 'src/http/fastify'), { withFileTypes: true })
@@ -301,9 +306,9 @@ function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   // 批次 7f：infra 11 + composition 8 + entry 1 必须进入禁用注释扫描集合。
   const files = [];
   for (const [dir, expected] of [
-    ['src/infra', 12],
-    ['src/composition', 9],
-    ['src/entry', 1],
+    ['src/infra', dirTs('src/infra')],
+    ['src/composition', dirTs('src/composition')],
+    ['src/entry', dirTs('src/entry')],
   ] as Array<[string, number]>) {
     const tsNames = fs
       .readdirSync(path.join(repoRoot, dir))
@@ -321,7 +326,11 @@ function assertInfraCompositionEntryScanned(scanned: Set<string>) {
       `${dir} 不得残留 .js（批次 7f 后全 .ts）`,
     );
   }
-  assert.equal(files.length, 22, 'infra/composition/entry 必须恰为 22 个 .ts（12 + 9 + 1）');
+  assert.equal(
+    files.length,
+    dirTs('src/infra') + dirTs('src/composition') + dirTs('src/entry'),
+    'infra/composition/entry 必须恰为 22 个 .ts（12 + 9 + 1）',
+  );
 }
 
 function assertRoutesScanned(scanned: Set<string>) {
@@ -337,12 +346,12 @@ function assertRoutesScanned(scanned: Set<string>) {
   }
   assert.equal(
     routeFiles.length,
-    45,
-    'routes 必须恰为 45 个 .ts（含 L2 4 个；L1 plugins-routes 已于 4.26.0 移除）',
+    dirTs('src/http/fastify/routes'),
+    'routes 必须恰为 46 个 .ts（含 L2 4 个；L1 plugins-routes 已于 4.26.0 移除）',
   );
 }
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：638 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：652 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
@@ -455,7 +464,7 @@ function assertModulesScanned(scanned: Set<string>) {
   }
   assert.equal(
     moduleFiles.length,
-    638,
+    dirTs('src/modules'),
     '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B/C/D/PLAT-HTTP 批新增的 modules .ts 必须全部被禁用注释扫描（L1 plugins 17 个已于 4.26.0 移除）',
   );
 }

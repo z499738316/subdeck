@@ -17,6 +17,7 @@ import {
 import { CIPHERTEXT_COLUMNS, SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/crypto.js';
 import { COPY_ORDER } from '../src/platform/migrator/mapping.js';
 import { RESET_TABLES } from '../src/platform/migrator/plan.js';
+import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 /*
  * B2-AC-06：脱敏 2.10.2 副本演练。夹具恰好 41 表、源 SHA 不变、
@@ -103,7 +104,7 @@ function ipv4Addresses(text: string) {
   return [...text.matchAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g)].map((match) => match[0]);
 }
 
-test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
+test('脱敏 42 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
   const fixture = createFixture();
   const target = makeTempDir();
   t.after(() => {
@@ -148,7 +149,7 @@ test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
     assert.equal(integrityOf(targetDb), 'ok');
     assert.equal(targetDb.prepare('PRAGMA foreign_key_check').all().length, 0);
     const targetTables = listTables(targetDb);
-    assert.equal(targetTables.length, 59);
+    assert.equal(targetTables.length, FULL_CHAIN_TABLE_COUNT);
     assert.equal(targetTables.includes('family_services'), false);
     for (const table of COPY_ORDER)
       assert.equal(countRows(targetDb, table), sourceCounts[table], table);
