@@ -22,6 +22,7 @@ import {
   seedSubscriptionState,
 } from './helpers/b3b-seed.ts';
 import { startSubstoreStub } from './helpers/b3b-stubs.ts';
+import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type Db = ReturnType<typeof initDb>['db'];
@@ -91,7 +92,7 @@ function columns(db: Db, table: string) {
 
 function assertBaseline(db: Db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 59, tables.join(','));
+  assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('family_')),

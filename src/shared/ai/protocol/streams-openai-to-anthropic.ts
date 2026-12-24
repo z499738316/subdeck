@@ -18,6 +18,8 @@ export class OpenAiToAnthropicStream {
   declare nextBlockIndex: number;
   declare textBlockIndex: number | null;
   declare textBlockOpen: boolean;
+  declare thinkingBlockIndex: number | null;
+  declare thinkingBlockOpen: boolean;
   declare outputChars: number;
   declare toolCalls: Map<number, { id: string; name: string; arguments: string }>;
   declare stopReason: unknown;
@@ -40,6 +42,8 @@ export class OpenAiToAnthropicStream {
     this.nextBlockIndex = 0;
     this.textBlockIndex = null;
     this.textBlockOpen = false;
+    this.thinkingBlockIndex = null;
+    this.thinkingBlockOpen = false;
     this.outputChars = 0;
     this.toolCalls = new Map();
     this.stopReason = null;
@@ -69,6 +73,16 @@ export class OpenAiToAnthropicStream {
     });
   }
 
+  /** 关闭已打开的 thinking 块（发 content_block_stop）；未打开时返回空串。 */
+  closeThinking(): string {
+    if (!this.thinkingBlockOpen) return '';
+    this.thinkingBlockOpen = false;
+    return sseEvent('content_block_stop', {
+      type: 'content_block_stop',
+      index: this.thinkingBlockIndex,
+    });
+  }
+
   openText(): string {
     if (this.textBlockOpen) return '';
     this.textBlockOpen = true;
@@ -85,12 +99,37 @@ export class OpenAiToAnthropicStream {
     const value = String(text || '');
     if (!value) return '';
     let out = this.start();
+    // thinking 块先闭合，保证同一时间只开一个块且 thinking 位于正文之前。
+    out += this.closeThinking();
     out += this.openText();
     this.outputChars += value.length;
     out += sseEvent('content_block_delta', {
       type: 'content_block_delta',
       index: this.textBlockIndex,
       delta: { type: 'text_delta', text: value },
+    });
+    return out;
+  }
+
+  /** A29：上游 reasoning_content 增量 → Anthropic thinking 块（无签名，正文/工具块之前）。 */
+  pushThinking(text: unknown): string {
+    const value = String(text || '');
+    if (!value) return '';
+    let out = this.start();
+    if (!this.thinkingBlockOpen) {
+      this.thinkingBlockOpen = true;
+      this.thinkingBlockIndex = this.nextBlockIndex;
+      this.nextBlockIndex += 1;
+      out += sseEvent('content_block_start', {
+        type: 'content_block_start',
+        index: this.thinkingBlockIndex,
+        content_block: { type: 'thinking', thinking: '' },
+      });
+    }
+    out += sseEvent('content_block_delta', {
+      type: 'content_block_delta',
+      index: this.thinkingBlockIndex,
+      delta: { type: 'thinking_delta', thinking: value },
     });
     return out;
   }
@@ -111,6 +150,9 @@ export class OpenAiToAnthropicStream {
 
     let out = this.start();
     const delta: AiOpenAiMessage = choice?.delta || {};
+    if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
+      out += this.pushThinking(delta.reasoning_content);
+    }
     if (typeof delta.content === 'string' && delta.content) {
       out += this.pushText(delta.content);
     } else if (Array.isArray(delta.content)) {
@@ -140,6 +182,13 @@ export class OpenAiToAnthropicStream {
     if (this.finished) return '';
     this.finished = true;
     let out = this.start();
+    if (this.thinkingBlockOpen) {
+      out += sseEvent('content_block_stop', {
+        type: 'content_block_stop',
+        index: this.thinkingBlockIndex,
+      });
+      this.thinkingBlockOpen = false;
+    }
     if (this.textBlockOpen) {
       out += sseEvent('content_block_stop', {
         type: 'content_block_stop',

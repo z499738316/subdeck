@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { renderApiReference } from '../scripts/lib/api-reference.ts';
 import type { OpenApiDocument } from '../scripts/lib/api-reference.ts';
+import { OPENAPI_OPERATIONS, OPENAPI_PATHS } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -137,8 +138,8 @@ test('操作摘要逐条覆盖 OpenAPI 全部 path/method 且无多余操作', (
   assert.equal(actual.length, expected.length, '操作数量应与 OpenAPI 一致');
   assert.deepEqual(actual.map(key).sort(), expected.map(key).sort());
   const paths = Object.keys(openApi.paths || {});
-  assert.equal(actual.length, 222);
-  assert.equal(paths.length, 172);
+  assert.equal(actual.length, OPENAPI_OPERATIONS);
+  assert.equal(paths.length, OPENAPI_PATHS);
   assert.equal((doc.match(/^- 摘要：/gm) || []).length, actual.length);
   assert.equal((doc.match(/^- 参数：/gm) || []).length, actual.length);
   assert.equal((doc.match(/^- 请求体：/gm) || []).length, actual.length);

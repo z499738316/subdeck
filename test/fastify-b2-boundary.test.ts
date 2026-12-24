@@ -7,6 +7,7 @@ import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 /*
  * B2-AC-08 / B3a-AC-09 / B7：边界不变量。
@@ -775,7 +776,11 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
+  assert.equal(
+    contractsTs.length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 必须恰为 54 个 .ts（含 L2 5 个）',
+  );
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
@@ -784,7 +789,11 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
+  assert.equal(
+    routesTs.length,
+    dirTs('src/http/fastify/routes'),
+    'routes 必须恰为 46 个 .ts（含 L2 4 个 + 015 测速路由）',
+  );
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
@@ -796,7 +805,11 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     )
     .map((entry) => entry.name)
     .sort();
-  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    fastifyTopTs.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   for (const name of fastifyTopTs) {
     const rel = `src/http/fastify/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);

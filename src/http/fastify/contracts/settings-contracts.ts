@@ -33,6 +33,7 @@ export const SETTINGS_VIEW = {
     'bookSourceCheckIntervalHours',
     'versionRetentionCount',
     'versionRetentionDays',
+    'speedtestTarget',
   ],
   additionalProperties: false,
   properties: {
@@ -59,6 +60,7 @@ export const SETTINGS_VIEW = {
     bookSourceCheckIntervalHours: { type: 'integer' },
     versionRetentionCount: { type: 'integer' },
     versionRetentionDays: { type: 'integer' },
+    speedtestTarget: { type: 'string' },
   },
 };
 
@@ -117,6 +119,7 @@ export const SETTINGS_UPDATE = {
     aiApiKey: { type: 'string', maxLength: 4096 },
     versionRetentionCount: { type: 'integer', minimum: 10, maximum: 200 },
     versionRetentionDays: { type: 'integer', minimum: 30, maximum: 365 },
+    speedtestTarget: { type: 'string', maxLength: 2000 },
   },
 };
 

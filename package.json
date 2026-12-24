@@ -47,6 +47,8 @@
     "format:check": "node --no-warnings scripts/check-format.ts",
     "format:check:all": "node --no-warnings scripts/check-format.ts --all",
     "format:baseline": "node --no-warnings scripts/format-baseline.ts",
+    "baseline:check": "node --no-warnings scripts/check-structure-baseline.ts",
+    "baseline:sync": "node --no-warnings scripts/check-structure-baseline.ts --write",
     "docs:check": "node --no-warnings scripts/check-docs.ts",
     "licenses:check": "node --no-warnings scripts/check-licenses.ts",
     "public:check": "node --no-warnings scripts/public-check.ts",
