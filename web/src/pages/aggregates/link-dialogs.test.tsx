@@ -25,6 +25,14 @@ const apiMocks = vi.hoisted(() => ({
   aggregate: vi.fn(),
   clearAggregateContentCache: vi.fn(),
   ruleFormatPreview: vi.fn(),
+  speedtestView: vi.fn().mockResolvedValue({
+    data: {
+      status: { running: false, jobId: null, done: 0, total: 0, startedAt: null },
+      lastRunSeq: 0,
+      lastMeasuredAt: null,
+      nodes: [],
+    },
+  }),
 }));
 const downloadMocks = vi.hoisted(() => ({ downloadText: vi.fn() }));
 const toastMocks = vi.hoisted(() => ({

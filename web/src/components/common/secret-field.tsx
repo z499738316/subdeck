@@ -101,6 +101,7 @@ export function SecretField({
   autoComplete,
 }: SecretFieldProps) {
   const [visible, setVisible] = React.useState(false);
+  const autoId = React.useId();
 
   if (mode === 'oneTime' && oneTimeValue) {
     return renderOneTimeBranch({ oneTimeValue, label, hint, onDismiss });
@@ -119,6 +120,7 @@ export function SecretField({
   }
   return renderSecretInputField({
     id,
+    autoId,
     label,
     hint,
     minLength,
@@ -134,6 +136,8 @@ export function SecretField({
 
 interface SecretInputFieldProps {
   id?: string;
+  /** 未显式传 id 时的组件级生成 id：FormField htmlFor 与 Input 用同一值，保证 label 关联。 */
+  autoId?: string;
   label: string;
   hint?: React.ReactNode;
   minLength?: number;
@@ -148,10 +152,15 @@ interface SecretInputFieldProps {
 
 function renderSecretInputField(props: SecretInputFieldProps) {
   const disabled = Boolean(props.disabledReason);
+  // 显式传 id 的调用方保持既有 DOM（容器与控件同 id，兼容既有测试选择器）；
+  // 未传 id 时容器用 autoId、控件用 autoId-control，label 指向控件（修复 axe label 违规且无重复 id）。
+  const containerId = props.id || props.autoId;
+  const controlId = props.id || `${props.autoId}-control`;
   return (
     <FormField
       label={props.label}
-      htmlFor={props.id}
+      htmlFor={containerId}
+      labelFor={controlId}
       hint={
         props.disabledReason ? undefined : (
           <>
@@ -162,39 +171,72 @@ function renderSecretInputField(props: SecretInputFieldProps) {
       }
       disabledReason={props.disabledReason}
     >
-      <div className="flex gap-1.5">
-        <div className="relative flex-1">
-          <Input
-            id={props.id}
-            type={props.visible ? 'text' : 'password'}
-            value={props.value}
-            onChange={(event) => props.onChange?.(event.target.value)}
-            onBlur={props.onHide}
-            autoComplete={props.autoComplete || 'new-password'}
-            spellCheck={false}
-            disabled={disabled}
-            className="pr-9 font-mono"
-          />
-          <button
-            type="button"
-            aria-label={props.visible ? '隐藏密钥输入' : '显示密钥输入'}
-            aria-pressed={props.visible}
-            onClick={props.onToggle}
-            disabled={disabled}
-            className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-xs text-muted hover:bg-surface-hover hover:text-text disabled:text-dim"
-          >
-            {props.visible ? (
-              <EyeOff aria-hidden className="size-4" />
-            ) : (
-              <Eye aria-hidden className="size-4" />
-            )}
-          </button>
-        </div>
-        <span className="inline-flex items-center gap-1 rounded-sm border border-border-soft bg-surface px-2 text-meta text-muted">
-          <KeyRound aria-hidden className="size-3.5" />
-          仅保存后生效
-        </span>
-      </div>
+      <SecretInputRow
+        controlId={controlId}
+        visible={props.visible}
+        value={props.value}
+        autoComplete={props.autoComplete || 'new-password'}
+        disabled={disabled}
+        onChange={(value) => props.onChange?.(value)}
+        onToggle={props.onToggle}
+        onHide={props.onHide}
+      />
     </FormField>
+  );
+}
+
+interface SecretInputRowProps {
+  /** FormField cloneElement 注入（id/aria-invalid/aria-describedby）；id 落到外层容器。 */
+  id?: string;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
+  /** 控件（Input）的 id：与 label 的 htmlFor 对应。 */
+  controlId?: string;
+  visible: boolean;
+  value: string;
+  autoComplete: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  onToggle: () => void;
+  onHide: () => void;
+}
+
+function SecretInputRow(props: SecretInputRowProps) {
+  return (
+    <div id={props.id} className="flex gap-1.5">
+      <div className="relative flex-1">
+        <Input
+          id={props.controlId}
+          aria-invalid={props['aria-invalid']}
+          aria-describedby={props['aria-describedby']}
+          type={props.visible ? 'text' : 'password'}
+          value={props.value}
+          onChange={(event) => props.onChange(event.target.value)}
+          onBlur={props.onHide}
+          autoComplete={props.autoComplete}
+          spellCheck={false}
+          disabled={props.disabled}
+          className="pr-9 font-mono"
+        />
+        <button
+          type="button"
+          aria-label={props.visible ? '隐藏密钥输入' : '显示密钥输入'}
+          aria-pressed={props.visible}
+          onClick={props.onToggle}
+          disabled={props.disabled}
+          className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-xs text-muted hover:bg-surface-hover hover:text-text disabled:text-dim"
+        >
+          {props.visible ? (
+            <EyeOff aria-hidden className="size-4" />
+          ) : (
+            <Eye aria-hidden className="size-4" />
+          )}
+        </button>
+      </div>
+      <span className="inline-flex items-center gap-1 rounded-sm border border-border-soft bg-surface px-2 text-meta text-muted">
+        <KeyRound aria-hidden className="size-3.5" />
+        仅保存后生效
+      </span>
+    </div>
   );
 }

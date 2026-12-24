@@ -4,6 +4,11 @@ import { cn } from '@/lib/utils';
 export interface FormFieldProps {
   label: string;
   htmlFor?: string;
+  /**
+   * label 的 htmlFor 目标；缺省与 htmlFor/生成 id 相同。
+   * 仅当控件不是 children 根元素（如包裹了容器 div）时使用，指向真正的 labelable 控件。
+   */
+  labelFor?: string;
   required?: boolean;
   hint?: React.ReactNode;
   error?: string | null;
@@ -50,6 +55,7 @@ function renderFieldLabel({
 export function FormField({
   label,
   htmlFor,
+  labelFor,
   required,
   hint,
   error,
@@ -79,7 +85,7 @@ export function FormField({
 
   return (
     <div className={cn('flex min-w-0 flex-col gap-2', className)}>
-      {renderFieldLabel({ id, label, hideLabel, required, counter })}
+      {renderFieldLabel({ id: labelFor || id, label, hideLabel, required, counter })}
       {control}
       {disabledReason ? (
         <p id={hintId} className="text-hint text-warn">

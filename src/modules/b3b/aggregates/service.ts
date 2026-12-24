@@ -31,6 +31,7 @@ import { createSubstoreGateway } from './gateway.js';
 import { buildAggregateLink } from './links.js';
 import type { AggregateLinkResult, LinkOptionsInput } from './links.js';
 import { createNodeStatsService } from './node-stats/service.js';
+import { createSpeedtestRuntime, type SpeedtestRuntime } from './speedtest/content-source.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
 import { readVersionRetention } from '../service.js';
 import {
@@ -72,6 +73,7 @@ export interface AggregateRuntimeContext {
   gateway: ReturnType<typeof createSubstoreGateway>;
   clock: () => number;
   nodeStats: NodeStatsApi;
+  speedtest: SpeedtestRuntime;
   normalizeDeps: ReturnType<typeof buildAggregateNormalizeDeps>;
   preview: (input: unknown, baseUrl: unknown) => Promise<Record<string, unknown>>;
   requireInternal: (id: unknown) => InternalAggregate;
@@ -370,6 +372,7 @@ async function remove(ctx: AggregateRuntimeContext, id: unknown, expectedRevisio
     return false;
   });
   if (!deleted) return { conflict: true, currentRevision: conflictRevision };
+  ctx.speedtest.abortAggregate(Number(id)); // 聚合已删除：中止在途测速（T7-5）
   ctx.repository.clearSubscriptionContentCache(id);
   ctx.repository.clearTvboxCache(id);
   if (collection) void ctx.gateway.deleteAggregateCollection(collection).catch(() => {});
@@ -445,15 +448,12 @@ function buildRuntimeParts(deps: RuntimeDeps) {
     ...createAggregateDataRepository(db, crypto),
   });
   const accessKeyRepository = createAccessKeyRepository(db);
-  const accessKeys = createAccessKeyService({
-    repository: accessKeyRepository,
-    crypto,
-    clock,
-    quotaState,
-  });
+  const accessKeysArgs = { repository: accessKeyRepository, crypto, clock, quotaState };
+  const accessKeys = createAccessKeyService(accessKeysArgs);
   const accessKeyAuth = createAccessKeyAuth({ repository: accessKeyRepository, crypto });
   const gateway = createSubstoreGateway(substore);
   const nodeStats = createRuntimeNodeStats({ db, clock, repository, notificationDelivery });
+  const speedtest = createSpeedtestRuntime(db); // 015 测速 // 015 测速
   const qualityReader = {
     read: (aggregate: Agg, options: DetailOpts) => nodeStats.qualityView(aggregate, options),
   };
@@ -468,12 +468,9 @@ function buildRuntimeParts(deps: RuntimeDeps) {
     qualityView: (aggregate: Agg, options: DetailOpts) => qualityReader.read(aggregate, options),
   });
   const content = createProfileHelpers({ repository, views, crypto, clock });
-  const versions = createProfileVersionStore({
-    repository,
-    content,
-    clock,
-    readRetention: () => readVersionRetention(db),
-  });
+  const readRetention = () => readVersionRetention(db);
+  const versions = createProfileVersionStore({ repository, content, clock, readRetention });
+
   return {
     repository,
     accessKeyRepository,
@@ -481,6 +478,7 @@ function buildRuntimeParts(deps: RuntimeDeps) {
     accessKeyAuth,
     gateway,
     nodeStats,
+    speedtest,
     views,
     content,
     versions,
@@ -561,9 +559,11 @@ function buildAggregatesApi(
         substore.request(pathname, options),
     },
     nodeStats: ctx.nodeStats,
+    speedtest: ctx.speedtest.api(), // 015 测速
     repository: ctx.repository,
     dispose() {
       ctx.nodeStats.dispose();
+      ctx.speedtest.dispose();
     },
   };
 }

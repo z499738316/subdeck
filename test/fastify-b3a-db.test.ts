@@ -14,6 +14,7 @@ import { decryptCiphertext } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
+import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATE_CLI = path.join(REPO_ROOT, 'dist/scripts/migrate-2.10.2-to-3.0.js');
@@ -63,7 +64,7 @@ function columnNames(db: Db, table: string) {
 
 function assertBaselineShape(db: Db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 59, tables.join(','));
+  assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, tables.join(','));
   for (const table of LEGACY_TABLES) assert.equal(tables.includes(table), false, table);
   const resources = columnNames(db, 'resources');
   assert.equal(resources.includes('ai_key'), false);

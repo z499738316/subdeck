@@ -43,6 +43,7 @@ export interface AggregateGridProps {
   onClearFilters: () => void;
   onEdit: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
+  onSpeedTest?: (aggregate: Aggregate) => void;
   onTvboxCheck: (aggregate: Aggregate) => void;
   onAiInfo: (aggregate: Aggregate) => void;
   onKeys: (aggregate: Aggregate) => void;
@@ -188,6 +189,7 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               now={props.now}
               onEdit={props.onEdit}
               onFormats={props.onFormats}
+              onSpeedTest={props.onSpeedTest}
               onTvboxCheck={props.onTvboxCheck}
               onAiInfo={props.onAiInfo}
               onKeys={props.onKeys}

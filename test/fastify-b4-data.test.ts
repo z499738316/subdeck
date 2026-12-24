@@ -28,6 +28,7 @@ import {
   setupAdmin,
   tableCount,
 } from './helpers/b4-app.ts';
+import { FULL_CHAIN_TABLE_COUNT, tableColumnCount } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 type Fixture = ReturnType<typeof createFixture>;
@@ -97,7 +98,7 @@ function requireRow(db: Database, sql: string, ...params: Array<string | number>
 
 function assertBaseline(db: Database) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 59, tables.join(','));
+  assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),
@@ -139,7 +140,7 @@ function assertBaseline(db: Database) {
     'offline_notice_at_ms',
     'offline_attempt_at_ms',
   ]);
-  assert.equal(columns(db, 'service_monitors').length, 31);
+  assert.equal(columns(db, 'service_monitors').length, tableColumnCount('service_monitors'));
   assert.ok(columns(db, 'host_samples').includes('received_ms'));
   assert.ok(columns(db, 'host_install_links').includes('used_ms'));
   assert.ok(columns(db, 'service_heartbeats').includes('checked_at'));

@@ -13,6 +13,12 @@ import { fileURLToPath } from 'node:url';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { closeB4, createB4App, json } from './helpers/b4-app.ts';
+import {
+  API_ROUTES_COUNT,
+  OPENAPI_OPERATIONS,
+  OPENAPI_PATHS,
+  routeSubset,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const B4_PATHS = [
@@ -108,11 +114,11 @@ function generate(outDir: string) {
   });
 }
 
-test('registry：222 操作/172 路径，B4 恰 36 操作/24 路径，全部受保护', async (t) => {
-  assert.equal(API_ROUTES.length, 222);
+test('registry：226 操作/175 路径，B4 恰 36 操作/24 路径，全部受保护', async (t) => {
+  assert.equal(API_ROUTES.length, API_ROUTES_COUNT);
   const b4 = b4Routes();
-  assert.equal(b4.length, 36);
-  assert.equal(new Set(b4.map((route) => route.path)).size, 24);
+  assert.equal(b4.length, routeSubset('b4').operations);
+  assert.equal(new Set(b4.map((route) => route.path)).size, routeSubset('b4').paths);
   const context = (await createB4App()) as B4ContextWithInject;
   t.after(() => closeB4(context));
   const management = context.app.routeManifest.filter(
@@ -121,7 +127,7 @@ test('registry：222 操作/172 路径，B4 恰 36 操作/24 路径，全部受�
         route.url,
       ) && route.url.startsWith('/api/v1/'),
   );
-  assert.equal(management.length, 36);
+  assert.equal(management.length, routeSubset('b4').operations);
   assert.equal(
     context.app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
@@ -143,17 +149,17 @@ test('registry：222 操作/172 路径，B4 恰 36 操作/24 路径，全部受�
   }
 });
 
-test('OpenAPI 3.1 只含管理面：172 路径/222 操作，无 /deck、外部路径、旧内部路径', () => {
+test('OpenAPI 3.1 只含管理面：175 路径/226 操作，无 /deck、外部路径、旧内部路径', () => {
   const doc: { openapi: string; paths: Record<string, Record<string, unknown>> } = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'),
   );
   assert.match(doc.openapi, /^3\.1/);
-  assert.equal(Object.keys(doc.paths).length, 172);
+  assert.equal(Object.keys(doc.paths).length, OPENAPI_PATHS);
   const operations = Object.values(doc.paths).reduce(
     (sum, item) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 222);
+  assert.equal(operations, OPENAPI_OPERATIONS);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

@@ -22,7 +22,7 @@ supersedes: []
 | `.quality/layer-allowlist.json` | 0 条 | `npm run lint` |
 | `.quality/format-exempt.json` | 0 条 | `npm run format:check` |
 | jsx-a11y error/warning | 0 / 0 | `npm run lint:all` + `e2e/a11y/axe-smoke.spec.ts` |
-| axe 六页 × 1440/390 × 浅/深 + 弹窗/错误态 critical/serious | 0（基线为空） | `e2e/a11y/axe-smoke.spec.ts` |
+| axe 15 项默认态页面 × 1440/390 × 浅/深 + 弹窗/错误态 critical/serious | 0（基线为空） | `e2e/a11y/axe-smoke.spec.ts` |
 
 复现命令：`npm run check:size:all`、`node scripts/check-import-cycles.ts`、`npx eslint . -f json`、`npm run e2e -- e2e/a11y/axe-smoke.spec.ts`。数字以当前命令输出为准，不写入门禁阈值。
 
@@ -44,7 +44,7 @@ supersedes: []
 ## 3. 前端可访问性（a11y）
 
 - jsx-a11y 自 S6-7 起为 error 门禁（3 条推荐集原值为 off 的规则除外）；例外仅 `no-autofocus`、`media-has-caption`、`no-noninteractive-tabindex` 三类带理由的行内 `eslint-disable-next-line`。
-- axe 冒烟为六页（登录、资源列表、聚合列表、设置、日志、MCP）× 1440×900 与 390×844 × 浅/深色默认态，并对关键弹窗（聚合编辑、新建资源/资源设置、通知渠道编辑）与表单错误态（新建资源校验错误、聚合表单校验/保存错误）在 1440 浅/深与 390 浅色下扫描；`BASELINE` 仍为空，不新增 axe exclude/include/disable 与 `eslint-disable`。`incomplete`（needs review）不计失败。
+- axe 冒烟默认态为 15 项（登录、资源列表、聚合列表、设置、日志、MCP、插件管理、AI 助手、监控主机、监控服务、统计（`#/stats` 与 `#/logs` 同组件别名路由）、订阅编辑器空态、插件详情（官方示例形态夹具，仅宿主外壳）、资源编辑器、Profile 编辑器）× 1440×900 与 390×844 × 浅/深色，并对关键弹窗（聚合编辑、新建资源/资源设置、通知渠道编辑、添加插件）与表单错误态（新建资源校验错误、聚合表单校验/保存错误）在 1440 浅/深与 390 浅色下扫描；`BASELINE` 仍为空，不新增 axe exclude/include/disable 与 `eslint-disable`。`incomplete`（needs review）不计失败。
 - `moderate`/`minor` 只输出清单、不阻断；当前登记的 `region` 与 `heading-order` 不作为债务计数，也不得据此新增抑制。
 - 基线 target 是 axe 生成的 CSS 选择器串，页面结构调整时可能漂移；只允许在同一页面、同一 rule id、同一登记条目下更新 target，不得借更新指纹扩大抑制范围。
 

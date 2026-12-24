@@ -18,6 +18,7 @@ import { isCookieOnlyRoute } from '../src/modules/auth/pat/policy.js';
 import { closeB3b } from './helpers/b3b-app.ts';
 import { createBackupApp } from './helpers/backup-app.ts';
 import { createStaticFixture } from './helpers/static-fixture.ts';
+import { MIGRATION_FILES } from './helpers/structure-baseline.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -125,22 +126,7 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
     .readdirSync(path.join(REPO_ROOT, 'src/platform/migrations/sql'))
     .filter((name) => name.endsWith('.sql'))
     .sort();
-  assert.deepEqual(migrationFiles, [
-    '001_baseline_3_0.sql',
-    '002_monitoring_alerts.sql',
-    '003_aggregate_access_keys.sql',
-    '004_pat_tokens.sql',
-    '005_subscription_node_stats.sql',
-    '006_monitoring_assertions_events.sql',
-    '007_ai_request_samples.sql',
-    '008_remove_unused_columns.sql',
-    '009_key_budgets_mcp_versions.sql',
-    '010_plugins.sql',
-    '011_plugin_host.sql',
-    '012_drop_l1_plugins.sql',
-    '013_plugin_display_name.sql',
-    '014_ai_target_mappings.sql',
-  ]);
+  assert.deepEqual(migrationFiles, [...MIGRATION_FILES]);
 });
 
 test('访问日志/错误体不回显远程密码与口令', async (t) => {

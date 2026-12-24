@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildApp } from '../../src/composition/fastify-app.js';
+import { injectSpeedtestProbeDeps } from '../../src/modules/b3b/aggregates/speedtest/content-source.js';
 import { initDb } from '../../src/platform/db.js';
 import { generateSecretKey } from '../../src/platform/crypto.js';
 import { resetPatDeniedAuditThrottle } from '../../src/http/fastify/pat-audit.js';
@@ -75,6 +76,8 @@ type CreatePatOptions = {
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   substoreBaseUrl?: string;
   b5bSpawnImpl?: unknown;
+  /** 节点测速探测 seam（netConnect/lookup 注入；经模块级注入口生效）。 */
+  speedtestProbeDeps?: unknown;
   backupAutoDeps?: unknown;
   [key: string]: unknown;
 };
@@ -158,6 +161,17 @@ async function setupAdmin(app: SetupApp): Promise<string> {
 let seq = 0;
 
 /** buildApp 选项：S-09 需要注入 fetch/spawn 出口，默认不改变其他用例行为。 */
+/** 测速探测 seam 走模块级注入口（组装层不透传）；仅本次 build 期间生效，build 后恢复。 */
+async function buildWithProbeSeam(build: () => Promise<TestApp>, probeDeps: unknown) {
+  if (probeDeps === undefined) return build();
+  const restore = injectSpeedtestProbeDeps(probeDeps as never);
+  try {
+    return await build();
+  } finally {
+    restore();
+  }
+}
+
 function appOptionsOf(
   result: InitDbResult,
   dataDir: string,
@@ -176,6 +190,7 @@ function appOptionsOf(
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.substoreBaseUrl ? { substoreBaseUrl: options.substoreBaseUrl } : {}),
     ...(options.b5bSpawnImpl ? { b5bSpawnImpl: options.b5bSpawnImpl } : {}),
+    ...(options.speedtestProbeDeps ? { speedtestProbeDeps: options.speedtestProbeDeps } : {}),
     ...(options.backupAutoDeps ? { backupAutoDeps: options.backupAutoDeps } : {}),
   };
 }
@@ -222,7 +237,7 @@ export async function createPatContext(
     await instance.ready();
     return instance;
   };
-  const app = await build();
+  const app = await buildWithProbeSeam(build, options.speedtestProbeDeps);
   holder.app = app;
   const cookie = await setupAdmin(app);
   const ctx: PatContext = {

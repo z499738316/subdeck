@@ -305,7 +305,7 @@ test('F17 D 批文档：分页/主机筛选/B6 导出与门禁/a11y 口径', () 
   assert.match(debt, /390×844 × 浅\/深色/);
   assert.match(
     standards,
-    /六页（`#\/login`、`#\/`、`#\/aggregates`、`#\/settings`、`#\/logs`、`#\/mcp`）× 1440×900 与 390×844 × 浅\/深色/,
+    /15 个页面默认态（`#\/login`、`#\/`、`#\/aggregates`、`#\/settings`、`#\/logs`、`#\/mcp`、`#\/plugins`、`#\/ai`/,
   );
   assert.match(standards, /`npm run format:check:all`/);
   assert.match(standards, /`npm run check:tmp-residue`/);
@@ -360,7 +360,12 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
   ]) {
     assert.ok(types.includes(term), `ai-model-types.md 缺少：${term}`);
   }
-  for (const term of ['59 张表', 'mcp_aggregation_versions', 'detail.attribution']) {
+  for (const term of [
+    '60 张表',
+    'mcp_aggregation_versions',
+    'detail.attribution',
+    'subscription_speedtest_results',
+  ]) {
     assert.ok(arch.includes(term), `architecture.md 缺少：${term}`);
   }
   assert.equal(
@@ -369,7 +374,7 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     'architecture.md 不得再列 L1 绑定表',
   );
   for (const term of [
-    '001–014',
+    '001–015',
     '010_plugins',
     '011_plugin_host',
     '012_drop_l1_plugins',

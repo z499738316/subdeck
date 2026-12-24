@@ -1,5 +1,6 @@
 /* B3b aggregates 路由：HTTP 编排/审计/ETag/限流；业务在 management 服务。 */
 import { assertIfMatch, etagForRevision, preconditionFailed } from '../../../modules/b3b/etag.js';
+import type { SpeedtestServiceLike } from './aggregates-speedtest-routes.js';
 import {
   adminUsername,
   sendCreated,
@@ -24,6 +25,8 @@ interface AggregateViewLike {
 
 /** 聚合管理服务 seam（本文件只调用这些方法）。 */
 interface AggregateServiceLike {
+  /** 015 节点测速（路由实现见 aggregates-speedtest-routes.ts；这里只声明成员以进入 service 类型）。 */
+  speedtest: SpeedtestServiceLike;
   list(query: Record<string, unknown>): {
     items: unknown[];
     pagination: unknown;

@@ -82,6 +82,12 @@ export type AggregatePageQuery = { page?: number; pageSize?: number };
 export type AggregateDiffQuery = { from?: number; to?: number };
 export type AggregateEmptyQuery = Record<string, never>;
 export type AggregateEmptyBody = Record<string, never>;
+export type AggregateSpeedtestViewResponse = { data: { status: { running: boolean; jobId: string | null; done: number; total: number; startedAt: number | null }; lastRunSeq: number; lastMeasuredAt: string | null; availability: 'available' | 'no_content' | 'no_nodes'; nodes: Array<{ nodeName: string; protocol: string; tcpOnly: boolean; duplicates: number; latest: { nodeName: string; protocol: string; layer: 'tcp' | 'tunnel'; latencyMs: number | null; ok: boolean; failure: '' | 'blocked' | 'timeout' | 'refused' | 'reset' | 'dns' | 'tls' | 'proxy' | 'auth' | 'target' | 'invalid' | 'aborted' | 'other'; measuredAt: string } | null; history: Array<{ nodeName: string; protocol: string; layer: 'tcp' | 'tunnel'; latencyMs: number | null; ok: boolean; failure: '' | 'blocked' | 'timeout' | 'refused' | 'reset' | 'dns' | 'tls' | 'proxy' | 'auth' | 'target' | 'invalid' | 'aborted' | 'other'; measuredAt: string }> }> } };
+export type AggregateSpeedtestTriggerResponse = { data: { jobId: string; total: number } };
+export type AggregateSpeedtestRetestBody = { name: string };
+export type AggregateSpeedtestRetestResponse = { data: { started: boolean } };
+export type AggregateSpeedtestHistoryQuery = { name: string };
+export type AggregateSpeedtestHistoryResponse = { data: { nodeName: string; records: Array<{ nodeName: string; protocol: string; layer: 'tcp' | 'tunnel'; latencyMs: number | null; ok: boolean; failure: '' | 'blocked' | 'timeout' | 'refused' | 'reset' | 'dns' | 'tls' | 'proxy' | 'auth' | 'target' | 'invalid' | 'aborted' | 'other'; measuredAt: string }> } };
 export type AggregateIdParams = { id: string };
 export type AggregateVersionParams = { id: string; versionId: string };
 export type AggregatePaginationQuery = { page?: number; pageSize?: number };
@@ -329,10 +335,10 @@ export type ApiError = { error: { code: string; message: string; fieldErrors: Ar
 export type FieldError = { path: string; message: string };
 export type Pagination = { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean };
 export type PublicBaseView = { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean };
-export type SettingsView = { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; aggregateExpiryReminderDays: number; resourceChangeCooldownHours: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number };
-export type SettingsUpdate = { aiBaseUrl?: string; aiModel?: string; publicBaseUrl?: string; icpNumber?: string; policeNumber?: string; aiThinkingOverride?: 'none' | 'always' | 'never'; aiThinkingMode?: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens?: string; logRetentionDays?: string; autoEnabled?: boolean; intervalHours?: 6 | 12 | 24; flowThreshold?: number; expireDays?: number; notificationDedupeMinutes?: number; aggregateExpiryReminderDays?: number; resourceChangeCooldownHours?: number; bookSourceCheckAutoEnabled?: boolean; aiBudgetEnforcement?: boolean; bookSourceCheckIntervalHours?: 24 | 72 | 168; aiApiKey?: string; versionRetentionCount?: number; versionRetentionDays?: number };
+export type SettingsView = { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; aggregateExpiryReminderDays: number; resourceChangeCooldownHours: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number; speedtestTarget: string };
+export type SettingsUpdate = { aiBaseUrl?: string; aiModel?: string; publicBaseUrl?: string; icpNumber?: string; policeNumber?: string; aiThinkingOverride?: 'none' | 'always' | 'never'; aiThinkingMode?: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens?: string; logRetentionDays?: string; autoEnabled?: boolean; intervalHours?: 6 | 12 | 24; flowThreshold?: number; expireDays?: number; notificationDedupeMinutes?: number; aggregateExpiryReminderDays?: number; resourceChangeCooldownHours?: number; bookSourceCheckAutoEnabled?: boolean; aiBudgetEnforcement?: boolean; bookSourceCheckIntervalHours?: 24 | 72 | 168; aiApiKey?: string; versionRetentionCount?: number; versionRetentionDays?: number; speedtestTarget?: string };
 export type BackupExportRequest = { confirm: boolean };
-export type SettingsResponse = { data: { settings: { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; aggregateExpiryReminderDays: number; resourceChangeCooldownHours: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number }; publicBase: { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean }; retentionCleanup?: { status: 'done' | 'failed'; deleted: number; error?: string } } };
+export type SettingsResponse = { data: { settings: { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string; aiThinkingOverride: 'none' | 'always' | 'never'; aiThinkingMode: '' | 'off' | 'passthrough'; aiThinkingMinMaxTokens: string; aiBudgetEnforcement: boolean; logRetentionDays: string; publicBaseUrl: string; icpNumber: string; policeNumber: string; autoEnabled: boolean; intervalHours: number; flowThreshold: number; expireDays: number; notificationDedupeMinutes: number; aggregateExpiryReminderDays: number; resourceChangeCooldownHours: number; bookSourceCheckAutoEnabled: boolean; bookSourceCheckIntervalHours: number; versionRetentionCount: number; versionRetentionDays: number; speedtestTarget: string }; publicBase: { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean }; retentionCleanup?: { status: 'done' | 'failed'; deleted: number; error?: string } } };
 export type AiKeyRevealResponse = { data: { apiKey: string } };
 export type PasswordUpdateRequest = { currentPassword: string; newPassword?: string; username?: string };
 export type PasswordUpdateResponse = { data: { username: string; passwordChanged: boolean } };
@@ -393,6 +399,10 @@ export const API_PATHS = {
   aggregatesCreate: '/api/v1/aggregates',
   aggregateSetEnabled: '/api/v1/aggregates/{id}/enabled',
   aggregatesList: '/api/v1/aggregates',
+  aggregateSpeedtestHistory: '/api/v1/aggregates/{id}/speedtest/history',
+  aggregateSpeedtestRetest: '/api/v1/aggregates/{id}/speedtest/retest',
+  aggregateSpeedtestTrigger: '/api/v1/aggregates/{id}/speedtest',
+  aggregateSpeedtestView: '/api/v1/aggregates/{id}/speedtest',
   aggregatesPreview: '/api/v1/aggregates/preview',
   aggregateUpdate: '/api/v1/aggregates/{id}',
   aggregateVersionDiff: '/api/v1/aggregates/{id}/versions/diff',
@@ -617,6 +627,10 @@ export const API_OPERATIONS = {
   aggregatesCreate: { method: 'POST', path: '/api/v1/aggregates' },
   aggregateSetEnabled: { method: 'PUT', path: '/api/v1/aggregates/{id}/enabled' },
   aggregatesList: { method: 'GET', path: '/api/v1/aggregates' },
+  aggregateSpeedtestHistory: { method: 'GET', path: '/api/v1/aggregates/{id}/speedtest/history' },
+  aggregateSpeedtestRetest: { method: 'POST', path: '/api/v1/aggregates/{id}/speedtest/retest' },
+  aggregateSpeedtestTrigger: { method: 'POST', path: '/api/v1/aggregates/{id}/speedtest' },
+  aggregateSpeedtestView: { method: 'GET', path: '/api/v1/aggregates/{id}/speedtest' },
   aggregatesPreview: { method: 'POST', path: '/api/v1/aggregates/preview' },
   aggregateUpdate: { method: 'PUT', path: '/api/v1/aggregates/{id}' },
   aggregateVersionDiff: { method: 'GET', path: '/api/v1/aggregates/{id}/versions/diff' },
