@@ -1,6 +1,6 @@
 import { request } from '@playwright/test';
 import e2eGlobalSetup from '../global-setup';
-import { loginApi, seedFixtures } from '../helpers/e2e-helpers';
+import { loginApi, seedFixtures, seedSubstoreAggregate } from '../helpers/e2e-helpers';
 
 /*
  * ui:check 全局准备：先复用 e2e global-setup（视觉目录已被配置改到系统临时目录），
@@ -16,6 +16,8 @@ export default async function uiCheckGlobalSetup(): Promise<void> {
     const fixtures = await seedFixtures(api, 'uicheck-');
     const token = encodeURIComponent(fixtures.aggRules.accessToken);
     await api.get(`/rules/proxy/${fixtures.aggRules.slug}?token=${token}`);
+    // 订阅聚合夹具（015 节点测速分区所在弹窗的布局自检入口；随临时 DATA_DIR 销毁）。
+    await seedSubstoreAggregate(api, { name: 'UI Check 订阅', slug: 'uicheck-substore' });
   } finally {
     await api.dispose();
   }

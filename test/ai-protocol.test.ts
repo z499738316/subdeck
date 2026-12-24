@@ -28,6 +28,7 @@ const {
 type AnthropicContentBlock = {
   type?: string;
   text?: string;
+  thinking?: string;
   id?: string;
   name?: string;
   input?: unknown;
@@ -561,6 +562,187 @@ test('anthropicMessageToSse 在没有签名时不发送空 signature_delta', () 
     }),
   );
   assert.equal(events.filter((item) => item.data?.delta?.type === 'signature_delta').length, 0);
+});
+
+/* ------------------------- A29：OpenAI → Anthropic reasoning 映射 ------------------------- */
+
+function parsedThinkingBlocks(events: ParsedSseEvent[]) {
+  return events.filter(
+    (item) => item.event === 'content_block_start' && item.data.content_block?.type === 'thinking',
+  );
+}
+
+test('A29 OpenAiToAnthropicStream：reasoning_content 增量映射为 thinking 块', () => {
+  const converter = new OpenAiToAnthropicStream({ model: 'upstream-model', inputTokens: 10 });
+  let output = converter.start();
+  output += converter.pushChunk({
+    choices: [{ delta: { role: 'assistant', reasoning_content: '第一步' }, finish_reason: null }],
+  });
+  output += converter.pushChunk({
+    choices: [{ delta: { reasoning_content: '、第二步' }, finish_reason: null }],
+  });
+  output += converter.pushChunk({
+    choices: [{ delta: { content: '答案是 4' }, finish_reason: 'stop' }],
+  });
+  output += converter.finish();
+
+  const events = parseSse(output);
+  const thinkingStarts = parsedThinkingBlocks(events);
+  assert.equal(thinkingStarts.length, 1, '多段 reasoning 增量复用同一 thinking 块');
+  const thinkingIndex = thinkingStarts[0].data.index as number;
+  // thinking 块位于正文块之前。
+  const textStart = events.find(
+    (item) => item.event === 'content_block_start' && item.data.content_block?.type === 'text',
+  );
+  assert.ok(textStart);
+  assert.ok(thinkingIndex < (textStart.data.index as number));
+  // thinking_delta 增量拼接 == 上游 reasoning_content 拼接。
+  const thinkingDeltas = events.filter(
+    (item) =>
+      item.event === 'content_block_delta' &&
+      item.data.index === thinkingIndex &&
+      item.data.delta?.type === 'thinking_delta',
+  );
+  assert.deepEqual(
+    thinkingDeltas.map((item) => (item.data.delta as { thinking?: string }).thinking),
+    ['第一步', '、第二步'],
+  );
+  // 块内无 signature，事件序列无 signature_delta。
+  assert.equal('signature' in thinkingStarts[0].data.content_block, false);
+  assert.equal(
+    events.some((item) => item.data?.delta?.type === 'signature_delta'),
+    false,
+  );
+  // 块成对闭合。
+  assert.ok(
+    events.some((item) => item.event === 'content_block_stop' && item.data.index === thinkingIndex),
+  );
+  // 正文与收尾与基线一致。
+  const textDelta = events.find(
+    (item) => item.event === 'content_block_delta' && item.data.delta?.type === 'text_delta',
+  );
+  assert.equal((textDelta?.data.delta as { text?: string })?.text, '答案是 4');
+  const messageDelta = events.find((item) => item.event === 'message_delta');
+  assert.equal(messageDelta?.data.delta?.stop_reason, 'end_turn');
+  assert.equal(events[events.length - 1].event, 'message_stop');
+});
+
+test('A29 OpenAiToAnthropicStream：reasoning 与工具调用并存时 thinking 块在前', () => {
+  const converter = new OpenAiToAnthropicStream({ model: 'm' });
+  let output = converter.pushChunk({
+    choices: [{ delta: { reasoning_content: 'think' }, finish_reason: null }],
+  });
+  output += converter.pushChunk({
+    choices: [
+      {
+        delta: {
+          tool_calls: [{ index: 0, id: 'call_1', function: { name: 'go', arguments: '{}' } }],
+        },
+        finish_reason: 'tool_calls',
+      },
+    ],
+  });
+  output += converter.finish();
+  const events = parseSse(output);
+  const kinds = events
+    .filter((item) => item.event === 'content_block_start')
+    .map((item) => item.data.content_block?.type);
+  assert.deepEqual(kinds, ['thinking', 'tool_use']);
+  assert.equal(
+    events.some((item) => item.data?.delta?.type === 'signature_delta'),
+    false,
+  );
+});
+
+test('A29 openAiResponseToAnthropic：reasoning_content 映射为 content 首项 thinking 块', () => {
+  const message = openAiResponseToAnthropic(
+    {
+      id: 'chatcmpl-r1',
+      model: 'upstream-model',
+      choices: [
+        {
+          finish_reason: 'stop',
+          message: { content: '正文', reasoning_content: '思考内容' },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    },
+    { model: 'public-model' },
+  ) as ConvertedAnthropicMessage;
+
+  assert.equal(message.content[0].type, 'thinking');
+  assert.equal(message.content[0].thinking, '思考内容');
+  assert.equal('signature' in message.content[0], false);
+  assert.equal(message.content[1].type, 'text');
+  assert.equal(message.content[1].text, '正文');
+  assert.equal(message.stop_reason, 'end_turn');
+
+  // 合成 SSE 分支：thinking 块 → thinking_delta，无 signature_delta。
+  const events = parseSse(anthropicMessageToSse(message));
+  const thinkingStart = parsedThinkingBlocks(events);
+  assert.equal(thinkingStart.length, 1);
+  const thinkingDeltas = events.filter((item) => item.data?.delta?.type === 'thinking_delta');
+  assert.equal(thinkingDeltas.length, 1);
+  assert.equal((thinkingDeltas[0].data.delta as { thinking?: string }).thinking, '思考内容');
+  assert.equal(
+    events.some((item) => item.data?.delta?.type === 'signature_delta'),
+    false,
+  );
+  const textDelta = events.find(
+    (item) => item.event === 'content_block_delta' && item.data.delta?.type === 'text_delta',
+  );
+  assert.equal((textDelta?.data.delta as { text?: string })?.text, '正文');
+});
+
+test('A29 无 reasoning_content 时输出与修复前一致（流式与非流式）', () => {
+  // 非流式：无 reasoning_content → content 不含 thinking 块。
+  const message = openAiResponseToAnthropic({
+    id: 'chatcmpl-plain',
+    model: 'upstream-model',
+    choices: [{ finish_reason: 'stop', message: { content: '仅正文' } }],
+    usage: { prompt_tokens: 3, completion_tokens: 1 },
+  }) as ConvertedAnthropicMessage;
+  assert.deepEqual(
+    message.content.map((block) => block.type),
+    ['text'],
+  );
+  assert.equal(message.content[0].text, '仅正文');
+
+  // 流式：无 reasoning_content → 事件序列不含 thinking 块或 thinking_delta。
+  const converter = new OpenAiToAnthropicStream({ model: 'm', inputTokens: 5 });
+  let output = converter.start();
+  output += converter.pushChunk({
+    choices: [{ delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
+  });
+  output += converter.finish();
+  const events = parseSse(output);
+  assert.equal(parsedThinkingBlocks(events).length, 0);
+  assert.equal(
+    events.some((item) => item.data?.delta?.type === 'thinking_delta'),
+    false,
+  );
+  const textDelta = events.find(
+    (item) => item.event === 'content_block_delta' && item.data.delta?.type === 'text_delta',
+  );
+  assert.equal((textDelta?.data.delta as { text?: string })?.text, 'hi');
+  // content 增量数组形态（openAiPartsToText 路径）同样不受影响。
+  const converter2 = new OpenAiToAnthropicStream({ model: 'm' });
+  const output2 =
+    converter2.pushChunk({
+      choices: [
+        {
+          delta: {
+            content: [{ type: 'text', text: 'parts' }],
+          } as unknown as SseChunk['choices'][0]['delta'],
+          finish_reason: null,
+        },
+      ],
+    }) + converter2.finish();
+  const events2 = parseSse(output2);
+  const textDelta2 = events2.find(
+    (item) => item.event === 'content_block_delta' && item.data.delta?.type === 'text_delta',
+  );
+  assert.equal((textDelta2?.data.delta as { text?: string })?.text, 'parts');
 });
 
 test('readSseEvents 处理跨块边界与 [DONE]', async () => {

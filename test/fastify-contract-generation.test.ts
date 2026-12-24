@@ -12,6 +12,7 @@ import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
+import { OPENAPI_OPERATIONS } from './helpers/structure-baseline.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_PATTERNS = ['hk_', 'spt_', 'sk-', 'Bearer '];
@@ -70,7 +71,7 @@ type GeneratorRun = {
   apiReferenceText: string;
 };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；L2 插件宿主新增 17 路径 / 20 操作（4.26.3 后显示名 +1 路径/+1 操作）；4.26.0 移除 L1 7 路径 / 10 操作；批 2 PAT purge 新增 1 路径 / 1 操作；共 172 路径 / 222 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；L2 插件宿主新增 17 路径 / 20 操作（4.26.3 后显示名 +1 路径/+1 操作）；4.26.0 移除 L1 7 路径 / 10 操作；批 2 PAT purge 新增 1 路径 / 1 操作；批 2 PAT purge 新增 1 路径 / 1 操作；订阅节点测速（迁移 015）新增 3 路径 / 4 操作；共 175 路径 / 226 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/ai/usage/keys',
@@ -124,6 +125,9 @@ const B3_PATHS = [
   '/api/v1/aggregates/{id}/links',
   '/api/v1/aggregates/{id}/profile/download',
   '/api/v1/aggregates/{id}/profile/preview',
+  '/api/v1/aggregates/{id}/speedtest',
+  '/api/v1/aggregates/{id}/speedtest/history',
+  '/api/v1/aggregates/{id}/speedtest/retest',
   '/api/v1/aggregates/{id}/versions',
   '/api/v1/aggregates/{id}/versions/{versionId}',
   '/api/v1/aggregates/{id}/versions/diff',
@@ -314,7 +318,11 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 222, 'B3a+B3b+B3c+B4+B5a+B5b+L2 必须恰有 222 条操作（172 条路径）');
+  assert.equal(
+    operationCount,
+    OPENAPI_OPERATIONS,
+    'B3a+B3b+B3c+B4+B5a+B5b+L2 必须恰有 226 条操作（175 条路径）',
+  );
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -419,7 +427,7 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   assertQuotaSchema(doc);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+L2 222 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+L2 226 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

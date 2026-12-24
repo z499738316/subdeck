@@ -55,6 +55,8 @@ export const queryKeys = {
   aggregate: (id: number | string) => ['aggregates', 'detail', String(id)] as const,
   aggregateProfilePreview: (id: number | string) =>
     ['aggregates', 'detail', String(id), 'profile-preview'] as const,
+  aggregateSpeedtest: (id: number | string) =>
+    ['aggregates', 'detail', String(id), 'speedtest'] as const,
   aggregateVersions: (id: number | string, params?: number | KeyParams) =>
     withParams(
       ['aggregates', 'versions', String(id), 'list'],

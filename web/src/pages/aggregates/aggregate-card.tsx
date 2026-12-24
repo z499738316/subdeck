@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import {
   Blocks,
-  Copy,
   FileText,
   History,
   KeyRound,
@@ -13,6 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
+import { SpeedTestAction, substoreFormatsAction } from './aggregate-card-actions-substore';
 import { Badge } from '@/components/ui/badge';
 import { TypeBadge } from '@/components/common/type-badge';
 import { StatusChip } from '@/components/common/status-chip';
@@ -60,6 +60,7 @@ export interface AggregateCardProps {
   now?: number;
   onEdit: (aggregate: Aggregate) => void;
   onFormats: (aggregate: Aggregate) => void;
+  onSpeedTest?: (aggregate: Aggregate) => void;
   onTvboxCheck: (aggregate: Aggregate) => void;
   onAiInfo: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
@@ -274,21 +275,6 @@ function profileEditorAction(aggregate: Aggregate, backState: ListBackState) {
   );
 }
 
-function substoreFormatsAction(aggregate: Aggregate, onFormats: (aggregate: Aggregate) => void) {
-  return (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      aria-label={`查看聚合格式 ${aggregate.name}`}
-      title="格式"
-      onClick={() => onFormats(aggregate)}
-      data-testid={`action-formats-${aggregate.id}`}
-    >
-      <Copy aria-hidden className="size-4" />
-    </Button>
-  );
-}
-
 function AggregateTypeAction({
   aggregate,
   onFormats,
@@ -392,7 +378,11 @@ function CardContentActions({
   onVersions,
   onFormats,
   onTvboxCheck,
-}: Pick<AggregateCardProps, 'aggregate' | 'onKeys' | 'onVersions' | 'onFormats' | 'onTvboxCheck'>) {
+  onSpeedTest,
+}: Pick<
+  AggregateCardProps,
+  'aggregate' | 'onKeys' | 'onVersions' | 'onFormats' | 'onTvboxCheck' | 'onSpeedTest'
+>) {
   return (
     <>
       {/* 订阅聚合已有「格式」弹窗可按类型复制，卡片不再直接复制默认链接。 */}
@@ -403,6 +393,8 @@ function CardContentActions({
         onFormats={onFormats}
         onTvboxCheck={onTvboxCheck}
       />
+      {/* 订阅聚合：测速入口（02-ui §2.1，左侧操作上限 3 → 4）。 */}
+      <SpeedTestAction aggregate={aggregate} onSpeedTest={onSpeedTest} />
       <VersionsAction aggregate={aggregate} onVersions={onVersions} />
     </>
   );
@@ -485,6 +477,7 @@ function GenericCardContent({
   onKeys,
   onVersions,
   toggling,
+  onSpeedTest,
 }: Omit<AggregateCardProps, 'resourcesState' | 'onAiInfo'>) {
   const status = aggregateStatus(aggregate, now);
   const desc = aggregateMeta(aggregate, resources).join(' · ');
@@ -524,6 +517,7 @@ function GenericCardContent({
             onVersions={onVersions}
             onFormats={onFormats}
             onTvboxCheck={onTvboxCheck}
+            onSpeedTest={onSpeedTest}
           />
         }
         right={<CardDangerActions aggregate={aggregate} onDelete={onDelete} onEdit={onEdit} />}
@@ -532,64 +526,54 @@ function GenericCardContent({
   );
 }
 
-/** 聚合卡：普通 6 类共用固定外框，内容操作 ≤3，删除/编辑固定在底部右。 */
-export function AggregateCard({
-  aggregate,
-  resources,
-  resourcesState,
-  now = Date.now(),
-  onEdit,
-  onFormats,
-  onTvboxCheck,
-  onAiInfo,
-  onDelete,
-  onToggle,
-  onKeys,
-  onVersions,
-  toggling,
-}: AggregateCardProps) {
-  if (aggregate.kind === 'ai') {
-    return (
-      <CardShell
-        label={`${aggregate.name} 聚合`}
-        testId={`card-ai-${aggregate.id}`}
-        kind={aggregate.kind}
-      >
-        <AiCardContent
-          aggregate={aggregate}
-          resources={resources}
-          resourcesState={resourcesState}
-          now={now}
-          onAccess={onAiInfo}
-          onDelete={onDelete}
-          onEdit={onEdit}
-          onToggle={onToggle}
-          onKeys={onKeys}
-          onVersions={onVersions}
-          toggling={toggling}
-        />
-      </CardShell>
-    );
-  }
+/** 聚合卡：普通 6 类共用固定外框；订阅聚合内容操作 ≤4（密钥/格式/测速/版本历史），其余 ≤3；删除/编辑固定在底部右。 */
+function AiCard(props: AggregateCardProps) {
+  const {
+    aggregate,
+    resources,
+    resourcesState,
+    now,
+    onAiInfo,
+    onDelete,
+    onEdit,
+    onToggle,
+    onKeys,
+    onVersions,
+    toggling,
+  } = props;
+  return (
+    <CardShell
+      label={`${aggregate.name} 聚合`}
+      testId={`card-ai-${aggregate.id}`}
+      kind={aggregate.kind}
+    >
+      <AiCardContent
+        aggregate={aggregate}
+        resources={resources}
+        resourcesState={resourcesState}
+        now={now}
+        onAccess={onAiInfo}
+        onDelete={onDelete}
+        onEdit={onEdit}
+        onToggle={onToggle}
+        onKeys={onKeys}
+        onVersions={onVersions}
+        toggling={toggling}
+      />
+    </CardShell>
+  );
+}
+
+export function AggregateCard(props: AggregateCardProps) {
+  const { aggregate, now } = props;
+  if (aggregate.kind === 'ai') return <AiCard {...props} />;
   return (
     <CardShell
       label={`${aggregate.name} 聚合`}
       testId={`card-${aggregate.kind}-${aggregate.id}`}
       kind={aggregate.kind}
     >
-      <GenericCardContent
-        aggregate={aggregate}
-        resources={resources}
-        now={now}
-        onEdit={onEdit}
-        onFormats={onFormats}
-        onTvboxCheck={onTvboxCheck}
-        onDelete={onDelete}
-        onToggle={onToggle}
-        onKeys={onKeys}
-        onVersions={onVersions}
-        toggling={toggling}
-      />
+      <GenericCardContent {...props} now={now} />
     </CardShell>
   );
 }

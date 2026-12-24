@@ -14,6 +14,7 @@ import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
+import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AI_TOP_LEVEL_FILES = [
@@ -144,14 +145,14 @@ function localImports(file: string, seen: Set<string>): void {
   }
 }
 
-test('baseline 49 表 + 体检表初始 0 行 + 不新增表', async (t) => {
+test('baseline 50 表 + 体检表初始 0 行 + 不新增表', async (t) => {
   const dir = makeTempDir();
   const { db } = initDb({ dataDir: dir });
   t.after(() => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  assert.equal(tableNames(db).length, 59);
+  assert.equal(tableNames(db).length, FULL_CHAIN_TABLE_COUNT);
   assert.equal(tableNames(db).includes('check_runs'), false);
   for (const table of CHECK_TABLES) {
     const countRow = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
@@ -216,8 +217,8 @@ test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集
   const aDeliveryRow = a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get();
   assert.ok(aDeliveryRow);
   assert.equal(Number(aDeliveryRow.n), 0);
-  assert.equal(tableNames(a.db).length, 59);
-  assert.equal(tableNames(b.db).length, 59);
+  assert.equal(tableNames(a.db).length, FULL_CHAIN_TABLE_COUNT);
+  assert.equal(tableNames(b.db).length, FULL_CHAIN_TABLE_COUNT);
 });
 
 test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/settings', async (t) => {

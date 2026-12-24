@@ -25,6 +25,12 @@ import {
   REPO_ROOT as PLATFORM_REPO_ROOT,
 } from '../src/platform/database-file.js';
 import { PUBLIC_BASELINE } from '../scripts/check-no-new-js.ts';
+import {
+  TEST_B_PREFIX_FILES,
+  TEST_FILE_GROUPS,
+  TEST_MIGRATED_FILES,
+  dirTs,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 公开树是独立单提交历史：公开快照根提交是 HEAD 的祖先；私有 main 不含该提交。
@@ -38,28 +44,32 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
   const migratedByPrefix = (prefix: string) =>
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   if (!PUBLIC_TREE) {
-    const migratedGroups: Array<[string, number]> = [
-      ['c', 9],
-      ['d', 10],
-      ['e', 3],
-      ['f', 133],
-      ['g', 3],
-      ['h', 2],
-      ['l', 11],
-      ['m', 34],
-      ['n', 15],
-      ['o', 9],
-      ['p', 69],
-      ['r', 14],
-      ['s', 31],
-      ['t', 9],
-      ['u', 2],
-      ['v', 13],
-      ['w', 14],
+    const migratedGroups = [
+      'c',
+      'd',
+      'e',
+      'f',
+      'g',
+      'h',
+      'l',
+      'm',
+      'n',
+      'o',
+      'p',
+      'r',
+      's',
+      't',
+      'u',
+      'v',
+      'w',
     ];
-    for (const [prefix, count] of migratedGroups)
-      assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 490, '新增后 .test.ts 总数');
+    for (const prefix of migratedGroups)
+      assert.equal(
+        migratedByPrefix(prefix).length,
+        TEST_FILE_GROUPS[prefix],
+        `批次 8h ${prefix}* ${TEST_FILE_GROUPS[prefix]}`,
+      );
+    assert.equal(migrated.length, TEST_MIGRATED_FILES, '新增后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -178,7 +188,7 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(
     migratedB.length,
-    47,
+    TEST_B_PREFIX_FILES,
     '批次 8b、B 批 2/3、C2、W2、DEP-P1 与 4.30 体检批 2 新增应有 47 个 b* .test.ts',
   );
   // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 全部存在（8i 另迁 helpers/fixtures）。
@@ -239,14 +249,20 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 548);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, dirTs('test'));
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
     'test/** 不得残留 .js/.mjs',
   );
-  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 51);
-  assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 4);
+  assert.equal(
+    files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length,
+    dirTs('test/helpers'),
+  );
+  assert.equal(
+    files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length,
+    dirTs('test/fixtures'),
+  );
 
   assertStaticGovernanceSqlReads(files);
 });

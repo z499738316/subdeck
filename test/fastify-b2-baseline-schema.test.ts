@@ -6,6 +6,11 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
+import {
+  MIGRATION_COUNT,
+  FULL_CHAIN_TABLE_COUNT,
+  tableColumnCount,
+} from './helpers/structure-baseline.ts';
 
 /*
  * B2-AC-01：baseline 空库应用、PRAGMA 与 docs/schema-3.0.md 逐项一致、
@@ -221,7 +226,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
   const result = initDb({ dataDir });
   const dbPath = path.join(dataDir, 'subdeck.db');
   try {
-    assert.equal(result.applied.length, 14);
+    assert.equal(result.applied.length, MIGRATION_COUNT);
     assert.equal(result.applied[0].version, '001');
     assert.equal(result.applied[1].version, '002');
     assert.equal(result.applied[2].version, '003');
@@ -234,7 +239,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
     const record = result.db
       .prepare('SELECT version, name, checksum, applied_at FROM schema_migrations')
       .all();
-    assert.equal(record.length, 14);
+    assert.equal(record.length, MIGRATION_COUNT);
     assert.equal(record[0].version, '001');
     assert.equal(record[0].name, 'baseline_3_0');
     assert.equal(record[1].version, '002');
@@ -262,8 +267,11 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
   const result = initDb({ dataDir });
   try {
     const tables = listTables(result.db);
-    assert.equal(tables.length, 59);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 58);
+    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT);
+    assert.equal(
+      tables.filter((name) => name !== 'schema_migrations').length,
+      FULL_CHAIN_TABLE_COUNT - 1,
+    );
     for (const table of NEW_TABLES) assert.equal(tables.includes(table), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(tables.includes('family_service_checks'), false);
@@ -271,12 +279,15 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
       const names = tableInfo(result.db, table).map((row) => row.name);
       assert.equal(names.includes(column), false, `${table}.${column} 不应进入 baseline`);
     }
-    assert.equal(tableInfo(result.db, 'resources').length, 47);
-    assert.equal(tableInfo(result.db, 'aggregates').length, 17);
-    assert.equal(tableInfo(result.db, 'access_logs').length, 23);
-    assert.equal(tableInfo(result.db, 'audit_logs').length, 11);
-    assert.equal(tableInfo(result.db, 'hosts').length, 34);
-    assert.equal(tableInfo(result.db, 'service_monitors').length, 31);
+    assert.equal(tableInfo(result.db, 'resources').length, tableColumnCount('resources'));
+    assert.equal(tableInfo(result.db, 'aggregates').length, tableColumnCount('aggregates'));
+    assert.equal(tableInfo(result.db, 'access_logs').length, tableColumnCount('access_logs'));
+    assert.equal(tableInfo(result.db, 'audit_logs').length, tableColumnCount('audit_logs'));
+    assert.equal(tableInfo(result.db, 'hosts').length, tableColumnCount('hosts'));
+    assert.equal(
+      tableInfo(result.db, 'service_monitors').length,
+      tableColumnCount('service_monitors'),
+    );
     const authCount = result.db.prepare('SELECT COUNT(*) AS count FROM auth_sessions').get();
     assert.ok(authCount);
     assert.equal(authCount.count, 0);

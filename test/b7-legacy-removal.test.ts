@@ -11,6 +11,7 @@ import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const rel = (file: string) => path.relative(root, file).split(path.sep).join('/');
@@ -739,59 +740,43 @@ const INFRA_REMAINING_JS: string[] = [];
 const COMPOSITION_REMAINING_JS: string[] = [];
 const ENTRY_REMAINING_JS: string[] = [];
 
-// 批次 7f：infra 11/0、composition 8/0、entry 1/0；三目录分项断言，不混算。
+// 批次 7f：infra 12/0、composition 9/0、entry 1/0；三目录分项断言，不混算。
+function assertTopLevelDirTsOnly(dir: string, remainingJs: string[], expectedTs: number): void {
+  const names = fs
+    .readdirSync(path.join(root, dir), { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort();
+  assert.deepEqual(
+    names.filter((name) => name.endsWith('.js')),
+    [...remainingJs].sort(),
+    `${dir} 不得残留 .js`,
+  );
+  assert.equal(
+    names.filter((name) => name.endsWith('.ts')).length,
+    expectedTs,
+    `${dir} 必须 ${expectedTs} 个 .ts`,
+  );
+  assert.equal(names.filter((name) => name.endsWith('.js')).length, 0, `${dir} 必须 0 个 .js`);
+}
+
 function assertInfraCompositionEntryMigratedDirs() {
-  const topLevelFiles = (dir: string) =>
+  assertTopLevelDirTsOnly('src/infra', INFRA_REMAINING_JS, dirTs('src/infra'));
+  assertTopLevelDirTsOnly('src/composition', COMPOSITION_REMAINING_JS, dirTs('src/composition'));
+  assertTopLevelDirTsOnly('src/entry', ENTRY_REMAINING_JS, dirTs('src/entry'));
+  // routes/contracts 不被误伤：仍是 46/0 与 54/0。
+  const countTs = (dir: string) =>
     fs
       .readdirSync(path.join(root, dir), { withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => entry.name)
-      .sort();
-  const infra = topLevelFiles('src/infra');
-  const composition = topLevelFiles('src/composition');
-  const entry = topLevelFiles('src/entry');
-  assert.deepEqual(
-    infra.filter((name) => name.endsWith('.js')),
-    [...INFRA_REMAINING_JS].sort(),
-    'src/infra 不得残留 .js',
-  );
-  assert.equal(infra.filter((name) => name.endsWith('.ts')).length, 12, 'src/infra 必须 12 个 .ts');
-  assert.equal(infra.filter((name) => name.endsWith('.js')).length, 0, 'src/infra 必须 0 个 .js');
-  assert.deepEqual(
-    composition.filter((name) => name.endsWith('.js')),
-    [...COMPOSITION_REMAINING_JS].sort(),
-    'src/composition 不得残留 .js',
-  );
+      .filter((item) => item.isFile() && item.name.endsWith('.ts')).length;
   assert.equal(
-    composition.filter((name) => name.endsWith('.ts')).length,
-    9,
-    'src/composition 必须 9 个 .ts',
-  );
-  assert.equal(
-    composition.filter((name) => name.endsWith('.js')).length,
-    0,
-    'src/composition 必须 0 个 .js',
-  );
-  assert.deepEqual(
-    entry.filter((name) => name.endsWith('.js')),
-    [...ENTRY_REMAINING_JS].sort(),
-    'src/entry 不得残留 .js',
-  );
-  assert.equal(entry.filter((name) => name.endsWith('.ts')).length, 1, 'src/entry 必须 1 个 .ts');
-  assert.equal(entry.filter((name) => name.endsWith('.js')).length, 0, 'src/entry 必须 0 个 .js');
-  // routes/contracts 不被误伤：仍是 41/0 与 49/0。
-  assert.equal(
-    fs
-      .readdirSync(path.join(root, 'src/http/fastify/routes'), { withFileTypes: true })
-      .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    45,
+    countTs('src/http/fastify/routes'),
+    dirTs('src/http/fastify/routes'),
     'routes 必须仍为 46 个 .ts',
   );
   assert.equal(
-    fs
-      .readdirSync(path.join(root, 'src/http/fastify/contracts'), { withFileTypes: true })
-      .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    54,
+    countTs('src/http/fastify/contracts'),
+    dirTs('src/http/fastify/contracts'),
     'contracts 必须仍为 54 个 .ts',
   );
 }
@@ -808,9 +793,9 @@ function assertContractsMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 54, 'contracts 必须恰为 54 个 .ts');
+  assert.equal(ts.length, dirTs('src/http/fastify/contracts'), 'contracts 必须恰为 54 个 .ts');
   assert.deepEqual(js, [], 'contracts 目录不得残留 .js（无兼容文件/双轨）');
-  assert.equal(ts.length, 54, 'contracts 目录必须恰为 54 个文件');
+  assert.equal(ts.length, dirTs('src/http/fastify/contracts'), 'contracts 目录必须恰为 54 个文件');
 }
 
 // 批次 7d：routes 顶层 41/41 .ts、0 .js（routes 收口）；41 个旧 .js 均不存在。
@@ -825,10 +810,14 @@ function assertRoutesMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 45, 'routes 必须恰为 45 个 .ts');
+  assert.equal(ts.length, dirTs('src/http/fastify/routes'), 'routes 必须恰为 46 个 .ts');
   assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 目录不得残留 .js');
   assert.equal(js.length, 0, 'routes 目录必须 0 个 .js');
-  assert.equal(ts.length, 45, 'routes 目录必须恰为 46 个源文件（46 .ts + 0 .js）');
+  assert.equal(
+    ts.length,
+    dirTs('src/http/fastify/routes'),
+    'routes 目录必须恰为 46 个源文件（46 .ts + 0 .js）',
+  );
 }
 
 // 批次 7e：fastify 顶层 22/22 .ts、0 .js（fastify 顶层收口）；22 个旧 .js 均不存在。
@@ -843,10 +832,18 @@ function assertFastifyTopMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    ts.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   assert.deepEqual(js, [...FASTIFY_TOP_REMAINING_JS].sort(), 'fastify 顶层不得残留 .js');
   assert.equal(js.length, 0, 'fastify 顶层必须 0 个 .js');
-  assert.equal(ts.length, 22, 'fastify 顶层必须恰为 22 个源文件（22 .ts + 0 .js）');
+  assert.equal(
+    ts.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个源文件（22 .ts + 0 .js）',
+  );
 }
 
 // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
@@ -861,7 +858,7 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(topJs, [], 'b6a 顶层不得残留 .js（无兼容文件/双轨）');
   assert.equal(
     topTs,
-    18,
+    dirTopTs('src/modules/b6a'),
     'b6a 顶层必须恰为 18 个 .ts（B 批 2/3 新增 notify-delivery-queue.ts、C2 新增 mcp-patrol.ts、4.30 体检批 1 新增 tasks-status-events.ts）',
   );
   const publicEntries = fs.readdirSync(path.join(dir, 'public'), { withFileTypes: true });
@@ -871,7 +868,7 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(publicJs, [], 'b6a/public 不得残留 .js（批次 6e 后全 .ts）');
   assert.equal(
     publicEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    7,
+    dirTs('src/modules/b6a/public'),
     'b6a/public 必须恰为 7 个 .ts（批次 6e 收口）',
   );
   const recursive = fs.readdirSync(dir, { recursive: true });
@@ -882,7 +879,7 @@ function assertB6aMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    25,
+    dirTs('src/modules/b6a'),
     'b6a 递归 .ts 必须恰为 25 个（顶层 18 + public 7）',
   );
 }
@@ -896,10 +893,14 @@ function assertB5bMcpMigratedDirs() {
     .map((entry) => entry.name);
   const topTs = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
   assert.deepEqual(topJs, [], 'b5b/mcp 顶层不得残留 .js（无兼容文件/双轨）');
-  assert.equal(topTs, 26, 'b5b/mcp 顶层必须恰为 26 个 .ts（批次 6b 收口）');
+  assert.equal(
+    topTs,
+    dirTopTs('src/modules/b5b/mcp'),
+    'b5b/mcp 顶层必须恰为 26 个 .ts（批次 6b 收口）',
+  );
   for (const [sub, expected] of [
-    ['gateway', 15],
-    ['upstream', 11],
+    ['gateway', dirTs('src/modules/b5b/mcp/gateway')],
+    ['upstream', dirTs('src/modules/b5b/mcp/upstream')],
   ] as const) {
     const subEntries = fs.readdirSync(path.join(dir, sub), { withFileTypes: true });
     const js = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length;
@@ -915,7 +916,7 @@ function assertB5bMcpMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    52,
+    dirTs('src/modules/b5b/mcp'),
     'b5b/mcp 递归必须恰为 52 个 .ts（顶层 26 + gateway 15 + upstream 11）',
   );
 }
@@ -948,10 +949,10 @@ function assertB3bAggregatesTopLevelTsOnly(expectedTs: number) {
 }
 
 function assertB3bAggregatesMigratedTsOnly() {
-  assertB3bAggregatesTopLevelTsOnly(18);
+  assertB3bAggregatesTopLevelTsOnly(dirTopTs('src/modules/b3b/aggregates'));
   // 批次 5d：aggregates 递归 54 个 .ts（13 + access-keys 6 + config-build 6 + 5d 29）、0 个 .js；
   // resources 见 assertB3bResourcesMigratedDirs（5f 起递归 45/45）。
-  assertModuleDirTsOnly('b3b/aggregates', 60);
+  assertModuleDirTsOnly('b3b/aggregates', dirTs('src/modules/b3b/aggregates')); // 015 测速新增 speedtest/ 14 个
 }
 
 // 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
@@ -1020,7 +1021,7 @@ function assertMigratedAiDir(dir: string, expectedTs: number) {
 
 // 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + 子目录 22）。
 function assertB3bResourcesMigratedDirs() {
-  assertB3bResourcesTopLevelTsOnly(49);
+  assertB3bResourcesTopLevelTsOnly(dirTs('src/modules/b3b/resources'));
 }
 
 // 批次 7c：contracts/routes 迁移目录与旧 .js 路径统一断言（测试体保持 ≤60 行）。
@@ -1076,42 +1077,42 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     .map((entry) => entry.name);
   assert.deepEqual(rootJs, [], 'src 根不得有 .js');
   // 批次 2：shared 顶层 25 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-15）。
-  assertSharedTopLevelTsOnly(35);
+  assertSharedTopLevelTsOnly(dirTopTs('src/shared'));
   // 批次 3a：src/shared/ai/protocol 18 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
-  assertMigratedAiDir('protocol', 18);
+  assertMigratedAiDir('protocol', dirTs('src/shared/ai/protocol'));
   const aiJs = fs
     .readdirSync(path.join(root, 'src/shared/ai'), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
     .filter((rel) => rel.endsWith('.js'));
   assert.deepEqual(aiJs, [], 'src/shared/ai 递归不得残留 .js（批次 3c 后全 .ts）');
   // 批次 3b：holidays 4 + pricing 9 全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
-  assertMigratedAiDir('holidays', 4);
-  assertMigratedAiDir('pricing', 9);
+  assertMigratedAiDir('holidays', dirTs('src/shared/ai/holidays'));
+  assertMigratedAiDir('pricing', dirTs('src/shared/ai/pricing'));
   // 批次 3c：ai 顶层 6 文件全部迁 .ts，src/shared 递归 62/62 全 .ts。
-  assertAiTopLevelTsOnly(9);
-  assertSharedTreeTsOnly(75);
+  assertAiTopLevelTsOnly(dirTopTs('src/shared/ai'));
+  assertSharedTreeTsOnly(dirTs('src/shared'));
   // 批次 4a：auth 10 + settings 9 + audit-detail 6 全部迁 .ts，递归 0 个 .js。
-  assertModuleDirTsOnly('auth', 10);
-  assertModuleDirTsOnly('settings', 9);
-  assertModuleDirTsOnly('audit-detail', 6);
+  assertModuleDirTsOnly('auth', dirTs('src/modules/auth'));
+  assertModuleDirTsOnly('settings', dirTs('src/modules/settings'));
+  assertModuleDirTsOnly('audit-detail', dirTs('src/modules/audit-detail'));
   // 批次 4b：logs 13 + profile 14 全部迁 .ts，递归 0 个 .js。
-  assertModuleDirTsOnly('logs', 14);
-  assertModuleDirTsOnly('profile', 14);
+  assertModuleDirTsOnly('logs', dirTs('src/modules/logs'));
+  assertModuleDirTsOnly('profile', dirTs('src/modules/profile'));
   // 批次 4c：holidays 14 全部迁 .ts，递归 0 个 .js。
-  assertModuleDirTsOnly('holidays', 14);
+  assertModuleDirTsOnly('holidays', dirTs('src/modules/holidays'));
   // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
-  assertModuleDirTsOnly('b4', 21);
+  assertModuleDirTsOnly('b4', dirTs('src/modules/b4'));
   // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 47/47 .ts。
-  assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
-  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 11);
-  assertB3bTopLevelTsOnly(8);
+  assertModuleSubdirTsOnly('src/modules/b3b/notifications', dirTs('src/modules/b3b/notifications'));
+  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', dirTs('src/modules/b3b/subscriptions'));
+  assertB3bTopLevelTsOnly(dirTopTs('src/modules/b3b'));
   assertB3bAggregatesMigratedTsOnly();
   // 批次 5f：resources 递归 47/47 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
   // 批次 5g/5h：b3c 递归 51/51 全部 .ts、0 .js（b3c 收口，不再允许任何 b3c .js）。
-  assertModuleSubdirTsOnly('src/modules/b3c', 53);
+  assertModuleSubdirTsOnly('src/modules/b3c', dirTs('src/modules/b3c'));
   // 批次 6a：b5a 递归 10/10 全部 .ts、0 .js（b5a 收口，不再允许任何 b5a .js）。
-  assertModuleSubdirTsOnly('src/modules/b5a', 10);
+  assertModuleSubdirTsOnly('src/modules/b5a', dirTs('src/modules/b5a'));
   // 批次 6c：b5b/mcp 递归 47/47 .ts、0 .js；gateway 13/0、upstream 11/0。
   assertB5bMcpMigratedDirs();
   // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。

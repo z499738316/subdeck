@@ -1,7 +1,7 @@
 /*
  * 迁移 010/011/012 链（D-AC-12 + 4.26.0）：
  * - 010 建表 schema（临时旧链库上断言，010 字节不变）；
- * - 全链 001–014：012 drop L1 两表、013 加显示名列、014 展开聚合目标对外名（不改表），净结果 59 表、L2 三表保留、幂等；
+ * - 全链 001–015：012 drop L1 两表、013 加显示名列、014 展开聚合目标对外名（不改表）、015 新增测速结果表，净结果 60 表、L2 三表保留、幂等；
  * - schema 文档同步；旧迁移集 fail-fast 与 checksum 漂移阻断。
  */
 import assert from 'node:assert/strict';
@@ -17,6 +17,13 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import { readMigrations, applyMigrations } from '../src/platform/migrations/runner.js';
 import { PlatformError } from '../src/platform/errors.js';
 import { buildApp } from '../src/composition/fastify-app.js';
+import {
+  MIGRATION_COUNT,
+  MIGRATION_LATEST,
+  MIGRATION_VERSIONS,
+  FULL_CHAIN_TABLE_COUNT,
+  tablesAt,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SQL_DIR = path.join(ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
@@ -134,7 +141,7 @@ test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外�
   t.after(() => fs.rmSync(oldDir, { recursive: true, force: true }));
   const before = initDb({ dataDir, migrationsDir: oldDir });
   try {
-    assert.equal(tablesOf(before.db).length, 56);
+    assert.equal(tablesOf(before.db).length, tablesAt('009'));
     before.db
       .prepare(
         `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
@@ -153,7 +160,7 @@ test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外�
       ['010'],
     );
     const tables = tablesOf(upgraded.db);
-    assert.equal(tables.length, 58);
+    assert.equal(tables.length, tablesAt('010'));
     assert.equal(tables.includes('plugins'), true);
     assert.equal(tables.includes('plugin_aggregate_bindings'), true);
     for (const table of ['plugins', 'plugin_aggregate_bindings']) {
@@ -172,7 +179,7 @@ test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外�
   }
 });
 
-test('全链 001–014：011/012/013/014 顺次应用、012 drop L1 两表、净 59 表且 L2 三表保留、幂等', (t) => {
+test('全链 001–015：011–015 顺次应用、012 drop L1 两表、净 60 表且 L2 三表保留、幂等', (t) => {
   const dataDir = tempDir('m012');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -180,7 +187,7 @@ test('全链 001–014：011/012/013/014 顺次应用、012 drop L1 两表、净
   t.after(() => fs.rmSync(oldDir, { recursive: true, force: true }));
   const before = initDb({ dataDir, migrationsDir: oldDir });
   try {
-    assert.equal(tablesOf(before.db).length, 56);
+    assert.equal(tablesOf(before.db).length, tablesAt('009'));
     seedLegacyData(before.db, 'm012-014', 'm012_probe');
   } finally {
     before.db.close();
@@ -189,7 +196,7 @@ test('全链 001–014：011/012/013/014 顺次应用、012 drop L1 两表、净
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['010', '011', '012', '013', '014'],
+      MIGRATION_VERSIONS.slice(9),
     );
     assert.deepEqual(
       upgraded.skipped.map((item) => item.version),
@@ -209,13 +216,13 @@ test('全链 001–014：011/012/013/014 顺次应用、012 drop L1 两表、净
   const again = initDb({ dataDir });
   try {
     assert.deepEqual(again.applied, []);
-    assert.equal(again.skipped.length, 14);
+    assert.equal(again.skipped.length, MIGRATION_COUNT);
   } finally {
     again.db.close();
   }
 });
 
-/** 断言 012 后的表集合：59 表、两表不存在、L2 三表保留、迁移末位 012。 */
+/** 断言升级后的表集合：60 表、两表不存在、L2 三表保留、迁移末位 015。 */
 
 /** R9/R12：012 只含两条 DROP TABLE IF EXISTS，先子表后父表，无其他语句。 */
 function assertSql012Shape(sql: string) {
@@ -247,7 +254,11 @@ function seedLegacyRule(db: NonNullable<ReturnType<typeof initDb>['db']>): numbe
 
 function assertUpgradedTables(db: NonNullable<ReturnType<typeof initDb>['db']>) {
   const tables = tablesOf(db);
-  assert.equal(tables.length, 59, `期望 59 表，实际 ${tables.length}：${tables.join(',')}`);
+  assert.equal(
+    tables.length,
+    FULL_CHAIN_TABLE_COUNT,
+    `期望 60 表，实际 ${tables.length}：${tables.join(',')}`,
+  );
   assert.equal(tables.includes('plugins'), false, '012 后 plugins 不存在');
   assert.equal(tables.includes('plugin_aggregate_bindings'), false, '012 后绑定表不存在');
   for (const table of ['host_plugins', 'host_plugin_versions', 'host_plugin_configs']) {
@@ -258,16 +269,16 @@ function assertUpgradedTables(db: NonNullable<ReturnType<typeof initDb>['db']>) 
   const rows = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
     version: string;
   }>;
-  assert.equal(rows.length, 14);
-  assert.equal(rows[rows.length - 1].version, '014');
+  assert.equal(rows.length, MIGRATION_COUNT);
+  assert.equal(rows[rows.length - 1].version, MIGRATION_LATEST);
 }
 
-test('schema 文档登记迁移链 001–014 与 L2 表（012 drop、013 显示名列）', () => {
+test('schema 文档登记迁移链 001–015 与 L2 表（012 drop、013 显示名列、015 测速表）', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'schema-3.0.md'), 'utf8');
   for (const term of [
     '012_drop_l1_plugins.sql',
     '013_plugin_display_name.sql',
-    '001–014',
+    '001–015',
     '### host_plugins',
   ]) {
     assert.ok(doc.includes(term), term);
@@ -297,7 +308,7 @@ test('旧迁移集（001–009）面对现行库 fail-fast 不改库；010 check
   );
   assert.equal(sha256File(dbPath), before);
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 14);
+  assert.equal(migrations.length, MIGRATION_COUNT);
   assert.equal(migrations[9].version, '010');
   assert.equal(migrations[9].name, 'plugins');
   assert.equal(migrations[11].version, '012');
@@ -312,10 +323,10 @@ test('旧迁移集（001–009）面对现行库 fail-fast 不改库；010 check
     databasePath: path.join(cliDir, 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 14);
+  assert.equal(applied.applied.length, MIGRATION_COUNT);
 });
 
-test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 010–014 得到 59 表，公开输出回原文', async (t) => {
+test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 010–015 得到 60 表，公开输出回原文', async (t) => {
   const dataDir = tempDir('m012-restore');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -340,7 +351,7 @@ test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 01
   const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, 'manifest.json'), 'utf8')) as {
     table_count: number;
   };
-  assert.equal(manifest.table_count, 56);
+  assert.equal(manifest.table_count, tablesAt('009'));
   const target = path.join(tempDir('oldrestore'), 'data');
   fs.mkdirSync(target, { recursive: true });
   restoreBackup({ backupDir, dataDir: target, force: true });
@@ -348,9 +359,9 @@ test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 01
   try {
     assert.deepEqual(
       restored.applied.map((item) => item.version),
-      ['010', '011', '012', '013', '014'],
+      MIGRATION_VERSIONS.slice(9),
     );
-    assert.equal(restored.skipped.length, 9);
+    assert.equal(restored.skipped.length, MIGRATION_VERSIONS.indexOf('010'));
     assertUpgradedTables(restored.db as never);
     const app = await buildRestoredApp(restored.db as never, target);
     try {

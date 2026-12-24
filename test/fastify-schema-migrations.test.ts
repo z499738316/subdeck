@@ -11,6 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { PlatformError } from '../src/platform/errors.js';
 import { readMigrations } from '../src/platform/migrations/runner.js';
 import { FORBIDDEN_SQL_KEYWORDS, sqlWords } from '../src/platform/migrations/sql-guard.js';
+import {
+  MIGRATION_COUNT,
+  FULL_CHAIN_TABLE_COUNT,
+  tableColumnCount,
+} from './helpers/structure-baseline.ts';
 
 /*
  * B0 的 schema_migrations 覆盖点保留，语义迁移到 B2 runner/baseline/CLI：
@@ -107,14 +112,20 @@ test('首次应用：建 schema_migrations、应用 baseline 并记录文件校�
         .run('001', 'duplicate', 'x', 'y'),
     );
     const tables = tableNames(db);
-    assert.equal(tables.length, 59);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 58);
+    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT);
+    assert.equal(
+      tables.filter((name) => name !== 'schema_migrations').length,
+      FULL_CHAIN_TABLE_COUNT - 1,
+    );
     assert.equal(tables.includes('app_meta'), true);
     assert.equal(tables.includes('auth_sessions'), true);
     assert.equal(tables.includes('family_services'), false);
-    assert.equal(db.prepare('PRAGMA table_info(resources)').all().length, 47);
+    assert.equal(
+      db.prepare('PRAGMA table_info(resources)').all().length,
+      tableColumnCount('resources'),
+    );
     const appliedRows = db.prepare('SELECT version, name, checksum FROM schema_migrations').all();
-    assert.equal(appliedRows.length, 14);
+    assert.equal(appliedRows.length, MIGRATION_COUNT);
     assert.equal(appliedRows[0].version, '001');
     assert.equal(appliedRows[0].name, 'baseline_3_0');
     assert.equal(appliedRows[0].checksum, sha256File(BASELINE_MIGRATION));
@@ -128,11 +139,14 @@ test('重复执行：幂等，记录数与 applied_at 不变且 baseline 表不�
   const before = readAppliedRows(dbPath);
   const second = runCli(['apply', '--data-dir', dataDir]);
   assertExit(second, 0);
-  assert.match(second.stdout, /applied=0 skipped=14/);
+  assert.match(second.stdout, /applied=0 skipped=15/);
   assert.deepEqual(readAppliedRows(dbPath), before);
   withDb(dbPath, (db) => {
-    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count, 14);
-    assert.equal(tableNames(db).length, 59);
+    assert.equal(
+      requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count,
+      MIGRATION_COUNT,
+    );
+    assert.equal(tableNames(db).length, FULL_CHAIN_TABLE_COUNT);
   });
 });
 
@@ -242,7 +256,7 @@ test('runner：拒绝非法文件名、重复 version、未知普通文件与 .j
 });
 
 function assertDefaultMigrationSet(migrations: ReturnType<typeof readMigrations>) {
-  assert.equal(migrations.length, 14);
+  assert.equal(migrations.length, MIGRATION_COUNT);
   for (const migration of migrations) {
     assert.deepEqual(Object.keys(migration).sort(), ['checksum', 'file', 'name', 'sql', 'version']);
     assert.equal(migration.checksum, sha256File(path.join(SQL_DIR, migration.file)));
@@ -331,7 +345,7 @@ function assertMigration014Shape(migrations: ReturnType<typeof readMigrations>) 
   }
 }
 
-test('runner：默认 SQL 目录为 baseline + 002–014，均不含事务控制/PRAGMA', () => {
+test('runner：默认 SQL 目录为 baseline + 002–015，均不含事务控制/PRAGMA', () => {
   const migrations = readMigrations(SQL_DIR);
   assertDefaultMigrationSet(migrations);
   assertMigrationSqlContents(migrations);
