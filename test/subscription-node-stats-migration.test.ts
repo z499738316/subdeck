@@ -18,6 +18,7 @@ import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
+import { MIGRATION_COUNT, MIGRATION_FILES } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SQL_DIR = path.join(ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
@@ -67,7 +68,7 @@ function tableColumns(db: Database, table: string) {
 }
 
 // 批次 10j：计数/单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
-/** 当前迁移链（001–014；014 为 4.30.0 聚合目标按对外名展开，不改表）。 */
+/** 当前迁移链（001–015；014 为 4.30.0 聚合目标按对外名展开，015 为测速结果表）。 */
 const FULL_CHAIN = [
   '001',
   '002',
@@ -83,6 +84,7 @@ const FULL_CHAIN = [
   '012',
   '013',
   '014',
+  '015',
 ];
 
 function requireRow(db: Database, sql: string) {
@@ -138,6 +140,19 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   again.db.close();
 });
 
+/** 015 后完整表集合（M-02/M-03 与 M-07 共用断言）。 */
+const UPGRADED_TABLES = (oldTables: ReadonlyArray<string | number | bigint | Uint8Array | null>) =>
+  [
+    ...oldTables,
+    'subscription_node_stats',
+    'subscription_node_stats_state',
+    ...NEW_006_TABLES,
+    'ai_request_samples',
+    'mcp_aggregation_versions',
+    ...PLUGIN_TABLES,
+    'subscription_speedtest_results',
+  ].sort();
+
 test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回填/不通知', (t) => {
   const dataDir = makeTempDir(t);
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -168,20 +183,9 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['005', '006', '007', '008', '009', '010', '011', '012', '013', '014'],
+    ['005', '006', '007', '008', '009', '010', '011', '012', '013', '014', '015'],
   );
-  assert.deepEqual(
-    tableNames(upgraded.db),
-    [
-      ...oldTables,
-      'subscription_node_stats',
-      'subscription_node_stats_state',
-      ...NEW_006_TABLES,
-      'ai_request_samples',
-      'mcp_aggregation_versions',
-      ...PLUGIN_TABLES,
-    ].sort(),
-  );
+  assert.deepEqual(tableNames(upgraded.db), UPGRADED_TABLES(oldTables));
   assert.equal(
     requireRow(upgraded.db, "SELECT value FROM settings WHERE key = 'node_stats_probe'").value,
     'keep-me',
@@ -209,7 +213,7 @@ test('M-05 旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast', (
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 14);
+  assert.equal(check.skipped.length, MIGRATION_COUNT);
   assert.equal(
     requireRow(check.db, "SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").c,
     1,
@@ -270,25 +274,10 @@ test('M-07/M-08 版本与文档/契约位点一致', (t) => {
     .readdirSync(SQL_DIR)
     .filter((name) => name.endsWith('.sql'))
     .sort();
-  assert.deepEqual(migrations, [
-    '001_baseline_3_0.sql',
-    '002_monitoring_alerts.sql',
-    '003_aggregate_access_keys.sql',
-    '004_pat_tokens.sql',
-    '005_subscription_node_stats.sql',
-    '006_monitoring_assertions_events.sql',
-    '007_ai_request_samples.sql',
-    '008_remove_unused_columns.sql',
-    '009_key_budgets_mcp_versions.sql',
-    '010_plugins.sql',
-    '011_plugin_host.sql',
-    '012_drop_l1_plugins.sql',
-    '013_plugin_display_name.sql',
-    '014_ai_target_mappings.sql',
-  ]);
+  assert.deepEqual(migrations, [...MIGRATION_FILES]);
   const applied = applyMigrations({
     databasePath: path.join(makeTempDir(t, 'cli'), 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 14);
+  assert.equal(applied.applied.length, MIGRATION_COUNT);
 });

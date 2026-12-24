@@ -10,6 +10,7 @@ import { createFixture, removeDir, sha256File, tableCounts } from './fixtures/2.
 import { COPY_ORDER } from '../src/platform/migrator/mapping.js';
 import { RESET_TABLES } from '../src/platform/migrator/plan.js';
 import { CIPHERTEXT_COLUMNS, SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/crypto.js';
+import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 /*
  * B2-AC-03：2.10.2→3.0 迁移器预检、ETL 保留、未知表/列阻断、JSON 分类、
@@ -125,7 +126,7 @@ function assertMigratedTarget(
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
       .all()
       .map((row) => row.name);
-    assert.equal(tables.length, 59);
+    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT);
     assert.equal(tables.includes('family_services'), false);
     for (const table of COPY_ORDER) {
       const countRow = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get();

@@ -28,6 +28,7 @@ import {
 } from '@/pages/resources/rule-format-preview-model';
 import { AggregateContentCacheSection } from './aggregate-content-cache';
 import { AggregateContentQualitySection } from './aggregate-content-quality';
+import { AggregateSpeedTestSection } from './aggregate-speed-test';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
@@ -223,6 +224,7 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
           <FormatRows aggregate={aggregate} formats={ordered} options={options} />
           <SubstorePreview aggregate={aggregate} />
           <AggregateContentQualitySection aggregate={aggregate} formats={ordered} />
+          <AggregateSpeedTestSection aggregate={aggregate} />
           <AggregateContentCacheSection aggregate={aggregate} formats={ordered} />
         </>
       )}

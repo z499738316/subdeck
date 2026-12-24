@@ -34,8 +34,10 @@ function activeBarClass(layout: 'lg' | 'xl'): string {
   return layout === 'xl' ? 'max-[1199px]:hidden' : 'max-lg:hidden';
 }
 
-function descriptionClass(layout: 'lg' | 'xl'): string {
-  return layout === 'xl' ? 'min-[1200px]:whitespace-normal' : 'lg:whitespace-normal';
+function descriptionClass(layout: 'lg' | 'xl', active: boolean): string {
+  const wrap = layout === 'xl' ? 'min-[1200px]:whitespace-normal' : 'lg:whitespace-normal';
+  // 激活项底为 bg-accent-soft：text-dim 在深色主题对比度不足（axe color-contrast），改用 text-muted。
+  return `${wrap} ${active ? 'text-muted' : 'text-dim'}`;
 }
 
 function renderNavItems({
@@ -87,7 +89,7 @@ function renderNavItems({
           ) : null}
         </span>
         {item.description ? (
-          <span className={cn('text-hint text-dim', descriptionClass(layout))}>
+          <span className={cn('text-hint', descriptionClass(layout, active))}>
             {item.description}
           </span>
         ) : null}

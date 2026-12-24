@@ -10,6 +10,7 @@ import type { TestContext } from 'node:test';
 import type { Database } from 'node:sqlite';
 import { initDb } from '../src/platform/db.js';
 import { readMigrations } from '../src/platform/migrations/runner.js';
+import { MIGRATION_COUNT, MIGRATION_VERSIONS } from './helpers/structure-baseline.ts';
 
 const SQL_DIR = path.join(process.cwd(), 'dist', 'src', 'platform', 'migrations', 'sql');
 
@@ -42,7 +43,7 @@ function columns(db: Database, table: string) {
 
 test('006 迁移文件：版本/名称与只加不删内容', () => {
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 14);
+  assert.equal(migrations.length, MIGRATION_COUNT);
   const last = migrations[5];
   assert.equal(last.version, '006');
   assert.equal(last.name, 'monitoring_assertions_events');
@@ -64,22 +65,7 @@ test('空库应用迁移：新增表/列/索引，旧列默认空', (t) => {
   const applied = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all();
   assert.deepEqual(
     applied.map((row) => row.version),
-    [
-      '001',
-      '002',
-      '003',
-      '004',
-      '005',
-      '006',
-      '007',
-      '008',
-      '009',
-      '010',
-      '011',
-      '012',
-      '013',
-      '014',
-    ],
+    [...MIGRATION_VERSIONS],
   );
   const tables = tableNames(db);
   for (const table of [
@@ -114,5 +100,8 @@ test('幂等：二次初始化应用 0 个迁移，表数不变', (t) => {
   const second = initDb({ dataDir: dir });
   t.after(() => second.db.close());
   assert.equal(tableNames(second.db).length, before);
-  assert.equal(Number(requireRow(second.db, 'SELECT COUNT(*) AS n FROM schema_migrations').n), 14);
+  assert.equal(
+    Number(requireRow(second.db, 'SELECT COUNT(*) AS n FROM schema_migrations').n),
+    MIGRATION_COUNT,
+  );
 });

@@ -11,6 +11,7 @@ import {
   HOST_API_TOKENS as CONTRACT_TOKENS,
   PLUGIN_HOST_PERMISSIONS,
 } from '../src/http/fastify/contracts/plugin-host-schema-core.js';
+import { HOST_API_PERMISSION_COUNT, routeSubset } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -28,7 +29,7 @@ function listTs(dir: string): string[] {
 test('AC-16 契约同步：11 token、maxItems=11、错误类别、OpenAPI/生成类型/API 参考一致', () => {
   const typeTokens = [...TYPE_TOKENS];
   const contractTokens = [...CONTRACT_TOKENS];
-  assert.equal(typeTokens.length, 11);
+  assert.equal(typeTokens.length, HOST_API_PERMISSION_COUNT);
   assert.deepEqual(typeTokens.sort(), contractTokens.sort());
   assert.ok(typeTokens.includes('subscriptions.content.write'));
   assert.deepEqual([...TYPE_ERROR_CATEGORIES].sort(), [...CONTRACT_ERROR_CATEGORIES].sort());
@@ -37,7 +38,7 @@ test('AC-16 契约同步：11 token、maxItems=11、错误类别、OpenAPI/生�
   const permissions = PLUGIN_HOST_PERMISSIONS as unknown as {
     properties: { hostApi: { maxItems: number; items: { enum: string[] } } };
   };
-  assert.equal(permissions.properties.hostApi.maxItems, 11);
+  assert.equal(permissions.properties.hostApi.maxItems, HOST_API_PERMISSION_COUNT);
   assert.deepEqual([...permissions.properties.hostApi.items.enum].sort(), [...TYPE_TOKENS].sort());
   const openapi = JSON.parse(read('contracts/openapi.json')) as {
     paths: Record<string, Record<string, unknown>>;
@@ -46,13 +47,16 @@ test('AC-16 契约同步：11 token、maxItems=11、错误类别、OpenAPI/生�
   const pluginPaths = Object.keys(openapi.paths).filter((item) =>
     item.startsWith('/api/v1/extensions/plugins'),
   );
-  assert.equal(pluginPaths.length, 17);
-  assert.equal(pluginPaths.flatMap((item) => Object.keys(openapi.paths[item])).length, 20);
+  assert.equal(pluginPaths.length, routeSubset('pluginHost').paths);
+  assert.equal(
+    pluginPaths.flatMap((item) => Object.keys(openapi.paths[item])).length,
+    routeSubset('pluginHost').operations,
+  );
   const schemas = openapi.components.schemas;
   const permissionSchema = schemas.PluginHostPermissions as {
     properties: { hostApi: { maxItems: number; items: { enum: string[] } } };
   };
-  assert.equal(permissionSchema.properties.hostApi.maxItems, 11);
+  assert.equal(permissionSchema.properties.hostApi.maxItems, HOST_API_PERMISSION_COUNT);
   assert.ok(permissionSchema.properties.hostApi.items.enum.includes('subscriptions.content.write'));
   const lastError = schemas.PluginHostLastError as {
     properties: { category: { enum: string[] } };
@@ -146,7 +150,7 @@ test('AC-17 分层/接线/迁移：plugin-host 不直接 import b3b，compositio
     .readdirSync(path.join(ROOT, 'src/platform/migrations/sql'))
     .filter((name) => /^\d+_.*\.sql$/.test(name))
     .sort();
-  assert.equal(migrations.at(-1), '014_ai_target_mappings.sql');
+  assert.equal(migrations.at(-1), '015_subscription_speedtest.sql');
   assert.equal(migrations.includes('011_plugin_host.sql'), true);
   for (const rel of [
     'src/modules/b3b/subscriptions/host-input.ts',

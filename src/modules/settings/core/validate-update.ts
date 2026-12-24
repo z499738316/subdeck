@@ -43,6 +43,7 @@ export const WRITABLE_FIELDS = Object.freeze([
   'aiBudgetEnforcement',
   'bookSourceCheckIntervalHours',
   'aiApiKey',
+  'speedtestTarget',
   'versionRetentionCount',
   'versionRetentionDays',
 ]);
@@ -109,6 +110,14 @@ function validateStringFields(
   if (has('aiModel')) {
     if (typeof body.aiModel !== 'string') fail(typeError('aiModel', '字符串'));
     else mapped.aiModel = body.aiModel;
+  }
+  if (has('speedtestTarget')) {
+    const value = String(body.speedtestTarget ?? '').trim();
+    if (value && !/^https:\/\//i.test(value)) {
+      fail(fieldError('speedtestTarget', '探测目标必须是 https 地址'));
+    } else {
+      mapped.speedtestTarget = value;
+    }
   }
   if (has('publicBaseUrl')) {
     if (typeof body.publicBaseUrl !== 'string') {

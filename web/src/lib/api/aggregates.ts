@@ -14,6 +14,10 @@ import type {
   AggregateListResponse,
   AggregateMutationResponse,
   AggregatePrepareLinksResponse,
+  AggregateSpeedtestTriggerResponse,
+  AggregateSpeedtestViewResponse,
+  AggregateSpeedtestRetestResponse,
+  AggregateSpeedtestHistoryResponse,
   AggregatePreviewResponse,
   AggregateProfilePreviewResponse,
   AggregateRestoreResponse,
@@ -97,6 +101,26 @@ export const aggregatesApi = {
     }),
   clearAggregateContentCache: (id: Id) =>
     request<void>('aggregateClearContentCache', { method: 'DELETE', params: { id } }),
+  speedtestTrigger: (id: Id) =>
+    request<AggregateSpeedtestTriggerResponse>('aggregateSpeedtestTrigger', {
+      method: 'POST',
+      params: { id },
+      body: {},
+    }),
+  speedtestView: (id: Id, signal?: AbortSignal) =>
+    request<AggregateSpeedtestViewResponse>('aggregateSpeedtestView', { params: { id }, signal }),
+  speedtestRetest: (id: Id, name: string) =>
+    request<AggregateSpeedtestRetestResponse>('aggregateSpeedtestRetest', {
+      method: 'POST',
+      params: { id },
+      body: { name },
+    }),
+  speedtestHistory: (id: Id, name: string, signal?: AbortSignal) =>
+    request<AggregateSpeedtestHistoryResponse>('aggregateSpeedtestHistory', {
+      params: { id },
+      query: { name },
+      signal,
+    }),
   previewAggregate: (input: Body) =>
     request<AggregatePreviewResponse>('aggregatesPreview', { method: 'POST', body: input }),
   aggregateProfilePreview: (id: Id) =>
