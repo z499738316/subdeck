@@ -74,6 +74,25 @@ const AGGREGATE_KEYS_DIALOG: ExtraState = {
   },
 };
 
+/** 聚合 · 订阅链接弹窗（015 节点测速分区所在）：经「格式」入口打开，覆盖测速分区布局。 */
+const AGGREGATE_SUBSTORE_LINK_DIALOG: ExtraState = {
+  name: '订阅链接弹窗（节点测速）',
+  async enter(page) {
+    // 订阅聚合卡左侧操作：密钥 / 格式 / 测速 / 版本历史；格式入口打开订阅链接弹窗。
+    const trigger = page.locator('[data-testid^="action-speed-"]').first();
+    await expect(trigger, '订阅聚合卡应有测速入口').toBeVisible();
+    await trigger.click();
+    const section = page.locator('[data-testid="aggregate-speed-test"]');
+    await expect(section, '订阅链接弹窗应包含节点测速分区').toBeVisible();
+    await expect(page.getByRole('heading', { level: 3, name: '节点测速' })).toBeVisible();
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="aggregate-speed-test"]')).toBeHidden();
+  },
+};
+
 /** 聚合 · 版本历史：打开第一张卡的版本历史弹窗（D 批 3/3；只看不操作）。 */
 const AGGREGATE_VERSIONS_DIALOG: ExtraState = {
   name: '版本历史弹窗',
@@ -115,7 +134,7 @@ const PAGES = [
     name: 'aggregates',
     hash: '#/aggregates',
     ready: '[data-testid^="card-"]',
-    states: [AGGREGATE_KEYS_DIALOG, AGGREGATE_VERSIONS_DIALOG],
+    states: [AGGREGATE_KEYS_DIALOG, AGGREGATE_VERSIONS_DIALOG, AGGREGATE_SUBSTORE_LINK_DIALOG],
   },
   { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="mcp-server-card-"]', states: [] },
   { name: 'ai', hash: '#/ai', ready: '', states: [] },

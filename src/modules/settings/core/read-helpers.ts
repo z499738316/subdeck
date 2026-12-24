@@ -210,5 +210,6 @@ export function getSettingsForClient(ctx: SettingsClientContext) {
     aggregateExpiryReminderDays: readAggregateExpiryReminderDays(getSetting),
     versionRetentionCount: readVersionRetention(getSetting).count,
     versionRetentionDays: readVersionRetention(getSetting).days,
+    speedtestTarget: getSetting('speedtest_target', ''),
   };
 }

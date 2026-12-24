@@ -29,6 +29,7 @@ export function makeSettings(overrides: Partial<SettingsView> = {}): SettingsVie
     resourceChangeCooldownHours: 6,
     versionRetentionCount: 50,
     versionRetentionDays: 180,
+    speedtestTarget: '',
     ...overrides,
   };
 }

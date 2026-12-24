@@ -6,6 +6,7 @@ import test from 'node:test';
 import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { encryptConfig, loadSecretKey } from '../src/modules/plugin-host/config.js';
+import { MIGRATION_LATEST, MIGRATION_COUNT } from './helpers/structure-baseline.ts';
 
 function tempDataDir(t: { after(fn: () => unknown): unknown }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-migration-011-'));
@@ -110,8 +111,9 @@ test('迁移 011：新建库只新增 L2 三表/索引，L1 表保留，初始 L
     const versions = first.applied.map((item) => String(item.version));
     assert.ok(versions.includes('011'));
     // 4.26.0 起迁移链末位为 012（drop L1 两表）；显示名任务起末位为 013（加 display_name 列）；
-    // 4.30.0 起末位为 014（聚合目标按对外名展开，不改表）；本用例关注 011 的 L2 表 schema。
-    assert.equal(first.applied.at(-1)?.version, '014');
+    // 4.30.0 起末位为 014（聚合目标按对外名展开，不改表）；订阅节点测速（迁移 015）起末位为 015；
+    // 本用例关注 011 的 L2 表 schema。
+    assert.equal(first.applied.at(-1)?.version, MIGRATION_LATEST);
     assertSchemaShape(first.db);
   } finally {
     first.db.close();
@@ -148,7 +150,7 @@ test('迁移 011 幂等：二次打开不重跑迁移且保留已有数据与可
   const second = initDb({ dataDir });
   try {
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skipped.length, 14);
+    assert.equal(second.skipped.length, MIGRATION_COUNT);
     assert.equal(
       Number(
         (second.db.prepare('SELECT COUNT(*) AS n FROM host_plugins').get() as { n: number }).n,

@@ -1,0 +1,1205 @@
+{
+  "version": 1,
+  "migrations": {
+    "versions": [
+      "001",
+      "002",
+      "003",
+      "004",
+      "005",
+      "006",
+      "007",
+      "008",
+      "009",
+      "010",
+      "011",
+      "012",
+      "013",
+      "014",
+      "015"
+    ],
+    "files": [
+      "001_baseline_3_0.sql",
+      "002_monitoring_alerts.sql",
+      "003_aggregate_access_keys.sql",
+      "004_pat_tokens.sql",
+      "005_subscription_node_stats.sql",
+      "006_monitoring_assertions_events.sql",
+      "007_ai_request_samples.sql",
+      "008_remove_unused_columns.sql",
+      "009_key_budgets_mcp_versions.sql",
+      "010_plugins.sql",
+      "011_plugin_host.sql",
+      "012_drop_l1_plugins.sql",
+      "013_plugin_display_name.sql",
+      "014_ai_target_mappings.sql",
+      "015_subscription_speedtest.sql"
+    ],
+    "count": 15,
+    "latest": "015"
+  },
+  "tables": {
+    "fullChainCount": 60,
+    "fullChain": [
+      "access_logs",
+      "aggregate_access_keys",
+      "aggregate_expiry_notice_state",
+      "aggregate_tvbox_cache",
+      "aggregate_versions",
+      "aggregates",
+      "ai_request_samples",
+      "ai_upstream_keys",
+      "ai_usage_counters",
+      "app_meta",
+      "audit_logs",
+      "auth_sessions",
+      "book_source_check_runs",
+      "book_source_checks",
+      "holiday_cache",
+      "holiday_fetch_state",
+      "host_alert_state",
+      "host_install_links",
+      "host_plugin_configs",
+      "host_plugin_versions",
+      "host_plugins",
+      "host_samples",
+      "hosts",
+      "mcp_aggregate_expiry_notice_state",
+      "mcp_aggregation_servers",
+      "mcp_aggregation_tools",
+      "mcp_aggregation_versions",
+      "mcp_aggregations",
+      "mcp_profile_tools",
+      "mcp_profiles",
+      "mcp_servers",
+      "mcp_tokens",
+      "mcp_tool_cache",
+      "mcp_tool_prefs",
+      "monitor_maintenance_notify_state",
+      "monitor_maintenance_windows",
+      "notification_channels",
+      "notification_deliveries",
+      "notification_event_state",
+      "pat_tokens",
+      "resource_change_notify_state",
+      "resource_versions",
+      "resources",
+      "schema_migrations",
+      "service_cert_notice_state",
+      "service_heartbeats",
+      "service_monitors",
+      "settings",
+      "status_page_event_updates",
+      "status_page_events",
+      "subscription_access_tokens",
+      "subscription_checks",
+      "subscription_content_cache",
+      "subscription_node_stats",
+      "subscription_node_stats_state",
+      "subscription_speedtest_results",
+      "subscription_states",
+      "tvbox_check_runs",
+      "tvbox_checks",
+      "tvbox_live_channels"
+    ],
+    "byVersion": {
+      "001": 42,
+      "002": 46,
+      "003": 47,
+      "004": 48,
+      "005": 50,
+      "006": 55,
+      "007": 56,
+      "008": 55,
+      "009": 56,
+      "010": 58,
+      "011": 61,
+      "012": 59,
+      "013": 59,
+      "014": 59,
+      "015": 60
+    },
+    "columns": {
+      "access_logs": 23,
+      "aggregate_access_keys": 18,
+      "aggregate_expiry_notice_state": 5,
+      "aggregate_tvbox_cache": 5,
+      "aggregate_versions": 11,
+      "aggregates": 17,
+      "ai_request_samples": 33,
+      "ai_upstream_keys": 13,
+      "ai_usage_counters": 18,
+      "app_meta": 3,
+      "audit_logs": 11,
+      "auth_sessions": 6,
+      "book_source_check_runs": 20,
+      "book_source_checks": 22,
+      "holiday_cache": 14,
+      "holiday_fetch_state": 10,
+      "host_alert_state": 4,
+      "host_install_links": 6,
+      "host_plugin_configs": 3,
+      "host_plugin_versions": 12,
+      "host_plugins": 30,
+      "host_samples": 16,
+      "hosts": 34,
+      "mcp_aggregate_expiry_notice_state": 5,
+      "mcp_aggregation_servers": 14,
+      "mcp_aggregation_tools": 4,
+      "mcp_aggregation_versions": 11,
+      "mcp_aggregations": 9,
+      "mcp_profile_tools": 3,
+      "mcp_profiles": 7,
+      "mcp_servers": 16,
+      "mcp_tokens": 15,
+      "mcp_tool_cache": 6,
+      "mcp_tool_prefs": 4,
+      "monitor_maintenance_notify_state": 3,
+      "monitor_maintenance_windows": 10,
+      "notification_channels": 9,
+      "notification_deliveries": 10,
+      "notification_event_state": 4,
+      "pat_tokens": 8,
+      "resource_change_notify_state": 2,
+      "resource_versions": 13,
+      "resources": 47,
+      "schema_migrations": 1,
+      "service_cert_notice_state": 5,
+      "service_heartbeats": 10,
+      "service_monitors": 31,
+      "settings": 2,
+      "status_page_event_updates": 5,
+      "status_page_events": 9,
+      "subscription_access_tokens": 3,
+      "subscription_checks": 20,
+      "subscription_content_cache": 7,
+      "subscription_node_stats": 13,
+      "subscription_node_stats_state": 6,
+      "subscription_speedtest_results": 10,
+      "subscription_states": 3,
+      "tvbox_check_runs": 23,
+      "tvbox_checks": 22,
+      "tvbox_live_channels": 12
+    }
+  },
+  "routes": {
+    "apiRoutes": 226,
+    "openapiOperations": 226,
+    "openapiPaths": 175,
+    "subsets": {
+      "b3b": {
+        "operations": 69,
+        "paths": 52
+      },
+      "b3c": {
+        "operations": 19,
+        "paths": 18
+      },
+      "b4": {
+        "operations": 36,
+        "paths": 24
+      },
+      "b5bMcp": {
+        "operations": 41,
+        "paths": 28
+      },
+      "pluginHost": {
+        "operations": 20,
+        "paths": 17
+      }
+    },
+    "hostApiPermissions": 11
+  },
+  "dirs": {
+    "e2e": {
+      "ts": 84,
+      "topTs": 5,
+      "js": 0
+    },
+    "e2e/a11y": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "e2e/aggregates": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "e2e/flows": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "e2e/helpers": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "e2e/layout": {
+      "ts": 15,
+      "topTs": 15,
+      "js": 0
+    },
+    "e2e/logs": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "e2e/mcp": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "e2e/monitor": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "e2e/navigation": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "e2e/plugins": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "e2e/resources": {
+      "ts": 11,
+      "topTs": 11,
+      "js": 0
+    },
+    "e2e/security": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "e2e/settings": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "e2e/states": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "e2e/ui-check": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "e2e/visual": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "scripts": {
+      "ts": 75,
+      "topTs": 38,
+      "js": 0
+    },
+    "scripts/contract": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "scripts/lib": {
+      "ts": 34,
+      "topTs": 34,
+      "js": 0
+    },
+    "src": {
+      "ts": 896,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/composition": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/entry": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/http": {
+      "ts": 122,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/http/fastify": {
+      "ts": 122,
+      "topTs": 22,
+      "js": 0
+    },
+    "src/http/fastify/contracts": {
+      "ts": 54,
+      "topTs": 54,
+      "js": 0
+    },
+    "src/http/fastify/routes": {
+      "ts": 46,
+      "topTs": 46,
+      "js": 0
+    },
+    "src/infra": {
+      "ts": 12,
+      "topTs": 12,
+      "js": 0
+    },
+    "src/modules": {
+      "ts": 652,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/ai-assistant": {
+      "ts": 8,
+      "topTs": 8,
+      "js": 0
+    },
+    "src/modules/ai-gateway": {
+      "ts": 65,
+      "topTs": 13,
+      "js": 0
+    },
+    "src/modules/ai-gateway/b3c-admin": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/ai-gateway/handlers": {
+      "ts": 8,
+      "topTs": 8,
+      "js": 0
+    },
+    "src/modules/ai-gateway/internal": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/ai-gateway/protocol": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/ai-gateway/providers": {
+      "ts": 10,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/ai-gateway/providers/tts": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/modules/ai-gateway/public": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/ai-gateway/routing": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "src/modules/ai-gateway/sampling": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/ai-gateway/stream": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/ai-gateway/test": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/ai-gateway/usage": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/ai-tools": {
+      "ts": 42,
+      "topTs": 11,
+      "js": 0
+    },
+    "src/modules/ai-tools/definitions": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/modules/ai-tools/tools": {
+      "ts": 22,
+      "topTs": 15,
+      "js": 0
+    },
+    "src/modules/ai-tools/tools/check": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/modules/audit-detail": {
+      "ts": 6,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/audit-detail/core": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/auth": {
+      "ts": 10,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/auth/core": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/auth/pat": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/b3b": {
+      "ts": 152,
+      "topTs": 8,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates": {
+      "ts": 74,
+      "topTs": 18,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/access-keys": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/config-build": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/node-stats": {
+      "ts": 12,
+      "topTs": 12,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/normalize": {
+      "ts": 11,
+      "topTs": 11,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/speedtest": {
+      "ts": 14,
+      "topTs": 14,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/stats": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/b3b/aggregates/tvbox-index": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/b3b/notifications": {
+      "ts": 10,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/b3b/notifications/delivery": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/b3b/notifications/normalize": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/b3b/resources": {
+      "ts": 49,
+      "topTs": 26,
+      "js": 0
+    },
+    "src/modules/b3b/resources/ai-config": {
+      "ts": 11,
+      "topTs": 11,
+      "js": 0
+    },
+    "src/modules/b3b/resources/normalize": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/b3b/resources/versions": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/b3b/subscriptions": {
+      "ts": 11,
+      "topTs": 11,
+      "js": 0
+    },
+    "src/modules/b3c": {
+      "ts": 53,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/b3c/ai": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "src/modules/b3c/book-source": {
+      "ts": 15,
+      "topTs": 15,
+      "js": 0
+    },
+    "src/modules/b3c/check-runs": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/b3c/subscription": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/modules/b3c/tvbox": {
+      "ts": 17,
+      "topTs": 17,
+      "js": 0
+    },
+    "src/modules/b4": {
+      "ts": 21,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/b4/agent": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/b4/common": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/b4/hosts": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/b4/install-links": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/b4/maintenance": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/b4/metrics": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/b4/monitors": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/b4/report": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/b4/status-events": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/b4/status-page": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/b5a": {
+      "ts": 10,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/b5a/ai-chat": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/b5a/gateway": {
+      "ts": 8,
+      "topTs": 8,
+      "js": 0
+    },
+    "src/modules/b5b": {
+      "ts": 52,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/b5b/mcp": {
+      "ts": 52,
+      "topTs": 26,
+      "js": 0
+    },
+    "src/modules/b5b/mcp/gateway": {
+      "ts": 15,
+      "topTs": 15,
+      "js": 0
+    },
+    "src/modules/b5b/mcp/upstream": {
+      "ts": 11,
+      "topTs": 11,
+      "js": 0
+    },
+    "src/modules/b6a": {
+      "ts": 25,
+      "topTs": 18,
+      "js": 0
+    },
+    "src/modules/b6a/public": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/modules/backup": {
+      "ts": 19,
+      "topTs": 16,
+      "js": 0
+    },
+    "src/modules/backup/webdav": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/holidays": {
+      "ts": 14,
+      "topTs": 5,
+      "js": 0
+    },
+    "src/modules/holidays/core": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/holidays/fetch": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/holidays/parse": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/holidays/window": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/legado": {
+      "ts": 6,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/legado/core": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/legado/parse": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/legado/rules": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/logs": {
+      "ts": 14,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/logs/audit": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/logs/queries": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/logs/traffic-stats": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/monitor-hosts": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "src/modules/monitor-services": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/modules/notifications": {
+      "ts": 5,
+      "topTs": 0,
+      "js": 0
+    },
+    "src/modules/notifications/delivery": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "src/modules/plugin-host": {
+      "ts": 85,
+      "topTs": 81,
+      "js": 0
+    },
+    "src/modules/plugin-host/runner-common": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/plugin-host/runner-host": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/plugin-host/runner-http": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/plugin-host/runner-outbound": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/profile": {
+      "ts": 14,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/profile/content": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "src/modules/profile/normalize": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "src/modules/proxy": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/rule-formats": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/settings": {
+      "ts": 9,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/settings/core": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/modules/settings/update": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/tvbox": {
+      "ts": 17,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/tvbox/config": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "src/modules/tvbox/core": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/modules/tvbox/merge": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/tvbox/normalize": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/modules/vm-metrics": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/platform": {
+      "ts": 21,
+      "topTs": 12,
+      "js": 0
+    },
+    "src/platform/migrations": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/platform/migrator": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "src/shared": {
+      "ts": 75,
+      "topTs": 35,
+      "js": 0
+    },
+    "src/shared/ai": {
+      "ts": 40,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/shared/ai/holidays": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "src/shared/ai/pricing": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "src/shared/ai/protocol": {
+      "ts": 18,
+      "topTs": 18,
+      "js": 0
+    },
+    "src/types": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "test": {
+      "ts": 554,
+      "topTs": 498,
+      "js": 0
+    },
+    "test/fixtures": {
+      "ts": 4,
+      "topTs": 3,
+      "js": 0
+    },
+    "test/fixtures/2.10.2": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "test/helpers": {
+      "ts": 52,
+      "topTs": 52,
+      "js": 0
+    },
+    "tools": {
+      "ts": 41,
+      "topTs": 4,
+      "js": 0
+    },
+    "tools/fixture": {
+      "ts": 37,
+      "topTs": 37,
+      "js": 0
+    },
+    "web/src": {
+      "ts": 434,
+      "topTs": 1,
+      "js": 0
+    },
+    "web/src/app": {
+      "ts": 8,
+      "topTs": 8,
+      "js": 0
+    },
+    "web/src/components": {
+      "ts": 25,
+      "topTs": 0,
+      "js": 0
+    },
+    "web/src/components/common": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "web/src/components/mcp": {
+      "ts": 18,
+      "topTs": 18,
+      "js": 0
+    },
+    "web/src/hooks": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
+    "web/src/lib": {
+      "ts": 61,
+      "topTs": 44,
+      "js": 0
+    },
+    "web/src/lib/api": {
+      "ts": 16,
+      "topTs": 16,
+      "js": 0
+    },
+    "web/src/lib/contracts": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "web/src/pages": {
+      "ts": 329,
+      "topTs": 0,
+      "js": 0
+    },
+    "web/src/pages/aggregates": {
+      "ts": 53,
+      "topTs": 48,
+      "js": 0
+    },
+    "web/src/pages/aggregates/keys": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "web/src/pages/ai": {
+      "ts": 10,
+      "topTs": 10,
+      "js": 0
+    },
+    "web/src/pages/login": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "web/src/pages/logs": {
+      "ts": 25,
+      "topTs": 25,
+      "js": 0
+    },
+    "web/src/pages/mcp": {
+      "ts": 21,
+      "topTs": 0,
+      "js": 0
+    },
+    "web/src/pages/mcp/aggregations": {
+      "ts": 9,
+      "topTs": 9,
+      "js": 0
+    },
+    "web/src/pages/mcp/servers": {
+      "ts": 12,
+      "topTs": 12,
+      "js": 0
+    },
+    "web/src/pages/monitor": {
+      "ts": 41,
+      "topTs": 1,
+      "js": 0
+    },
+    "web/src/pages/monitor/history": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "web/src/pages/monitor/hosts": {
+      "ts": 16,
+      "topTs": 16,
+      "js": 0
+    },
+    "web/src/pages/monitor/services": {
+      "ts": 20,
+      "topTs": 20,
+      "js": 0
+    },
+    "web/src/pages/plugins": {
+      "ts": 10,
+      "topTs": 10,
+      "js": 0
+    },
+    "web/src/pages/resources": {
+      "ts": 134,
+      "topTs": 2,
+      "js": 0
+    },
+    "web/src/pages/resources/ai-cluster": {
+      "ts": 27,
+      "topTs": 27,
+      "js": 0
+    },
+    "web/src/pages/resources/ai-model": {
+      "ts": 39,
+      "topTs": 37,
+      "js": 0
+    },
+    "web/src/pages/resources/ai-model/billing": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "web/src/pages/resources/ai-models": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "web/src/pages/resources/editor": {
+      "ts": 37,
+      "topTs": 16,
+      "js": 0
+    },
+    "web/src/pages/resources/editor/book-source": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "web/src/pages/resources/editor/hooks": {
+      "ts": 11,
+      "topTs": 11,
+      "js": 0
+    },
+    "web/src/pages/resources/editor/tvbox": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "web/src/pages/resources/editor/version-history": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "web/src/pages/resources/list": {
+      "ts": 25,
+      "topTs": 25,
+      "js": 0
+    },
+    "web/src/pages/resources/shell": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "web/src/pages/settings": {
+      "ts": 32,
+      "topTs": 4,
+      "js": 0
+    },
+    "web/src/pages/settings/access-tokens": {
+      "ts": 3,
+      "topTs": 3,
+      "js": 0
+    },
+    "web/src/pages/settings/ai-billing": {
+      "ts": 5,
+      "topTs": 5,
+      "js": 0
+    },
+    "web/src/pages/settings/appearance": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "web/src/pages/settings/backup": {
+      "ts": 4,
+      "topTs": 4,
+      "js": 0
+    },
+    "web/src/pages/settings/notify": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "web/src/pages/settings/service": {
+      "ts": 7,
+      "topTs": 7,
+      "js": 0
+    },
+    "web/src/styles": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "web/src/test": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    }
+  },
+  "counts": {
+    "gateDevSteps": 15,
+    "testTestFiles": 498,
+    "testTopTsFiles": 498,
+    "testHelpersTs": 52,
+    "testFixturesTs": 4
+  },
+  "tests": {
+    "groups": {
+      "c": 9,
+      "d": 10,
+      "e": 3,
+      "f": 133,
+      "g": 3,
+      "h": 2,
+      "l": 11,
+      "m": 35,
+      "n": 15,
+      "o": 9,
+      "p": 69,
+      "r": 14,
+      "s": 35,
+      "t": 9,
+      "u": 2,
+      "v": 13,
+      "w": 14
+    },
+    "migrated": 495,
+    "bPrefix": 47
+  }
+}

@@ -109,24 +109,46 @@ export async function resolveSafeTarget(
   const { parsed, host } = parseTarget(value);
   // AI 上游等显式放行本机/局域网的调用方：协议与账号密码仍校验，不做私网/解析校验。
   if (allowPrivate) return attachSafeTarget(parsed, { allowPrivate: true });
-  if (isBlockedHostname(host)) {
-    throw new HttpError(400, `源地址 ${host} 指向本地网络，已阻止`);
+  const addresses = await resolveSafeHost(host, { lookup });
+  return attachSafeTarget(parsed, { allowPrivate: false, addresses });
+}
+
+/** 主机名解析选项：与 resolveSafeTarget 的 lookup seam 一致。 */
+export interface ResolveSafeHostOptions {
+  lookup?: AddressLookup;
+}
+
+/**
+ * 「主机名/字面量 IP → 已校验地址」（出站校验链第 3～7 步）：保留主机名拒绝、
+ * 字面量私网拒绝、DNS 全量解析、任一地址私网拒绝（域名解析结果的 fake-IP 例外）。
+ * 返回的地址集合即连接唯一可用地址（createPinnedLookup），不发生二次解析。
+ * 供 TCP 直连与代理隧道等非 URL 目标共用；不接 allowPrivate，私网恒拒绝。
+ * 错误消息与 resolveSafeTarget 逐字一致。
+ */
+export async function resolveSafeHost(
+  host: unknown,
+  { lookup = dnsLookup }: ResolveSafeHostOptions = {},
+): Promise<ResolvedAddress[]> {
+  const hostname = normalizeHostname(host);
+  if (!hostname) throw new HttpError(400, ERROR_NO_HOST);
+  if (isBlockedHostname(hostname)) {
+    throw new HttpError(400, `源地址 ${hostname} 指向本地网络，已阻止`);
   }
-  const literalFamily = ipFamily(host);
-  if (literalFamily && isPrivateIp(host)) {
-    throw new HttpError(400, `源地址 ${host} 指向内网，已阻止`);
+  const literalFamily = ipFamily(hostname);
+  if (literalFamily && isPrivateIp(hostname)) {
+    throw new HttpError(400, `源地址 ${hostname} 指向内网，已阻止`);
   }
   const addresses = literalFamily
-    ? [{ address: host, family: literalFamily }]
-    : await lookupAddresses(host, lookup);
+    ? [{ address: hostname, family: literalFamily }]
+    : await lookupAddresses(hostname, lookup);
   // fake-IP 例外只对「域名解析结果」生效；字面量私网/fake-IP 已在上方拒绝。
   const blocked = addresses.some(
     (item) => isPrivateIp(item.address) && !(!literalFamily && isFakeIp(item.address)),
   );
   if (blocked) {
-    throw new HttpError(400, `源地址 ${host} 指向内网，已阻止`);
+    throw new HttpError(400, `源地址 ${hostname} 指向内网，已阻止`);
   }
-  return attachSafeTarget(parsed, { allowPrivate: false, addresses });
+  return addresses;
 }
 
 function toUrl(input: unknown): URL {

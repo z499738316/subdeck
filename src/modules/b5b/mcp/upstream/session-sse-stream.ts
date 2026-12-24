@@ -80,13 +80,13 @@ function enforceSseBufferLimit(session: SseSession, ctx: EndpointLatchContext, b
   );
 }
 
-interface SseLineState {
+export interface SseLineState {
   buffer: string;
   pendingCr: boolean;
 }
 
 /** 跨块换行归一：LF/CRLF/CR 统一为 LF，处理分块边界上的 CRLF 与末尾 CR。 */
-function appendSseText(state: SseLineState, text: string) {
+export function appendSseText(state: SseLineState, text: string) {
   if (!text) return;
   let index = 0;
   if (state.pendingCr) {

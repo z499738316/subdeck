@@ -53,7 +53,7 @@ function mount(ui: React.ReactElement) {
   return container;
 }
 
-function mountCard(overrides: Partial<Aggregate> = {}) {
+function mountCard(overrides: Partial<Aggregate> = {}, onSpeedTest?: (a: Aggregate) => void) {
   return mount(
     <MemoryRouter>
       <AggregateCard
@@ -64,6 +64,7 @@ function mountCard(overrides: Partial<Aggregate> = {}) {
         onAiInfo={vi.fn()}
         onDelete={vi.fn()}
         onToggle={vi.fn()}
+        onSpeedTest={onSpeedTest}
       />
     </MemoryRouter>,
   );
@@ -615,6 +616,22 @@ describe('AggregateCard 密钥识别（N4）', () => {
 });
 
 describe('AggregateCard 整包入口', () => {
+  it('hides the speedtest action when no handler is wired or the aggregate is not a subscription', () => {
+    expect(mountCard().querySelector('[data-testid="action-speed-12"]')).toBeNull();
+    const rules = mountCard({ kind: 'rules' }, vi.fn());
+    expect(rules.querySelector('[data-testid="action-speed-12"]')).toBeNull();
+  });
+
+  it('wires the speedtest action for subscription aggregates and opens the link dialog', () => {
+    const onSpeedTest = vi.fn();
+    const container = mountCard({}, onSpeedTest);
+    const button = container.querySelector<HTMLButtonElement>('[data-testid="action-speed-12"]');
+    expect(button).not.toBeNull();
+    expect(button).toHaveAccessibleName('测速 演示聚合');
+    click(button!);
+    expect(onSpeedTest).toHaveBeenCalledTimes(1);
+  });
+
   it('offers the profile editor link for profile aggregates', () => {
     const container = mount(
       <MemoryRouter>
@@ -637,7 +654,7 @@ describe('AggregateCard 整包入口', () => {
 
 describe('AggregateCard 统一标准卡', () => {
   it('renders the shared card shell and a bottom action row with edit last', () => {
-    const container = mountCard();
+    const container = mountCard({}, vi.fn());
     const card = container.querySelector('[data-testid="card-substore-12"]')!;
     expect(card.tagName).toBe('ARTICLE');
     expect(card.className).toContain('sd-card');
@@ -654,7 +671,8 @@ describe('AggregateCard 统一标准卡', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-keys-12', 'action-formats-12', 'action-versions-12']);
+      // 02-ui §8：订阅聚合左侧操作 3 → 4（密钥/格式/测速/版本历史）。
+    ).toEqual(['action-keys-12', 'action-formats-12', 'action-speed-12', 'action-versions-12']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-12',
       'action-edit-12',

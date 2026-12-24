@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as espree from 'espree';
 import { parser as typescriptParser } from 'typescript-eslint';
+import { dirTs, dirTopTs } from './helpers/structure-baseline.ts';
 
 /*
  * Node 26 `node:sqlite` 语义回归（22.20 → 26.13 差异）。
@@ -171,31 +172,31 @@ test('sqlite 调用点不显式传 undefined/void/可选链/布尔字面量', ()
 test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 23 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 个 .ts 进入 sqlite 语义扫描集合', () => {
   const scanned = new Set(collectSourceFiles());
   for (const [dir, expected] of [
-    ['auth', 10],
-    ['settings', 9],
-    ['audit-detail', 6],
-    ['logs', 14],
-    ['profile', 14],
-    ['holidays', 14],
-    ['b4', 21],
-    ['b3b', 138],
-    ['b3c', 53],
-    ['b5a', 10],
-    ['b5b/mcp', 52],
-    ['b6a', 25],
-    ['ai-gateway', 65],
-    ['ai-assistant', 8],
-    ['ai-tools', 42],
-    ['backup', 19],
-    ['tvbox', 17],
-    ['vm-metrics', 9],
-    ['monitor-services', 9],
-    ['legado', 6],
-    ['notifications', 5],
-    ['monitor-hosts', 5],
-    ['rule-formats', 1],
-    ['proxy', 1],
-    ['plugin-host', 85],
+    ['auth', dirTs('src/modules/auth')],
+    ['settings', dirTs('src/modules/settings')],
+    ['audit-detail', dirTs('src/modules/audit-detail')],
+    ['logs', dirTs('src/modules/logs')],
+    ['profile', dirTs('src/modules/profile')],
+    ['holidays', dirTs('src/modules/holidays')],
+    ['b4', dirTs('src/modules/b4')],
+    ['b3b', dirTs('src/modules/b3b')],
+    ['b3c', dirTs('src/modules/b3c')],
+    ['b5a', dirTs('src/modules/b5a')],
+    ['b5b/mcp', dirTs('src/modules/b5b/mcp')],
+    ['b6a', dirTs('src/modules/b6a')],
+    ['ai-gateway', dirTs('src/modules/ai-gateway')],
+    ['ai-assistant', dirTs('src/modules/ai-assistant')],
+    ['ai-tools', dirTs('src/modules/ai-tools')],
+    ['backup', dirTs('src/modules/backup')],
+    ['tvbox', dirTs('src/modules/tvbox')],
+    ['vm-metrics', dirTs('src/modules/vm-metrics')],
+    ['monitor-services', dirTs('src/modules/monitor-services')],
+    ['legado', dirTs('src/modules/legado')],
+    ['notifications', dirTs('src/modules/notifications')],
+    ['monitor-hosts', dirTs('src/modules/monitor-hosts')],
+    ['rule-formats', dirTs('src/modules/rule-formats')],
+    ['proxy', dirTs('src/modules/proxy')],
+    ['plugin-host', dirTs('src/modules/plugin-host')],
   ] as Array<[string, number]>) {
     const files = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
@@ -441,9 +442,9 @@ test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待'
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   // 批次 7f：infra 11 + composition 8 + entry 1 进入 sqlite 语义扫描集合。
   for (const [dir, expected] of [
-    ['src/infra', 12],
-    ['src/composition', 9],
-    ['src/entry', 1],
+    ['src/infra', dirTs('src/infra')],
+    ['src/composition', dirTs('src/composition')],
+    ['src/entry', dirTs('src/entry')],
   ] as Array<[string, number]>) {
     const files = fs
       .readdirSync(path.join(root, dir))
@@ -461,7 +462,11 @@ function assertSqliteHttpFamiliesScanned(scanned: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
+  assert.equal(
+    contractsTs.length,
+    dirTs('src/http/fastify/contracts'),
+    'contracts 必须恰为 54 个 .ts（含 L2 5 个）',
+  );
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
@@ -470,7 +475,11 @@ function assertSqliteHttpFamiliesScanned(scanned: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
+  assert.equal(
+    routesTs.length,
+    dirTs('src/http/fastify/routes'),
+    'routes 必须恰为 46 个 .ts（含 L2 4 个）',
+  );
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
@@ -482,7 +491,11 @@ function assertSqliteHttpFamiliesScanned(scanned: Set<string>) {
     )
     .map((entry) => entry.name)
     .sort();
-  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    fastifyTopTs.length,
+    dirTopTs('src/http/fastify'),
+    'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）',
+  );
   for (const name of fastifyTopTs) {
     const rel = `src/http/fastify/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);

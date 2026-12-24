@@ -59,7 +59,7 @@ const step = (name: string, cmd: string, args: readonly string[], when?: string)
   Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
 
 // git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check
-// → contract:check → check:no-new-js（冻结期：新增业务 JS 阻断；固定基线 `79df9c73` 放行既有路径）
+// → baseline:check（结构基线与当前代码一致，秒级）→ contract:check → check:no-new-js（冻结期：新增业务 JS 阻断；固定基线 `79df9c73` 放行既有路径）
 // → typecheck:backend（TS-only：src/** 全 .ts，0 传递加载 JS；计数以 backend-typecheck-pilot 为准）
 // → typecheck:test（`test/**/*.ts` 全部纳入，`allowJs:false`）
 // → typecheck:scripts（`scripts/**` 与 `tools/**` 全部 `.ts`，`allowJs:false`）
@@ -71,6 +71,7 @@ export const GATE_DEV_STEPS: readonly GateStep[] = Object.freeze([
   step('lint', 'npm', ['run', 'lint']),
   step('lint:all', 'npm', ['run', 'lint:all']),
   step('format:check', 'npm', ['run', 'format:check']),
+  step('baseline:check', 'npm', ['run', 'baseline:check']),
   step('contract:check', 'npm', ['run', 'contract:check']),
   step('check:no-new-js', 'npm', ['run', 'check:no-new-js']),
   step('typecheck:backend', 'npm', ['run', 'typecheck:backend']),
