@@ -32,7 +32,6 @@ const CURRENT_DOCS = [
   'docs/open-source.md',
   'docs/subscription-content-fallback.md',
   'docs/schema-3.0.md',
-  'docs/migrations/3.0-upgrade.md',
   'docs/ai-workbench-mcp.md',
   'docs/ai-model-types.md',
   'docs/test-data-fixture.md',
@@ -182,8 +181,13 @@ test('英文文档与索引：版本一致、frontmatter 完整', () => {
     topics.set(topic, file);
   }
   const deployment = read('docs/en/deployment.md');
-  for (const text of ['Backup', 'Upgrade', 'Rollback', 'buildx', 'AGENT_TEST_BUILD', 'subdeck'])
+  for (const text of ['Backup', 'Rollback', 'buildx', 'AGENT_TEST_BUILD', 'subdeck'])
     assert.ok(deployment.includes(text), `英文部署缺少 ${text}`);
+  assert.equal(
+    deployment.includes('Upgrade from 2.10.2'),
+    false,
+    '英文部署不应再有 2.10.2 升级章节',
+  );
   const security = read('docs/en/security.md');
   for (const text of [
     'threat model',

@@ -19,7 +19,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
 - Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.ts` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
-- 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `dist/scripts/migrate-2.10.2-to-3.0.js`，备份/恢复用 `dist/scripts/db-backup.js`/`dist/scripts/db-restore.js`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
+- 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；备份/恢复用 `dist/scripts/db-backup.js`/`dist/scripts/db-restore.js`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
 
 ## 2. 进程与端口
