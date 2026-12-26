@@ -29,7 +29,7 @@ const PUBLIC_TREE =
     cwd: ROOT,
     stdio: 'ignore',
   }).status === 0;
-// 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
+// 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts，tools .mjs 归零；scripts+tools program 随脚本增长，2026-12-26 复核为 116。
 const STRICT_FAMILY_KEYS: readonly string[] = [
   'strict',
   'strictNullChecks',
@@ -571,12 +571,12 @@ function assertContractsCoverage() {
   assert.equal(
     CONTRACTS_FILES.length,
     dirTs('src/http/fastify/contracts'),
-    'contracts 受检 TS 必须恰为 54（含 L2 5 个契约文件；L1 plugins-contracts 已于 4.26.0 移除）',
+    'contracts 受检 TS 必须恰为 57（含 L2 5 个契约文件；L1 plugins-contracts 已于 4.26.0 移除）',
   );
   assert.deepEqual(
     [...CONTRACTS_FILES].sort(),
     listContractsTsFiles(),
-    'contracts 54 个 .ts 必须与磁盘一致',
+    'contracts 57 个 .ts 必须与磁盘一致',
   );
   assertContractsMigratedDirs();
 }
@@ -585,7 +585,7 @@ function assertContractsMigratedDirs() {
   assert.deepEqual(
     listContractsTsFiles(),
     [...CONTRACTS_FILES].sort(),
-    'contracts 54 个 .ts 必须与受检集合一致',
+    'contracts 57 个 .ts 必须与受检集合一致',
   );
   assertTsOnly(
     listContractsTsFiles(),
@@ -602,7 +602,7 @@ function assertContractsMigratedDirs() {
   assert.equal(
     listContractsTsFiles().length,
     dirTs('src/http/fastify/contracts'),
-    'contracts 目录必须恰为 54 个文件',
+    'contracts 目录必须恰为 57 个文件',
   );
 }
 
@@ -611,12 +611,12 @@ function assertRoutesCoverage() {
   assert.equal(
     ROUTES_FILES.length,
     dirTs('src/http/fastify/routes'),
-    'routes 受检 TS 必须恰为 46（含 L2 4 个路由文件 + 015 测速路由；L1 plugins-routes 已于 4.26.0 移除）',
+    'routes 受检 TS 必须恰为 50（含 L2 4 个路由文件 + 015 测速路由；L1 plugins-routes 已于 4.26.0 移除）',
   );
   assert.deepEqual(
     [...ROUTES_FILES].sort(),
     listRoutesTsFiles(),
-    'routes 46 个 .ts 必须与磁盘一致',
+    'routes 50 个 .ts 必须与磁盘一致',
   );
   assertTsOnly(listRoutesTsFiles(), dirTs('src/http/fastify/routes'), 'src/http/fastify/routes');
   for (const rel of ROUTES_FILES) {
@@ -633,13 +633,13 @@ function assertRoutesCoverage() {
   assert.equal(
     listRoutesTsFiles().length,
     dirTs('src/http/fastify/routes'),
-    'routes 目录必须恰为 46 个 .ts 文件',
+    'routes 目录必须恰为 50 个 .ts 文件',
   );
   assertFastifyTopCoverage();
   assert.equal(
     CONTRACTS_FILES.length,
     dirTs('src/http/fastify/contracts'),
-    'contracts 受检 TS 必须恰为 54（不从 routes 计数）',
+    'contracts 受检 TS 必须恰为 57（不从 routes 计数）',
   );
 }
 
@@ -674,7 +674,7 @@ function assertFastifyTopCoverage() {
   assert.equal(
     FASTIFY_TOP_FILES.length,
     dirTopTs('src/http/fastify'),
-    'fastify 顶层不得并入 contracts 55 或 routes 46',
+    'fastify 顶层不得并入 contracts 57 或 routes 50',
   );
 }
 
@@ -1172,12 +1172,12 @@ test('受检计数冻结：963 受检 TS = 根入口 server.ts + 76 shared + 21 
   );
 });
 
-test('src/shared 范围冻结：76 个 .ts 全部纳入（36 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层），排除 0 个 ai .js', () => {
+test('src/shared 范围冻结：76 个 .ts 全部纳入（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层），排除 0 个 ai .js', () => {
   const config = readJson('tsconfig.backend.json');
   assert.equal(
     SHARED_FILES.length,
     dirTs('src/shared'),
-    'src/shared 已纳入 75 个 .ts（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层）',
+    'src/shared 已纳入 76 个 .ts（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）',
   );
   assert.equal(
     EXCLUDED_SHARED_AI_FILE_COUNT,
@@ -1194,7 +1194,7 @@ test('src/shared 范围冻结：76 个 .ts 全部纳入（36 顶层 + 18 protoco
       ...listSharedPricingFiles(),
       ...listSharedAiTopLevelFiles(),
     ].sort(),
-    'src/shared 已纳入的 75 个 TS 必须与磁盘一致（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层）',
+    'src/shared 已纳入的 76 个 TS 必须与磁盘一致（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）',
   );
   for (const rel of SHARED_FILES) {
     assert.ok(config.include.includes(rel), `${rel} 必须在 include 内`);
@@ -1470,10 +1470,8 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  // 536 + 1（4.30 体检批 1 plugin-host-update-cache-clear）+ 5（批 2：pat-purge / resource-kind-mapping /
-  // b6a-expiry-pushdown-equivalence / b1-messages-model-fallback / plugin-host-api-auth-rate）
-  // + 5（批 3：infra-bounded-log-queue / w1-2-real-entry-shutdown / helpers/access-log-flush /
-  // w1-3-list-pushdown / w1-3-subscription-list）+ 1（Safari CSP 修复：plugin-host-ui-csp）+ 1（A27：mcp-sse-http-stream）= 549 + 2（订阅节点测速：speedtest-probe、speedtest-security）= 552。
+  // test/**/*.ts 当前总数：571 = 515 用例 + 52 helpers + 4 fixtures（2026-12-26 全库排查复核）。
+  // 旧「逐批累计链」（…=552）已删除：新增用例后直接更新本注释的三段式总数，不再维护逐批加法链。
   if (!PUBLIC_TREE) assert.equal(diskTs.length, dirTs('test'));
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
