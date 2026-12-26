@@ -8,7 +8,7 @@ supersedes: []
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`011` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`018` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
 
 ## 1. 约定
 

@@ -169,7 +169,7 @@ test('sqlite 调用点不显式传 undefined/void/可选链/布尔字面量', ()
   assert.deepEqual(offenders, []);
 });
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 8 + b5b/mcp 递归 47 + b6a 递归 23 + ai-gateway 62 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 个 .ts 进入 sqlite 语义扫描集合（批次 5 删 ai-assistant）', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：auth 10 + settings 9 + audit-detail 6 + logs 14 + profile 14 + holidays 14 + b4 21 + b3b 151 + b3c 53 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 26 + ai-gateway 66 + ai-tools 42 + backup 19 + tvbox 17 + vm-metrics 9 个 .ts 进入 sqlite 语义扫描集合（批次 5 删 ai-assistant）', () => {
   const scanned = new Set(collectSourceFiles());
   for (const [dir, expected] of [
     ['auth', dirTs('src/modules/auth')],
