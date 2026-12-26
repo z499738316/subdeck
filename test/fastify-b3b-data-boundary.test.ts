@@ -1,6 +1,6 @@
 /*
- * B3b-AC-11 数据与边界：3.0 empty baseline、2.10.2 夹具迁移资产保持、
- * 双 DATA_DIR 隔离、旧 HTTP/旧 DB 已删除、新代码 import 图无旧 db/crypto/门面。
+ * B3b-AC-11 数据与边界：3.0 empty baseline、双 DATA_DIR 隔离、
+ * 旧 HTTP/旧 DB 已删除、新代码 import 图无旧 db/crypto/门面（2.10.2 迁移用例随迁移 CLI 移除）。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,17 +11,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Database } from 'node:sqlite';
 import { initDb } from '../src/platform/db.js';
-import { decryptCiphertext } from '../src/platform/crypto.js';
-import { buildApp } from '../src/composition/fastify-app.js';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
-import { createB3bApp, closeB3b, json, setupAdmin, requestWith } from './helpers/b3b-app.ts';
+import { createB3bApp, closeB3b, json } from './helpers/b3b-app.ts';
 import {
   seedAggregate,
   seedChannel,
   seedResource,
   seedSubscriptionState,
 } from './helpers/b3b-seed.ts';
-import { startSubstoreStub } from './helpers/b3b-stubs.ts';
 import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
@@ -48,7 +44,6 @@ type Context = Omit<B3bContext, 'request' | 'app'> & {
   request: Request;
   app: B3bContext['app'] & { inject: (options: InjectOptions) => Promise<HttpResult> };
 };
-type Fixture = { dir: string; dbPath: string; keyPath: string; key: Buffer };
 type ImportGraph = { checked: string[]; forbidden: string[] };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -111,21 +106,6 @@ function assertBaseline(db: Db) {
   assert.equal(Object.values(integrity)[0], 'ok');
 }
 
-function migrateFixture(fixture: Fixture, target: string) {
-  const result = run(process.execPath, [
-    'dist/scripts/migrate-2.10.2-to-3.0.js',
-    '--source-db',
-    fixture.dbPath,
-    '--key-file',
-    fixture.keyPath,
-    '--data-dir',
-    target,
-  ]);
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  fs.copyFileSync(fixture.keyPath, path.join(target, 'secret.key'));
-  fs.chmodSync(path.join(target, 'secret.key'), 0o600);
-}
-
 test('空 3.0 baseline：db-migrate apply 幂等、49 表、无 legacy 列、integrity ok', () => {
   const dir = makeTempDir();
   try {
@@ -146,111 +126,6 @@ test('空 3.0 baseline：db-migrate apply 幂等、49 表、无 legacy 列、int
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-function assertMigratedAssets(db: Db, fixture: Fixture) {
-  const resources = db.prepare('SELECT id, slug, kind FROM resources ORDER BY id').all();
-  assert.deepEqual(
-    resources.map((row) => [Number(row.id), row.slug]),
-    [
-      [1, 'fixture-rules'],
-      [2, 'fixture-ai'],
-    ],
-  );
-  const aggregate = db
-    .prepare('SELECT id, slug, access_token FROM aggregates ORDER BY id LIMIT 1')
-    .get();
-  assert.ok(aggregate);
-  assert.equal(Number(aggregate.id), 1);
-  assert.equal(aggregate.slug, 'fixture-aggregate');
-  assert.equal(aggregate.access_token, 'fix-agg');
-  const keyRow = db
-    .prepare('SELECT key_cipher, key_prefix FROM ai_upstream_keys WHERE resource_id = 2')
-    .get() as { key_prefix: string; key_cipher: string } | undefined;
-  assert.ok(keyRow);
-  assert.equal(keyRow.key_prefix, 'fixt');
-  assert.equal(decryptCiphertext(fixture.key, keyRow.key_cipher), 'fixture-upstream-key-sentinel');
-  const enabledRow = db
-    .prepare("SELECT enabled FROM subscription_states WHERE name = 'Fixture Sub'")
-    .get();
-  assert.ok(enabledRow);
-  assert.equal(enabledRow.enabled, 1);
-  assert.ok(
-    db
-      .prepare("SELECT secret_encrypted FROM subscription_access_tokens WHERE name = 'Fixture Sub'")
-      .get(),
-  );
-  assert.ok(db.prepare('SELECT config_encrypted FROM notification_channels WHERE id = 1').get());
-  assert.ok(db.prepare('SELECT payload_encrypted FROM resource_versions WHERE id = 1').get());
-  assert.equal(
-    db.prepare("SELECT name FROM sqlite_master WHERE name = 'family_services'").get(),
-    undefined,
-  );
-}
-
-async function assertMigratedApi(request: Request) {
-  const resourceList = await request('GET', '/api/v1/resources');
-  assert.equal(resourceList.statusCode, 200, resourceList.payload);
-  assert.ok(
-    json(resourceList).data.some((item: { slug: string }) => item.slug === 'fixture-rules'),
-  );
-  const resource = await request('GET', '/api/v1/resources/1');
-  assert.equal(resource.statusCode, 200, resource.payload);
-  assert.equal(json(resource).data.slug, 'fixture-rules');
-  assert.equal(Object.hasOwn(json(resource).data, 'accessToken'), false);
-  const aggregateList = await request('GET', '/api/v1/aggregates');
-  assert.equal(aggregateList.statusCode, 200, aggregateList.payload);
-  const item = json(aggregateList).data.find(
-    (entry: { slug: string }) => entry.slug === 'fixture-aggregate',
-  );
-  assert.equal(item.hasAccessToken, true);
-  assert.equal(Object.hasOwn(item, 'accessToken'), false);
-  const subscriptions = await request('GET', '/api/v1/subscriptions');
-  assert.equal(subscriptions.statusCode, 200, subscriptions.payload);
-  const sub = json(subscriptions).data.find(
-    (entry: { name: string }) => entry.name === 'Fixture Sub',
-  );
-  assert.equal(sub.hasAccessToken, true);
-  assert.match(sub.id, /^sub_[A-Za-z0-9_-]{43}$/);
-  const overview = await request('GET', '/api/v1/subscriptions/overview');
-  assert.equal(json(overview).data.configured, true);
-  const channels = await request('GET', '/api/v1/notification-channels');
-  assert.equal(channels.statusCode, 200, channels.payload);
-  const channel = json(channels).data[0];
-  assert.equal(channel.name, 'Fixture Channel');
-  assert.equal(channel.maskedTarget, 'https://hooks.example.test/****');
-  assert.equal(Object.hasOwn(channel, 'config'), false);
-  const deliveries = await request('GET', '/api/v1/notification-deliveries');
-  assert.deepEqual(json(deliveries).data, []);
-}
-
-test('2.10.2 夹具迁移：ID/slug/token/密文/订阅名保持，API 可读且不返回 legacy 字段', async (t) => {
-  const fixture = createFixture();
-  const target = makeTempDir();
-  const sourceSha = sha256File(fixture.dbPath);
-  let ctx = null;
-  try {
-    migrateFixture(fixture, target);
-    const { db } = initDb({ dataDir: target });
-    assertBaseline(db);
-    assertMigratedAssets(db, fixture);
-    const stub = await startSubstoreStub({ subscriptions: [{ name: 'Fixture Sub' }] });
-    t.after(() => stub.close());
-    const app = await buildApp({ db, dataDir: target, substoreBaseUrl: stub.url });
-    ctx = { app, db };
-    const { cookie } = await setupAdmin(app);
-    await assertMigratedApi(requestWith(app, cookie));
-    assert.equal(sha256File(fixture.dbPath), sourceSha, '迁移源库 SHA 不得变化');
-  } finally {
-    if (ctx?.app.close) await ctx.app.close();
-    try {
-      ctx?.db?.close();
-    } catch {
-      /* 已关闭 */
-    }
-    fs.rmSync(target, { recursive: true, force: true });
-    fs.rmSync(fixture.dir, { recursive: true, force: true });
   }
 });
 
