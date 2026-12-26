@@ -48,7 +48,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 
 - 项目：<https://nodejs.org/>
 - 许可证：MIT，原文见 `licenses/MIT.txt`
-- 使用方式：Docker 镜像基于官方 `node:26.15.0-alpine` 构建（索引 digest `sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e`），未修改 Node.js 运行时。
+- 使用方式：Docker 镜像基于官方 `node:26.15.1-alpine` 构建（索引 digest `sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33`），未修改 Node.js 运行时。
 - Alpine 基础镜像及镜像内系统软件包的版权与许可证归各自作者所有，具体文本可从官方镜像和对应上游项目获取。
 
 ## 构建期依赖（不随运行 bundle 分发）
