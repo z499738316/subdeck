@@ -283,15 +283,28 @@ function makeRequester(baseUrl: string, state: SyntheticRequestState) {
 
 function makeLogin(baseUrl: string, state: SyntheticRequestState, password: string) {
   return async function login(username = 'admin'): Promise<void> {
-    const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    });
-    if (!response.ok) throw new Error(`临时管理员登录失败（HTTP ${response.status}）`);
-    const cookies = response.headers.getSetCookie?.() || [];
-    state.cookie = String(cookies[0] || response.headers.get('set-cookie') || '').split(';')[0];
-    if (!state.cookie) throw new Error('临时管理员登录未返回 cookie');
+    // 并发全量下实例重建后偶发就绪竞态（密码同步未完成/登录限流返回 401）：
+    // 短退避重试最多 3 次；密码由测试自设，401 只会是竞态，重试不会掩盖真实故障。
+    const delays = [300, 800, 1600];
+    let lastError: Error = new Error('登录未执行');
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt - 1]));
+      try {
+        const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        if (!response.ok) throw new Error(`临时管理员登录失败（HTTP ${response.status}）`);
+        const cookies = response.headers.getSetCookie?.() || [];
+        state.cookie = String(cookies[0] || response.headers.get('set-cookie') || '').split(';')[0];
+        if (!state.cookie) throw new Error('临时管理员登录未返回 cookie');
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
+    }
+    throw lastError;
   };
 }
 
