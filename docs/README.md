@@ -19,7 +19,7 @@ supersedes: []
 | UI | `DESIGN.md` → `docs/coding-standards.md` 前端章节 → `web/src/styles/tokens.css` |
 | 研发 | `docs/architecture.md` → `docs/coding-standards.md` → 相关领域文档 |
 | 测试 | `docs/test-data-fixture.md` → `docs/coding-standards.md` 测试章节 |
-| 部署 | `docs/architecture.md` → `docs/migrations/3.0-upgrade.md` → `docs/usage.md` 部署/反代/备份章节 |
+| 部署 | `docs/architecture.md` → `docs/usage.md` 部署/反代/备份章节 |
 | AI 网关 | `docs/architecture.md` → `docs/usage.md` AI 网关章节 → `docs/ai-workbench-mcp.md` |
 | 插件 | `docs/plugin-host.md` → `docs/plugin-system-decision.md` → `docs/schema-3.0.md` |
 
@@ -42,7 +42,6 @@ supersedes: []
 | `docs/open-source.md` | open-source（公开树与脱敏） | 公开集/排除集、允许占位、扫描命令、公开前确认项 |
 | `docs/subscription-content-fallback.md` | subscription-content-fallback（代理订阅内容快照兜底） | 签名、回退边界、冷却、响应头、管理端、迁移与已知限制 |
 | `docs/schema-3.0.md` | schema-3.0（3.0 baseline 数据库） | 表/列/类型/约束/索引/JSON 形状/领域分类/ER 说明；3.0 唯一 schema 契约 |
-| `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级 |
 | `docs/ai-workbench-mcp.md` | AI 工作台与内置 MCP | 两个入口的能力、鉴权与计费边界、下线记录 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |

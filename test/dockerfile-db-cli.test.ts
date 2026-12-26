@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 /*
  * 运行镜像必须能直接执行数据库维护 CLI：
- * db-migrate / db-backup / db-backup-verify / db-restore / backup-decrypt / migrate-2.10.2-to-3.0。
+ * db-migrate / db-backup / db-backup-verify / db-restore / backup-decrypt。
  * 批次 0（选 B）后运行镜像只带 dist：入口在 dist/scripts，
  * `../src/**` 实现由 backend 阶段编译进 dist/src；/app/scripts 为保持既有命令入口的链接。
  * 静态校验构建阶段复制了入口源码、运行阶段复制了 dist/scripts 与 dist/src 并建立链接。
@@ -18,7 +18,6 @@ const SOURCE_ENTRIES = [
   'scripts/db-backup-verify.ts',
   'scripts/db-restore.ts',
   'scripts/backup-decrypt.ts',
-  'scripts/migrate-2.10.2-to-3.0.ts',
 ];
 // tsc 构建产物：源 `.ts` → `dist/scripts/*.js`（批次 9a 起）。
 const DIST_ENTRIES = SOURCE_ENTRIES.map((entry) => entry.replace(/\.ts$/, '.js'));

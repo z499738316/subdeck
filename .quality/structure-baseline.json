@@ -357,8 +357,8 @@
       "js": 0
     },
     "scripts": {
-      "ts": 74,
-      "topTs": 37,
+      "ts": 73,
+      "topTs": 36,
       "js": 0
     },
     "scripts/contract": {
@@ -1002,8 +1002,8 @@
       "js": 0
     },
     "test": {
-      "ts": 569,
-      "topTs": 513,
+      "ts": 568,
+      "topTs": 512,
       "js": 0
     },
     "test/fixtures": {
@@ -1259,8 +1259,8 @@
   },
   "counts": {
     "gateDevSteps": 15,
-    "testTestFiles": 513,
-    "testTopTsFiles": 513,
+    "testTestFiles": 512,
+    "testTopTsFiles": 512,
     "testHelpersTs": 52,
     "testFixturesTs": 4
   },
@@ -1269,7 +1269,7 @@
       "c": 10,
       "d": 10,
       "e": 3,
-      "f": 132,
+      "f": 131,
       "g": 3,
       "h": 2,
       "l": 11,
@@ -1284,7 +1284,7 @@
       "v": 13,
       "w": 14
     },
-    "migrated": 510,
+    "migrated": 509,
     "bPrefix": 46
   }
 }

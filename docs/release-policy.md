@@ -20,7 +20,7 @@ supersedes: []
 ## 2. 版本语义与升级
 
 - `4.x` 的 `minor` 版本保持兼容：常规改动不破坏已有数据、公开链接语义、公开端点或 API 字段；确有协议、数据结构或公开契约不兼容时进入 `major` 版本，或在该任务产物与未来版本 CHANGELOG 中明确列出「旧 → 新」。
-- 升级前备份数据目录（`subdeck.db` 与 `secret.key` 成对）、迁移与回滚步骤以 current 文档为准：`docs/usage.md`、`docs/migrations/3.0-upgrade.md`、`docs/en/deployment.md`。
+- 升级前备份数据目录（`subdeck.db` 与 `secret.key` 成对）、迁移与回滚步骤以 current 文档为准：`docs/usage.md`、`docs/en/deployment.md`。
 - 版本位点由 `scripts/release.ts` 同步（`package.json`、`package-lock.json` 根与 `packages[""]`、`README.md`、`README.en.md`；`--strict` 含采集器版本；MCP 兜底常量位点已于 2026-12-22 删除）；`contracts/openapi.json`（含生成的 `docs/api-reference.md`）与 `web/src/lib/contracts/generated.ts` 通过 `npm run contract:generate` 同步。
 
 ## 3. 弃用流程

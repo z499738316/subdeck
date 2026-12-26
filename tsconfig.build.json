@@ -18,8 +18,7 @@
     "scripts/db-backup.ts",
     "scripts/db-backup-verify.ts",
     "scripts/db-restore.ts",
-    "scripts/backup-decrypt.ts",
-    "scripts/migrate-2.10.2-to-3.0.ts"
+    "scripts/backup-decrypt.ts"
   ],
   "exclude": [
     "node_modules",
