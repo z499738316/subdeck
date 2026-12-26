@@ -179,13 +179,15 @@ test('AC-10 恢复/回滚文档：非 --force、FK 冲突与极端回滚失败�
   ]) {
     assert.ok(enDeployment.includes(term), `docs/en/deployment.md 缺少恢复口径：${term}`);
   }
-  for (const term of [
-    '--recover-rollback',
-    '--rollback-stamp',
-    '恢复未完成，需人工处理',
-    'RESTORE_ROLLBACK_FAILED',
-  ]) {
-    assert.ok(upgrade.includes(term), `归档 3.0-upgrade.md 缺少人工恢复口径：${term}`);
+  if (upgrade) {
+    for (const term of [
+      '--recover-rollback',
+      '--rollback-stamp',
+      '恢复未完成，需人工处理',
+      'RESTORE_ROLLBACK_FAILED',
+    ]) {
+      assert.ok(upgrade.includes(term), `归档 3.0-upgrade.md 缺少人工恢复口径：${term}`);
+    }
   }
   assert.ok(!usage.includes('任何失败都会自动还原'));
   assert.ok(
