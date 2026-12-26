@@ -19,7 +19,7 @@ const FIXTURE = {
     '---\nstatus: current\nowner: dev\nupdated: 2026-11-13\ncanonical_for: ["coding"]\n---\n\n# 规范\n',
   'docs/usage.md':
     '---\nstatus: current\nowner: dev\nupdated: 2026-11-13\ncanonical_for: ["usage"]\n---\n\n# 使用\n',
-  'docs/ai-assistant-mcp.md':
+  'docs/ai-workbench-mcp.md':
     '---\nstatus: current\nowner: dev\nupdated: 2026-11-13\ncanonical_for: ["ai-mcp"]\n---\n\n# AI\n',
   'docs/ai-model-types.md':
     '---\nstatus: current\nowner: dev\nupdated: 2026-11-13\ncanonical_for: ["ai-model"]\n---\n\n# 模型\n',
@@ -341,8 +341,8 @@ test('负向后恢复的仓库副本不污染真实仓库', () => {
     const before = fs.readdirSync(path.join(root, 'docs')).sort();
     assert.deepEqual(before, [
       'README.md',
-      'ai-assistant-mcp.md',
       'ai-model-types.md',
+      'ai-workbench-mcp.md',
       'architecture.md',
       'archive',
       'coding-standards.md',

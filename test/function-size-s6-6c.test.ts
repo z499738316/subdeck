@@ -134,7 +134,6 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['b5b/mcp', dirTs('src/modules/b5b/mcp')],
   ['b6a', dirTs('src/modules/b6a')],
   ['ai-gateway', dirTs('src/modules/ai-gateway')],
-  ['ai-assistant', dirTs('src/modules/ai-assistant')],
   ['ai-tools', dirTs('src/modules/ai-tools')],
   ['backup', dirTs('src/modules/backup')],
   ['tvbox', dirTs('src/modules/tvbox')],

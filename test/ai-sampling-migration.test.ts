@@ -143,7 +143,7 @@ test('4.10.0 等价库升级：只应用 007–009，既有数据逐行不变、
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['007', '008', '009', '010', '011', '012', '013', '014', '015'],
+      MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('007')), // 现行链尾自动跟随
     );
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM aggregates ORDER BY id').all(), aggregates);
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM settings ORDER BY key').all(), settings);

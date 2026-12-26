@@ -1,3 +1,4 @@
+import type { AiUsageQuery } from '@/lib/contracts/generated';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageToolbar } from '@/components/common/page-toolbar';
@@ -23,7 +24,7 @@ import { enumParam, filterPatch, useLogsSearch, useTabRangeCleanup } from './log
 import { RangeChips } from './range-chips';
 import type { TrafficAi } from './traffic-model';
 
-const SCOPES = ['aggregate', 'model', 'key'] as const;
+const SCOPES = ['aggregate', 'model', 'key', 'workbench'] as const;
 const PERIODS = ['day', 'month'] as const;
 
 function AiUsageToolbar({
@@ -69,7 +70,7 @@ export function AiUsageTab() {
   const period = enumParam(params, 'budgetPeriod', PERIODS, 'day');
 
   const traffic = useTraffic(range, resolved.owned);
-  const usage = useAiUsage({ scope, period }, resolved.owned);
+  const usage = useAiUsage({ scope: scope as AiUsageQuery['scope'], period }, resolved.owned);
 
   const setScope = (value: (typeof SCOPES)[number]) =>
     patch({ budgetScope: value === 'aggregate' ? null : value });
@@ -111,6 +112,11 @@ export function AiUsageTab() {
           range={rangeLabel(traffic.data.range || range)}
           rangeValue={range}
           owned={resolved.owned}
+          hasWorkbenchUsage={
+            usage.data !== undefined &&
+            usage.data.scope === 'workbench' &&
+            usage.data.items.length > 0
+          }
         />
       ) : null}
     </div>
@@ -122,11 +128,13 @@ function AiUsageContent({
   range,
   rangeValue,
   owned,
+  hasWorkbenchUsage = false,
 }: {
   ai: TrafficAi;
   range: string;
   rangeValue: '24h' | '7d' | '30d';
   owned: boolean;
+  hasWorkbenchUsage?: boolean;
 }) {
   if (ai.requests === 0) {
     return (
@@ -140,7 +148,7 @@ function AiUsageContent({
   return (
     <div className="flex flex-col gap-6">
       <div className="grid gap-4 xl:grid-cols-2">
-        <AiCostCard ai={ai} />
+        <AiCostCard ai={ai} hasWorkbenchUsage={hasWorkbenchUsage} />
         <AiCallCards ai={ai} />
       </div>
       <AiHolidayHint ai={ai} />

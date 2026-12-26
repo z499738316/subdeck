@@ -151,7 +151,7 @@ test('扫描集合覆盖 src/shared 顶层 35 + protocol 18 + holidays 4 + prici
     .readdirSync(path.join(ROOT, 'src/shared/ai'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(aiTopLevelTs.length, 9, 'src/shared/ai 顶层必须 9 个 .ts');
+  assert.equal(aiTopLevelTs.length, 10, 'src/shared/ai 顶层必须 10 个 .ts');
   for (const name of aiTopLevelTs) {
     assert.ok(scanned.has(`src/shared/ai/${name}`), `src/shared/ai/${name} 必须进入出站扫描集合`);
   }
@@ -167,7 +167,7 @@ test('扫描集合覆盖 src/shared 顶层 35 + protocol 18 + holidays 4 + prici
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   const groups = [
     ['src/infra', 12],
-    ['src/composition', 9],
+    ['src/composition', 13],
     ['src/entry', 1],
   ] as Array<[string, number]>;
   for (const [dir, expected] of groups) {
@@ -249,7 +249,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['b5b/mcp', dirTs('src/modules/b5b/mcp')],
     ['b6a', dirTs('src/modules/b6a')],
     ['ai-gateway', dirTs('src/modules/ai-gateway')],
-    ['ai-assistant', dirTs('src/modules/ai-assistant')],
+    ['ai-workbench', dirTs('src/modules/ai-workbench')],
     ['ai-tools', dirTs('src/modules/ai-tools')],
     ['backup', dirTs('src/modules/backup')],
     ['tvbox', dirTs('src/modules/tvbox')],
@@ -278,7 +278,8 @@ test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutbound
   const allowed = new Set([
     'src/modules/b3b/substore-client.ts',
     'src/modules/vm-metrics/client.ts',
-    'src/modules/ai-assistant/chat-client.ts',
+    // 批次 5：模型客户端迁入工作台运行时（受信目标绑定解析保持，T25-03）。
+    'src/modules/ai-workbench/runtime/upstream-client.ts',
   ]);
   const callers = scan(/\btrustedTarget\s*\(/)
     .filter((hit) => hit.file !== 'src/shared/safe-target.ts')
@@ -302,14 +303,13 @@ test('组合根与模块默认 fetch 均指向统一实现，不存在全局 fet
     'src/composition/b5b-services.ts',
     'src/modules/tvbox/core/fetch.ts',
     'src/modules/ai-tools/io.ts',
-    'src/modules/ai-assistant/chat-client.ts',
+    'src/modules/ai-workbench/runtime/upstream-client.ts',
     'src/modules/ai-gateway/internal/upstream-fetch.ts',
     'src/modules/b3b/substore-client.ts',
     'src/modules/vm-metrics/client.ts',
     'src/modules/b5b/mcp/gateway/index.ts',
     'src/modules/b5b/mcp/gateway/tools-call.ts',
     'src/modules/b5a/gateway/runtime.ts',
-    'src/modules/b5a/ai-chat/service.ts',
     'src/modules/b6a/notifications.ts',
     'src/modules/b3b/notifications/delivery.ts',
     'src/modules/holidays/fetch/document.ts',

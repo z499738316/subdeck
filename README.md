@@ -10,7 +10,7 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**4.34.0**（以 `package.json` 为准
+当前版本：**4.35.0**（以 `package.json` 为准
 
 - 单实例、单镜像、SQLite；运行时依赖以 `package.json` 的 `dependencies` 为准并受依赖治理门禁约束（锁文件一致、运行时 import 仅可解析到已声明依赖或 `node:` 内置、许可证/通知/SBOM/`npm audit`/公开树与生产镜像检查），逐项选型与重评条件见 `docs/dependency-decisions.md`。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
@@ -31,7 +31,7 @@ docker run -d --name subdeck \
 
 公开镜像支持 `linux/amd64` 与 `linux/arm64`。
 
-打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动只初始化数据库，不会自动生成 `data/secret.key`：空库/无密文可不带 key 运行；管理员首次保存需要加密的数据（AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、状态页 token、TOTP 密钥与恢复码/登录挑战 HMAC、自动备份异地副本 WebDAV 凭据等）时若缺少与数据库配对的 `secret.key` 会失败关闭，不会静默生成新 key；已有密文的库只能从备份恢复配对的 `secret.key`（新实例可在首次保存前于 `DATA_DIR` 预置 32 字节、权限 `0600` 的 `secret.key`）。聚合与 MCP 聚合版本快照为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，DB 持久化内部占位 `⟦••••⟧` 非敏感值，展示/哈希映射 `••••`；覆盖已知结构化形态——URL userinfo/敏感参数及未编码分隔符、嵌套编码、多行/截断/转义 JSON、空格分隔 CLI 参数等，不声称覆盖一切混淆形态），不依赖 `secret.key`；单版本入库上限 1 MiB，边界见 `docs/usage.md`。`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
+打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动只初始化数据库，不会自动生成 `data/secret.key`：空库/无密文可不带 key 运行；管理员首次保存需要加密的数据（AI 工作台 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、状态页 token、TOTP 密钥与恢复码/登录挑战 HMAC、自动备份异地副本 WebDAV 凭据等）时若缺少与数据库配对的 `secret.key` 会失败关闭，不会静默生成新 key；已有密文的库只能从备份恢复配对的 `secret.key`（新实例可在首次保存前于 `DATA_DIR` 预置 32 字节、权限 `0600` 的 `secret.key`）。聚合与 MCP 聚合版本快照为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，DB 持久化内部占位 `⟦••••⟧` 非敏感值，展示/哈希映射 `••••`；覆盖已知结构化形态——URL userinfo/敏感参数及未编码分隔符、嵌套编码、多行/截断/转义 JSON、空格分隔 CLI 参数等，不声称覆盖一切混淆形态），不依赖 `secret.key`；单版本入库上限 1 MiB，边界见 `docs/usage.md`。`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
 
 从源码构建镜像分两条路径：
 
@@ -49,7 +49,7 @@ docker build --build-arg VERSION="$(node -p "require('./package.json').version")
 rm -rf "$KEY_DIR"
 ```
 
-- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.34.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.35.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
 
 `docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 
@@ -94,7 +94,7 @@ npm run dev:web
 - **聚合**：订阅、规则、TVBox、书源订阅、文件（OPML/raw）、AI 聚合（一地址多类型）、整包配置（profile），以及独立的 MCP 聚合；固定公开地址，支持启停、访问密钥、ETag/304。整包与 TVBox 的规则/子源 provider 使用聚合自身路径与 token。
 - **AI 聚合**：`/ai/<slug>` 一个地址接入 8 类模型（对话/向量/重排/语音合成/语音识别/图像/视频/审核）；模型行端点按 11 种内置协议预设（OpenAI Chat Completions / Responses / Responses Compact / Anthropic / Embeddings / Rerank / Speech / Transcriptions / Images / Video / Moderation），详见 [`docs/ai-model-types.md`](docs/ai-model-types.md)；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
-- **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
+- **AI 工作台**：管理台内唯一的 AI 入口；对话里排障、查询与用量分析，写操作生成待审批提案。与内置 MCP 共用工具注册表/执行器但入口独立，详见 [`docs/ai-workbench-mcp.md`](docs/ai-workbench-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持通用 Webhook（标准 JSON / 飞书文本 / 自定义模板）与邮件（SMTP），覆盖 20 类事件。
 - **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（手动升级为重新执行当前安装命令；另提供逐主机可选的自动升级，默认关闭）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；仅能成功打开一次，勿在聊天/浏览器预览，生成后直接到终端执行，重新生成立即作废旧链接），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；短链接兑换写 `host.install_link.redeem` 审计（仅结果/主机/server time，不含链接 id/token/IP/UA）。安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录；试报 429 只提示跳过并等下一周期，采集器上报失败按 `HTTP <状态码>`/`network error` 输出分类，服务端错误信息经白名单、脱敏与截断。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
 - **插件（L2 插件宿主与管理）**：4.26.0 起 L1 受限转换插件已移除，插件统一由 L2 提供「扩展 → 插件管理」（`/plugins`）与受控插件宿主：从 GitHub/Gitee 公开仓库或上传 zip/tar 包预览安装，以独立 Node 权限模型子进程运行，`host.v1.*` 能力按 manifest 权限开放，配置密钥加密保存，插件页面通过沙箱 iframe + 短期 token 嵌入，支持启停/配置/更新/回滚/卸载与日志；不做插件市场、不做运行时 `npm install`（依赖仅安装/升级时一次性受控 `npm ci`）、不做多租户或强沙箱，见 [`docs/plugin-host.md`](docs/plugin-host.md) 与 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md)。
@@ -102,7 +102,7 @@ npm run dev:web
 
 ## 界面与设计
 
-管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、监控、统计与日志、扩展（插件管理）、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」；监控页分主机与服务两个 tab。深浅色与 390px 移动端可用。
+管理端为 React 界面：左侧导航分为资源、聚合、AI 工作台、监控、统计与日志、扩展（插件管理）、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」；监控页分主机与服务两个 tab。深浅色与 390px 移动端可用。
 
 ![资源列表](docs/screenshots/resources.png)
 

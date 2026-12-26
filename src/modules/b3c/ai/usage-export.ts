@@ -11,6 +11,7 @@ import {
   csvNumber,
   csvPercent,
 } from '../../../shared/csv.js';
+import { isAiUsageScope } from '../../../shared/ai/usage-scopes.js';
 
 export const EXPORT_ROW_LIMIT = 20_000;
 
@@ -99,6 +100,22 @@ export const KEY_BUDGET_PREFIX_HEADERS: ReadonlyArray<string> = [
   '密钥掩码',
 ];
 
+/**
+ * 工作台范围导出列（批次 4，01 §4.3）：与页面同口径——角色名 + 输入/输出 Token + 请求数；
+ * 费用列每行留空，列头注明「未定价」（沿用全局三键配置，无定价行，费用不按 0 元出数）。
+ */
+export const WORKBENCH_HEADERS: ReadonlyArray<string> = [
+  '作用域',
+  '名称',
+  '周期',
+  '周期键',
+  '周期重置时间',
+  'Token 输入',
+  'Token 输出',
+  '请求数',
+  '费用（未定价）',
+];
+
 export const KEY_BUDGET_HEADERS: ReadonlyArray<string> = [
   ...KEY_BUDGET_PREFIX_HEADERS,
   ...BUDGET_HEADERS.slice(2),
@@ -163,7 +180,7 @@ type PredictionLike = {
   status: string;
 } | null;
 
-/** 预算报表行（GET/导出共用的只读投影）。 */
+/** 预算报表行（GET/导出共用的只读投影；status/hardAction 对 workbench 行缺省）。 */
 export type BudgetExportItem = {
   scope?: unknown;
   name?: unknown;
@@ -185,8 +202,8 @@ export type BudgetExportItem = {
   videoSeconds?: unknown;
   estimatedRequests?: unknown;
   percent?: unknown;
-  status: string;
-  hardAction: string;
+  status?: string;
+  hardAction?: string;
   softPercent?: unknown;
   lastAlertAt?: unknown;
   aggregateId?: unknown;
@@ -294,8 +311,8 @@ function budgetRow(item: BudgetExportItem): unknown[] {
     csvNumber(item.videoSeconds),
     item.estimatedRequests,
     item.percent === null ? '' : csvPercent(item.percent),
-    BUDGET_STATUS_TEXT[item.status] || item.status || '',
-    HARD_ACTION_TEXT[item.hardAction] || item.hardAction || '',
+    BUDGET_STATUS_TEXT[item.status ?? ''] || item.status || '',
+    HARD_ACTION_TEXT[item.hardAction ?? ''] || item.hardAction || '',
     String(item.softPercent),
     item.lastAlertAt ? beijingMinute(item.lastAlertAt) : '',
     ...predictionColumns(prediction),
@@ -393,6 +410,37 @@ export function buildKeysExport(items?: KeyUsageExportItem[] | null) {
   return limitRows((items || []).map(keyUsageRow), KEY_USAGE_HEADERS);
 }
 
+/** 工作台导出行输入（usage.ts workbench 行的只读子集）。 */
+export type WorkbenchExportItem = {
+  name?: unknown;
+  period?: unknown;
+  periodKey?: unknown;
+  resetAt?: unknown;
+  inputTokens?: unknown;
+  outputTokens?: unknown;
+  requests?: unknown;
+};
+
+/** 工作台行：费用列恒空（列头已注明未定价），不带预算/密钥/聚合列。 */
+function workbenchRow(item: WorkbenchExportItem): unknown[] {
+  return [
+    '工作台',
+    item.name ?? '',
+    item.period === 'month' ? '月' : '日',
+    item.periodKey ?? '',
+    beijingMinute(item.resetAt),
+    emptyIfNull(item.inputTokens),
+    emptyIfNull(item.outputTokens),
+    emptyIfNull(item.requests),
+    '',
+  ];
+}
+
+/** 工作台范围导出（批次 4）：行集合与列序同 WORKBENCH_HEADERS。 */
+export function buildWorkbenchExport(items?: WorkbenchExportItem[] | null) {
+  return limitRows((items || []).map(workbenchRow), WORKBENCH_HEADERS);
+}
+
 export function buildKeyBudgetExport(items?: BudgetExportItem[] | null) {
   return limitRows((items || []).map(keyBudgetRow), KEY_BUDGET_HEADERS);
 }
@@ -436,7 +484,9 @@ export function exportFilename(
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}Z$/, 'Z');
   if (section === 'budget') {
-    const scope = params.scope === 'model' ? 'model' : params.scope === 'key' ? 'key' : 'aggregate';
+    // scope 由路由白名单（AI_USAGE_SCOPES）先行校验；这里只按枚举命名，未知值按
+    // aggregate 兜底仅发生在直接调用本函数且未传 scope 时（路由层不会出现）。
+    const scope = isAiUsageScope(params.scope) ? params.scope : 'aggregate';
     const period = params.period === 'month' ? 'month' : 'day';
     return `subdeck-ai-budget-${scope}-${period}-${stamp}.csv`;
   }

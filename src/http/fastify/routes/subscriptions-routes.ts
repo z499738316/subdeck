@@ -3,7 +3,9 @@
  * 静态段 overview/preview 先注册，参数路由只接受不可变 ID。
  */
 import { API_SCHEMAS } from '../contracts/index.js';
+import { writeDecl } from '../contracts/ai-workbench-write-decls.js';
 import { SCHEMAS } from '../contracts/subscriptions-contracts.js';
+import { SUBSCRIPTIONS_AI_DECLS } from '../contracts/subscriptions-routes-contracts.js';
 import { HttpError } from '../../../infra/errors.js';
 import {
   adminUsername,
@@ -290,12 +292,17 @@ const ID_PARAMS = SCHEMAS.SubscriptionIdParams;
 
 const ROUTES: SubscriptionRoute[] = [
   {
+    config: {
+      ai: SUBSCRIPTIONS_AI_DECLS.subscriptionsOverview.ai,
+      aiReason: SUBSCRIPTIONS_AI_DECLS.subscriptionsOverview.aiReason,
+    },
     method: 'get',
     path: '/api/v1/subscriptions/overview',
     schema: { querystring: EMPTY, response: { 200: SCHEMAS.SubscriptionOverviewResponse } },
     handler: handleOverview,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/subscriptions',
     schema: {
@@ -305,6 +312,7 @@ const ROUTES: SubscriptionRoute[] = [
     handler: handleList,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'post',
     path: '/api/v1/subscriptions',
     schema: {
@@ -317,7 +325,11 @@ const ROUTES: SubscriptionRoute[] = [
   {
     method: 'post',
     path: '/api/v1/subscriptions/preview',
-    config: { rateLimit: RATE_LINK },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_LINK,
+    },
     schema: {
       querystring: EMPTY,
       body: SCHEMAS.SubscriptionPreviewRequest,
@@ -326,6 +338,10 @@ const ROUTES: SubscriptionRoute[] = [
     handler: handlePreview,
   },
   {
+    config: {
+      ai: SUBSCRIPTIONS_AI_DECLS.subscriptionsGet.ai,
+      aiReason: SUBSCRIPTIONS_AI_DECLS.subscriptionsGet.aiReason,
+    },
     method: 'get',
     path: '/api/v1/subscriptions/:id',
     schema: {
@@ -336,6 +352,10 @@ const ROUTES: SubscriptionRoute[] = [
     handler: handleGet,
   },
   {
+    config: {
+      ai: writeDecl('subscriptionsUpdate').ai,
+      aiReason: writeDecl('subscriptionsUpdate').aiReason,
+    },
     method: 'put',
     path: '/api/v1/subscriptions/:id',
     schema: {
@@ -347,12 +367,20 @@ const ROUTES: SubscriptionRoute[] = [
     handler: handleUpdate,
   },
   {
+    config: {
+      ai: writeDecl('subscriptionsDelete').ai,
+      aiReason: writeDecl('subscriptionsDelete').aiReason,
+    },
     method: 'delete',
     path: '/api/v1/subscriptions/:id',
     schema: { params: ID_PARAMS, querystring: EMPTY },
     handler: handleDelete,
   },
   {
+    config: {
+      ai: writeDecl('subscriptionsSetEnabled').ai,
+      aiReason: writeDecl('subscriptionsSetEnabled').aiReason,
+    },
     method: 'put',
     path: '/api/v1/subscriptions/:id/enabled',
     schema: {
@@ -366,7 +394,11 @@ const ROUTES: SubscriptionRoute[] = [
   {
     method: 'post',
     path: '/api/v1/subscriptions/:id/actions/create-link',
-    config: { rateLimit: RATE_LINK },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_LINK,
+    },
     schema: {
       params: ID_PARAMS,
       querystring: EMPTY,

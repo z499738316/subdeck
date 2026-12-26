@@ -11,7 +11,11 @@ import {
   HOST_API_TOKENS as CONTRACT_TOKENS,
   PLUGIN_HOST_PERMISSIONS,
 } from '../src/http/fastify/contracts/plugin-host-schema-core.js';
-import { HOST_API_PERMISSION_COUNT, routeSubset } from './helpers/structure-baseline.ts';
+import {
+  HOST_API_PERMISSION_COUNT,
+  MIGRATION_FILES,
+  routeSubset,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -150,7 +154,8 @@ test('AC-17 分层/接线/迁移：plugin-host 不直接 import b3b，compositio
     .readdirSync(path.join(ROOT, 'src/platform/migrations/sql'))
     .filter((name) => /^\d+_.*\.sql$/.test(name))
     .sort();
-  assert.equal(migrations.at(-1), '015_subscription_speedtest.sql');
+  // 末位迁移文件取结构基线（新增迁移时不再逐个改写死文件名）。
+  assert.deepEqual(migrations, [...MIGRATION_FILES]);
   assert.equal(migrations.includes('011_plugin_host.sql'), true);
   for (const rel of [
     'src/modules/b3b/subscriptions/host-input.ts',

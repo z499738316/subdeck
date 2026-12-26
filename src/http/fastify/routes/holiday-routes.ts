@@ -138,6 +138,7 @@ function registerGetHolidays(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings/ai-holidays',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         response: { 200: HOLIDAY_CALENDAR_RESPONSE },
@@ -153,6 +154,7 @@ function registerSaveHolidays(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/ai-holidays',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: HOLIDAY_SAVE_REQUEST,
@@ -200,6 +202,7 @@ function registerResetHolidays(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/ai-holidays/reset',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: EmptyBodySchema,
@@ -251,6 +254,7 @@ function registerRefreshHolidays(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/ai-holidays/refresh',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: HOLIDAY_REFRESH_REQUEST,
@@ -291,6 +295,7 @@ function registerSourceHolidays(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/ai-holidays/source',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: HOLIDAY_SOURCE_REQUEST,
@@ -332,7 +337,10 @@ function registerSourceHolidays(app: RouteApp, context: RouteContext) {
 function registerClearCache(app: RouteApp, context: RouteContext) {
   app.delete(
     '/api/v1/settings/ai-holidays/cache',
-    { schema: { querystring: API_SCHEMAS.EmptyQuery } },
+    {
+      schema: { querystring: API_SCHEMAS.EmptyQuery },
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
+    },
     async (request, reply) => {
       const result = context.services.holidayFetch.clearHolidayRemoteCache();
       writeAudit(

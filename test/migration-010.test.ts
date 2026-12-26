@@ -1,7 +1,7 @@
 /*
  * 迁移 010/011/012 链（D-AC-12 + 4.26.0）：
  * - 010 建表 schema（临时旧链库上断言，010 字节不变）；
- * - 全链 001–015：012 drop L1 两表、013 加显示名列、014 展开聚合目标对外名（不改表）、015 新增测速结果表，净结果 60 表、L2 三表保留、幂等；
+ * - 全链 001–016：012 drop L1 两表、013 加显示名列、014 展开聚合目标对外名（不改表）、015 新增测速结果表，净结果 60 表、L2 三表保留、幂等；
  * - schema 文档同步；旧迁移集 fail-fast 与 checksum 漂移阻断。
  */
 import assert from 'node:assert/strict';
@@ -179,7 +179,7 @@ test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外�
   }
 });
 
-test('全链 001–015：011–015 顺次应用、012 drop L1 两表、净 60 表且 L2 三表保留、幂等', (t) => {
+test('全链 001–016：011–015 顺次应用、012 drop L1 两表、净 60 表且 L2 三表保留、幂等', (t) => {
   const dataDir = tempDir('m012');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -273,12 +273,12 @@ function assertUpgradedTables(db: NonNullable<ReturnType<typeof initDb>['db']>) 
   assert.equal(rows[rows.length - 1].version, MIGRATION_LATEST);
 }
 
-test('schema 文档登记迁移链 001–015 与 L2 表（012 drop、013 显示名列、015 测速表）', () => {
+test('schema 文档登记迁移链 001–018 与 L2 表（012 drop、013 显示名列、015 测速表）', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'schema-3.0.md'), 'utf8');
   for (const term of [
     '012_drop_l1_plugins.sql',
     '013_plugin_display_name.sql',
-    '001–015',
+    '001–018',
     '### host_plugins',
   ]) {
     assert.ok(doc.includes(term), term);
