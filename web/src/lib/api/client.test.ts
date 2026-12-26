@@ -152,7 +152,7 @@ describe('request 错误与认证', () => {
         'retry-after': '30',
       }),
     );
-    const error = await failure(request('aiChat', { method: 'POST', body: { messages: [] } }));
+    const error = await failure(request('resourcesList'));
     expect(error.status).toBe(429);
     expect(error.retryAfterSeconds).toBe(30);
   });

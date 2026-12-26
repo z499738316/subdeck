@@ -60,7 +60,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/aggregations',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_LIST_QUERY,
       response: { 200: S.MCP_AGGREGATION_LIST_RESPONSE },
@@ -70,7 +74,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'post',
     path: '/api/v1/mcp/aggregations',
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       body: API_SCHEMAS.MCP_AGGREGATION_CREATE,
@@ -81,7 +89,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/tools`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_AGG_TOOLS_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -92,7 +104,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'put',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/tools`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -104,7 +120,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/tokens`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_LIST_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -115,7 +135,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/tokens`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -127,7 +151,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/actions/check`,
-    config: { rateLimit: RATE_ACTION },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_ACTION,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -139,7 +167,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/servers`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -151,7 +183,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'put',
     path: `/api/v1/mcp/aggregations/${MEMBER_ROUTE_IDS}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_MEMBER_PARAMS,
@@ -163,14 +199,22 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'delete',
     path: `/api/v1/mcp/aggregations/${MEMBER_ROUTE_IDS}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: { querystring: EMPTY_QUERY, params: API_SCHEMAS.MCP_MEMBER_PARAMS },
     handler: handleDeleteMember,
   },
   {
     method: 'post',
     path: `/api/v1/mcp/aggregations/${MEMBER_ROUTE_IDS}/actions/check`,
-    config: { rateLimit: RATE_ACTION },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_ACTION,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_MEMBER_PARAMS,
@@ -182,7 +226,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -193,7 +241,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'put',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -205,7 +257,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'delete',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_DELETE_AGG_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -215,7 +271,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/versions`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.AggregatePageQuery,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -226,7 +286,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/versions/diff`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.AggregateDiffQuery,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -237,7 +301,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/aggregations/${VERSION_ROUTE_IDS}`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_VERSION_PARAMS,
@@ -248,7 +316,11 @@ const ROUTES: AggregationRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/aggregations/${VERSION_ROUTE_IDS}/actions/restore`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_VERSION_PARAMS,

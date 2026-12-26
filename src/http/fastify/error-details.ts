@@ -93,6 +93,15 @@ function normalizeLinksNotPrepared(details: DetailBag): NormalizedDetails {
   return missing.length ? { missing } : null;
 }
 
+/** AI 工作台：运行并发超限只回传当前占用与上限两个整数（AI 工作台 03 错误码登记）。 */
+function normalizeRunConcurrency(details: DetailBag): NormalizedDetails {
+  const current = Number(details?.current);
+  const limit = Number(details?.limit);
+  if (!Number.isInteger(current) || current < 0) return null;
+  if (!Number.isInteger(limit) || limit < 1) return null;
+  return { current, limit };
+}
+
 const PLUGIN_HOST_ERROR_CODES = new Set([
   'invalid_package',
   'manifest_invalid',
@@ -160,6 +169,7 @@ const DETAIL_NORMALIZERS: Record<string, (details: DetailBag) => NormalizedDetai
     upstream_error: normalizeUpstreamError,
     conflict: normalizeConflict,
     links_not_prepared: normalizeLinksNotPrepared,
+    run_concurrency_exceeded: normalizeRunConcurrency,
   },
 );
 

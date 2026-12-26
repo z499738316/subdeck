@@ -183,7 +183,7 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
     (name) => /^[abcdefghlmnoprstuvw]/.test(name) && name.endsWith('.test.ts'),
   );
   assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
-  assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
+  assert.ok(fs.existsSync(path.join(testDir, 'ai-workbench-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(

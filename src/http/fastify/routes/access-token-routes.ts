@@ -164,6 +164,7 @@ export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) 
   app.get(
     LIST_PATH,
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: schemaOf('EmptyQuery'),
         response: { 200: schemaOf('PatTokenListResponse') },
@@ -174,6 +175,7 @@ export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) 
   app.post(
     LIST_PATH,
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: schemaOf('EmptyQuery'),
         body: schemaOf('PatTokenCreateRequest'),
@@ -185,6 +187,7 @@ export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) 
   app.delete(
     `${LIST_PATH}/:id`,
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: schemaOf('EmptyQuery'),
         params: schemaOf('PatTokenIdParams'),
@@ -195,6 +198,7 @@ export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) 
   app.post(
     `${LIST_PATH}/:id/actions/purge`,
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: schemaOf('EmptyQuery'),
         body: schemaOf('EmptyBody'),

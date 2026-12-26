@@ -72,7 +72,7 @@ export const TOOL_RISK_LEVELS = { read: 'low', network: 'medium', write: 'high' 
 export const TOOL_RISK_NOTES = {
   low: '只读取本地数据，不访问外部网络。',
   medium: '会访问外部网络；已做 SSRF 拦截、重定向逐跳校验和结果截断。',
-  high: '会修改数据；P0 不通过 MCP 暴露，只能在网页 AI 中生成提案。',
+  high: '会修改数据；P0 不通过 MCP 暴露，AI 工作台侧写能力走提案审批。',
 };
 
 export function profileAllows(profileKey: unknown, tool: McpToolLike) {

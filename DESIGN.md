@@ -59,6 +59,7 @@ spacing:
   card-actions-h: 48px
   layout-sidebar: 260px
   layout-rail: 76px
+  layout-workbench-rail: 320px
 components:
   page-hero:
     backgroundColor: "{colors.surface}"
@@ -220,7 +221,7 @@ shadow-modal: 0 32px 88px rgba(0, 0, 0, 0.7)
 - **Badge / StatusChip**：Badge 8px 方角、`text-meta`、中文类型名；StatusChip 28 高、dot 6、soft 底 + 28% 边、文本必填；单卡徽标 ≤2，单行胶囊 ≤3。
 - **Dialog**：raised 面、20px 圆角、modal 阴影；sm 480 / md 640 / lg 840 / xl 1080 / full 1240；header/body/footer 72/24/72；移动端全屏 + 安全区。
 - **空态**：18 面板 max 560、padding 48/32、IconPod 56 + 标题 20 + 一句说明 + 一个动作；列表空态不再放新建按钮，创建入口统一在页头。
-- **例外**：AI 助手内嵌 `AiCardShell`（14 圆角、左侧 2px accent）与 MCP server 卡不复用列表卡外框；内容卡不套内容卡。
+- **例外**：MCP server 卡不复用列表卡外框；内容卡不套内容卡。
 
 ## Feature Contracts (2.6.6)
 

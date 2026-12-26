@@ -43,22 +43,6 @@ interface CheckResultLike {
   toolCount?: unknown;
 }
 
-function defaultToolData(db: PlatformDatabase, getSetting: SettingGetterPort | null) {
-  return {
-    db,
-    getSetting:
-      typeof getSetting === 'function'
-        ? getSetting
-        : (key: string, fallback: unknown = null) => {
-            const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-            return row ? row.value : fallback;
-          },
-    listSubscriptions: async (): Promise<null> => null,
-    testAiUpstream: async () => ({ ok: false, error: 'not_supported' }),
-    flushAccessLogs: () => {},
-  };
-}
-
 const MAX_NAME = 200;
 const MAX_TITLE = 200;
 const MAX_MESSAGE = 4000;
@@ -298,7 +282,8 @@ interface CreateB5bOptions {
   notification?: unknown;
   notificationsEnabled?: boolean;
   auditWriter?: GatewayAuditWriterPort;
-  toolData?: unknown;
+  /** 内置 MCP 工具数据（组合根构建）：必填，缺即启动失败（T25-01，无静默回退）。 */
+  toolData: unknown;
   toolAssertSafeUrl?: unknown;
   publicUrl?: PublicUrlPort | null;
   WebSocketImpl?: UpstreamWebSocketPort | null;
@@ -376,14 +361,14 @@ export function createB5bServices({
   notification = null,
   notificationsEnabled = false,
   auditWriter = null,
-  toolData = null,
+  toolData,
   toolAssertSafeUrl = null,
   publicUrl = null,
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
   streamLimits = null,
-}: CreateB5bOptions = {}) {
+}: CreateB5bOptions) {
   const database = requireB5bDb(db);
   const mcpCrypto = createMcpCrypto(requireB5bCrypto(crypto));
   const shutdown = new AbortController();
@@ -400,7 +385,8 @@ export function createB5bServices({
   const gateway = createMcpGateway({
     admin,
     aiTools,
-    toolData: toolData || defaultToolData(database, getSetting),
+    // 工具数据必填（T25-01）：组合根直接构建，缺即启动失败，不做静默回退。
+    toolData,
     fetchImpl,
     toolAssertSafeUrl,
     auditWriter,
@@ -431,7 +417,8 @@ interface BuildB5bRuntimeOptions {
   notification?: unknown;
   notificationsEnabled?: boolean;
   auditWriter?: GatewayAuditWriterPort;
-  toolData?: unknown;
+  /** 内置 MCP 工具数据（组合根构建）：必填，缺即启动失败（T25-01，无静默回退）。 */
+  toolData: unknown;
   toolAssertSafeUrl?: unknown;
   publicUrl?: PublicUrlPort | null;
   WebSocketImpl?: UpstreamWebSocketPort | null;
@@ -450,14 +437,14 @@ export function buildB5bRuntime({
   notification = null,
   notificationsEnabled = false,
   auditWriter = null,
-  toolData = null,
+  toolData,
   toolAssertSafeUrl = null,
   publicUrl = null,
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
   streamLimits = null,
-}: BuildB5bRuntimeOptions = {}) {
+}: BuildB5bRuntimeOptions) {
   // 与 createB5bServices 同一 fail-closed 条件：保证 db 收窄（该路径不可达）。
   if (!db) throw new Error('createB5bServices 需要 db');
   return createB5bServices({

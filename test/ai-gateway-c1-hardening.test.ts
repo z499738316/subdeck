@@ -19,7 +19,7 @@ import {
 import { flushAppAccessLogs } from './helpers/access-log-flush.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 import { createAiToolContext, executeAiTool } from '../src/modules/ai-tools/core.js';
-import { createB5aToolData } from '../src/modules/b5a/ai-chat/tool-data.js';
+import { createMcpToolData } from '../src/modules/b5b/mcp/tool-data.js';
 import { estimateRequestCost } from '../src/modules/ai-gateway/usage/estimate.js';
 import { nonChatCostUnknown } from '../src/modules/ai-gateway/providers/nonchat-io.js';
 import { AiUpstreamError } from '../src/modules/ai-gateway/errors.js';
@@ -1898,7 +1898,7 @@ test('C1-A21：流量/AI 统计只排除 /api/hello，/v1/models 计入；最近
   const stats = JSON.parse(statsRes.payload).data;
   assert.equal(stats.totals.requests, 4, '两条 /api/hello 排除，网关信息与 /v1/models 四行计入');
   assert.equal(stats.ai.requests, 4, 'AI 消耗统计同样只排除 /api/hello');
-  const toolData = createB5aToolData({
+  const toolData = createMcpToolData({
     db: context.db,
     runtime: { lookupResource: () => null, firstEnabledKey: () => null },
   });

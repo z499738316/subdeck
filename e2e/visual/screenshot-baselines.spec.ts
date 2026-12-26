@@ -277,7 +277,7 @@ for (const viewport of VIEWPORTS) {
           fixture: 'AI 编辑器',
           testId: 'page-ai-cluster-editor',
         },
-        { route: '#/ai', name: 'ai-assistant', fixture: 'AI 助手', testId: 'page-ai' },
+        { route: '#/ai', name: 'ai-workbench', fixture: 'AI 工作台', testId: 'page-ai' },
       ];
       for (const shot of shots) {
         await gotoHash(page, shot.route);

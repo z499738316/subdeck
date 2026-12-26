@@ -1035,18 +1035,19 @@ async function assertRetentionSettingValidation() {
   assert.equal(initial.response.status, 200, initial.text);
   assert.equal(initial.data.data.settings.versionRetentionCount, 50);
   assert.equal(initial.data.data.settings.versionRetentionDays, 180);
-  const originalAiModel = initial.data.data.settings.aiModel;
+  const originalIcpNumber = initial.data.data.settings.icpNumber;
 
   const invalid = await api('/api/v1/settings', {
     method: 'PUT',
-    body: { versionRetentionCount: 9, aiModel: 'should-not-save' },
+    body: { versionRetentionCount: 9, icpNumber: 'should-not-save' },
   });
   assert.equal(invalid.response.status, 422, invalid.text);
   assert.equal(invalid.data.error.code, 'validation_failed');
   assert.equal(invalid.data.error.fieldErrors[0].path, 'body.versionRetentionCount');
   const afterInvalid = await api('/api/v1/settings');
   assert.equal(afterInvalid.data.data.settings.versionRetentionCount, 50);
-  assert.equal(afterInvalid.data.data.settings.aiModel, originalAiModel);
+  // 批次 5：非法值仍整单回滚（用常规字段验证，不再依赖已移除的三键）。
+  assert.equal(afterInvalid.data.data.settings.icpNumber, originalIcpNumber);
 
   const invalidDays = await api('/api/v1/settings', {
     method: 'PUT',

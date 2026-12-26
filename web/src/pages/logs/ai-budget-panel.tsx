@@ -14,9 +14,10 @@ import { AiBudgetPredictionCell } from './ai-budget-prediction';
 import { AiBudgetScale } from './ai-budget-scale';
 import { AiUsageExportButton } from './ai-usage-export-button';
 import { BUDGET_STATUS_LABELS } from './logs-labels';
+import { WorkbenchUsageTable } from './workbench-usage-table';
 import type { AiBudgetRow, AiUsageData } from './log-model';
 
-export type BudgetScope = 'aggregate' | 'model' | 'key';
+export type BudgetScope = 'aggregate' | 'model' | 'key' | 'workbench';
 
 function budgetMeta(data: AiUsageData, canExport: boolean): string {
   return `${data.items.length} 项 · 周期 ${data.periodKey || '—'}${
@@ -241,6 +242,13 @@ function budgetScopeActions({
       <FilterChip active={scope === 'key'} onClick={() => onScope('key')}>
         密钥
       </FilterChip>
+      <FilterChip
+        active={scope === 'workbench'}
+        onClick={() => onScope('workbench')}
+        data-testid="budget-scope-workbench"
+      >
+        AI 工作台
+      </FilterChip>
       <span aria-hidden className="mx-1 h-4 w-px bg-border-soft" />
       <FilterChip active={period === 'day'} onClick={() => onPeriod('day')}>
         日
@@ -250,7 +258,7 @@ function budgetScopeActions({
       </FilterChip>
       <AiUsageExportButton
         section="budget"
-        query={{ section: 'budget', scope, period }}
+        query={{ section: 'budget', scope: scope as 'aggregate' | 'model' | 'key', period }}
         canExport={canExport}
         sectionLabel="预算与限额"
       />
@@ -312,6 +320,28 @@ export function AiBudgetPanel({
 }) {
   const canExport = data !== undefined && !loading && data.items.length > 0;
   const meta = data ? budgetMeta(data, canExport) : '已配置预算的作用域';
+  if (scope === 'workbench') {
+    // 该范围下没有预算与限额：面板标题切「工作台用量」，不渲染预算列与全局提示条（02-ui §9.2）。
+    return (
+      <SectionPanel
+        title="工作台用量"
+        meta={data ? `${data.items.length} 个角色 · 周期 ${data.periodKey || '—'}` : '工作台用量'}
+        actions={budgetScopeActions({ scope, period, onScope, onPeriod, canExport })}
+      >
+        {loading ? <LoadingState variant="line" label="正在读取工作台用量" /> : null}
+        {error ? (
+          <ErrorState compact title="工作台用量读取失败" error={error} onRetry={onRetry} />
+        ) : null}
+        {data ? (
+          <WorkbenchUsageTable
+            items={data.items}
+            periodKey={data.periodKey}
+            onGoWorkbench={() => window.location.assign('#/ai')}
+          />
+        ) : null}
+      </SectionPanel>
+    );
+  }
   return (
     <SectionPanel
       title="预算与限额"

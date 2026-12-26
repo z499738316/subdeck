@@ -47,6 +47,11 @@ interface ProxySocketServerSeam {
 export interface ShutdownServicePort {
   backupAuto?: { shutdown?: (options?: { budgetMs?: number } | number) => unknown } | null;
   b3c?: { dispose?: (options?: { budgetMs?: number } | number) => unknown } | null;
+  /** AI 工作台启动收敛（入口在 listen 之前调用；T8-05）。 */
+  aiWorkbench?: {
+    convergeAtStartup?: () => number;
+    buildKnowledgeNow?: () => { ready: boolean };
+  } | null;
 }
 
 interface ShutdownTasksPort {
@@ -179,6 +184,7 @@ function launchBackgroundTasks(tasks: BackgroundTasks): void {
   tasks.startLogRetention();
   tasks.startBackupAuto();
   tasks.startAiSamplingRetention();
+  tasks.startAiWorkbenchRetention();
 }
 
 function safeUnlinkSocket(proxySocket: string | null | undefined): void {

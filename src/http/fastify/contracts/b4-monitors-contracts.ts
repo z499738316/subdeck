@@ -3,9 +3,17 @@
  * 视图只给 targetSummary；完整 target 只在 reveal 响应出现。
  */
 import { B4_STATUS_PAGE_VIEW } from './b4-common-contracts.js';
+import { writeDecl } from './ai-workbench-write-decls.js';
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+} from '../../../modules/ai-workbench/tools/schemas.js';
 
 const NULLABLE_NUMBER = { type: ['number', 'null'] };
 const NULLABLE_STRING = { type: ['string', 'null'] };
+
+/** 首批 AI 能力声明常量在本文件导出，契约条目与路由 config 共用同一份。 */
+const READ_ONLY_REASON = '只读业务查询：不含凭据与出站地址，出参经白名单投影后开放';
 
 export const B4_MONITOR_ASSERTIONS = {
   type: 'object',
@@ -301,11 +309,32 @@ export const SCHEMAS = {
   B4StatusPageView: B4_STATUS_PAGE_VIEW,
 };
 
+type AiCapability = {
+  tool: string;
+  description: string;
+  risk: 'read';
+  inputSchema: Record<string, unknown>;
+};
+type AiDeclEntry = { ai: AiCapability; aiReason: string };
+export const MONITORS_AI_DECLS: Record<'monitorsList', AiDeclEntry> = {
+  monitorsList: {
+    ai: {
+      tool: 'list_monitors',
+      description: TOOL_DESCRIPTIONS.list_monitors,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.list_monitors,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+};
+
 export const ROUTES = [
   {
     method: 'GET',
     path: '/api/v1/monitors',
     operationId: 'monitorsList',
+    ai: MONITORS_AI_DECLS.monitorsList.ai,
+    aiReason: MONITORS_AI_DECLS.monitorsList.aiReason,
     summary: '服务监控列表（分页 + 汇总）',
     query: 'B4MonitorPaginationQuery',
     success: { status: 200, schema: 'B4MonitorListResponse' },
@@ -315,6 +344,8 @@ export const ROUTES = [
     method: 'POST',
     path: '/api/v1/monitors',
     operationId: 'monitorsCreate',
+    ai: writeDecl('monitorsCreate').ai,
+    aiReason: writeDecl('monitorsCreate').aiReason,
     summary: '创建服务监控',
     query: 'EmptyQuery',
     body: 'B4MonitorCreate',
@@ -325,6 +356,8 @@ export const ROUTES = [
     method: 'GET',
     path: `/api/v1/monitors${ID_PATH}`,
     operationId: 'monitorsGet',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '服务监控详情（chart + lastNotification）',
     query: 'EmptyQuery',
     params: 'B4MonitorIdParams',
@@ -335,6 +368,8 @@ export const ROUTES = [
     method: 'PUT',
     path: `/api/v1/monitors${ID_PATH}`,
     operationId: 'monitorsUpdate',
+    ai: writeDecl('monitorsUpdate').ai,
+    aiReason: writeDecl('monitorsUpdate').aiReason,
     summary: '更新服务监控（目标变更需确认）',
     query: 'EmptyQuery',
     params: 'B4MonitorIdParams',
@@ -346,6 +381,8 @@ export const ROUTES = [
     method: 'DELETE',
     path: `/api/v1/monitors${ID_PATH}`,
     operationId: 'monitorsDelete',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '删除服务监控（confirmName）',
     query: 'B4MonitorDeleteQuery',
     params: 'B4MonitorIdParams',
@@ -356,6 +393,8 @@ export const ROUTES = [
     method: 'PUT',
     path: `/api/v1/monitors${ID_PATH}/enabled`,
     operationId: 'monitorsEnabled',
+    ai: writeDecl('monitorsEnabled').ai,
+    aiReason: writeDecl('monitorsEnabled').aiReason,
     summary: '启用/暂停服务监控（严格布尔）',
     query: 'EmptyQuery',
     params: 'B4MonitorIdParams',
@@ -367,6 +406,8 @@ export const ROUTES = [
     method: 'POST',
     path: `/api/v1/monitors${ID_PATH}/secrets/target/reveal`,
     operationId: 'monitorsRevealTarget',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '读取监控目标明文（审计 + no-store）',
     query: 'EmptyQuery',
     params: 'B4MonitorIdParams',
@@ -378,6 +419,8 @@ export const ROUTES = [
     method: 'GET',
     path: `/api/v1/monitors${ID_PATH}/metrics`,
     operationId: 'monitorsMetrics',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '服务监控长期指标',
     query: 'B4MetricsQuery',
     params: 'B4MonitorIdParams',
