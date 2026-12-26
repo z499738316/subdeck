@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { csvCell } from '../src/shared/csv.js';
 import {
@@ -12,10 +13,12 @@ import {
   EXPORT_ROW_LIMIT,
   KEY_BUDGET_HEADERS,
   KEY_USAGE_HEADERS,
+  WORKBENCH_HEADERS,
   buildBudgetExport,
   buildChannelsExport,
   buildKeyBudgetExport,
   buildKeysExport,
+  buildWorkbenchExport,
   csvChunks,
   exportFilename,
   type KeyUsageExportItem,
@@ -1136,4 +1139,206 @@ test('导出 SQL 参数化：注入 payload 422 且无副作用', async (t) => {
   assert.ok(afterRow);
   assert.equal(afterRow.n, before);
   assert.equal(path.basename(ctx.dir).startsWith('subdeck-b3c-'), true);
+});
+
+/* ------------------------- 批次 4：workbench 范围（B1/T20-01..03） ------------------------- */
+
+test('workbench 单元导出：专用表头、费用列留空（列头注明未定价）、行只含角色与数值', () => {
+  const built = buildWorkbenchExport([
+    {
+      name: '值班诊断员',
+      period: 'day',
+      periodKey: '2026-12-24',
+      resetAt: '2026-12-24T16:00:00.000Z',
+      inputTokens: 120,
+      outputTokens: 45,
+      requests: 3,
+    },
+  ]);
+  assert.deepEqual(built.headers, WORKBENCH_HEADERS);
+  assert.equal(built.headers[built.headers.length - 1], '费用（未定价）');
+  assert.deepEqual(built.rows, [
+    ['工作台', '值班诊断员', '日', '2026-12-24', '2026-12-25 00:00', 120, 45, 3, ''],
+  ]);
+  assert.equal(built.truncated, false);
+});
+
+test('workbench 文件名：budget 段 scope=workbench 命名', () => {
+  const now = new Date('2026-12-24T08:00:00.000Z');
+  assert.equal(
+    exportFilename('budget', { scope: 'workbench', period: 'day' }, now),
+    'subdeck-ai-budget-workbench-day-20261224T080000Z.csv',
+  );
+});
+
+/** workbench 报表夹具：插入角色 + day/month 两条计数（scope=workbench，cost 未定价口径）。 */
+function seedWorkbenchReportFixture(db: Awaited<ReturnType<typeof createB3cApp>>['db']): void {
+  const role = db
+    .prepare(
+      "INSERT INTO ai_workbench_agents (name, builtin, system_prompt, created_at, updated_at) VALUES ('b4-诊断员', 1, '诊断提示词', 1, 1)",
+    )
+    .run();
+  const roleId = Number(role.lastInsertRowid);
+  const insert = db.prepare(
+    `INSERT INTO ai_usage_counters
+       (scope_type, scope_id, period_type, period_key, tokens_in, tokens_out, requests,
+        billable_requests, cost, cost_unknown, updated_at)
+     VALUES ('workbench', ?, ?, ?, ?, ?, ?, 0, 0, 0, '2026-12-24T08:00:00.000Z')`,
+  );
+  insert.run(roleId, 'day', budgetPeriodKey('day'), 120, 45, 3);
+  insert.run(roleId, 'month', budgetPeriodKey('month'), 200, 80, 5);
+}
+
+/** /api/v1/ai/usage 响应投影：data 行 + meta（同一用例内多周期/多范围复用）。 */
+function usagePageOf(res: { json(): unknown }): {
+  data: Array<Record<string, unknown>>;
+  meta: Record<string, unknown>;
+} {
+  return res.json() as { data: Array<Record<string, unknown>>; meta: Record<string, unknown> };
+}
+
+test('HTTP workbench 报表：行只含角色名与数值、cost=null、meta.workbenchTokens 汇总', async (t) => {
+  const ctx = await createB3cApp();
+  t.after(() => closeB3c(ctx));
+  seedWorkbenchReportFixture(ctx.db);
+
+  const res = await ctx.request('GET', '/api/v1/ai/usage?scope=workbench&period=day');
+  assert.equal(res.statusCode, 200, res.payload);
+  const page = usagePageOf(res);
+  assert.equal(page.data.length, 1);
+  const row = page.data[0];
+  assert.deepEqual(
+    Object.keys(row).sort(),
+    [
+      'cost',
+      'inputTokens',
+      'name',
+      'outputTokens',
+      'period',
+      'periodKey',
+      'requests',
+      'resetAt',
+      'scope',
+      'scopeId',
+    ].sort(),
+    'workbench 行只含角色名与数值（键不存在而非空串）',
+  );
+  assert.equal(row.scope, 'workbench');
+  assert.equal(row.name, 'b4-诊断员');
+  assert.equal(row.inputTokens, 120);
+  assert.equal(row.outputTokens, 45);
+  assert.equal(row.requests, 3);
+  assert.equal(row.cost, null, 'cost=null 语义未定价');
+  assert.deepEqual(Object.keys(page.meta).sort(), [
+    'enforcement',
+    'period',
+    'periodKey',
+    'resetAt',
+    'scope',
+    'workbenchTokens',
+  ]);
+  assert.equal(page.meta.scope, 'workbench');
+  assert.equal(page.meta.workbenchTokens, 165, 'meta.workbenchTokens = 当期 day 输入+输出');
+
+  // month 周期取 month 计数。
+  const monthPage = usagePageOf(
+    await ctx.request('GET', '/api/v1/ai/usage?scope=workbench&period=month'),
+  );
+  assert.equal(monthPage.data.length, 1);
+  assert.equal(monthPage.meta.workbenchTokens, 280);
+
+  // 其他范围的 meta 同样带 workbenchTokens（全部范围汇总口径）。
+  const aggregateRes = await ctx.request('GET', '/api/v1/ai/usage?scope=aggregate');
+  assert.equal(aggregateRes.statusCode, 200);
+  assert.equal(usagePageOf(aggregateRes).meta.workbenchTokens, 165);
+});
+
+test('HTTP workbench 导出：budget 段 scope=workbench 走专用表头，费用列空', async (t) => {
+  const ctx = await createB3cApp();
+  t.after(() => closeB3c(ctx));
+  const role = ctx.db
+    .prepare(
+      "INSERT INTO ai_workbench_agents (name, builtin, system_prompt, created_at, updated_at) VALUES ('b4-预算员', 1, '预算提示词', 1, 1)",
+    )
+    .run();
+  const dayKey = budgetPeriodKey('day');
+  ctx.db
+    .prepare(
+      `INSERT INTO ai_usage_counters
+         (scope_type, scope_id, period_type, period_key, tokens_in, tokens_out, requests,
+          billable_requests, cost, cost_unknown, updated_at)
+       VALUES ('workbench', ?, 'day', ?, 10, 5, 1, 0, 0, 0, '2026-12-24T08:00:00.000Z')`,
+    )
+    .run(Number(role.lastInsertRowid), dayKey);
+  const res = await ctx.request(
+    'GET',
+    '/api/v1/ai/usage/export?section=budget&scope=workbench&period=day',
+  );
+  assert.equal(res.statusCode, 200, res.payload);
+  assert.match(
+    res.headers['content-disposition'],
+    /^attachment; filename="subdeck-ai-budget-workbench-day-\d{8}T\d{6}Z\.csv"$/,
+  );
+  const rows = parseCsv(res.payload);
+  assert.deepEqual(rows[0], WORKBENCH_HEADERS);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1].slice(0, 4), ['工作台', 'b4-预算员', '日', dayKey]);
+  assert.ok(typeof rows[1][4] === 'string' && rows[1][4] !== '', '周期重置时间非空');
+  assert.deepEqual(rows[1].slice(5), ['10', '5', '1', '']);
+  assert.equal(rows[1][8], '', '费用列留空（未定价由列头注明）');
+});
+
+test('未知 scope 一律 422（报表与导出都不静默回落，T20-01）', async (t) => {
+  const ctx = await createB3cApp();
+  t.after(() => closeB3c(ctx));
+  for (const url of [
+    '/api/v1/ai/usage?scope=nope',
+    '/api/v1/ai/usage/export?section=budget&scope=nope',
+  ]) {
+    const res = await ctx.request('GET', url);
+    assert.equal(res.statusCode, 422, `${url} 应 422`);
+    const body = res.json() as { error?: { code?: string } };
+    assert.equal(body.error?.code, 'validation_failed');
+  }
+  // workbench 取值在报表与导出都放行（不做 422）。
+  const okReport = await ctx.request('GET', '/api/v1/ai/usage?scope=workbench');
+  assert.equal(okReport.statusCode, 200, okReport.payload);
+  const okExport = await ctx.request(
+    'GET',
+    '/api/v1/ai/usage/export?section=budget&scope=workbench',
+  );
+  assert.equal(okExport.statusCode, 200, okExport.payload);
+});
+
+test('静态断言：契约与路由同引 AI_USAGE_SCOPES，无硬编码枚举残留（T20-01 自检）', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const schemas = fs.readFileSync(
+    path.join(repoRoot, 'src/http/fastify/contracts/b3c-ai-schemas.ts'),
+    'utf8',
+  );
+  assert.ok(
+    !schemas.includes("['aggregate', 'model', 'key']"),
+    '契约 schema 不得残留硬编码范围枚举',
+  );
+  assert.ok(schemas.includes('AI_USAGE_SCOPES'), '契约 schema 同引共享常量');
+  const routes = fs.readFileSync(
+    path.join(repoRoot, 'src/http/fastify/routes/b3c-ai-routes.ts'),
+    'utf8',
+  );
+  assert.ok(!routes.includes("'aggregate', 'model'"), '路由不得残留硬编码范围白名单（含三元回落）');
+  assert.ok(routes.includes('isAiUsageScope'), '路由范围校验同引共享常量');
+  const usage = fs.readFileSync(path.join(repoRoot, 'src/modules/b3c/ai/usage.ts'), 'utf8');
+  assert.ok(usage.includes('isAiUsageScope'), '模块聚合同引共享常量（未知值 fail-closed）');
+  const toolSchemas = fs.readFileSync(
+    path.join(repoRoot, 'src/modules/ai-workbench/tools/schemas.ts'),
+    'utf8',
+  );
+  assert.ok(
+    toolSchemas.includes("enumOf(['aggregate', 'model'])"),
+    '工具入参范围保持 aggregate/model（T20-02 不连带放开）',
+  );
+  assert.ok(
+    !toolSchemas.includes("'aggregate', 'model', 'workbench'"),
+    '工具入参枚举不得出现 workbench',
+  );
 });

@@ -224,7 +224,11 @@ export function registerSpeedtestRoutes(app: RouteApp, ctx: HandlerCtx): void {
   app.post(
     '/api/v1/aggregates/:id/speedtest',
     {
-      config: { rateLimit: RATE_TRIGGER },
+      config: {
+        ai: false,
+        aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+        rateLimit: RATE_TRIGGER,
+      },
       schema: {
         querystring: EMPTY,
         params: S.AggregateIdParams,
@@ -237,6 +241,7 @@ export function registerSpeedtestRoutes(app: RouteApp, ctx: HandlerCtx): void {
   app.get(
     '/api/v1/aggregates/:id/speedtest',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: EMPTY,
         params: S.AggregateIdParams,
@@ -248,7 +253,11 @@ export function registerSpeedtestRoutes(app: RouteApp, ctx: HandlerCtx): void {
   app.post(
     '/api/v1/aggregates/:id/speedtest/retest',
     {
-      config: { rateLimit: RATE_TRIGGER },
+      config: {
+        ai: false,
+        aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+        rateLimit: RATE_TRIGGER,
+      },
       schema: {
         querystring: EMPTY,
         params: S.AggregateIdParams,
@@ -261,6 +270,7 @@ export function registerSpeedtestRoutes(app: RouteApp, ctx: HandlerCtx): void {
   app.get(
     '/api/v1/aggregates/:id/speedtest/history',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: S.AggregateSpeedtestHistoryQuery,
         params: S.AggregateIdParams,

@@ -1,0 +1,287 @@
+/*
+ * AI 工作台路由（Phase 1 批次 1 能力表 + 批次 2 会话/运行/事件流）：
+ * - 仅管理员登录会话可用（PAT 一律 403，policy.ts COOKIE_ONLY 逐条登记）；no-store；
+ * - 全部 config.ai: false + 逐条理由（registry 与路由共用 AI_WORKBENCH_REASONS）；
+ * - 发消息 / 事件流 / 中止带路由级限流（subject 键），错误统一走标准错误体；事件流为 SSE（hijack + 心跳 unref）。
+ */
+import { resolveClientIp } from '../../../infra/client-ip.js';
+import { createApiError } from '../errors.js';
+import { registerContractRoutes } from './b4-route-utils.js';
+import { proposalOperations } from './ai-workbench-proposal-routes.js';
+import { registerAiWorkbenchConfigRoutes } from './ai-workbench-config-routes.js';
+import { referencesOf, sendMessageError } from './ai-workbench-message-helpers.js';
+import { handleRunEvents } from './ai-workbench-run-events.js';
+import { adminUsername, sendCreated, sendData, sendNoContent } from './b3b-helpers.js';
+import { AI_WORKBENCH_ROUTES } from '../contracts/ai-workbench-contracts.js';
+import {
+  AI_WORKBENCH_PROPOSAL_ROUTES,
+  AI_WORKBENCH_REASONS,
+} from '../contracts/ai-workbench-proposals-contracts.js';
+import type { AiWorkbenchPort, RequestActor } from '../../../modules/ai-workbench/service.js';
+
+/** 原始响应 seam：hijack 后的 SSE 写入与监听（事件流实现见 ai-workbench-run-events.ts）。 */
+export interface RawResponseLike {
+  writableEnded?: boolean;
+  writeHead(status: number, headers: Record<string, string>): unknown;
+  write(chunk: string): unknown;
+  end(chunk?: string): unknown;
+  on(event: string, listener: () => void): unknown;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+export interface RouteRequest {
+  id?: unknown;
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, string | string[] | undefined>;
+  /** @fastify/cookie 解析结果；SSE 建流只取会话名对应的令牌值并立即换哈希。 */
+  cookies?: Record<string, string | undefined>;
+  raw: {
+    url?: string;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+    on(event: string, listener: () => void): unknown;
+  };
+}
+
+/** Fastify reply seam（含事件流 hijack 路径）。 */
+export interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+  hijack(): void;
+  raw: RawResponseLike;
+}
+
+/** 路由上下文 seam（运行事件流子模块经 import type 复用；运行时无相互依赖）。 */
+export interface RouteContext {
+  services?: { aiWorkbench?: AiWorkbenchPort };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+  /** 会话 Cookie 名（批次 4 T19-01：心跳复核绑定打开流的那一个会话）。 */
+  sessionCookieName?: string;
+  /** 会话身份函数（组合根注入；Cookie 令牌 → 哈希）。 */
+  sessionHashToken?: (token: unknown) => string;
+}
+
+type Handler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  route(options: {
+    method: unknown;
+    url: string;
+    config: unknown;
+    schema: unknown;
+    handler: Handler;
+  }): unknown;
+}
+
+interface OperationLike {
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+  config: {
+    ai: false;
+    aiReason: string;
+    rateLimit?: { max: number; windowMs: number; key: 'subject' };
+  };
+}
+
+function serviceOf(context: RouteContext): AiWorkbenchPort {
+  const service = context.services?.aiWorkbench;
+  if (!service) throw createApiError(503, 'unavailable', 'AI 工作台服务暂不可用');
+  return service;
+}
+
+function idOf(request: RouteRequest): number {
+  return Number(request.params?.id);
+}
+
+/** 行为者：管理员用户名 + 客户端 IP + requestId（服务不读请求对象，显式传入）。 */
+async function actorOf(context: RouteContext, request: RouteRequest): Promise<RequestActor> {
+  return {
+    username: String((await adminUsername(context)) ?? ''),
+    ip: resolveClientIp(request.raw),
+    requestId: String(request.id ?? ''),
+  };
+}
+
+function sendPage(reply: RouteReply, page: { data: unknown[]; nextCursor: number | null }) {
+  reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+  return reply.code(200).send({ data: page.data, nextCursor: page.nextCursor });
+}
+
+function optionalNumber(query: Record<string, unknown>, key: string): number | undefined {
+  const value = query[key];
+  return typeof value === 'number' ? value : undefined;
+}
+
+async function handleCapabilities(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  void request;
+  return sendData(reply, serviceOf(context).listCapabilities());
+}
+
+async function handleConversationCreate(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const title = request.body?.title;
+  const view = serviceOf(context).createConversation(
+    typeof title === 'string' && title !== '' ? { title } : {},
+  );
+  return sendCreated(reply, request, `/api/v1/ai-workbench/conversations/${view.id}`, view);
+}
+
+async function handleConversationList(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const query = request.query ?? {};
+  const cursor = optionalNumber(query, 'cursor');
+  const page = serviceOf(context).listConversations({
+    limit: optionalNumber(query, 'limit') ?? 20,
+    ...(cursor === undefined ? {} : { cursor }),
+  });
+  return sendPage(reply, page);
+}
+
+async function handleConversationGet(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const detail = serviceOf(context).getConversation(idOf(request));
+  if (!detail) throw createApiError(404, 'not_found', '会话不存在');
+  return sendData(reply, detail);
+}
+
+async function handleConversationDelete(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const actor = await actorOf(context, request);
+  const result = serviceOf(context).deleteConversation(idOf(request), actor);
+  if (!result) throw createApiError(404, 'not_found', '会话不存在');
+  return sendNoContent(reply);
+}
+
+async function handleMessageCreate(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const body = request.body ?? {};
+  const references = Array.isArray(body.references) ? body.references : [];
+  const input = {
+    content: String(body.content ?? ''),
+    ...(typeof body.agent === 'string' && body.agent !== '' ? { agent: body.agent } : {}),
+    ...(references.length > 0 ? { references: referencesOf(references) } : {}),
+  };
+  const actor = await actorOf(context, request);
+  const result = serviceOf(context).sendMessage(idOf(request), input, actor);
+  if ('error' in result) throw sendMessageError(result);
+  return sendData(reply, result.run, 202);
+}
+
+async function handleRunList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const query = request.query ?? {};
+  const cursor = optionalNumber(query, 'cursor');
+  const status = query.status;
+  const conversationId = optionalNumber(query, 'conversationId');
+  const page = serviceOf(context).listRuns({
+    limit: optionalNumber(query, 'limit') ?? 20,
+    ...(cursor === undefined ? {} : { cursor }),
+    ...(conversationId === undefined ? {} : { conversationId }),
+    ...(typeof status === 'string' && status !== '' ? { status } : {}),
+  });
+  return sendPage(reply, page);
+}
+
+async function handleRunGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const detail = serviceOf(context).getRun(idOf(request));
+  if (!detail) throw createApiError(404, 'not_found', '运行不存在');
+  return sendData(reply, detail);
+}
+
+async function handleToolCallList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const query = request.query ?? {};
+  const page = serviceOf(context).listToolCalls(idOf(request), {
+    cursor: optionalNumber(query, 'cursor') ?? 0,
+    limit: optionalNumber(query, 'limit') ?? 20,
+  });
+  if (!page) throw createApiError(404, 'not_found', '运行不存在');
+  return sendPage(reply, page);
+}
+
+async function handleRunStop(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const actor = await actorOf(context, request);
+  const result = serviceOf(context).stopRun(idOf(request), actor);
+  if (result === 'missing') throw createApiError(404, 'not_found', '运行不存在');
+  if (result === 'not_running') throw createApiError(409, 'run_not_active', '运行已结束，无法中止');
+  return sendData(reply, { status: 'stopped' });
+}
+
+const RATE_MESSAGE = { max: 30, windowMs: 60_000, key: 'subject' as const };
+const RATE_EVENTS = { max: 60, windowMs: 60_000, key: 'subject' as const };
+const RATE_STOP = { max: 30, windowMs: 60_000, key: 'subject' as const };
+
+const surface = (handler: OperationLike['handler']): OperationLike => ({
+  handler,
+  config: { ai: false, aiReason: AI_WORKBENCH_REASONS.surface },
+});
+
+const AI_WORKBENCH_OPERATIONS: Record<string, OperationLike> = {
+  aiWorkbenchCapabilities: surface(handleCapabilities),
+  aiWorkbenchConversationCreate: surface(handleConversationCreate),
+  aiWorkbenchConversationList: surface(handleConversationList),
+  aiWorkbenchConversationGet: surface(handleConversationGet),
+  aiWorkbenchConversationDelete: surface(handleConversationDelete),
+  aiWorkbenchMessageCreate: {
+    handler: handleMessageCreate,
+    config: { ai: false, aiReason: AI_WORKBENCH_REASONS.message, rateLimit: RATE_MESSAGE },
+  },
+  aiWorkbenchRunList: surface(handleRunList),
+  aiWorkbenchRunGet: surface(handleRunGet),
+  aiWorkbenchRunEvents: {
+    handler: handleRunEvents,
+    config: { ai: false, aiReason: AI_WORKBENCH_REASONS.surface, rateLimit: RATE_EVENTS },
+  },
+  aiWorkbenchToolCallList: surface(handleToolCallList),
+  aiWorkbenchRunStop: {
+    handler: handleRunStop,
+    config: { ai: false, aiReason: AI_WORKBENCH_REASONS.stop, rateLimit: RATE_STOP },
+  },
+  ...proposalOperations(),
+};
+
+function operationsFor(context: RouteContext) {
+  // 提案写端点（approve/reject/cancel/能力覆盖）的 handler 期望 context.actorOf
+  // 显式解析行为者（服务不读请求对象）；统一在此注入，避免每个 handler 重复拼装。
+  const contextWithActor = {
+    ...context,
+    actorOf: (request: RouteRequest) => actorOf(context, request),
+  };
+  return Object.fromEntries(
+    Object.entries(AI_WORKBENCH_OPERATIONS).map(([key, value]) => [
+      key,
+      {
+        ...value,
+        handler: (request: RouteRequest, reply: RouteReply) =>
+          value.handler(contextWithActor, request, reply),
+      },
+    ]),
+  );
+}
+
+export function registerAiWorkbenchRoutes(app: RouteApp, context: RouteContext) {
+  registerContractRoutes(
+    app,
+    [...AI_WORKBENCH_ROUTES, ...AI_WORKBENCH_PROPOSAL_ROUTES],
+    operationsFor(context),
+  );
+  // 配置读写 / 连通测试 / 角色名单（批次 4；同一 routeContext，服务 seam 见
+  // ai-workbench-config-routes.ts）。
+  registerAiWorkbenchConfigRoutes(app, context);
+}

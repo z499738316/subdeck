@@ -6,15 +6,13 @@ import type {
 
 export function makeSettings(overrides: Partial<SettingsView> = {}): SettingsView {
   return {
-    aiBaseUrl: 'https://api.example.com/v1',
-    aiModel: 'gpt-test',
-    aiApiKeySet: true,
-    aiApiKeyMask: 'sk-****',
+    // 批次 5：三键四字段移出通用设置视图（工作台配置端点承载）。
     aiThinkingOverride: 'none',
     aiThinkingMode: 'off',
     aiThinkingMinMaxTokens: '1024',
     aiBudgetEnforcement: true,
     logRetentionDays: '90',
+    aiWorkbenchRetentionDays: 90,
     publicBaseUrl: '',
     icpNumber: '',
     policeNumber: '',

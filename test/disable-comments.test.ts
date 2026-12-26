@@ -351,7 +351,7 @@ function assertRoutesScanned(scanned: Set<string>) {
   );
 }
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：652 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：656 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
@@ -392,7 +392,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f
   }
 });
 
-test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行', () => {
+test('仓库现状：src + web/src 0 违规，13 处 jsx-a11y 例外全部放行', () => {
   const result = findDisableViolations(repoRoot);
   const srcOnly = findDisableViolations(repoRoot, ['src']);
   assert.ok(result.fileCount > srcOnly.fileCount);
@@ -408,15 +408,18 @@ test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行
       });
     }
   }
-  assert.equal(exceptions.length, 10);
+  assert.equal(exceptions.length, 13);
   for (const item of exceptions) assert.ok(JSX_A11Y_EXCEPTION_RULES.includes(item.rule), item.file);
   const files = [...new Set(exceptions.map((item) => item.file))].sort();
   assert.deepEqual(files, [
     'web/src/components/common/data-table.tsx',
+    'web/src/components/common/safe-markdown/blocks.tsx',
+    'web/src/components/common/safe-markdown/table.tsx',
     'web/src/components/mcp/tool-test-call-result.tsx',
     'web/src/pages/aggregates/aggregate-editor-parts.tsx',
     'web/src/pages/aggregates/ai-aggregate-fields.tsx',
     'web/src/pages/aggregates/keys/key-create-dialog.tsx',
+    'web/src/pages/ai-workbench/conversation-timeline.tsx',
     'web/src/pages/login/login-forms.tsx',
     'web/src/pages/resources/ai-model/test-result-panel.tsx',
     'web/src/pages/resources/list/new-resource-fields.tsx',
@@ -429,6 +432,7 @@ function assertModulesScanned(scanned: Set<string>) {
   for (const dir of [
     'auth',
     'settings',
+    'ai-workbench',
     'audit-detail',
     'logs',
     'profile',
@@ -440,7 +444,6 @@ function assertModulesScanned(scanned: Set<string>) {
     'b5b',
     'b6a',
     'ai-gateway',
-    'ai-assistant',
     'ai-tools',
     'backup',
     'tvbox',

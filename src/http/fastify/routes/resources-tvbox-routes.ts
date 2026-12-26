@@ -155,6 +155,7 @@ async function handleTvboxPreview(context: RouteContext, request: RouteRequest, 
 
 const TVBOX_ROUTES: TvboxRoute[] = [
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'put',
     path: '/api/v1/resources/:id/tvbox-templates',
     schema: {
@@ -168,7 +169,11 @@ const TVBOX_ROUTES: TvboxRoute[] = [
   {
     method: 'post',
     path: '/api/v1/resources/:id/tvbox-templates/preview',
-    config: { rateLimit: RATE_TVBOX_PREVIEW },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_TVBOX_PREVIEW,
+    },
     schema: {
       querystring: EMPTY,
       params: RUNTIME_ID_PARAMS,

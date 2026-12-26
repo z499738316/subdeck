@@ -172,7 +172,7 @@ test('示例覆盖认证/错误/主要类别且路径与状态码来自 OpenAPI'
     '### 错误响应（`ApiError`）',
     '### 类别示例：资源',
     '### 类别示例：聚合',
-    '### 类别示例：AI 网关与 AI 助手',
+    '### 类别示例：AI 工作台',
     '### 类别示例：MCP',
     '### 类别示例：监控',
     '### 类别示例：设置',
@@ -189,7 +189,8 @@ test('示例覆盖认证/错误/主要类别且路径与状态码来自 OpenAPI'
     );
   }
   assert.match(doc, /"error": \{/);
-  assert.match(doc, /"messages": \[/);
+  // 批次 5：旧 ai/chat 示例（messages 数组）随下线移除；类别示例改用工作台会话创建。
+  assert.match(doc, /"title": /);
   assert.match(doc, /"pagination": \{/);
   assert.match(doc, /"data": \{/);
 });

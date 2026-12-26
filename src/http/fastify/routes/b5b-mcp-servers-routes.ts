@@ -58,7 +58,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/servers',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_LIST_QUERY,
       response: { 200: S.MCP_SERVER_LIST_RESPONSE },
@@ -68,7 +72,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'post',
     path: '/api/v1/mcp/servers',
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       body: API_SCHEMAS.MCP_SERVER_CREATE,
@@ -79,21 +87,33 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/export',
-    config: { rateLimit: RATE_EXPORT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_EXPORT,
+    },
     schema: { querystring: API_SCHEMAS.MCP_EXPORT_QUERY, response: { 200: S.MCP_EXPORT_RESPONSE } },
     handler: handleExport,
   },
   {
     method: 'get',
     path: '/api/v1/mcp/public-url',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: { querystring: EMPTY_QUERY, response: { 200: S.MCP_PUBLIC_URL_RESPONSE } },
     handler: handlePublicUrl,
   },
   {
     method: 'get',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}/tools`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -104,7 +124,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'put',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}/tools`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -116,7 +140,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}/tokens`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_LIST_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -127,7 +155,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}/tokens`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -139,7 +171,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'get',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -150,7 +186,11 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'put',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -163,14 +203,22 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'delete',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: { querystring: EMPTY_QUERY, params: API_SCHEMAS.MCP_SERVER_ID_PARAMS },
     handler: handleDeleteServer,
   },
   {
     method: 'post',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}/actions/check`,
-    config: { rateLimit: RATE_ACTION },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_ACTION,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,
@@ -182,7 +230,12 @@ const ROUTES: ServerRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/servers/${SERVER_ROUTE_ID}/actions/test-call`,
-    config: { rateLimit: RATE_ACTION, bodyLimit: 256 * 1024 },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_ACTION,
+      bodyLimit: 256 * 1024,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_SERVER_ID_PARAMS,

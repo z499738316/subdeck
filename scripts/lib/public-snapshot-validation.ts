@@ -47,7 +47,21 @@ const TEMP_PREFIX = 'subdeck-public-sync-';
 function trackedFiles(root: string): { files: string[]; error?: string } {
   const result = runGit(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (!result.ok) return { files: [], error: '无法读取候选文件列表（git ls-files 失败）' };
-  const files = result.stdout.toString('utf8').split('\0').filter(Boolean).sort();
+  // 批次 4 返工 P2：工作区已删除但仍在索引里的文件（如前端重写批量删旧页面）不参与
+  // 候选集——与 check-size/function-size 的 existsSync 过滤同口径，否则报「候选文件无法读取」。
+  const files = result.stdout
+    .toString('utf8')
+    .split('\0')
+    .filter((file) => {
+      if (file === '') return false;
+      try {
+        fs.lstatSync(path.join(root, file));
+        return true;
+      } catch {
+        return false;
+      }
+    })
+    .sort();
   return { files };
 }
 

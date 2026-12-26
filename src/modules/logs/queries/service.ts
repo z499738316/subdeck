@@ -4,6 +4,7 @@
  * 本文件不 import 旧 src/db.js / src/logs.js / src/settings.js。
  */
 import type { PlatformDatabase } from '../../../types/db.js';
+import { summarizeAccessLogs as summarizeAccessLogsRows } from '../../ai-workbench/tools/access-summary.js';
 import { getAccessLogAttribution } from '../attribution.js';
 import { createAccessLogQuery } from './access-query.js';
 import { createAuditLogQuery } from './audit-query.js';
@@ -67,6 +68,10 @@ export function createLogQueryService({
   return {
     listAccessLogs(options: AccessQueryOptions = {}) {
       return envelope(access.queryAccessLogs(options));
+    },
+    // 访问日志汇总：单一实现复用 AI 工作台工具的纯读聚合，不另写 SQL。
+    summarizeAccessLogs(input: { range?: unknown } = {}) {
+      return summarizeAccessLogsRows(db, input, now());
     },
     getAccessLogAttribution(id: unknown) {
       return getAccessLogAttribution({

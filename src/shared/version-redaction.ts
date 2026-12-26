@@ -340,3 +340,55 @@ export function quoteLike(raw: string, value: string): string {
   if (raw.startsWith("'") && raw.endsWith("'")) return `'${value}'`;
   return value;
 }
+
+/**
+ * 不可见字符区间表（批次 6，01 §4.2 组二）：Unicode 类别 Cc（C0/DEL/C1）+ Cf（格式字符）
+ * 的显式枚举——Node/浏览器标准库不带类别表，这里按 Unicode 15 的 Cf 定义列全区间，
+ * 含语言标签字符（Tag：U+E0001 与 U+E0020–U+E007F）、U+2060–U+2064（零宽连接族）、
+ * U+FEFF（BOM/零宽不间断空格）与 U+00AD（软连字符）。
+ * 前端 `web/src/pages/ai-workbench/timeline-group.tsx` 的 stripCandidateChars 与本表逐条一致
+ * （两处改动必须同步）；测试锁定同一组代表字符。
+ */
+export const INVISIBLE_CODE_RANGES: ReadonlyArray<readonly [number, number]> = Object.freeze([
+  [0x0, 0x1f], // C0
+  [0x7f, 0x9f], // DEL + C1
+  [0xad, 0xad], // 软连字符
+  [0x600, 0x605], // 阿拉伯数字标记族
+  [0x61c, 0x61c], // 阿拉伯字母标记
+  [0x6dd, 0x6dd], // 阿拉伯节末标记
+  [0x70f, 0x70f], // 叙利亚缩语标记
+  [0x890, 0x891], // 阿拉伯页码标记
+  [0x8e2, 0x8e2], // 阿拉伯数字符号居上
+  [0x180e, 0x180e], // 蒙文元音分隔符（已弃用）
+  [0x200b, 0x200f], // 零宽字符 + 双向标记
+  [0x202a, 0x202e], // 双向格式化
+  [0x2060, 0x2064], // 词连接符族
+  [0x2066, 0x206f], // 双向隔离 + 保留格式字符
+  [0xfeff, 0xfeff], // BOM / 零宽不间断空格
+  [0xfff9, 0xfffb], // 行间注解
+  [0x110bd, 0x110bd], // 端文数字符号
+  [0x110cd, 0x110cd], // 端文章节标记
+  [0x13430, 0x1343f], // 埃及圣书字格式符
+  [0x1bca0, 0x1bca3], // 谚文注音连接
+  [0x1d173, 0x1d17a], // 音乐记谱格式符
+  [0xe0001, 0xe0001], // 语言标签（Tag）起始
+  [0xe0020, 0xe007f], // 语言标签字符（Tag chars）
+] as const);
+
+/** 码点是否属于 Cc+Cf 不可见集合（批次 6 扩展，供澄清候选剥离与测试共用）。 */
+export function isInvisibleCodePoint(code: number): boolean {
+  return INVISIBLE_CODE_RANGES.some(([start, end]) => code >= start && code <= end);
+}
+
+/**
+ * 剥 Unicode Cc+Cf 不可见字符（批次 4 返工 M-4，批次 6 扩到全类别）：澄清候选名称等
+ * 进入模型上下文前去掉不可见字符，防「所见非所发」；不使用正则字面量（规避 no-control-regex）。
+ */
+export function stripControlChars(value: string): string {
+  let out = '';
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (!isInvisibleCodePoint(code)) out += ch;
+  }
+  return out;
+}

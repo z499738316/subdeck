@@ -275,6 +275,8 @@
   --layout-bottomnav: 64px;
   --layout-content-max: 1600px;
   --layout-prose: 820px;
+  /* AI 工作台右栏宽度（Phase 0 冻结稿 §4.2；主题无关，不随断点变化）。 */
+  --layout-workbench-rail: 320px;
   /* 聚合页搜索框定宽：与资源页一致，9 个页签不随类型跳动。 */
   --layout-search-w: 380px;
   /* 02-ui §15.3.1：390–1440 统一 gutter 16；兼容别名同值。 */

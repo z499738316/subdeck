@@ -1,7 +1,36 @@
 /*
  * 3.0-B4 状态页事件管理契约（纯常量）。
  * 事件全部公开；标题/说明会出现在公开页，管理端写入前提示。
+ * 首批 AI 能力声明常量在本文件导出，契约条目与路由 config 共用同一份。
  */
+import { writeDecl } from './ai-workbench-write-decls.js';
+
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+} from '../../../modules/ai-workbench/tools/schemas.js';
+
+const READ_ONLY_REASON = '只读业务查询：不含凭据与出站地址，出参经白名单投影后开放';
+
+type AiCapability = {
+  tool: string;
+  description: string;
+  risk: 'read';
+  inputSchema: Record<string, unknown>;
+};
+type AiDeclEntry = { ai: AiCapability; aiReason: string };
+export const STATUS_EVENTS_AI_DECLS: Record<'statusEventsList', AiDeclEntry> = {
+  statusEventsList: {
+    ai: {
+      tool: 'list_status_events',
+      description: TOOL_DESCRIPTIONS.list_status_events,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.list_status_events,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+};
+
 const ID_PARAMS = {
   type: 'object',
   additionalProperties: false,
@@ -147,6 +176,8 @@ export const ROUTES = [
     method: 'GET',
     path: BASE,
     operationId: 'statusEventsList',
+    ai: STATUS_EVENTS_AI_DECLS.statusEventsList.ai,
+    aiReason: STATUS_EVENTS_AI_DECLS.statusEventsList.aiReason,
     summary: '状态页事件列表（分页）',
     query: 'B4MonitorPaginationQuery',
     success: { status: 200, schema: 'B4StatusEventListResponse' },
@@ -156,6 +187,8 @@ export const ROUTES = [
     method: 'POST',
     path: BASE,
     operationId: 'statusEventsCreate',
+    ai: writeDecl('statusEventsCreate').ai,
+    aiReason: writeDecl('statusEventsCreate').aiReason,
     summary: '创建状态页事件',
     query: 'EmptyQuery',
     body: 'B4StatusEventCreate',
@@ -166,6 +199,8 @@ export const ROUTES = [
     method: 'GET',
     path: `${BASE}/:id`,
     operationId: 'statusEventsGet',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '状态页事件详情（时间线）',
     query: 'EmptyQuery',
     params: 'B4StatusEventIdParams',
@@ -176,6 +211,8 @@ export const ROUTES = [
     method: 'PUT',
     path: `${BASE}/:id`,
     operationId: 'statusEventsUpdate',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '编辑未恢复事件标题/范围',
     query: 'EmptyQuery',
     params: 'B4StatusEventIdParams',
@@ -187,6 +224,8 @@ export const ROUTES = [
     method: 'POST',
     path: `${BASE}/:id/actions/progress`,
     operationId: 'statusEventsProgress',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '推进事件状态或追加说明',
     query: 'EmptyQuery',
     params: 'B4StatusEventIdParams',
@@ -198,6 +237,8 @@ export const ROUTES = [
     method: 'DELETE',
     path: `${BASE}/:id`,
     operationId: 'statusEventsDelete',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '删除状态页事件（confirmTitle）',
     query: 'B4StatusEventDeleteQuery',
     params: 'B4StatusEventIdParams',

@@ -13,7 +13,7 @@ export const McpAggregationDetailPage = lazy(
 );
 export const LogsPage = lazy(() => import('@/pages/logs/logs-page'));
 export const MonitorPage = lazy(() => import('@/pages/monitor/monitor-page'));
-export const AiAssistantPage = lazy(() => import('@/pages/ai/ai-assistant-page'));
+export const AiWorkbenchPage = lazy(() => import('@/pages/ai-workbench/ai-workbench-page'));
 export const SettingsPage = lazy(() => import('@/pages/settings/settings-page'));
 
 export const PluginsPage = lazy(() => import('@/pages/plugins/plugins-page'));

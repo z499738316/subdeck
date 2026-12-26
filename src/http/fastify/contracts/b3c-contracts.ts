@@ -10,6 +10,11 @@ import {
   EMPTY_QUERY,
 } from './b3c-check-schemas.js';
 import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+} from '../../../modules/ai-workbench/tools/schemas.js';
+import { AI_GATEWAY_QUOTA_ERROR } from './b3c-ai-schemas.js';
+import {
   AI_MODEL_FETCH_REQUEST,
   AI_MODEL_FETCH_RESPONSE,
   AI_MODEL_TEST_REQUEST,
@@ -47,6 +52,8 @@ import { SUBSCRIPTION_CHECK_ITEM } from './b3c-view-schemas.js';
 import { RESOURCE_AI_INPUT } from './resources-schemas.js';
 
 export const SCHEMAS = Object.freeze({
+  // 公开 AI 网关配额 429 错误字段（批次 5 自旧助手契约迁入 AI 管理契约）。
+  AiGatewayQuotaError: AI_GATEWAY_QUOTA_ERROR,
   CheckRunView: CHECK_RUN_VIEW_SCHEMA,
   CheckRunScope: CHECK_RUN_SCOPE_SCHEMA,
   CheckRunProgress: CHECK_RUN_PROGRESS_SCHEMA,
@@ -93,11 +100,47 @@ export const SCHEMAS = Object.freeze({
 const AUTH_ERRORS = [401, 403, 405, 413, 415, 422, 500];
 const READ_ERRORS = [401, 403, 405, 422, 500];
 
+/** 首批 AI 能力声明常量在本文件导出，契约条目与路由 config 共用同一份。 */
+const READ_ONLY_REASON = '只读业务查询：不含凭据与出站地址，出参经白名单投影后开放';
+
+/*
+ * 首批 AI 能力声明（check-runs / ai usage）：契约 registry 与路由 config 共用。
+ */
+type AiCapability = {
+  tool: string;
+  description: string;
+  risk: 'read';
+  inputSchema: Record<string, unknown>;
+};
+type AiDeclEntry = { ai: AiCapability; aiReason: string };
+export const B3C_AI_DECLS: Record<'checkRunList' | 'aiUsage', AiDeclEntry> = {
+  checkRunList: {
+    ai: {
+      tool: 'list_check_runs',
+      description: TOOL_DESCRIPTIONS.list_check_runs,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.list_check_runs,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  aiUsage: {
+    ai: {
+      tool: 'get_ai_usage',
+      description: TOOL_DESCRIPTIONS.get_ai_usage,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.get_ai_usage,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+};
+
 export const ROUTES = Object.freeze([
   {
     method: 'POST',
     path: '/api/v1/check-runs',
     operationId: 'checkRunCreate',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '创建体检作业（三类型统一）',
     query: 'EmptyQuery',
     body: 'CheckRunCreateRequest',
@@ -108,6 +151,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/check-runs',
     operationId: 'checkRunList',
+    ai: B3C_AI_DECLS.checkRunList.ai,
+    aiReason: B3C_AI_DECLS.checkRunList.aiReason,
     summary: '体检作业列表',
     query: 'CheckRunQuery',
     success: { status: 200, schema: 'CheckRunListResponse' },
@@ -117,6 +162,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/check-runs/:id',
     operationId: 'checkRunGet',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '体检作业详情',
     params: 'CheckRunIdParams',
     query: 'EmptyQuery',
@@ -127,6 +174,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/check-runs/:id/actions/cancel',
     operationId: 'checkRunCancel',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '取消体检作业（cancelled 幂等）',
     params: 'CheckRunIdParams',
     query: 'EmptyQuery',
@@ -138,6 +187,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/check-runs/:id/export',
     operationId: 'checkRunExport',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '导出书源体检 CSV',
     params: 'CheckRunIdParams',
     query: 'CheckRunExportQuery',
@@ -148,6 +199,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/subscription-checks/overview',
     operationId: 'subscriptionCheckOverview',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '订阅体检概览',
     query: 'SubscriptionOverviewQuery',
     success: { status: 200, schema: 'SubscriptionOverviewResponse' },
@@ -157,6 +210,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/subscription-checks/:id',
     operationId: 'subscriptionCheckDetail',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '订阅体检详情（sub_ ID）',
     params: 'SubscriptionIdParams',
     query: 'EmptyQuery',
@@ -167,6 +222,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/book-source-checks',
     operationId: 'bookSourceCheckList',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '书源体检概览',
     query: 'BookSourceListQuery',
     success: { status: 200, schema: 'BookSourceListResponse' },
@@ -176,6 +233,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/book-source-checks/estimate',
     operationId: 'bookSourceCheckEstimate',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '书源体检范围预估',
     query: 'BookSourceEstimateQuery',
     success: { status: 200, schema: 'BookSourceEstimateResponse' },
@@ -185,6 +244,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/book-source-checks/aggregate-preview',
     operationId: 'bookSourceCheckAggregatePreview',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '书源聚合健康预览',
     query: 'BookSourceAggregateQuery',
     success: { status: 200, schema: 'BookSourceAggregateResponse' },
@@ -194,6 +255,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/book-source-checks/:hash',
     operationId: 'bookSourceCheckDetail',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '书源体检详情与历史',
     params: 'BookSourceHashParams',
     query: 'EmptyQuery',
@@ -204,6 +267,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/book-source-checks/:hash/actions/check',
     operationId: 'bookSourceCheckSingle',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '单条书源同步复检',
     params: 'BookSourceHashParams',
     query: 'EmptyQuery',
@@ -215,6 +280,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/tvbox-checks/summary',
     operationId: 'tvboxCheckSummary',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: 'TVBox 体检汇总',
     query: 'EmptyQuery',
     success: { status: 200, schema: 'TvboxSummaryResponse' },
@@ -224,6 +291,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/tvbox/preview',
     operationId: 'tvboxPreview',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: 'TVBox 多仓预览（只构建）',
     query: 'EmptyQuery',
     body: 'TvboxPreviewRequest',
@@ -234,6 +303,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/ai/usage',
     operationId: 'aiUsage',
+    ai: B3C_AI_DECLS.aiUsage.ai,
+    aiReason: B3C_AI_DECLS.aiUsage.aiReason,
     summary: 'AI 预算用量报表（只读）',
     query: 'AiUsageQuery',
     success: { status: 200, schema: 'AiUsageResponse' },
@@ -243,6 +314,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/ai/models/actions/test',
     operationId: 'aiModelTest',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: 'AI 模型连通性测试',
     query: 'EmptyQuery',
     body: 'AiModelTestRequest',
@@ -253,6 +326,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/ai/usage/keys',
     operationId: 'aiUsageKeys',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: 'AI 按访问密钥用量报表（只读）',
     query: 'AiUsageKeysQuery',
     success: { status: 200, schema: 'AiUsageKeysResponse' },
@@ -262,6 +337,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/ai/usage/export',
     operationId: 'aiUsageExport',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '导出 AI 用量聚合报表 CSV',
     query: 'AiUsageExportQuery',
     success: { status: 200, schema: 'CsvExport', contentType: 'text/csv' },
@@ -271,6 +348,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/ai/models/actions/fetch',
     operationId: 'aiModelFetch',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '拉取上游模型列表',
     query: 'EmptyQuery',
     body: 'AiModelFetchRequest',

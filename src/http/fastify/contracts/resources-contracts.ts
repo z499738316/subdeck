@@ -14,6 +14,7 @@ import {
   RESOURCE_VIEW,
   RESOURCES_LIST_QUERY,
   RESOURCE_VALIDATION_QUERY,
+  RESOURCE_RULES_AUDIT_QUERY,
   RULE_FORMAT_PREVIEW_QUERY,
   TVBOX_TEMPLATES,
   UPSTREAM_KEY_CREATE,
@@ -182,6 +183,95 @@ const VALIDATION_RESPONSE = obj(
   },
   ['data', 'pagination', 'meta'],
 );
+
+// 批次 6（01 §4.1 #1）：规则审计响应——只含统计、分布与问题位置；
+// 不含规则原文/规则 payload、slug（公开路径）、来源地址与资源内容。
+const RULES_AUDIT_RESOURCE = obj(
+  {
+    id: int({ minimum: 1 }),
+    name: str({ maxLength: 200 }),
+    kind: str({ maxLength: 40 }),
+    ruleType: str({ maxLength: 20 }),
+    enabled: bool(),
+    revision: int({ minimum: 0 }),
+    updatedAt: str({ maxLength: 40 }),
+  },
+  ['id', 'name', 'kind', 'ruleType', 'enabled', 'revision', 'updatedAt'],
+);
+const RULES_AUDIT_STATS = obj(
+  {
+    lines: int({ minimum: 0 }),
+    entries: int({ minimum: 0 }),
+    comments: int({ minimum: 0 }),
+    blank: int({ minimum: 0 }),
+    uniqueEntries: int({ minimum: 0 }),
+    duplicateLines: int({ minimum: 0 }),
+    conflictCount: int({ minimum: 0 }),
+    malformedCount: int({ minimum: 0 }),
+    duplicateGroupsTruncated: bool(),
+    conflictsTruncated: bool(),
+    malformedTruncated: bool(),
+  },
+  [
+    'lines',
+    'entries',
+    'comments',
+    'blank',
+    'uniqueEntries',
+    'duplicateLines',
+    'conflictCount',
+    'malformedCount',
+    'duplicateGroupsTruncated',
+    'conflictsTruncated',
+    'malformedTruncated',
+  ],
+);
+const RULES_AUDIT_COUNT = obj({ name: str({ maxLength: 200 }), count: int({ minimum: 0 }) }, [
+  'name',
+  'count',
+]);
+const RULES_AUDIT_DUPLICATE = obj(
+  {
+    type: str({ maxLength: 40 }),
+    policy: str({ maxLength: 200 }),
+    count: int({ minimum: 0 }),
+    lines: arr(int({ minimum: 0 })),
+  },
+  ['type', 'policy', 'count', 'lines'],
+);
+const RULES_AUDIT_CONFLICT_POLICY = obj(
+  { policy: str({ maxLength: 200 }), lines: arr(int({ minimum: 0 })) },
+  ['policy', 'lines'],
+);
+const RULES_AUDIT_CONFLICT = obj(
+  { type: str({ maxLength: 40 }), policies: arr(RULES_AUDIT_CONFLICT_POLICY) },
+  ['type', 'policies'],
+);
+const RULES_AUDIT_RESULT = obj(
+  {
+    found: bool(),
+    reason: str({ maxLength: 40 }),
+    resource: { ...RULES_AUDIT_RESOURCE, type: ['object', 'null'] },
+    stats: { ...RULES_AUDIT_STATS, type: ['object', 'null'] },
+    typeCounts: arr(RULES_AUDIT_COUNT),
+    policyCounts: arr(RULES_AUDIT_COUNT),
+    duplicates: arr(RULES_AUDIT_DUPLICATE),
+    conflicts: arr(RULES_AUDIT_CONFLICT),
+    malformedLines: arr(int({ minimum: 0 })),
+  },
+  [
+    'found',
+    'reason',
+    'resource',
+    'stats',
+    'typeCounts',
+    'policyCounts',
+    'duplicates',
+    'conflicts',
+    'malformedLines',
+  ],
+);
+const RULES_AUDIT_RESPONSE = dataOf(RULES_AUDIT_RESULT);
 
 const IMPORT_PREVIEW = obj({
   kind: str(),
@@ -392,11 +482,13 @@ export const SCHEMAS = Object.freeze({
   ResourceListResponse: RESOURCE_LIST,
   ResourcesListQuery: RESOURCES_LIST_QUERY,
   ResourceValidationQuery: RESOURCE_VALIDATION_QUERY,
+  ResourceRulesAuditQuery: RESOURCE_RULES_AUDIT_QUERY,
   ResourceVersionsQuery: PAGINATION_QUERY,
   ResourceVersionDiffQuery: VERSION_DIFF_QUERY,
   ResourceAvailabilityQuery: AVAILABILITY_QUERY,
   ResourceRuleFormatQuery: RULE_FORMAT_PREVIEW_QUERY,
   ResourceValidationResponse: VALIDATION_RESPONSE,
+  ResourceRulesAuditResponse: RULES_AUDIT_RESPONSE,
   ResourceImportRequest: IMPORT_REQUEST,
   ResourceImportResponse: IMPORT_RESPONSE,
   RuleFormatPreviewResponse: RULE_FORMAT_RESPONSE,

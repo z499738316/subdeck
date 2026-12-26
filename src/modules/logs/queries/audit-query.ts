@@ -46,6 +46,8 @@ interface AuditFilterInput {
   range?: unknown;
   q?: unknown;
   now: number;
+  /** 批次 6（T26-02 终审）：能力侧把关键词限定在出参字段（action/target_name）。 */
+  qScope?: unknown;
 }
 
 interface AuditFilters {
@@ -67,6 +69,8 @@ interface AuditQueryOptions {
   pageSize?: unknown;
   range?: unknown;
   q?: unknown;
+  /** 批次 6：'output' 时关键词只匹配出参字段（能力侧专用；HTTP 查询不传）。 */
+  qScope?: unknown;
   now?: number;
 }
 
@@ -94,7 +98,7 @@ function mapRow(row: AuditLogRow, includeRequestId: boolean | undefined): AuditL
   return item;
 }
 
-function auditFilters({ range, q, now }: AuditFilterInput): AuditFilters {
+function auditFilters({ range, q, now, qScope }: AuditFilterInput): AuditFilters {
   const clauses: string[] = [];
   const params: Array<string | number> = [];
   const normalized = normalizeRange(range, AUDIT_RANGES, '30d');
@@ -107,12 +111,19 @@ function auditFilters({ range, q, now }: AuditFilterInput): AuditFilters {
     .trim()
     .slice(0, 100);
   if (keyword) {
-    clauses.push(
-      `(action LIKE ? ESCAPE '\\' OR target_name LIKE ? ESCAPE '\\'
-        OR username LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\')`,
-    );
     const pattern = likePattern(keyword);
-    params.push(pattern, pattern, pattern, pattern);
+    if (qScope === 'output') {
+      // 批次 6（T26-02 终审）：能力出参只有 action/target_type/target_id/target_name——
+      // username/detail 不在出参，按其匹配命中数会构成推断通道；管理页查询不变。
+      clauses.push(`(action LIKE ? ESCAPE '\\' OR target_name LIKE ? ESCAPE '\\')`);
+      params.push(pattern, pattern);
+    } else {
+      clauses.push(
+        `(action LIKE ? ESCAPE '\\' OR target_name LIKE ? ESCAPE '\\'
+        OR username LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\')`,
+      );
+      params.push(pattern, pattern, pattern, pattern);
+    }
   }
   return {
     where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',
@@ -130,7 +141,7 @@ function runAuditQuery(deps: AuditQueryDeps, options: AuditQueryOptions = {}) {
     emptyTotalPages = 0,
     includeRequestId = false,
   } = deps;
-  const filters = auditFilters({ range, q, now });
+  const filters = auditFilters({ range, q, now, qScope: options.qScope });
   const size = Math.min(pageSizeMax, Math.max(pageSizeMin, Number(pageSize) || 50));
   const countRow = db
     .prepare(`SELECT COUNT(*) AS n FROM audit_logs ${filters.where}`)

@@ -62,6 +62,7 @@ type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
 interface SamplingRoute {
   method: 'get' | 'put' | 'post';
   path: string;
+  config?: Record<string, unknown>;
   schema: Record<string, unknown>;
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
 }
@@ -142,6 +143,7 @@ async function handleClear(context: RouteContext, request: RouteRequest, reply: 
 
 const ROUTES: SamplingRoute[] = [
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/ai/sampling/config',
     schema: {
@@ -151,6 +153,7 @@ const ROUTES: SamplingRoute[] = [
     handler: handleConfigGet,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'put',
     path: '/api/v1/ai/sampling/config',
     schema: {
@@ -161,6 +164,7 @@ const ROUTES: SamplingRoute[] = [
     handler: handleConfigUpdate,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/ai/sampling/samples',
     schema: {
@@ -170,6 +174,7 @@ const ROUTES: SamplingRoute[] = [
     handler: handleSampleList,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/ai/sampling/samples/:id',
     schema: {
@@ -180,6 +185,7 @@ const ROUTES: SamplingRoute[] = [
     handler: handleSampleGet,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'post',
     path: '/api/v1/ai/sampling/clear',
     schema: {
@@ -193,8 +199,10 @@ const ROUTES: SamplingRoute[] = [
 
 export function registerAiSamplingRoutes(app: RouteApp, context: RouteContext) {
   for (const route of ROUTES) {
-    app[route.method](route.path, { schema: route.schema }, (request, reply) =>
-      route.handler(context, request, reply),
+    app[route.method](
+      route.path,
+      { ...(route.config ? { config: route.config } : {}), schema: route.schema },
+      (request, reply) => route.handler(context, request, reply),
     );
   }
 }

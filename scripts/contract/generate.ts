@@ -67,6 +67,9 @@ type OperationSpec = {
   responses: Record<string, ResponseSpec>;
   parameters?: ParameterSpec[];
   requestBody?: { required: boolean; content: Record<string, unknown> };
+  /** AI 暴露声明扩展字段：路由 config.ai 的契约侧镜像（事实来源仍是路由声明）。 */
+  'x-ai'?: unknown;
+  'x-ai-reason'?: string;
 };
 
 type OpenApiDocument = {
@@ -152,6 +155,10 @@ function buildOperation(route: ContractRoute): OperationSpec {
       required: true,
       content: jsonContent(schemaRef(route.body)),
     };
+  }
+  if (route.ai !== undefined) {
+    operation['x-ai'] = route.ai;
+    if (route.aiReason !== undefined) operation['x-ai-reason'] = route.aiReason;
   }
   return operation;
 }
