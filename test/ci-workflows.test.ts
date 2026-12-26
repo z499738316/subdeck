@@ -362,6 +362,9 @@ test('Dependabot PR 自动同步许可证清单与基础镜像引用并重新触
   assert.match(sync, /check-licenses\.ts --write-docker/);
   assert.match(sync, /unexpected files in Dependabot PR/);
   assert.match(sync, /actions\/workflows\/\$\{workflow\}\/dispatches/);
+  assert.match(sync, /APPROVE_TOKEN: \$\{\{ secrets\.DEPENDABOT_APPROVE_TOKEN \}\}/);
+  assert.match(sync, /status=action_required/);
+  assert.match(sync, /actions\/runs\/\$\{run_id\}\/approve/);
   assert.match(sync, /permissions:\s*\n\s+contents: write\s*\n\s+actions: write/);
   for (const name of ['ci.yml', 'e2e.yml', 'docker-build.yml', 'codeql.yml'])
     assert.match(workflows[name], /^ {2}workflow_dispatch:$/m);
@@ -381,7 +384,7 @@ test('Dependabot PR（含 major）自动启用 squash 合并', () => {
   assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
 });
 
-test('自动更新落后的 Dependabot PR 分支、补跑检查并补启用 auto-merge', () => {
+test('自动更新落后的 Dependabot PR 分支、批准待审批运行并补启用 auto-merge', () => {
   const update = workflows['dependabot-update-branches.yml'];
   assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]\n\s+schedule:/m);
   assert.match(update, /workflow_dispatch:/);
@@ -396,6 +399,10 @@ test('自动更新落后的 Dependabot PR 分支、补跑检查并补启用 auto
     update,
     /gh api -X PUT "repos\/\$\{GH_REPO\}\/pulls\/\$\{pr\}\/update-branch" -f update_method=merge/,
   );
+  assert.match(update, /APPROVE_TOKEN: \$\{\{ secrets\.DEPENDABOT_APPROVE_TOKEN \}\}/);
+  assert.match(update, /status=action_required/);
+  assert.match(update, /actions\/runs\/\$\{run_id\}\/approve/);
+  assert.match(update, /approve_pending_runs "\$new_sha" "\$pr" 10/);
   assert.match(update, /for workflow in ci\.yml e2e\.yml docker-build\.yml codeql\.yml; do/);
   assert.match(update, /gh workflow run "\$workflow" --repo "\$GH_REPO" --ref "\$head_ref"/);
   assert.match(update, /gh pr merge "\$pr" --repo "\$GH_REPO" --auto --squash/);
