@@ -48,7 +48,7 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
   assert.ok(!usage.includes('回退到 4.7.0 只需换回镜像'), 'usage.md 不得保留旧回退文案');
   const architecture = read('docs/architecture.md');
   assert.ok(architecture.includes('startBackupAuto'));
-  assert.ok(architecture.includes('18 项'));
+  assert.ok(architecture.includes('BACKGROUND_TASK_NAMES'));
   const changelog = read('CHANGELOG.md');
   for (const term of [
     '备份自动化与异地副本',
