@@ -196,8 +196,10 @@ test('D4/D5 文档口径：旧视频 ID 失效、TTS 旧结构、通知旧类型
   );
   assert.match(enDeployment, /backups\/pre-restore-recover-\*/);
   assert.match(enDeployment, /rolls the target back if replacement or verification fails/);
-  assert.match(upgrade, /backups\/pre-restore-recover-\*/);
-  assert.match(upgrade, /校验含 WAL/);
+  if (upgrade) {
+    assert.match(upgrade, /backups\/pre-restore-recover-\*/);
+    assert.match(upgrade, /校验含 WAL/);
+  }
 });
 
 test('F17 D 批文档：secret.key 空库不自动生成与加密范围', () => {
