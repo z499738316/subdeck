@@ -504,23 +504,9 @@ const B3B_TS = [
   'src/modules/b3b/resources/versions/summary.ts',
 ];
 
-// 批次 5e（06-decision-01 第 2 项）：resources 顶层 23/23 已迁 .ts，但
-// context.ts（AI 助手 prompt 上下文）与 kind-info.ts 只被 ai-assistant/prompt.js 引用，
-// 不在 b3b composition/routes 导入图内；批次 5f 后可达 121/123，两个文件单独登记、不伪造 import 边。
-const B3B_TS_UNREACHABLE = [
-  'src/modules/b3b/resources/context.ts',
-  'src/modules/b3b/resources/kind-info.ts',
-];
-
+// 批次 5（旧助手下线）：原「不可达单独登记」的 resources/context 与 kind-info 已删除；
+// b3b 全部 .ts 必须在 composition/routes 导入图内可达。
 function assertB3bTsReachable(checked: string[]) {
-  for (const rel of B3B_TS_UNREACHABLE) {
-    assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须存在（迁移总数 123 的一部分）`);
-    assert.equal(
-      checked.includes(rel),
-      false,
-      `${rel} 不在 b3b composition/routes 导入图（不得硬塞）`,
-    );
-  }
   for (const rel of B3B_TS) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
@@ -568,7 +554,7 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
   // 批次 5b/5c/5d/5e/5f：b3b 121 个可达 .ts 必须在导入图中可达（清单见模块级 B3B_TS）；
-  // 其余 2 个（resources/context、kind-info）单独登记为不可达，迁移总数 123 由 pilot 守。
+  // 批次 5：resources/context 与 kind-info（旧助手 prompt 上下文专用）已删除。
   assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。

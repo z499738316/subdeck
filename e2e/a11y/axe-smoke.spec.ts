@@ -373,14 +373,12 @@ const PAGE_DEFS = [
     },
   },
   {
-    name: 'AI 助手 #/ai',
+    name: 'AI 工作台 #/ai',
     hash: '#/ai',
     auth: true,
     ready: async (page: Page) => {
       await expect(page.getByTestId('page-ai')).toBeVisible();
-      // 配置加载完成后才有聊天区（pending 时只渲染骨架）。
-      await expect(page.getByTestId('ai-message-list')).toBeVisible();
-      await expect(page.getByTestId('action-send-ai')).toBeVisible();
+      await expect(page.getByTestId('composer-input')).toBeVisible();
     },
   },
   {

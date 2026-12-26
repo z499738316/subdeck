@@ -60,7 +60,18 @@ function costNotes(ai: TrafficAi): string[] {
   return notes;
 }
 
-export function AiCostCard({ ai }: { ai: TrafficAi }) {
+export function AiCostCard({
+  ai,
+  hasWorkbenchUsage,
+}: {
+  ai: TrafficAi;
+  hasWorkbenchUsage?: boolean;
+}) {
+  const notes = costNotes(ai);
+  // 工作台用量不计价（Q2）：费用读数旁标注，仅当前时间范围确有工作台用量时显示（02-ui §9.3）。
+  const hint = hasWorkbenchUsage
+    ? [...notes, '不含 AI 工作台（未定价）'].join(' ')
+    : notes.join(' ');
   return (
     <SectionPanel
       title="总费用"
@@ -77,7 +88,7 @@ export function AiCostCard({ ai }: { ai: TrafficAi }) {
         tone={
           ai.costStatus === 'error' ? 'danger' : ai.costStatus === 'partial' ? 'warn' : 'default'
         }
-        hint={costNotes(ai).join(' ')}
+        hint={hint}
       />
     </SectionPanel>
   );

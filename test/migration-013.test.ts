@@ -74,14 +74,28 @@ test('迁移 013：空库首启应用 15 个迁移，host_plugins 末位可空�
   }
 });
 
+/** 回退到 012 形态（演练造态：按表名字面量 drop，删迁移记录）。 */
+function rewindTo012(db: ReturnType<typeof initDb>['db']): void {
+  db.exec('ALTER TABLE host_plugins DROP COLUMN display_name');
+  db.exec('DROP TABLE IF EXISTS subscription_speedtest_results');
+  db.exec('DROP TABLE IF EXISTS ai_workbench_capabilities');
+  // 017 五表 / 018 两表按外键逆序 drop（完整表名字面量）。
+  db.exec(
+    'DROP TABLE IF EXISTS ai_workbench_run_events; DROP TABLE IF EXISTS ai_workbench_messages;' +
+      ' DROP TABLE IF EXISTS ai_workbench_runs; DROP TABLE IF EXISTS ai_workbench_conversations;' +
+      ' DROP TABLE IF EXISTS ai_workbench_agents;' +
+      ' DROP TABLE IF EXISTS ai_workbench_proposals; DROP TABLE IF EXISTS ai_workbench_knowledge_chunks;',
+  );
+  db.prepare(
+    "DELETE FROM schema_migrations WHERE version IN ('013', '014', '015', '016', '017', '018')",
+  ).run();
+}
+
 test('迁移 013：存量库（001–012 + 已有行）只应用 013–015，既有行 display_name 为空', (t) => {
   const dataDir = tempDataDir(t);
   const seeded = initDb({ dataDir });
   try {
-    seeded.db.exec('ALTER TABLE host_plugins DROP COLUMN display_name');
-    // 回退到 012 形态：014 不改表（仅改写 aggregates.config）、015 只建表，删记录并 drop 表即为精确 012 态。
-    seeded.db.exec('DROP TABLE IF EXISTS subscription_speedtest_results');
-    seeded.db.prepare("DELETE FROM schema_migrations WHERE version IN ('013', '014', '015')").run();
+    rewindTo012(seeded.db);
     seeded.db
       .prepare(
         `INSERT INTO host_plugins (id, name, version, type, manifest_json, source_kind, installed_at, updated_at, last_status)

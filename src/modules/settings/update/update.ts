@@ -1,18 +1,21 @@
 /*
  * settings 更新域（S4-13 自 src/settings.js updateSettings 原样移出）。
  *
- * 字段处理顺序与 base 完全一致（无重排、无新增事务、非法值忽略语义不变）：
- *   aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber →
+ * 字段处理顺序与 base 完全一致（无重排、无新增事务、非法值忽略语义不变）；
+ * 批次 5：模型三键（aiBaseUrl/aiModel/aiApiKey）从通用更新移除，改走本文件
+ * 导出的专用写方法 updateAiConfigWithDeps（工作台配置端点唯一调用方，T24-03）：
+ *   publicBaseUrl → icpNumber → policeNumber →
  *   aiThinkingOverride → aiThinkingMode → aiThinkingMinMaxTokens →
  *   logRetentionDays → checkAutoEnabled → checkIntervalHours →
  *   checkFlowThreshold → checkExpireDays → notificationDedupeMinutes →
  *   bookSourceCheckAutoEnabled → aiBudgetEnforcement →
- *   bookSourceCheckIntervalHours → aiApiKey → versionRetentionCount →
- *   versionRetentionDays → 返回 deps.getSettingsForClient()。
+ *   bookSourceCheckIntervalHours → versionRetentionCount →
+ *   versionRetentionDays → aiWorkbenchRetentionDays → speedtestTarget → 返回 deps.getSettingsForClient()。
  *
  * 为满足新函数 ≤60 行，按上述原顺序做无重排分段（01 §3.2 已冻结授权）：
  *   applyPublicSettings → applyThinkingAndLogSettings → applyCheckSettings →
  *   applyAiKeyAndRetention；每段只消费原函数的连续字段区间，写入顺序不变。
+ *   applyAiKeyAndRetention 批次 5 起不再含 aiApiKey（三键走专用写方法）。
  *
  * 无环接线（01 §3.2 / test-plan §0.3）：
  * - HttpError / encryptSecret 由 deps 注入（3.0 使用固定安全错误与平台密钥）；
@@ -22,7 +25,7 @@
  *   getSettingsForClient / setSetting / 白名单与默认常量）由根门面组装为同一
  *   deps 对象、作为各段函数首参传入；deps 由门面 Object.freeze 冻结，
  *   不复制读取实现、不反向 import src/settings.js。
- * - AI Key 语义不变：undefined/未提供保持；空串（含纯空白 trim 后）清除；
+ * - AI Key 语义（专用写方法）：undefined/未提供保持；空串（含纯空白 trim 后）清除；
  *   其他 trim 后 encryptSecret 保存；非法 publicBaseUrl 抛出前已写字段不回滚。
  */
 import { normalizePublicBaseUrl } from '../../../infra/public-url.js';
@@ -31,6 +34,8 @@ import type { HttpError } from '../../../infra/errors.js';
 export interface SettingsWriteDeps {
   AI_THINKING_MODES: string[];
   AI_THINKING_OVERRIDES: string[];
+  AI_WORKBENCH_RETENTION_DAYS_MAX: number;
+  AI_WORKBENCH_RETENTION_DAYS_MIN: number;
   BOOK_SOURCE_CHECK_INTERVAL_HOURS: number[];
   CHECK_INTERVAL_HOURS: number[];
   DEFAULT_AI_BASE_URL: string;
@@ -49,16 +54,9 @@ export interface SettingsWriteDeps {
   setSetting: (key: string, value: string) => void;
 }
 
-// aiBaseUrl → aiModel → publicBaseUrl → icpNumber → policeNumber。
+// publicBaseUrl → icpNumber → policeNumber（批次 5：aiBaseUrl/aiModel 移入专用写方法）。
 function applyPublicSettings(deps: SettingsWriteDeps, input: Record<string, unknown>) {
-  const { DEFAULT_AI_BASE_URL, HttpError, normalizeFilingNumber, setSetting } = deps;
-  if (typeof input.aiBaseUrl === 'string') {
-    const value = input.aiBaseUrl.trim() || DEFAULT_AI_BASE_URL;
-    setSetting('ai_base_url', value.replace(/\/+$/, ''));
-  }
-  if (typeof input.aiModel === 'string') {
-    setSetting('ai_model', input.aiModel.trim());
-  }
+  const { HttpError, normalizeFilingNumber, setSetting } = deps;
   if (typeof input.publicBaseUrl === 'string') {
     const raw = input.publicBaseUrl.trim();
     if (!raw) {
@@ -179,21 +177,18 @@ function applyCheckSettings(deps: SettingsWriteDeps, input: Record<string, unkno
   }
 }
 
-// aiApiKey → versionRetentionCount → versionRetentionDays（原顺序尾段）。
+// versionRetentionCount → versionRetentionDays → aiWorkbenchRetentionDays → speedtestTarget。
 function applyAiKeyAndRetention(deps: SettingsWriteDeps, input: Record<string, unknown>) {
   const {
+    AI_WORKBENCH_RETENTION_DAYS_MAX,
+    AI_WORKBENCH_RETENTION_DAYS_MIN,
     VERSION_RETENTION_COUNT_MAX,
     VERSION_RETENTION_COUNT_MIN,
     VERSION_RETENTION_DAYS_MAX,
     VERSION_RETENTION_DAYS_MIN,
-    encryptSecret,
     parseRetentionValue,
     setSetting,
   } = deps;
-  if (typeof input.aiApiKey === 'string') {
-    const key = input.aiApiKey.trim();
-    setSetting('ai_api_key', key ? encryptSecret(key) : '');
-  }
   /*
    * 保留策略由接口层先用 validateVersionRetention 校验；这里只写入合法值，
    * 保持 updateSettings 对其他调用方的宽松风格。
@@ -213,6 +208,16 @@ function applyAiKeyAndRetention(deps: SettingsWriteDeps, input: Record<string, u
       VERSION_RETENTION_DAYS_MAX,
     );
     if (value !== null) setSetting('version_retention_days', String(value));
+  }
+  if (input.aiWorkbenchRetentionDays !== undefined) {
+    // 批次 4：AI 工作台对话保留天数（7–365，默认 90）。越界/非法静默忽略不改库
+    // （与版本保留策略同风格）；读取侧回落默认，绝不解释为 0。
+    const value = parseRetentionValue(
+      input.aiWorkbenchRetentionDays,
+      AI_WORKBENCH_RETENTION_DAYS_MIN,
+      AI_WORKBENCH_RETENTION_DAYS_MAX,
+    );
+    if (value !== null) setSetting('ai_workbench_retention_days', String(value));
   }
   if (typeof input.speedtestTarget === 'string') {
     // 节点测速探测目标（015）：空串恢复默认；https/私网校验在保存入口走统一出站校验链。
@@ -235,4 +240,28 @@ export function updateSettingsWithDeps(
   applyCheckSettings(deps, input);
   applyAiKeyAndRetention(deps, input);
   return deps.getSettingsForClient();
+}
+
+/**
+ * 模型三键专用写方法（批次 5，T24-03）：工作台配置端点的唯一写入口；
+ * 通用更新路径（updateSettingsWithDeps）不再接受三键。语义与原 aiBaseUrl/aiModel/
+ * aiApiKey 分支逐项等价：地址 trim 后空串回落默认值并去尾部斜杠；模型 trim；
+ * Key trim 后空串清除、否则 encryptSecret 保存（加密探测由服务层在写入前完成）。
+ */
+export function updateAiConfigWithDeps(
+  deps: SettingsWriteDeps,
+  input: { aiBaseUrl?: unknown; aiModel?: unknown; aiApiKey?: unknown },
+) {
+  const { DEFAULT_AI_BASE_URL, encryptSecret, setSetting } = deps;
+  if (typeof input.aiBaseUrl === 'string') {
+    const value = input.aiBaseUrl.trim() || DEFAULT_AI_BASE_URL;
+    setSetting('ai_base_url', value.replace(/\/+$/, ''));
+  }
+  if (typeof input.aiModel === 'string') {
+    setSetting('ai_model', input.aiModel.trim());
+  }
+  if (typeof input.aiApiKey === 'string') {
+    const key = input.aiApiKey.trim();
+    setSetting('ai_api_key', key ? encryptSecret(key) : '');
+  }
 }

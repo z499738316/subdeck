@@ -1,7 +1,8 @@
 /*
  * B7 返工：AI 链路 SSRF/重定向安全集成测试（06-decision-02「安全测试只改指不删除」）。
+ * 批次 5：模型客户端随旧助手下线迁入工作台运行时（upstream-client），用例只改指不删除。
  *
- * 目标实现：src/modules/ai-assistant/chat-client.js、src/modules/ai-tools/io.js、
+ * 目标实现：src/modules/ai-workbench/runtime/upstream-client.ts、src/modules/ai-tools/io.js、
  * src/modules/ai-tools/tools/fetch.js（fetchTextWithSafety / toolFetchRaw）。
  *
  * 真实 127.0.0.1 随机端口 server + 真实 fetch；只有“允许回环链路”用注入 assertSafeUrl
@@ -12,7 +13,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 
-import { createChatClient } from '../src/modules/ai-assistant/chat-client.js';
+import { createUpstreamClient } from '../src/modules/ai-workbench/runtime/upstream-client.js';
 import { createToolIo } from '../src/modules/ai-tools/io.js';
 import { toolFetchRaw } from '../src/modules/ai-tools/tools/fetch.js';
 import { HttpError } from '../src/infra/errors.js';
@@ -161,7 +162,7 @@ function assertManualEveryHop(calls: FetchCall[], label: string) {
 
 /* ------------------------------ chat-client ------------------------------ */
 
-test('AI 助手 3xx：502 已拒绝跟随，第二目标 0 请求，首跳 Authorization 且 manual', async (t) => {
+test('模型客户端 3xx：502 已拒绝跟随，第二目标 0 请求，首跳 Authorization 且 manual', async (t) => {
   const target = await startServer((entry, res) => textResponse(res, 'target-content-sentinel'));
   const source = await startServer((entry, res) => {
     res.writeHead(302, {
@@ -175,8 +176,9 @@ test('AI 助手 3xx：502 已拒绝跟随，第二目标 0 请求，首跳 Autho
     await target.close();
   });
   const calls: FetchCall[] = [];
-  const client = createChatClient({
+  const client = createUpstreamClient({
     readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'b7-sec-model', baseUrl: source.url }),
+    maxResponseBytes: 1024 * 1024,
     fetchImpl: recordingFetch(calls),
   }) as ChatClient;
   await assert.rejects(
@@ -213,8 +215,9 @@ test('AI 助手连接失败：502 固定文案 + 固定类别，不含地址/端
     ['ECONNRESET', '其它网络错误'],
   ];
   for (const [code, label] of cases) {
-    const client = createChatClient({
+    const client = createUpstreamClient({
       readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'b7-sec-model', baseUrl: endpoint }),
+      maxResponseBytes: 1024 * 1024,
       fetchImpl: async () => {
         const cause = Object.assign(
           new Error(`connect ECONNREFUSED 192.0.2.40:8443 upstream-body-sentinel (${code})`),
@@ -251,8 +254,9 @@ test('AI 助手连接失败：502 固定文案 + 固定类别，不含地址/端
 
 test('AI 助手受信目标非法协议：发出请求前拒绝，0 次 fetch', async () => {
   let fetches = 0;
-  const client = createChatClient({
+  const client = createUpstreamClient({
     readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'b7-sec-model', baseUrl: 'file:///tmp/ai' }),
+    maxResponseBytes: 1024 * 1024,
     fetchImpl: async () => {
       fetches += 1;
       throw new Error('非法受信目标不得发出请求');
@@ -271,14 +275,15 @@ test('AI 助手受信目标非法协议：发出请求前拒绝，0 次 fetch', 
   assert.equal(fetches, 0);
 });
 
-test('AI 助手超时仍 504 且文案不变；客户端断开仍 CLIENT_ABORTED', async () => {
+test('模型客户端超时仍 504 且文案不变；客户端断开仍 CLIENT_ABORTED', async () => {
   const readAiConfig = () => ({
     apiKey: FAKE_KEY,
     model: 'b7-sec-model',
     baseUrl: 'http://ai-endpoint.example.test/v1',
   });
-  const timeoutClient = createChatClient({
+  const timeoutClient = createUpstreamClient({
     readAiConfig,
+    maxResponseBytes: 1024 * 1024,
     fetchImpl: async () => {
       const error = new Error('timed out');
       error.name = 'TimeoutError';
@@ -294,8 +299,9 @@ test('AI 助手超时仍 504 且文案不变；客户端断开仍 CLIENT_ABORTED
   );
 
   const controller = new AbortController();
-  const abortClient = createChatClient({
+  const abortClient = createUpstreamClient({
     readAiConfig,
+    maxResponseBytes: 1024 * 1024,
     fetchImpl: async () => {
       controller.abort();
       const error = new Error('aborted');
@@ -304,9 +310,77 @@ test('AI 助手超时仍 504 且文案不变；客户端断开仍 CLIENT_ABORTED
     },
   }) as ChatClient;
   await assert.rejects(
-    () => abortClient({ messages: [{ role: 'user', content: 'hi' }], signal: controller.signal }),
+    () =>
+      abortClient({
+        messages: [{ role: 'user', content: 'hi' }],
+        timeoutMs: 5000,
+        signal: controller.signal,
+      }),
     (err: { code?: string }) => err.code === 'CLIENT_ABORTED',
   );
+});
+
+test('模型客户端响应体上限：缺 maxResponseBytes 构造失败；缺 timeoutMs 调用失败', () => {
+  assert.throws(
+    () =>
+      createUpstreamClient({
+        readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'm', baseUrl: 'http://x.example' }),
+        // 类型层必填；运行期守卫用动态对象绕过以验证失败关闭。
+        maxResponseBytes: undefined as unknown as number,
+      }),
+    /maxResponseBytes/,
+    '响应体上限必填且无「不限」默认（T25-03）',
+  );
+  const client = createUpstreamClient({
+    readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'm', baseUrl: 'http://x.example' }),
+    maxResponseBytes: 1024,
+    fetchImpl: async () => {
+      throw new Error('缺 timeoutMs 不得发出请求');
+    },
+  }) as ChatClient;
+  assert.rejects(() => client({ messages: [{ role: 'user', content: 'x' }] }), /timeoutMs/);
+});
+
+test('模型客户端响应体超限：取消读取并拒绝（T25-03）', async (t) => {
+  let cancelled = false;
+  const server = await startServer((entry, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    const big = JSON.stringify({
+      choices: [{ message: { content: 'x'.repeat(64 * 1024) } }],
+    });
+    res.end(big + big + big);
+  });
+  t.after(() => server.close());
+  const client = createUpstreamClient({
+    readAiConfig: () => ({ apiKey: FAKE_KEY, model: 'm', baseUrl: server.url }),
+    maxResponseBytes: 1024,
+    fetchImpl: async (url, init) => {
+      const response = await REAL_FETCH(String(url), init as RequestInit);
+      // 包一层 body：getReader 返回的 reader 上统计 cancel 调用（不提前锁定 reader）。
+      const originalBody = response.body;
+      const wrappedBody = originalBody
+        ? {
+            getReader: () => {
+              const reader = originalBody.getReader();
+              const originalCancel = reader.cancel.bind(reader);
+              reader.cancel = () => {
+                cancelled = true;
+                return originalCancel();
+              };
+              return reader;
+            },
+            cancel: () => originalBody.cancel(),
+          }
+        : null;
+      return { ...response, body: wrappedBody };
+    },
+  }) as unknown as ChatClient;
+  await assert.rejects(
+    () => client({ messages: [{ role: 'user', content: '大响应' }], timeoutMs: 5000 }),
+    (err) => err instanceof HttpError && err.status === 502,
+  );
+  assert.equal(server.requests.length, 1, '只发生首跳');
+  assert.equal(cancelled, true, '超限后取消读取');
 });
 
 /* --------------------------- fetchTextWithSafety / toolFetchRaw --------------------------- */

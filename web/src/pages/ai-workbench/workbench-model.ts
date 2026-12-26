@@ -1,0 +1,251 @@
+/**
+ * 工作台纯映射（批次 4，R11/T18-03）：状态文字、是否二次确认、是否可重试、失败类别
+ * 全部取后端字段；本文件只维护两张展示映射（类别 → 主按钮文字、失败类别 → 文案）
+ * 与对象类型 → 站内路由的固定映射（T17-03：实参不得来自后端字符串）。
+ */
+import type { AiWorkbenchProposalResponse } from '@/lib/contracts/generated';
+
+export type ProposalView = AiWorkbenchProposalResponse['data'];
+export type ProposalKind = ProposalView['kind'];
+export type ProposalStatus = ProposalView['status'];
+export type ProposalRisk = ProposalView['risk'];
+
+/** 类别 → 主按钮文字（02-ui §6.7；资源类措辞按 01 S1 未确认沿用「创建并启用」）。 */
+const KIND_PRIMARY_LABEL: Record<ProposalKind, string> = {
+  create: '创建并启用',
+  update: '确认修改',
+  delete: '确认删除',
+  toggle: '批准并执行',
+  merge: '批准并执行',
+  batch: '批准并执行',
+  config: '批准并执行',
+};
+
+/** 删除类风险也用「确认删除」（批量删除）。 */
+export function primaryActionLabel(proposal: ProposalView): string {
+  if (proposal.risk === 'delete') return '确认删除';
+  return KIND_PRIMARY_LABEL[proposal.kind];
+}
+
+/** 次按钮「查看改动与影响 / 查看内容」按类别（待审批态）。 */
+export function inspectActionLabel(proposal: ProposalView): string {
+  if (proposal.kind === 'create') return '修改描述';
+  if (proposal.risk === 'delete' || proposal.kind === 'delete' || proposal.kind === 'batch')
+    return '查看内容';
+  return '查看改动与影响';
+}
+
+/** 是否带「不可恢复」标记：只看风险字段。 */
+export function isIrrecoverable(proposal: ProposalView): boolean {
+  return proposal.risk === 'delete';
+}
+
+/** 主按钮样式：删除类危险实底 / 标高危红字红边 / 其余主色实底。 */
+export type PrimaryStyle = 'danger-solid' | 'elevated-outline' | 'primary-solid';
+
+export function primaryStyle(proposal: ProposalView): PrimaryStyle {
+  if (proposal.risk === 'delete' || proposal.kind === 'delete') return 'danger-solid';
+  if (proposal.elevated) return 'elevated-outline';
+  return 'primary-solid';
+}
+
+/** 主样式 → 按钮类名（主按钮与确认弹窗确认按钮共用）。 */
+const STYLE_CLASS: Record<PrimaryStyle, string> = {
+  'danger-solid': 'bg-danger text-on-danger hover:opacity-90',
+  'elevated-outline': 'border border-danger text-danger hover:bg-danger-soft',
+  'primary-solid': 'bg-accent text-on-accent hover:opacity-90',
+};
+
+export function buttonStyleClass(style: PrimaryStyle): string {
+  return STYLE_CLASS[style];
+}
+
+/** 标签色：标高危与删除类危险色，其余提醒色（完成/拒绝/取消按状态）。 */
+export type StatusTone = 'warn' | 'danger' | 'accent' | 'success' | 'neutral';
+
+export function proposalTone(proposal: ProposalView): StatusTone {
+  switch (proposal.status) {
+    case 'completed':
+      return 'success';
+    case 'failed':
+      return 'danger';
+    case 'executing':
+      return 'accent';
+    case 'rejected':
+    case 'cancelled':
+      return 'neutral';
+    default:
+      return proposal.elevated || proposal.risk === 'delete' ? 'danger' : 'warn';
+  }
+}
+
+/** 失败类别 → 文案与下一步（02-ui §6.7 表，R11：类别取后端 failureKind 字段）。 */
+export interface FailureCopy {
+  message: string;
+  actions: Array<'retry' | 'regenerate' | 'settings' | 'none'>;
+  disablePrimary: boolean;
+}
+
+const FAILURE_COPY: Record<string, FailureCopy> = {
+  engine_unavailable: {
+    message: '服务或引擎暂时不可用',
+    actions: ['retry'],
+    disablePrimary: false,
+  },
+  validation_failed: {
+    message: '执行前校验未通过',
+    actions: ['regenerate'],
+    disablePrimary: false,
+  },
+  target_changed: {
+    message: '对象在此期间有变更，需要重新生成提案',
+    actions: ['regenerate'],
+    disablePrimary: true,
+  },
+  target_missing: {
+    message: '对象不存在，需要重新生成提案',
+    actions: ['regenerate'],
+    disablePrimary: false,
+  },
+  snapshot_too_large: {
+    message: '对象太大，无法在删除前保留快照；请缩小对象或手动导出后再试',
+    actions: ['none'],
+    disablePrimary: true,
+  },
+  capability_disabled: {
+    message: '这项写能力未启用或需要重新确认',
+    actions: ['settings', 'regenerate'],
+    disablePrimary: true,
+  },
+  interrupted: {
+    message: '服务重启时执行被中断，结果未确认；请先核对对象现状',
+    actions: ['regenerate'],
+    disablePrimary: true,
+  },
+};
+
+export function failureCopy(proposal: ProposalView): FailureCopy {
+  const kind = proposal.failureKind ?? null;
+  if (kind !== null && kind in FAILURE_COPY) return FAILURE_COPY[kind];
+  const fallback = proposal.execResult?.message ?? '执行失败';
+  return {
+    message: fallback,
+    actions: proposal.retryable ? ['retry'] : ['regenerate'],
+    disablePrimary: false,
+  };
+}
+
+/** 对象类型 → 站内路由固定映射（T17-03：类型不在映射内不渲染「查看结果」）。 */
+const TARGET_TYPE_ROUTES: Readonly<Record<string, (id: string | null) => string>> = {
+  resource: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/r/${id}` : '/rules'),
+  aggregate: () => '/aggregates',
+  subscription: (id) =>
+    id !== null && /^\d{1,12}$/.test(id) ? `/subscriptions/${id}` : '/subscriptions',
+  monitor: () => '/monitor',
+};
+
+/** 返回站内 hash 路由；映射外类型返回 null（不渲染按钮）。 */
+export function targetRoute(targetType: string, targetId: string | null): string | null {
+  const build = TARGET_TYPE_ROUTES[targetType];
+  return build ? `#${build(targetId)}` : null;
+}
+
+/** 运行状态 → 标签色（文字取后端 statusLabel）。 */
+export type RunStatusValue = 'running' | 'completed' | 'failed' | 'aborted' | 'budget_exceeded';
+
+export function runStatusTone(status: RunStatusValue): StatusTone {
+  switch (status) {
+    case 'completed':
+      return 'success';
+    case 'failed':
+      return 'danger';
+    case 'budget_exceeded':
+      return 'warn';
+    case 'aborted':
+      return 'neutral';
+    default:
+      return 'accent';
+  }
+}
+
+/** 角色标签（U2）：点名「指定 · 角色名」，其余「自动 · 角色名」。 */
+export function agentLabel(agent: { name: string; reason: 'auto' | 'specified' }): string {
+  return agent.reason === 'specified' ? `指定 · ${agent.name}` : `自动 · ${agent.name}`;
+}
+
+/** 中断标记文案（02-ui §6.4；不写「你停止了」——运行视图不带回决定者）。 */
+export function interruptedCopy(status: RunStatusValue): string {
+  switch (status) {
+    case 'aborted':
+      return '运行停止，以上是停止前的内容';
+    case 'budget_exceeded':
+      return '到达上限，运行停止；以上是停止前的内容';
+    case 'failed':
+      return '运行失败；以上是出错前的内容';
+    default:
+      return '内容不完整';
+  }
+}
+
+/** 「模型不支持工具调用」的判定（02-ui §14-2：运行视图无错误类别字段，按固定句式判断）。 */
+export const UNSUPPORTED_TOOLS_ERROR = '所选模型不支持工具调用';
+
+export function isUnsupportedToolsError(errorMessage: string | null): boolean {
+  return errorMessage !== null && errorMessage.includes(UNSUPPORTED_TOOLS_ERROR);
+}
+
+/** 工具失败类别「能力未启用」判定（写能力未启用提示，P1）。 */
+export function isCapabilityDisabledFailure(failure: string | null): boolean {
+  if (failure === null) return false;
+  return failure.includes('能力未启用') || failure.includes('不可分发');
+}
+
+/** 用时展示：不足一秒「不到 1 秒」。 */
+export function formatDuration(seconds: number): string {
+  if (seconds < 1) return '不到 1 秒';
+  return `用时 ${Math.round(seconds)} 秒`;
+}
+
+/** 预算维度中文名（超限块逐项列出）。 */
+export const BUDGET_DIMENSION_LABELS: Readonly<Record<string, string>> = {
+  rounds: '轮次',
+  toolCalls: '工具调用',
+  durationSeconds: '时长',
+  maxTokens: 'Token',
+};
+
+/** 事件类型 → 播报文案（§5.3；工具调用不逐条播报）。 */
+export function eventAnnouncement(
+  type: string,
+  data: Record<string, unknown>,
+): { text: string; urgent: boolean } | null {
+  switch (type) {
+    case 'run.started':
+      return { text: '运行开始', urgent: false };
+    case 'clarification': {
+      const candidates = Array.isArray(data.candidates) ? data.candidates.length : 0;
+      return { text: `需要你从 ${candidates} 个候选里选择`, urgent: false };
+    }
+    case 'run.status': {
+      const status = String(data.status ?? '');
+      if (status === 'completed') {
+        const seconds = typeof data.durationSeconds === 'number' ? data.durationSeconds : 0;
+        return { text: `运行完成，${formatDuration(seconds)}`, urgent: false };
+      }
+      if (status === 'aborted') return { text: '运行停止', urgent: false };
+      return { text: `运行失败：${String(data.error ?? '原因未知')}`, urgent: true };
+    }
+    case 'run.done': {
+      const status = String(data.status ?? '');
+      if (status === 'budget_exceeded') return { text: '到达上限，运行停止', urgent: true };
+      return null; // 与 run.status 同批只播一次
+    }
+    case 'proposal.created':
+      return {
+        text: `生成提案 ${String(data.number ?? '')}：${String(data.title ?? '')}`,
+        urgent: false,
+      };
+    default:
+      return null;
+  }
+}

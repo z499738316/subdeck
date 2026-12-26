@@ -25,6 +25,8 @@ export interface SecretFieldProps {
   hint?: React.ReactNode;
   id?: string;
   autoComplete?: string;
+  /** 关闭「保存后仅显示掩码，请先复制保存。」前缀（AI 工作台模型密钥：永不回显语义）。默认显示不变。 */
+  hideStoredPrefixHint?: boolean;
 }
 
 function renderOneTimeBranch({
@@ -135,6 +137,7 @@ export function SecretField({
 }
 
 interface SecretInputFieldProps {
+  hideStoredPrefixHint?: boolean;
   id?: string;
   /** 未显式传 id 时的组件级生成 id：FormField htmlFor 与 Input 用同一值，保证 label 关联。 */
   autoId?: string;
@@ -164,7 +167,7 @@ function renderSecretInputField(props: SecretInputFieldProps) {
       hint={
         props.disabledReason ? undefined : (
           <>
-            保存后仅显示掩码，请先复制保存。
+            {props.hideStoredPrefixHint ? null : '保存后仅显示掩码，请先复制保存。'}
             {props.minLength ? `至少 ${props.minLength} 个字符。` : ''} {props.hint}
           </>
         )

@@ -59,7 +59,7 @@ const aggregates: NavItem = {
 
 const ai: NavItem = {
   key: 'ai',
-  label: 'AI 助手',
+  label: 'AI 工作台',
   shortLabel: 'AI',
   to: '/ai',
   icon: Sparkles,
@@ -135,7 +135,7 @@ const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: string }[
   { match: (p) => p === '/generic', label: '通用' },
   { match: (p) => p === '/mcp', label: 'MCP 服务' },
   { match: (p) => p === '/aggregates', label: '聚合' },
-  { match: (p) => p === '/ai', label: 'AI 助手' },
+  { match: (p) => p === '/ai', label: 'AI 工作台' },
   { match: (p) => p === '/monitor/hosts', label: '监控' },
   { match: (p) => p === '/monitor/services', label: '监控' },
   { match: (p) => p === '/monitor', label: '监控' },
@@ -260,7 +260,7 @@ function pluginsCrumbs(home: Crumb, pathname: string, pluginLabel?: string): Cru
 }
 
 function runtimeCrumbs(home: Crumb, pathname: string): Crumb[] | null {
-  if (pathname === '/ai') return [home, { label: 'AI 助手' }];
+  if (pathname === '/ai') return [home, { label: 'AI 工作台' }];
   if (pathname === '/monitor/hosts') {
     return [home, { label: '监控', to: '/monitor' }, { label: '主机' }];
   }

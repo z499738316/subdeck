@@ -30,6 +30,16 @@ export const LOG_RETENTION_DAYS_MIN = 7;
 export const LOG_RETENTION_DAYS_MAX = 365;
 
 /*
+ * AI 工作台对话保留天数（settings 表 ai_workbench_retention_days，Phase 1 批次 4）。
+ * 缺失 / 非法 / 越界 = 默认 90 天（读取侧回落）；合法范围 7-365 的整数，写入侧越界静默忽略。
+ * 只影响工作台的会话、消息、运行行、运行事件与提案清理（ai_workbench_* 表）；
+ * 每轮清理调度从设置读取，修改后下一轮生效。
+ */
+export const AI_WORKBENCH_RETENTION_DAYS_DEFAULT = 90;
+export const AI_WORKBENCH_RETENTION_DAYS_MIN = 7;
+export const AI_WORKBENCH_RETENTION_DAYS_MAX = 365;
+
+/*
  * D2 订阅体检设置（1.22.0）。只增不改：新键缺失时按默认值工作，
  * 旧库无需迁移。范围与产品口径一致：
  * - 自动体检默认开启，间隔 6/12/24 小时（默认 6，最短 6）；
