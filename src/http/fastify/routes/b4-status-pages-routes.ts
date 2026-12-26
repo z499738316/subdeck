@@ -60,7 +60,7 @@ interface RouteContext {
 
 interface StatusPageOperation {
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
-  config?: { rateLimit: RateLimit };
+  config?: { rateLimit?: RateLimit; ai?: boolean; aiReason?: string };
 }
 
 /** Fastify app seam（只声明 route 注册）。 */
@@ -129,11 +129,42 @@ async function handleResetSlug(context: RouteContext, request: RouteRequest, rep
 }
 
 const STATUS_PAGE_OPERATIONS: Record<string, StatusPageOperation> = {
-  statusPagesGet: { handler: handleGet },
-  statusPagesUpdate: { handler: handleUpdate, config: { rateLimit: RATE_WRITE } },
-  statusPagesRevealToken: { handler: handleReveal, config: { rateLimit: RATE_WRITE } },
-  statusPagesRotateToken: { handler: handleRotate, config: { rateLimit: RATE_WRITE } },
-  statusPagesResetSlug: { handler: handleResetSlug, config: { rateLimit: RATE_WRITE } },
+  statusPagesGet: {
+    handler: handleGet,
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+  },
+  statusPagesUpdate: {
+    handler: handleUpdate,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  statusPagesRevealToken: {
+    handler: handleReveal,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  statusPagesRotateToken: {
+    handler: handleRotate,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  statusPagesResetSlug: {
+    handler: handleResetSlug,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
 };
 
 function operationsFor(context: RouteContext) {

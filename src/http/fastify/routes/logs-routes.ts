@@ -1,5 +1,5 @@
 /*
- * B3a 日志/统计路由（3 条）：分页 {data,pagination}、camelCase 过滤、
+ * B3a 日志/统计路由：分页 {data,pagination}、camelCase 过滤、
  * 严格 query schema（未知参数 422）；业务查询在 3.0 服务里。
  */
 import {
@@ -7,9 +7,12 @@ import {
   ACCESS_LOG_ATTRIBUTION_RESPONSE,
   ACCESS_LOG_ID_PARAMS,
   ACCESS_LOG_QUERY,
+  ACCESS_SUMMARY_QUERY,
+  ACCESS_SUMMARY_RESPONSE,
   AUDIT_EXPORT_QUERY,
   AUDIT_LOGS_RESPONSE,
   AUDIT_LOG_QUERY,
+  LOGS_AI_DECLS,
   TRAFFIC_QUERY,
 } from '../contracts/logs-contracts.js';
 import { EMPTY_QUERY } from '../contracts/auth-contracts.js';
@@ -29,6 +32,7 @@ interface AuditExportResultLike {
 /** 日志查询服务 seam（本文件只调用这些方法）。 */
 interface LogsQueryServiceLike {
   listAccessLogs(query: Record<string, unknown>): unknown;
+  summarizeAccessLogs(query: Record<string, unknown>): unknown;
   getAccessLogAttribution(id: unknown): unknown;
   listAuditLogs(query: Record<string, unknown>): unknown;
   exportAuditLogs(query: Record<string, unknown>): AuditExportResultLike;
@@ -108,7 +112,11 @@ function registerAuditExport(app: RouteApp, context: RouteContext, logs: LogsQue
   app.get(
     '/api/v1/logs/audit/export',
     {
-      config: { rateLimit: { max: 6, windowMs: 60_000, key: 'ip' } },
+      config: {
+        ai: false,
+        aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+        rateLimit: { max: 6, windowMs: 60_000, key: 'ip' },
+      },
       schema: { querystring: AUDIT_EXPORT_QUERY },
     },
     async (request, reply) => {
@@ -138,19 +146,48 @@ function registerAuditExport(app: RouteApp, context: RouteContext, logs: LogsQue
   );
 }
 
+/** 访问日志汇总（只读聚合）：单一实现经服务调用，鉴权与既有 logs 接口同口径。 */
+function registerAccessSummary(app: RouteApp, logs: LogsQueryServiceLike) {
+  app.get(
+    '/api/v1/logs/access/summary',
+    {
+      config: {
+        ai: LOGS_AI_DECLS.accessLogSummary.ai,
+        aiReason: LOGS_AI_DECLS.accessLogSummary.aiReason,
+      },
+      schema: {
+        querystring: ACCESS_SUMMARY_QUERY,
+        response: { 200: ACCESS_SUMMARY_RESPONSE },
+      },
+    },
+    async (request, reply) => {
+      const data = logs.summarizeAccessLogs(request.query || {});
+      return sendBody(reply, data);
+    },
+  );
+}
+
 export function registerLogsRoutes(app: RouteApp, context: RouteContext) {
   const logs = context.services.logsQueryService;
   const traffic = context.services.trafficStatsService;
   registerAuditExport(app, context, logs);
+  registerAccessSummary(app, logs);
   app.get(
     '/api/v1/logs/access',
-    { schema: { querystring: ACCESS_LOG_QUERY, response: { 200: ACCESS_LOGS_RESPONSE } } },
+    {
+      schema: { querystring: ACCESS_LOG_QUERY, response: { 200: ACCESS_LOGS_RESPONSE } },
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+    },
     async (request, reply) => replyAccessLogs(reply, logs, request.query || {}),
   );
 
   app.get(
     '/api/v1/logs/access/:id/attribution',
     {
+      config: {
+        ai: LOGS_AI_DECLS.accessLogAttribution.ai,
+        aiReason: LOGS_AI_DECLS.accessLogAttribution.aiReason,
+      },
       schema: {
         params: ACCESS_LOG_ID_PARAMS,
         querystring: EMPTY_QUERY,
@@ -166,7 +203,13 @@ export function registerLogsRoutes(app: RouteApp, context: RouteContext) {
 
   app.get(
     '/api/v1/logs/audit',
-    { schema: { querystring: AUDIT_LOG_QUERY, response: { 200: AUDIT_LOGS_RESPONSE } } },
+    {
+      schema: { querystring: AUDIT_LOG_QUERY, response: { 200: AUDIT_LOGS_RESPONSE } },
+      config: {
+        ai: LOGS_AI_DECLS.logsAudit.ai,
+        aiReason: LOGS_AI_DECLS.logsAudit.aiReason,
+      },
+    },
     async (request, reply) => {
       const q = request.query || {};
       sendBody(
@@ -181,9 +224,19 @@ export function registerLogsRoutes(app: RouteApp, context: RouteContext) {
     },
   );
 
+  registerTrafficStats(app, traffic);
+}
+
+function registerTrafficStats(app: RouteApp, traffic: TrafficStatsServiceLike) {
   app.get(
     '/api/v1/stats/traffic',
-    { schema: { querystring: TRAFFIC_QUERY, response: { 200: TRAFFIC_RESPONSE } } },
+    {
+      schema: { querystring: TRAFFIC_QUERY, response: { 200: TRAFFIC_RESPONSE } },
+      config: {
+        ai: LOGS_AI_DECLS.statsTraffic.ai,
+        aiReason: LOGS_AI_DECLS.statsTraffic.aiReason,
+      },
+    },
     async (request, reply) => {
       const q = request.query || {};
       sendData(

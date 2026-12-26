@@ -13,12 +13,15 @@ import { createB4Services } from './b4-services.js';
 import { createB5aServicesFromApp } from './b5a-services.js';
 import type { B5aAppOptions } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
+import { createMcpToolData } from '../modules/b5b/mcp/tool-data.js';
 import { createPublicContent } from '../modules/b6a/public/content.js';
 import { createPluginHostService, type PluginHostService } from '../modules/plugin-host/service.js';
 import { buildPluginHostNotify } from './plugin-host-notify.js';
 import { VERSION } from '../infra/config.js';
 import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
 import { createGatewayQuota } from '../modules/b5a/gateway/quota.js';
+import type { AiWorkbenchPort } from '../modules/ai-workbench/service.js';
+import { buildAiWorkbenchRuntime } from './ai-workbench-runtime.js';
 import type { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
 import type { PlatformDatabase } from '../types/db.js';
 
@@ -407,8 +410,7 @@ function buildB5aRuntime(
       notificationDelivery: runtime.notificationDelivery as B5aAppOptions['notificationDelivery'],
     },
     crypto: runtime.crypto || b3b.crypto,
-    settingsService: b3a.settingsService,
-    subscriptions: b3b.subscriptions,
+    // 批次 5：旧对话服务随旧助手下线（b5a 装配不再消费 settingsService/subscriptions）。
     loadHolidayCalendar: b3a.holidaysService
       ? () => b3a.holidaysService.loadHolidayCalendar()
       : null,
@@ -437,7 +439,13 @@ function buildB5bRuntimeFromOptions(
     notification: runtime.notificationDelivery,
     notificationsEnabled: true,
     auditWriter: b3a.auditWriter,
-    toolData: b5a.aiChat?.toolData ?? null,
+    // 内置 MCP 工具数据（批次 5 迁入 MCP 一侧）：组合根直接构建，缺依赖即启动失败（T25-01）。
+    toolData: createMcpToolData({
+      db,
+      runtime: b5a.runtime,
+      getSetting: runtime.b5aGetSetting ?? null,
+      subscriptions: b3b.subscriptions,
+    }),
     toolAssertSafeUrl: runtime.b5bToolAssertSafeUrl,
     publicUrl: buildB4PublicUrlSeam(runtime.b5bEnv ?? process.env),
     WebSocketImpl: runtime.b5bWebSocketImpl,
@@ -456,6 +464,7 @@ export interface RuntimeServices extends B3aPort {
   b5a: B5aPort;
   b5b: B5bPort;
   b6a: { publicContent: ReturnType<typeof createPublicContent> };
+  aiWorkbench: AiWorkbenchPort;
   notificationDelivery: unknown;
 }
 
@@ -523,6 +532,7 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
   };
   const b3c = buildB3cRuntime(runtime.db, runtime, () => b3b.subscriptions.reconcilePending());
   const pluginHost = buildPluginHostRuntime(runtime.db, runtime, b3a, b3b);
+  const aiWorkbench = buildAiWorkbenchRuntime(runtime.db, b3a, b3b, b3c, b4);
   return {
     ...b3a,
     pluginHost,
@@ -532,11 +542,13 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     b5a,
     b5b,
     b6a,
+    aiWorkbench,
     // 供 b6a 后台任务（监控状态变化/来源同步）复用同一通知派发 seam。
     notificationDelivery: runtime.notificationDelivery,
   };
 }
 
+/** AI 工作台运行时装配（Phase 1 批次 2）：配置读取点 / 审计写入器 / 只读工具分发器在此注入。 */
 export function splitAppOptions(options: Record<string, unknown>) {
   const rest = { ...options };
   const serviceOptions: RuntimeServiceOptions = {};

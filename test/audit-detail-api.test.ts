@@ -469,58 +469,69 @@ test('AI 模型密钥只记录状态，URL 与密钥不落审计', async () => {
 });
 
 async function updateAuditSettings() {
-  const settings = await api('/api/v1/settings', {
+  // 批次 5：三键走工作台配置端点（写 ai.config.updated 审计）；其余字段仍走通用设置。
+  const config = await api('/api/v1/ai-workbench/config', {
     method: 'PUT',
     body: {
       aiBaseUrl: 'https://api.example.com/v1',
       aiModel: 'settings-audit-model',
-      aiApiKey: 'sk-SETTINGS_SECRET_MARKER_ONE',
+      apiKey: 'sk-SETTINGS_SECRET_MARKER_ONE',
+    },
+  });
+  assert.equal(config.response.status, 200, config.text);
+  const settings = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: {
       publicBaseUrl: 'https://audit.example.com/base',
       logRetentionDays: '30',
+      aiWorkbenchRetentionDays: 120,
     },
   });
   assert.equal(settings.response.status, 200, settings.text);
   const rows = await auditRows();
+  const configDetail = latest(rows, 'ai.config.updated').detail;
   const settingsDetail = latest(rows, 'settings.update').detail;
   const settingsField = (field: string) => changeOf(settingsDetail.changes, field);
-  assert.equal(settingsField('aiModel').to, 'settings-audit-model');
   assert.equal(settingsField('publicBaseUrl').to, 'https://audit.example.com/base');
   assert.equal(settingsField('logRetentionDays').to, '30');
-  assert.equal(settingsField('aiApiKey').secret, true);
-  const aiKeyChange = settingsField('aiApiKey').change;
+  assert.equal(settingsField('aiWorkbenchRetentionDays').to, 120);
+  assert.equal(settingsField('aiWorkbenchRetentionDays').label, 'AI 工作台对话保留天数');
+  // 三键审计由配置端点写：地址掩码、密钥只记状态，不含明文。
+  const configField = (field: string) => changeOf(configDetail.changes, field);
+  assert.equal(configField('aiModel').to, 'settings-audit-model');
+  assert.equal(configField('aiBaseUrl').to, 'https://api.example.com/v1');
+  assert.equal(configField('aiApiKey').secret, true);
+  const aiKeyChange = configField('aiApiKey').change;
   assert.ok(aiKeyChange);
   assert.ok(['set', 'updated'].includes(aiKeyChange));
-  assert.equal(settingsDetail.aiKeyChanged, true);
-  assert.deepEqual(
-    settingsDetail.fields.sort(),
-    ['aiApiKey', 'aiBaseUrl', 'aiModel', 'logRetentionDays', 'publicBaseUrl'].sort(),
-  );
-  assertNoSecrets(settingsDetail, ['sk-SETTINGS_SECRET_MARKER_ONE', 'PUBLIC_URL_SECRET_MARKER']);
+  assert.equal(configDetail.aiKeyChanged, true);
+  assert.deepEqual(configDetail.fields.sort(), ['aiApiKey', 'aiBaseUrl', 'aiModel'].sort());
+  assertNoSecrets(configDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
+  assertNoSecrets(settingsDetail, ['PUBLIC_URL_SECRET_MARKER']);
 }
 
 async function updateAuditSettingsSameKey() {
-  const sameSettingsKey = await api('/api/v1/settings', {
+  const sameConfigKey = await api('/api/v1/ai-workbench/config', {
     method: 'PUT',
-    body: { aiApiKey: 'sk-SETTINGS_SECRET_MARKER_ONE', logRetentionDays: '31' },
+    body: { apiKey: 'sk-SETTINGS_SECRET_MARKER_ONE' },
   });
-  assert.equal(sameSettingsKey.response.status, 200, sameSettingsKey.text);
+  assert.equal(sameConfigKey.response.status, 200, sameConfigKey.text);
   const rows = await auditRows();
-  const sameSettingsDetail = latest(rows, 'settings.update').detail;
+  const sameConfigDetail = latest(rows, 'ai.config.updated').detail;
   // 相同密钥再次提交仍按“密钥已更新”记录，不写明文。
-  assert.equal(changeOf(sameSettingsDetail.changes, 'aiApiKey').secret, true);
-  assert.equal(changeOf(sameSettingsDetail.changes, 'logRetentionDays').to, '31');
-  assert.equal(sameSettingsDetail.aiKeyChanged, true);
-  assertNoSecrets(sameSettingsDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
+  assert.equal(changeOf(sameConfigDetail.changes, 'aiApiKey').secret, true);
+  assert.equal(sameConfigDetail.aiKeyChanged, true);
+  assertNoSecrets(sameConfigDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
 }
 
 async function clearAuditSettingsKey() {
-  const clearSettingsKey = await api('/api/v1/settings', {
+  const clearConfigKey = await api('/api/v1/ai-workbench/config', {
     method: 'PUT',
-    body: { aiApiKey: '' },
+    body: { clearKey: true, confirmClear: true },
   });
-  assert.equal(clearSettingsKey.response.status, 200, clearSettingsKey.text);
+  assert.equal(clearConfigKey.response.status, 200, clearConfigKey.text);
   const rows = await auditRows();
-  const clearDetail = latest(rows, 'settings.update').detail;
+  const clearDetail = latest(rows, 'ai.config.updated').detail;
   assert.equal(changeOf(clearDetail.changes, 'aiApiKey').change, 'cleared');
   assertNoSecrets(clearDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
 }

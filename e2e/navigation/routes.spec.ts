@@ -224,12 +224,12 @@ const routeCases: RouteCase[] = [
     navKey: '聚合',
   },
   {
-    name: 'AI 助手',
+    name: 'AI 工作台',
     hash: '#/ai',
     expectedHash: '#/ai',
     pageTestId: 'page-ai',
-    titleLabel: 'AI 助手',
-    navKey: 'AI',
+    titleLabel: 'AI 工作台',
+    navKey: 'AI 工作台',
   },
   {
     name: '监控（默认主机）',

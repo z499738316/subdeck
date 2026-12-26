@@ -15,6 +15,8 @@ import {
   aiModelRows,
 } from '../../../shared/ai/models.js';
 import { aiDefaultBillingUnit } from '../../../shared/ai/protocol/index.js';
+import { AI_USAGE_SCOPES, isAiUsageScope } from '../../../shared/ai/usage-scopes.js';
+import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../../b3b/service.js';
 import { aiView } from '../../b3b/service.js';
 import { readAiBudgetEnforcement } from '../settings.js';
@@ -31,6 +33,13 @@ export type UsageQuery = {
 };
 
 type BudgetValue = ReturnType<typeof normalizeAiBudget>['value'];
+/**
+ * 报表行 union（契约 AiUsageItem 三族形状）：
+ * - 预算族（aggregate/model/key）：全字段；
+ * - 工作台族（workbench，批次 4）：只含角色名与数值（inputTokens/outputTokens/requests），
+ *   cost=null 语义「未定价」（沿用全局三键配置，无定价行，01 §4.3）；
+ *   不带密钥与聚合字段——键不存在而非空串（T20-03）；无预算与限额字段。
+ */
 type ReportItem = {
   scope: string;
   scopeId: number;
@@ -38,28 +47,30 @@ type ReportItem = {
   period: string;
   periodKey: string;
   resetAt: string;
-  enabled: boolean;
-  active: boolean;
-  hardAction: string;
-  softPercent: number;
-  limits: { tokens: number | null; cost: number | null };
-  tokenBudgetApplicable: boolean;
-  tokensIn: number;
-  tokensOut: number;
-  tokens: number;
-  requests: number;
-  billableRequests: number;
-  characters: number;
-  audioSeconds: number;
-  images: number;
-  videoSeconds: number;
-  estimatedRequests: number;
-  cost: number;
-  costUnknown: number;
-  percent: number | null;
-  status: string;
-  lastAlertAt: string;
-  prediction: ReturnType<typeof computeBudgetPrediction>;
+  inputTokens?: number;
+  outputTokens?: number;
+  cost?: number | null;
+  enabled?: boolean;
+  active?: boolean;
+  hardAction?: string;
+  softPercent?: number;
+  limits?: { tokens: number | null; cost: number | null };
+  tokenBudgetApplicable?: boolean;
+  tokensIn?: number;
+  tokensOut?: number;
+  tokens?: number;
+  requests?: number;
+  billableRequests?: number;
+  characters?: number;
+  audioSeconds?: number;
+  images?: number;
+  videoSeconds?: number;
+  estimatedRequests?: number;
+  costUnknown?: number;
+  percent?: number | null;
+  status?: string;
+  lastAlertAt?: string;
+  prediction?: ReturnType<typeof computeBudgetPrediction>;
   aggregateId?: number;
   aggregateName?: string;
   keyId?: number;
@@ -74,6 +85,8 @@ type ReportMeta = {
   periodKey: string;
   resetAt: string;
   enforcement: boolean;
+  /** 当前周期工作台 token 合计（输入+输出），与 scope 无关（全部范围口径）。 */
+  workbenchTokens: number;
 };
 
 export type UsageReportPage = {
@@ -376,24 +389,95 @@ function reportItem(
   };
 }
 
-/** 全量报表（导出用）：不分页，保持与分页响应同一排序与口径。 */
+/** 工作台聚合行：ai_usage_counters（scope_type='workbench'）LEFT JOIN 角色名。 */
+interface WorkbenchReportRow extends AiUsageCounterRow {
+  scope_id: number;
+  agent_name: string | null;
+}
+
+/** workbench 行投影入参：计数行 + 当期周期键（resetAt 与预算族同一口径）。 */
+interface WorkbenchRowInput {
+  rows: WorkbenchReportRow[];
+  periodType: string;
+  resetAtMs: number;
+}
+
+/**
+ * 工作台范围聚合行（批次 4，01 §4.3）：只列本周期有计数器的角色；
+ * 角色已删除时名称回退为 `#<角色编号>`；行内只有角色名与数值，
+ * cost 恒为 null（未定价），不带密钥/聚合/预算字段。
+ */
+function workbenchRows({ rows, periodType, resetAtMs }: WorkbenchRowInput): ReportItem[] {
+  return rows.map((row) => {
+    const usage = usageFromRow(row);
+    return {
+      scope: 'workbench',
+      scopeId: Number(row.scope_id),
+      name: String(row.agent_name || `#${Number(row.scope_id)}`),
+      period: periodType,
+      periodKey: String(row.period_key),
+      resetAt: new Date(resetAtMs).toISOString(),
+      inputTokens: usage.tokensIn,
+      outputTokens: usage.tokensOut,
+      requests: usage.requests,
+      cost: null,
+    };
+  });
+}
+
+/** 当前周期工作台 token 合计（输入+输出）：meta.workbenchTokens（全部范围口径）。 */
+function workbenchTokensOf(db: PlatformDatabase, periodType: string, rangeKey: string): number {
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(tokens_in + tokens_out), 0) AS total
+         FROM ai_usage_counters
+        WHERE scope_type = 'workbench' AND period_type = ? AND period_key = ?`,
+    )
+    .get(String(periodType), String(rangeKey)) as { total?: unknown };
+  return finiteNonNegative(row?.total);
+}
+
+/**
+ * 全量报表（导出用）：不分页，保持与分页响应同一排序与口径。
+ * scope fail-closed：未知值一律 422（T20-01，删除旧三元回落——未知值静默按
+ * aggregate 出数曾让导出与页面口径脱节）。
+ */
 function buildReport(
   db: PlatformDatabase,
   query: UsageQuery,
   now: number,
 ): { items: ReportItem[]; meta: ReportMeta } {
-  const scopeType = query.scope === 'model' ? 'model' : query.scope === 'key' ? 'key' : 'aggregate';
+  if (query.scope !== undefined && !isAiUsageScope(query.scope)) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: [{ path: 'query.scope', message: `scope 仅支持 ${AI_USAGE_SCOPES.join('、')}` }],
+    });
+  }
+  const scopeType = query.scope === undefined ? 'aggregate' : String(query.scope);
   const periodType = query.period === 'month' ? 'month' : 'day';
   const enforcement = readAiBudgetEnforcement(db);
-  const list =
-    scopeType === 'model'
-      ? configuredModels(db)
-      : scopeType === 'key'
-        ? configuredKeys(db)
-        : configuredAggregates(db);
-  const items = list.map((item) => reportItem(db, item, periodType, now, enforcement));
-  items.sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name));
   const range = budgetPeriodRange(periodType, now);
+  let items: ReportItem[];
+  if (scopeType === 'workbench') {
+    const rows = db
+      .prepare(
+        `SELECT c.*, a.name AS agent_name
+           FROM ai_usage_counters c
+           LEFT JOIN ai_workbench_agents a ON a.id = c.scope_id
+          WHERE c.scope_type = 'workbench' AND c.period_type = ? AND c.period_key = ?`,
+      )
+      .all(String(periodType), String(range.key)) as WorkbenchReportRow[];
+    items = workbenchRows({ rows, periodType, resetAtMs: range.resetAtMs });
+  } else {
+    const list =
+      scopeType === 'model'
+        ? configuredModels(db)
+        : scopeType === 'key'
+          ? configuredKeys(db)
+          : configuredAggregates(db);
+    items = list.map((item) => reportItem(db, item, periodType, now, enforcement));
+  }
+  items.sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name));
   return {
     items,
     meta: {
@@ -402,6 +486,7 @@ function buildReport(
       periodKey: range.key,
       resetAt: new Date(range.resetAtMs).toISOString(),
       enforcement,
+      workbenchTokens: workbenchTokensOf(db, periodType, range.key),
     },
   };
 }

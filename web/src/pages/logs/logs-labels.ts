@@ -103,7 +103,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'resource.duplicate': '复制资源',
   'resource.import': '导入资源内容',
   'ai.key_reveal': '查看 AI 密钥',
-  'ai.chat': 'AI 助手对话',
+  // 批次 5：写入点随旧助手下线删除；标签保留供历史记录显示（AC-11/T24-04）。
+  'ai.chat': '旧版 AI 对话',
   'resource.ai_budget_update': '更新 AI 预算',
   'resource.ai_upstream_key_create': '新增上游密钥',
   'resource.ai_upstream_key_update': '更新上游密钥',

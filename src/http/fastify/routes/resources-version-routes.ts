@@ -89,6 +89,7 @@ interface RouteApp {
 interface VersionRoute {
   method: 'get' | 'post';
   path: string;
+  config?: Record<string, unknown>;
   schema: Record<string, unknown>;
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
 }
@@ -164,6 +165,7 @@ async function handleRestore(context: RouteContext, request: RouteRequest, reply
 
 const VERSION_ROUTES: VersionRoute[] = [
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/resources/:id/versions',
     schema: {
@@ -174,6 +176,7 @@ const VERSION_ROUTES: VersionRoute[] = [
     handler: handleVersions,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/resources/:id/versions/diff',
     schema: {
@@ -184,6 +187,7 @@ const VERSION_ROUTES: VersionRoute[] = [
     handler: handleDiff,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'post',
     path: '/api/v1/resources/:id/versions/:versionId/actions/restore',
     schema: {
@@ -198,8 +202,10 @@ const VERSION_ROUTES: VersionRoute[] = [
 
 export function registerResourceVersionRoutes(app: RouteApp, context: RouteContext) {
   for (const route of VERSION_ROUTES) {
-    app[route.method](route.path, { schema: route.schema }, (request, reply) =>
-      route.handler(context, request, reply),
+    app[route.method](
+      route.path,
+      { ...(route.config ? { config: route.config } : {}), schema: route.schema },
+      (request, reply) => route.handler(context, request, reply),
     );
   }
 }

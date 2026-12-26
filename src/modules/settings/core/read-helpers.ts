@@ -6,6 +6,9 @@ import {
   AI_THINKING_MIN_MAX_TOKENS_DEFAULT,
   AI_THINKING_MODES,
   AI_THINKING_OVERRIDES,
+  AI_WORKBENCH_RETENTION_DAYS_DEFAULT,
+  AI_WORKBENCH_RETENTION_DAYS_MAX,
+  AI_WORKBENCH_RETENTION_DAYS_MIN,
   BOOK_SOURCE_CHECK_INTERVAL_DEFAULT,
   BOOK_SOURCE_CHECK_INTERVAL_HOURS,
   CHECK_EXPIRE_DAYS_DEFAULT,
@@ -49,6 +52,20 @@ export function readStoredLogRetentionDays(getSetting: GetSetting) {
 export function readLogRetentionDays(getSetting: GetSetting) {
   const stored = parseLogRetentionDays(getSetting('log_retention_days', ''));
   return stored === null ? LOG_RETENTION_DAYS_DEFAULT : stored;
+}
+
+/**
+ * AI 工作台对话保留天数（批次 4）：settings 键 ai_workbench_retention_days。
+ * 读取侧越界 / 非法 / 缺失回落默认 90（与日志保留期同口径），绝不解释为 0。
+ * 视图投影（getSettingsForClient）由设置读写契约扩展方接线；清理调度经服务方法读取。
+ */
+export function readAiWorkbenchRetentionDays(getSetting: GetSetting): number {
+  const stored = parseBoundedInt(
+    getSetting('ai_workbench_retention_days', ''),
+    AI_WORKBENCH_RETENTION_DAYS_MIN,
+    AI_WORKBENCH_RETENTION_DAYS_MAX,
+  );
+  return stored === null ? AI_WORKBENCH_RETENTION_DAYS_DEFAULT : stored;
 }
 
 export function readCheckSettings(getSetting: GetSetting) {
@@ -187,19 +204,28 @@ export function readAiConfig({ getSetting, decryptSecret }: SettingsClientContex
   };
 }
 
-export function getSettingsForClient(ctx: SettingsClientContext) {
-  const { getSetting, maskSecret } = ctx;
+/** 工作台模型配置专用投影（批次 5，T25-05）：四字段，解密只发生在此处。 */
+export function readAiWorkbenchConfigView(ctx: SettingsClientContext) {
   const ai = readAiConfig(ctx);
   return {
     aiBaseUrl: ai.baseUrl,
     aiModel: ai.model,
     aiApiKeySet: Boolean(ai.apiKey),
-    aiApiKeyMask: maskSecret(ai.apiKey),
+    aiApiKeyMask: ctx.maskSecret(ai.apiKey),
+  };
+}
+
+export function getSettingsForClient(ctx: SettingsClientContext) {
+  const { getSetting } = ctx;
+  // 批次 5（T25-05）：通用设置视图不再含模型三键四字段，也不再为掩码解密上游密钥；
+  // 专用 AI 配置投影见 readAiWorkbenchConfigView（工作台配置端点唯一消费方）。
+  return {
     aiThinkingOverride: readAiThinkingOverride(getSetting),
     aiThinkingMode: readStoredAiThinkingMode(getSetting),
     aiThinkingMinMaxTokens: readStoredAiThinkingMinMaxTokens(getSetting),
     aiBudgetEnforcement: getSetting('ai_budget_enforcement', '1') !== '0',
     logRetentionDays: readStoredLogRetentionDays(getSetting),
+    aiWorkbenchRetentionDays: readAiWorkbenchRetentionDays(getSetting),
     publicBaseUrl: getSetting('public_base_url', ''),
     icpNumber: normalizeFilingNumber(getSetting('icp_number', '')),
     policeNumber: normalizeFilingNumber(getSetting('police_number', '')),

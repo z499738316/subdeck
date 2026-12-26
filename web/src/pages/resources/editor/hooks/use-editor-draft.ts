@@ -18,13 +18,6 @@ export function useEditorDraft(
     setDraft(readMemoryDraft(resourceId));
   }, [resourceId]);
   React.useEffect(() => {
-    const pending = readMemoryDraft(resourceId);
-    if (!pending?.autoApply) return;
-    setContent(pending.content);
-    clearMemoryDraft(resourceId);
-    setDraft(null);
-  }, [resourceId, setContent]);
-  React.useEffect(() => {
     if (dirty) saveMemoryDraft(resourceId, content);
     else clearMemoryDraft(resourceId);
   }, [dirty, content, resourceId]);

@@ -42,7 +42,6 @@ const REQUIRED_EXPORTS: Record<string, string[]> = {
   'web/src/pages/monitor/services/monitor-heartbeat.tsx': ['MonitorHeartbeat'],
   'web/src/pages/settings/appearance/password-panel.tsx': ['PasswordPanel'],
   'web/src/pages/login/login-forms.tsx': ['LoginPanel', 'LoginForm', 'SetupForm'],
-  'web/src/pages/ai/ai-action-card.tsx': ['AiActionCard'],
 };
 
 // 与 scripts/check-size.ts#isRenderFunction 同口径：名字以 render 开头，或 .tsx 中大驼峰。
@@ -181,7 +180,7 @@ test('五组关键组件导出仍在（每组 ≥2，AC-04）', () => {
       'web/src/pages/mcp/',
       'web/src/pages/monitor/services/',
     ],
-    aiLogsLoginApp: ['web/src/pages/ai/', 'web/src/pages/login/'],
+    aiLogsLoginApp: ['web/src/pages/login/'],
   };
   for (const [group, prefixes] of Object.entries(groups)) {
     const files = Object.keys(REQUIRED_EXPORTS).filter((rel) =>

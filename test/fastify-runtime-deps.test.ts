@@ -414,6 +414,15 @@ const B5A_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/b5a/gateway/body.ts', ['node:stream']],
 ];
 
+// 批次 5：ai-workbench 入表时同步登记其既有 node 内置 import（逐文件，T7-06 口径）。
+const AI_WORKBENCH_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/ai-workbench/runtime/prompts.ts', ['node:crypto']],
+  ['src/modules/ai-workbench/registry.ts', ['node:crypto']],
+  ['src/modules/ai-workbench/proposals/state.ts', ['node:crypto']],
+  ['src/modules/ai-workbench/proposals/audit.ts', ['node:crypto']],
+  ['src/modules/ai-workbench/knowledge/builder.ts', ['node:crypto', 'node:fs', 'node:path']],
+];
+
 const PLUGIN_HOST_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/plugin-host/archive-tar.ts', ['node:fs', 'node:stream', 'node:zlib']],
   ['src/modules/plugin-host/archive-zip.ts', ['node:fs', 'node:path', 'node:zlib']],
@@ -442,7 +451,7 @@ const PLUGIN_HOST_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/plugin-host/token-store.ts', ['node:crypto']],
 ];
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（531）。
+// 批次 4a–10h + 批次 5（旧助手删除与迁移）：modules 迁移目录与总数。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -451,13 +460,17 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 152],
+  // 批次 6：新增 rules-audit.ts（+1）。
+  ['b3b', 151],
   ['b3c', 53],
-  ['b5a', 10],
-  ['b5b', 52],
-  ['b6a', 25],
-  ['ai-gateway', 65],
-  ['ai-assistant', 8],
+  // 批次 5：b5a/ai-chat 2 个随旧助手删除（10 → 8）；tool-data 迁入 b5b/mcp（52 → 53）。
+  ['b5a', 8],
+  ['b5b', 53],
+  ['b6a', 26],
+  // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
+  ['ai-gateway', 66],
+  // 批次 5：ai-assistant 目录删除；ai-workbench（批次 1–4 65 个 + 迁入 2 个）入表。
+  ['ai-workbench', 66],
   ['ai-tools', 42],
   ['backup', 19],
   ['tvbox', 17],
@@ -568,6 +581,7 @@ const MONITOR_BATCH_NODE_IMPORTS: Array<[string, string[]]> = [
 const VM_METRICS_PROCESS_ENV = ['src/modules/vm-metrics/config.ts'];
 const EXTRA_NODE_IMPORTS = [
   ...PLUGIN_HOST_NODE_IMPORTS,
+  ...AI_WORKBENCH_NODE_IMPORTS,
   ...BACKUP_NODE_IMPORTS,
   ...TVBOX_NODE_IMPORTS,
   ...MONITOR_BATCH_NODE_IMPORTS,
@@ -575,65 +589,73 @@ const EXTRA_NODE_IMPORTS = [
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 递归 25 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
+// modules 既有 node:* 导入逐文件登记（批次 4a 起累积；批次 6 无新增——rules-audit 为纯本地计算无 node 内置）。
+const NODE_IMPORTS_BY_FILE = new Map([
+  ['src/modules/auth/core/session-store.ts', ['node:crypto']],
+  ['src/modules/auth/core/totp.ts', ['node:crypto']],
+  ['src/modules/auth/core/two-factor.ts', ['node:crypto']],
+  ['src/modules/auth/core/service.ts', ['node:fs', 'node:path']],
+  ['src/modules/auth/pat/format.ts', ['node:crypto']],
+  ['src/modules/b4/agent/assets.ts', ['node:crypto', 'node:fs', 'node:path']],
+  ['src/modules/b4/hosts/service.ts', ['node:fs']],
+  ['src/modules/b4/status-page/service.ts', ['node:crypto']],
+  // 批次 5b：b3b 既有 node 内置逐文件登记（node:net 只在 subscriptions/input.ts 放行）。
+  ['src/modules/b3b/crypto.ts', ['node:crypto']],
+  ['src/modules/b3b/subscription-id.ts', ['node:crypto']],
+  ['src/modules/b3b/notifications/delivery/request.ts', ['node:crypto']],
+  ['src/modules/b3b/subscriptions/input.ts', ['node:net']],
+  ['src/modules/b3b/subscriptions/host-model.ts', ['node:crypto']],
+  // 批次 5c：aggregates 3 处既有 node:crypto 逐文件登记。
+  ['src/modules/b3b/aggregates/access-keys/auth.ts', ['node:crypto']],
+  ['src/modules/b3b/aggregates/content.ts', ['node:crypto']],
+  ['src/modules/b3b/aggregates/normalize.ts', ['node:crypto']],
+  // 批次 5d：node-stats/sequence.ts 的成员序列指纹（sha256）既有 node:crypto。
+  ['src/modules/b3b/aggregates/node-stats/sequence.ts', ['node:crypto']],
+  // 批次 5f：版本 payload 的 sha256（既有导入，逐文件登记，不全局放行）。
+  ['src/modules/b3b/resources/versions/payload.ts', ['node:crypto']],
+  // 批次 5h：b3c 仅两处既有 node 内置（regex 把 node:dns/promises 截为 node:dns），逐文件登记。
+  ['src/modules/b3c/hash.ts', ['node:crypto']],
+  ['src/modules/b3c/safe-url.ts', ['node:dns/promises', 'node:dns']],
+  ...B5A_GATEWAY_NODE_IMPORTS,
+  // 批次 6b：b5b/mcp 顶层仅两处既有 node 内置（逐文件登记，不全局放行）。
+  ['src/modules/b5b/mcp/token-service.ts', ['node:crypto']],
+  ['src/modules/b5b/mcp/normalize-validation.ts', ['node:fs', 'node:net', 'node:path']],
+  // 批次 6c：gateway/upstream 仅两处既有 node 内置（逐文件登记，不全局放行）。
+  ['src/modules/b5b/mcp/upstream/index.ts', ['node:child_process']],
+  ['src/modules/b5b/mcp/upstream/session-stdio.ts', ['node:fs', 'node:path']],
+  ['src/modules/b6a/lifecycle.ts', ['node:fs']],
+  ...AI_GATEWAY_NODE_IMPORTS,
+  ...AI_WORKBENCH_NODE_IMPORTS,
+  ['src/modules/b6a/public/util.ts', ['node:crypto']],
+  ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
+  ...EXTRA_NODE_IMPORTS,
+]);
+
+// modules 侧 process.env 白名单：只有 auth/settings 的 3 处与 b3b substore-client 的 SUBSTORE_API_URL 读取（既有默认），其余一律禁止。
+const PROCESS_ENV_ALLOWED = new Set([
+  'src/modules/auth/core/service.ts',
+  'src/modules/settings/core/read-service.ts',
+  'src/modules/settings/core/service.ts',
+  'src/modules/b3b/substore-client.ts',
+  // 批次 6a：b5a 仅 runtime 的 thinking 两键（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）。
+  'src/modules/b5a/gateway/runtime.ts',
+  // 批次 6c：b5b/mcp/upstream/session-stdio 的既有 TZ（1 处）。
+  'src/modules/b5b/mcp/upstream/session-stdio.ts',
+  ...['src/modules/b6a/lifecycle.ts', 'src/modules/b6a/tasks.ts'],
+  // 批次 5：旧助手 budgets（SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED）随目录删除，白名单条目移除。
+  ...[...BACKUP_PROCESS_ENV, ...VM_METRICS_PROCESS_ENV],
+]);
+
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 26 + ai-gateway 62 + ai-workbench 66 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
-  // 164 文件只有 auth/settings 的 3 处与 b3b substore-client 的 SUBSTORE_API_URL 读取 process.env（既有默认），其余一律禁止。
-  const processEnvAllowed = new Set([
-    'src/modules/auth/core/service.ts',
-    'src/modules/settings/core/read-service.ts',
-    'src/modules/settings/core/service.ts',
-    'src/modules/b3b/substore-client.ts',
-    // 批次 6a：b5a 仅 runtime 的 thinking 两键（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）。
-    'src/modules/b5a/gateway/runtime.ts',
-    // 批次 6c：b5b/mcp/upstream/session-stdio 的既有 TZ（1 处）。
-    'src/modules/b5b/mcp/upstream/session-stdio.ts',
-    ...['src/modules/b6a/lifecycle.ts', 'src/modules/b6a/tasks.ts'],
-    'src/modules/ai-assistant/budgets.ts', // 批次 10d：既有 SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED 读取
-    ...[...BACKUP_PROCESS_ENV, ...VM_METRICS_PROCESS_ENV],
-  ]);
-  const nodeImportsByFile = new Map([
-    ['src/modules/auth/core/session-store.ts', ['node:crypto']],
-    ['src/modules/auth/core/totp.ts', ['node:crypto']],
-    ['src/modules/auth/core/two-factor.ts', ['node:crypto']],
-    ['src/modules/auth/core/service.ts', ['node:fs', 'node:path']],
-    ['src/modules/auth/pat/format.ts', ['node:crypto']],
-    ['src/modules/b4/agent/assets.ts', ['node:crypto', 'node:fs', 'node:path']],
-    ['src/modules/b4/hosts/service.ts', ['node:fs']],
-    ['src/modules/b4/status-page/service.ts', ['node:crypto']],
-    // 批次 5b：b3b 既有 node 内置逐文件登记（node:net 只在 subscriptions/input.ts 放行）。
-    ['src/modules/b3b/crypto.ts', ['node:crypto']],
-    ['src/modules/b3b/subscription-id.ts', ['node:crypto']],
-    ['src/modules/b3b/notifications/delivery/request.ts', ['node:crypto']],
-    ['src/modules/b3b/subscriptions/input.ts', ['node:net']],
-    ['src/modules/b3b/subscriptions/host-model.ts', ['node:crypto']],
-    // 批次 5c：aggregates 3 处既有 node:crypto 逐文件登记。
-    ['src/modules/b3b/aggregates/access-keys/auth.ts', ['node:crypto']],
-    ['src/modules/b3b/aggregates/content.ts', ['node:crypto']],
-    ['src/modules/b3b/aggregates/normalize.ts', ['node:crypto']],
-    // 批次 5d：node-stats/sequence.ts 的成员序列指纹（sha256）既有 node:crypto。
-    ['src/modules/b3b/aggregates/node-stats/sequence.ts', ['node:crypto']],
-    // 批次 5f：版本 payload 的 sha256（既有导入，逐文件登记，不全局放行）。
-    ['src/modules/b3b/resources/versions/payload.ts', ['node:crypto']],
-    // 批次 5h：b3c 仅两处既有 node 内置（regex 把 node:dns/promises 截为 node:dns），逐文件登记。
-    ['src/modules/b3c/hash.ts', ['node:crypto']],
-    ['src/modules/b3c/safe-url.ts', ['node:dns/promises', 'node:dns']],
-    ...B5A_GATEWAY_NODE_IMPORTS,
-    // 批次 6b：b5b/mcp 顶层仅两处既有 node 内置（逐文件登记，不全局放行）。
-    ['src/modules/b5b/mcp/token-service.ts', ['node:crypto']],
-    ['src/modules/b5b/mcp/normalize-validation.ts', ['node:fs', 'node:net', 'node:path']],
-    // 批次 6c：gateway/upstream 仅两处既有 node 内置（逐文件登记，不全局放行）。
-    ['src/modules/b5b/mcp/upstream/index.ts', ['node:child_process']],
-    ['src/modules/b5b/mcp/upstream/session-stdio.ts', ['node:fs', 'node:path']],
-    ['src/modules/b6a/lifecycle.ts', ['node:fs']],
-    ...AI_GATEWAY_NODE_IMPORTS,
-    ['src/modules/b6a/public/util.ts', ['node:crypto']],
-    ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
-    ...EXTRA_NODE_IMPORTS,
-  ]);
-  const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 652, '652 个 modules .ts 必须全部纳入运行时依赖扫描');
+  const scanned = assertModules4aRuntimeDeps(runtime, PROCESS_ENV_ALLOWED, NODE_IMPORTS_BY_FILE);
+  assert.equal(
+    scanned.length,
+    710,
+    '710 个 modules .ts 必须全部纳入运行时依赖扫描（批次 6 +rules-audit）',
+  );
 });
 
 test('依赖治理负向自测：未声明/devDependency 运行时 import 与 lockfile 不一致必须拒绝', () => {

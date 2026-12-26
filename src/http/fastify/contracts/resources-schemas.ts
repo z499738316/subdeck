@@ -171,9 +171,17 @@ export const RESOURCE_VALIDATION_QUERY = {
   additionalProperties: false,
   properties: {
     ...PAGINATION_QUERY.properties,
+    // 批次 5（裁决 5 / T26-01）：HTTP 端点仍接受既有 q（行为零改动）；
+    // 能力声明入参不含 q（见 ai-workbench/tools/schemas.ts validate_resource）。
     q: str({ maxLength: 100 }),
   },
 };
+
+// 批次 6（01 §4.1 #1）：规则审计只收资源编号；能力声明入参同源（analyze_mihomo_rules）。
+export const RESOURCE_RULES_AUDIT_QUERY = obj(
+  { resourceId: int({ minimum: 1, maximum: 999999999999 }) },
+  ['resourceId'],
+);
 
 export const RULE_FORMAT_PREVIEW_QUERY = obj(
   {

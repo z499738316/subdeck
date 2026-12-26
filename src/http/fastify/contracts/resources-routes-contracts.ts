@@ -1,10 +1,75 @@
-/* B3b resources 路由 registry（纯常量；schema 名称由 resources-contracts 导出）。 */
+/*
+ * B3b resources 路由 registry（纯常量；schema 名称由 resources-contracts 导出）。
+ * 首批 AI 能力声明常量在本文件导出，契约条目与路由 config 共用同一份。
+ */
+import { writeDecl } from './ai-workbench-write-decls.js';
+
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+} from '../../../modules/ai-workbench/tools/schemas.js';
+
+const READ_ONLY_REASON = '只读业务查询：不含凭据与出站地址，出参经白名单投影后开放';
+
+type AiCapability = {
+  tool: string;
+  description: string;
+  risk: 'read';
+  inputSchema: Record<string, unknown>;
+};
+type AiDeclEntry = { ai: AiCapability; aiReason: string };
+export const RESOURCES_AI_DECLS: Record<
+  'resourcesList' | 'resourcesGet' | 'resourcesValidation' | 'resourcesRulesAudit',
+  AiDeclEntry
+> = {
+  resourcesList: {
+    ai: {
+      tool: 'list_resources',
+      description: TOOL_DESCRIPTIONS.list_resources,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.list_resources,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  resourcesValidation: {
+    ai: {
+      tool: 'validate_resource',
+      description: TOOL_DESCRIPTIONS.validate_resource,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.validate_resource,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  resourcesRulesAudit: {
+    ai: {
+      // 批次 6（01 §4.1 #1）：规则审计只读能力——入参只收资源编号，审计范围限定
+      // 规则类资源；出参不含规则原文、来源地址与公开路径。
+      tool: 'analyze_mihomo_rules',
+      description: TOOL_DESCRIPTIONS.analyze_mihomo_rules,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.analyze_mihomo_rules,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  resourcesGet: {
+    ai: {
+      tool: 'get_resource',
+      description: TOOL_DESCRIPTIONS.get_resource,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.get_resource,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+};
+
 const WRITE_ERRORS = [401, 403, 404, 405, 409, 413, 415, 422, 500];
 export const ROUTES = Object.freeze([
   {
     method: 'GET',
     path: '/api/v1/resources',
     operationId: 'resourcesList',
+    ai: RESOURCES_AI_DECLS.resourcesList.ai,
+    aiReason: RESOURCES_AI_DECLS.resourcesList.aiReason,
     summary: '资源列表',
     query: 'ResourcesListQuery',
     success: { status: 200, schema: 'ResourceListResponse' },
@@ -14,15 +79,34 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/resources/validation',
     operationId: 'resourcesValidation',
+    // 批次 5（AC-01 / 裁决 5）：登记为只读能力 validate_resource——声明与工具表
+    // 同源；入参不含关键词，出参不含资源内容、地址与 AI 模型行。
+    ai: RESOURCES_AI_DECLS.resourcesValidation.ai,
+    aiReason: RESOURCES_AI_DECLS.resourcesValidation.aiReason,
     summary: '资源校验',
     query: 'ResourceValidationQuery',
     success: { status: 200, schema: 'ResourceValidationResponse' },
     errors: [401, 403, 405, 422, 500],
   },
   {
+    method: 'GET',
+    path: '/api/v1/resources/rules-audit',
+    operationId: 'resourcesRulesAudit',
+    // 批次 6（01 §4.1 #1）：登记为只读能力 analyze_mihomo_rules——声明与工具表
+    // 同源；入参只收资源编号，出参不含规则原文、来源地址与公开路径。
+    ai: RESOURCES_AI_DECLS.resourcesRulesAudit.ai,
+    aiReason: RESOURCES_AI_DECLS.resourcesRulesAudit.aiReason,
+    summary: '规则审计',
+    query: 'ResourceRulesAuditQuery',
+    success: { status: 200, schema: 'ResourceRulesAuditResponse' },
+    errors: [401, 403, 405, 422, 500],
+  },
+  {
     method: 'POST',
     path: '/api/v1/resources',
     operationId: 'resourcesCreate',
+    ai: writeDecl('resourcesCreate').ai,
+    aiReason: writeDecl('resourcesCreate').aiReason,
     summary: '创建资源',
     query: 'EmptyQuery',
     body: 'ResourceCreate',
@@ -33,6 +117,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/import',
     operationId: 'resourcesImport',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '导入资源预览',
     query: 'EmptyQuery',
     body: 'ResourceImportRequest',
@@ -43,6 +129,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/rule-formats/preview',
     operationId: 'resourcesRuleFormatPreview',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '规则格式预览',
     query: 'ResourceRuleFormatQuery',
     success: { status: 200, schema: 'RuleFormatPreviewResponse' },
@@ -52,6 +140,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/resources/:id',
     operationId: 'resourcesGet',
+    ai: RESOURCES_AI_DECLS.resourcesGet.ai,
+    aiReason: RESOURCES_AI_DECLS.resourcesGet.aiReason,
     summary: '资源详情',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -62,6 +152,8 @@ export const ROUTES = Object.freeze([
     method: 'PUT',
     path: '/api/v1/resources/:id',
     operationId: 'resourcesUpdate',
+    ai: writeDecl('resourcesUpdate').ai,
+    aiReason: writeDecl('resourcesUpdate').aiReason,
     summary: '更新资源',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -73,6 +165,8 @@ export const ROUTES = Object.freeze([
     method: 'DELETE',
     path: '/api/v1/resources/:id',
     operationId: 'resourcesDelete',
+    ai: writeDecl('resourcesDelete').ai,
+    aiReason: writeDecl('resourcesDelete').aiReason,
     summary: '删除资源',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -83,6 +177,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/duplicate',
     operationId: 'resourcesDuplicate',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '复制资源',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -94,6 +190,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/resources/:id/availability',
     operationId: 'resourcesAvailability',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: 'AI 模型可用性',
     query: 'ResourceAvailabilityQuery',
     params: 'ResourceIdParams',
@@ -104,6 +202,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/actions/sync',
     operationId: 'resourcesSync',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '从来源同步',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -115,6 +215,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/resources/:id/versions',
     operationId: 'resourcesVersions',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '资源版本列表',
     query: 'ResourceVersionsQuery',
     params: 'ResourceIdParams',
@@ -125,6 +227,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/resources/:id/versions/diff',
     operationId: 'resourcesVersionDiff',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '资源版本差异',
     query: 'ResourceVersionDiffQuery',
     params: 'ResourceIdParams',
@@ -135,6 +239,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/versions/:versionId/actions/restore',
     operationId: 'resourcesVersionRestore',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '恢复资源版本',
     query: 'EmptyQuery',
     params: 'ResourceVersionParams',
@@ -146,6 +252,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/secrets/ai-key/reveal',
     operationId: 'resourcesRevealAiKey',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '读取 AI Key（审计）',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -157,6 +265,8 @@ export const ROUTES = Object.freeze([
     method: 'GET',
     path: '/api/v1/resources/:id/ai-upstream-keys',
     operationId: 'resourcesUpstreamKeys',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '上游密钥列表',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -167,6 +277,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/ai-upstream-keys',
     operationId: 'resourcesUpstreamKeyCreate',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '新增上游密钥',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -178,6 +290,8 @@ export const ROUTES = Object.freeze([
     method: 'PUT',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
     operationId: 'resourcesUpstreamKeyUpdate',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '更新上游密钥',
     query: 'EmptyQuery',
     params: 'ResourceKeyParams',
@@ -189,6 +303,8 @@ export const ROUTES = Object.freeze([
     method: 'DELETE',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
     operationId: 'resourcesUpstreamKeyDelete',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '删除上游密钥',
     query: 'EmptyQuery',
     params: 'ResourceKeyParams',
@@ -199,6 +315,8 @@ export const ROUTES = Object.freeze([
     method: 'PUT',
     path: '/api/v1/resources/:id/ai-upstream-keys/order',
     operationId: 'resourcesUpstreamKeyOrder',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '上游密钥排序',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -210,6 +328,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test',
     operationId: 'resourcesUpstreamKeyTest',
+    ai: false,
+    aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
     summary: '测试上游密钥',
     query: 'EmptyQuery',
     params: 'ResourceKeyParams',
@@ -221,6 +341,8 @@ export const ROUTES = Object.freeze([
     method: 'PUT',
     path: '/api/v1/resources/:id/tvbox-templates',
     operationId: 'resourcesTvboxTemplatesUpdate',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '更新 TVBox 模板',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',
@@ -232,6 +354,8 @@ export const ROUTES = Object.freeze([
     method: 'POST',
     path: '/api/v1/resources/:id/tvbox-templates/preview',
     operationId: 'resourcesTvboxTemplatesPreview',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '预览 TVBox 模板',
     query: 'EmptyQuery',
     params: 'ResourceIdParams',

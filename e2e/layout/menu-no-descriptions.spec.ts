@@ -6,14 +6,14 @@ import { expectNoPageOverflow, gotoHash, loginApi, themeInitScript } from '../he
  * - 左侧主菜单桌面展开：每项只有名称 + 计数，无第二行说明；5 个分组标题保留；
  * - 收起 rail：tooltip 只含「名称 · 计数」，无说明；
  * - 移动端底栏：短名，无说明；
- * - 设置页二级菜单：每项只有名称（4.26.0 起 7 分区）。
+ * - 设置页二级菜单：每项只有名称（4.26.0 起 7 分区；批次 4 起新增 AI 工作台共 8 分区）。
  * 使用临时 DATA_DIR + 真实后端；只读，不创建数据。
  */
 
 const NAV_LABELS: [string, string][] = [
   ['resources', '资源'],
   ['aggregates', '聚合'],
-  ['ai', 'AI 助手'],
+  ['ai', 'AI 工作台'],
   ['monitor', '监控'],
   ['logs', '统计与日志'],
   ['plugins', '插件管理'],
@@ -22,12 +22,13 @@ const NAV_LABELS: [string, string][] = [
 
 const GROUP_LABELS = ['资源与聚合', 'AI', '运行', '扩展', '系统'];
 
-// 4.26.0 起设置页「插件」（L1）分区移除，二级菜单为 7 项；侧栏「插件管理」属 L2 扩展入口（见 NAV_LABELS）。
+// 4.26.0 起设置页「插件」（L1）分区移除；批次 4 起新增「AI 工作台」分区（8 项）；侧栏「插件管理」属 L2 扩展入口（见 NAV_LABELS）。
 const SETTINGS_LABELS = [
   '服务与集成',
   '通知',
   'AI 计费',
   'AI 预算',
+  'AI 工作台',
   '访问令牌',
   '外观与安全',
   '关于',
