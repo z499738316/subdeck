@@ -41,7 +41,7 @@ jobs:
       - run: npm run format:check:all
       # skip 基线与源码条件跳过一致（未登记跳过/过期基线失败），与默认门禁同源。
       - run: npm run check:skip-baseline
-      # 冻结期规则：不依赖 gate:dev 复用，静态检查阶段显式执行。
+      # 全仓禁新增 JS：2026-12-15 冻结解除后保留为长期静态门禁，不依赖 gate:dev 复用。
       - run: npm run check:no-new-js
 
   backend-test:

@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 // 私有 main → public-snapshot 同步检查/脚本：默认只读 dry-run，不创建分支/commit、不推送、不改工作区。
 // 写/推送必须显式 --write --confirm <branch>（与 --branch 完全一致），默认拒绝；绝不 force-push。
+// 写入前自动为公开子集重算 .quality/structure-baseline.json（把候选树物化到临时目录，
+// 复用 scripts/check-structure-baseline.ts 的 --write/--check --root），
+// 修复公开树因 manifest 排除内部文件导致的基线漂移（2026-12-26）。
 // 用法：
 //   node scripts/public-snapshot-sync.ts [--branch public-snapshot] [--remote <远端名>] [--root <dir>]
 //   node scripts/public-snapshot-sync.ts --write --confirm public-snapshot [--push --push-remote <url>]
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadManifest } from './public-check.ts';
@@ -14,13 +19,14 @@ import {
   buildSnapshotCommit,
   currentBranch,
   diffSnapshot,
+  gitBlobSha,
   listTargetTree,
   pushSnapshot,
   readSourceEntries,
   snapshotRef,
   updateBranchRef,
 } from './lib/public-snapshot-git.ts';
-import type { SnapshotDiff } from './lib/public-snapshot-git.ts';
+import type { SnapshotDiff, SourceEntry } from './lib/public-snapshot-git.ts';
 import {
   sanitizeLogText,
   validateBranchName,
@@ -124,6 +130,62 @@ function printDiff(ref: string, diff: SnapshotDiff, violations: string[]): void 
   );
 }
 
+const STRUCTURE_BASELINE_FILE = '.quality/structure-baseline.json';
+
+/**
+ * 公开子集结构基线重算：公开树按 manifest 合法排除内部文件（pipeline 工具/脚本/测试），
+ * 私有树基线直接带入会在公开树上必然漂移（baseline:check 失败，2026-12-23 起公开 CI 每快照必红）。
+ * 把候选公开树物化到临时目录，复用仓库自带的 check-structure-baseline（--write 后 --check 复核），
+ * 用重算结果替换条目内容；候选集不含基线文件时为无操作（含单元测试夹具）。
+ */
+function applyPublicBaseline(entries: Map<string, SourceEntry>): void {
+  const entry = entries.get(STRUCTURE_BASELINE_FILE);
+  if (!entry) return;
+  const hasChecker =
+    entries.has('scripts/check-structure-baseline.ts') &&
+    entries.has('scripts/lib/structure-baseline.ts');
+  if (!hasChecker) {
+    throw new Error(
+      '候选公开树含 .quality/structure-baseline.json 但缺少结构基线脚本，无法为公开子集重算基线',
+    );
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-public-baseline-'));
+  try {
+    for (const [file, source] of entries) {
+      const target = path.join(dir, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, source.content);
+    }
+    const checkerPath = path.join(dir, 'scripts', 'check-structure-baseline.ts');
+    for (const step of ['--write', ''] as const) {
+      const args = step ? [step] : [];
+      const run = spawnSync(process.execPath, [checkerPath, ...args, '--root', dir], {
+        encoding: 'utf8',
+      });
+      if (run.status !== 0) {
+        throw new Error(
+          `公开树结构基线${step ? '重算' : '复核'}失败：${sanitizeLogText(
+            `${run.stdout ?? ''}${run.stderr ?? ''}`,
+          )}`,
+        );
+      }
+    }
+    const recomputed = fs.readFileSync(path.join(dir, STRUCTURE_BASELINE_FILE));
+    if (!recomputed.equals(entry.content)) {
+      console.log(
+        `已为公开子集重算 ${STRUCTURE_BASELINE_FILE}（排除内部文件后的计数；--write 重算 + --check 复核均通过）`,
+      );
+    }
+    entries.set(STRUCTURE_BASELINE_FILE, {
+      mode: entry.mode,
+      sha: gitBlobSha(recomputed),
+      content: recomputed,
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function writeSnapshot(
   options: CliOptions,
   ref: string,
@@ -221,6 +283,7 @@ function runSync(options: CliOptions, deps: SyncDeps = {}): number {
       console.error(`public-snapshot-sync: FAILED（源文件检查失败，${source.findings.length} 项）`);
       return 1;
     }
+    applyPublicBaseline(source.entries);
     const ref = snapshotRef(options.branch, options.remoteName);
     let target;
     try {
