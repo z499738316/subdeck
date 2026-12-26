@@ -64,7 +64,6 @@ test('版本语义、升级备份与弃用流程完整', () => {
     'major',
     '旧 → 新',
     'docs/usage.md',
-    'docs/migrations/3.0-upgrade.md',
     'docs/en/deployment.md',
     '弃用',
     'CHANGELOG',

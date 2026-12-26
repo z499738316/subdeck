@@ -8,7 +8,7 @@ supersedes: []
 
 # Deployment
 
-This document covers Docker, Compose, reverse proxying, backup, the 2.10.2 to 3.0 upgrade, rollback, multi-architecture builds, collector signing and image metadata. The Chinese documents [`docs/usage.md`](../usage.md) and [`docs/migrations/3.0-upgrade.md`](../migrations/3.0-upgrade.md) remain the source of truth; this page mirrors their deployment-related facts in English.
+This document covers Docker, Compose, reverse proxying, backup, rollback, multi-architecture builds, collector signing and image metadata. The Chinese document [`docs/usage.md`](../usage.md) remains the source of truth; this page mirrors its deployment-related facts in English.
 
 ## 1. Runtime shape
 
@@ -233,40 +233,7 @@ The CLI writes the decrypted stream to a `0600` temporary file with a `.partial`
 - Use `db-backup` (`VACUUM INTO`) or automated backups for online snapshots; the package contains only `subdeck.db` without `-wal`/`-shm`. Do not copy a live `subdeck.db` as a backup. Stop the service before cold backup or restore, and never keep stale `-wal`/`-shm`/`-journal` files next to a restored database (`db-restore.js --force` clears them and rolls back on normal failure; if the rollback itself fails, kept `.rollback-*`/pre-restore copies require the manual recovery steps above, where `--recover-rollback` restores the matching sidecars together with the database after validating WAL-inclusive row counts).
 - Rollback to `DELETE`: stop the service, run `PRAGMA wal_checkpoint(TRUNCATE)` then `PRAGMA journal_mode=DELETE` on `DATA_DIR/subdeck.db` via `node:sqlite`, and confirm no `-wal`/`-shm` sidecar remains. To keep running in `DELETE` mode set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` when starting the service (default `wal`, still `synchronous=FULL`). Data, ciphertext, `db-backup`, `db-restore` and `db-migrate` keep working after the switch.
 
-## 6. Upgrade from 2.10.2 to 3.0
-
-3.0 does not read a 2.10.2 database in place. The default entry point fails fast with `DATABASE_NOT_EMPTY_UNMIGRATED` until the data is migrated.
-
-1. Stop the 2.10.2 service and confirm there are no writers. Remove or checkpoint stale `-wal`/`-shm`/`-journal` files if present.
-2. Cold-back up the database and `secret.key`:
-
-```bash
-node dist/scripts/db-backup.js --data-dir <OLD_DATA_DIR> --out <BACKUP_DIR>
-```
-
-3. Use a copy for the migration; keep the original untouched:
-
-```bash
-npm run db:migrate:2.10.2 -- \
-  --source-db <COPY_DIR>/subdeck.db \
-  --key-file <COPY_DIR>/secret.key \
-  --data-dir <NEW_DATA_DIR> \
-  --report <REPORT_FILE>
-```
-
-4. The migrator does not write the target `secret.key`. Place the original 32-byte key in `<NEW_DATA_DIR>/secret.key` with mode `0600`.
-5. Start the current release (3.0+ baseline) with `DATA_DIR=<NEW_DATA_DIR>` and run `GET /health`. Check the public links, MCP tokens, AI upstreams and monitoring targets before switching traffic.
-6. Keep the old 2.10.2 data directory and the backup until the new instance has been stable.
-
-Verification and exit codes:
-
-- `npm run db:migrate -- apply --data-dir <NEW_DATA_DIR>` initializes or applies the 3.0 baseline for a fresh data directory.
-- Migration success returns `0`; a repeated run from the same source returns `already_migrated`.
-- Check `PRAGMA integrity_check` is `ok`, `PRAGMA foreign_key_check` is empty, and the source database SHA-256 is unchanged after migration.
-- The report records copied table counts and field hashes but never prints secret values.
-- 2.10.2 sessions were process-memory only and are not migrated; users must log in again after the switch. Sessions created by 3.0+ are stored in SQLite (`auth_sessions`).
-
-## 7. Rollback
+## 6. Rollback
 
 - 3.0 does not support an in-place downgrade. Rollback means restoring the 2.10.2 database and `secret.key` and running the 2.10.2 image again.
 - **Stop the container/service before restoring.** Never restore into a live data directory.
@@ -286,7 +253,7 @@ docker exec -u node <container> node /app/scripts/db-restore.js \
 - Image rollback alone is not sufficient after a successful 3.0 migration: restore the matching database and key as a pair.
 - If migration fails, the target is not published and the source remains unchanged; continue using 2.10.2.
 
-## 8. Multi-architecture builds
+## 7. Multi-architecture builds
 
 The published Docker Hub image supports `linux/amd64` and `linux/arm64`. The agent stage is pinned to `FROM --platform=$BUILDPLATFORM ... AS agent`, so it runs on the amd64 builder and cross-compiles both collector binaries; all other stages follow the target platform. Building arm64 on an amd64 host requires QEMU/binfmt support (for example `docker run --privileged --rm tonistiigi/binfmt --install arm64`). VictoriaMetrics is copied from its official multi-architecture image, and the Node.js base image supports both architectures. Node.js/Alpine and VictoriaMetrics base images are pinned by digest in the `Dockerfile`.
 
@@ -313,7 +280,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   -t z499738316/subdeck:<version> .
 ```
 
-## 9. Collector signing paths
+## 8. Collector signing paths
 
 The image build always requires the BuildKit secret `agent_signing_key`; an unsigned collector build fails.
 
@@ -343,14 +310,14 @@ rm -rf "$KEY_DIR"
 - Official builds are performed only by maintainers, with `VERSION` and `REVISION` build arguments.
 - This repository does not sign or push a production image without an explicit maintainer release.
 
-## 10. Non-root execution
+## 9. Non-root execution
 
 - The image entrypoint starts as root only to validate `DATA_DIR` (absolute, under `/data` by default, no `/`, `.` or `..` segments), create it, fix ownership of the resolved path and prepare the optional `PROXY_SOCKET` under `/run/subdeck-proxy`. The allowed roots can be narrowed or replaced with `SUB_DECK_DATA_ROOTS` / `SUB_DECK_PROXY_SOCKET_DIRS` (colon-separated absolute paths).
 - It then runs the application as the unprivileged `node` user through `su-exec`.
 - PID 1 is the `subdeck-vm-start` supervisor; with `VM_ENABLED=0` it directly executes Node.
 - The application creates the proxy socket with mode `0666` so nginx workers running as another user can connect.
 
-## 11. OCI labels
+## 10. OCI labels
 
 The image sets the following OCI labels:
 
@@ -363,7 +330,7 @@ The image sets the following OCI labels:
 | `org.opencontainers.image.version` | `VERSION` build argument |
 | `org.opencontainers.image.revision` | `REVISION` build argument |
 
-## 12. Image signing, SBOM and provenance (keyless)
+## 11. Image signing, SBOM and provenance (keyless)
 
 Release images are signed with **Sigstore keyless** via GitHub Actions OIDC; no long-lived signing private key or extra repository secret is stored. The repository secrets remain `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `AGENT_SIGNING_KEY`; `AGENT_SIGNING_KEY` is used only as the BuildKit secret for collector builds and is never reused for image signing.
 
@@ -390,7 +357,7 @@ docker buildx imagetools inspect --format '{{json .SBOM}}' z499738316/subdeck@sh
 - **Failure, retry, rollback and push-before-sign residual risk**: any signature or attestation failure fails the workflow and the release is not announced; steps are fail-closed with no silent skip. Re-signing the same digest is idempotent; if OIDC, tools or network are unavailable, the workflow blocks and requires manual handling. There is no long-lived signing key to rotate or revoke. Residual risk: the `publish` job pushes the `:<version>` and `:latest` tags before the separate `sign` job signs and verifies the digest; if signing or verification fails, the workflow fails and the release must not be announced, but the pushed tags are not withdrawn automatically. Treat a release as valid only after the `sign` job and verification succeed; rollback is reverting the workflow change or, by a later release task with explicit user confirmation, withdrawing or correcting the image tag; transparency-log records remain.
 - **Licenses check and SBOM scope**: the read-only `license-check` job runs `npm run licenses:check` before push/sign and generates the release CycloneDX SBOM with `npm sbom --omit=dev --sbom-format=cyclonedx`. The license inventory (`THIRD_PARTY_NOTICES.md`, enforced by `licenses:check`) covers the production npm dependency closure plus the `web/src` runtime import closure bundled into the image (including frontend packages that are devDependencies); the `npm sbom --omit=dev` SBOM covers only the production npm dependency tree and does not include the frontend bundling closure. The two scopes differ and must not be treated as equivalent: do not present the SBOM as a complete license inventory or the license inventory as the full SBOM component set. `licenses:check` remains the blocking license gate and stays green without new dependencies.
 
-## 13. Troubleshooting
+## 12. Troubleshooting
 
 | Symptom | Action |
 | --- | --- |

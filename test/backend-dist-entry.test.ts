@@ -105,7 +105,6 @@ test('dist 结构：server/src/scripts/迁移 SQL/public/package.json 齐全，�
     'scripts/db-backup-verify.js',
     'scripts/db-restore.js',
     'scripts/backup-decrypt.js',
-    'scripts/migrate-2.10.2-to-3.0.js',
     'package.json',
     'public/index.html',
   ];
