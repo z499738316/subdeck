@@ -104,7 +104,7 @@ export const EXPORT_STRUCTURE_TESTS = [
   'test/e2e-path-safety.test.ts',
   'test/open-source-files.test.ts',
   'test/fastify-b2-report.test.ts',
-  'test/ai-assistant-mcp-doc.test.ts',
+  'test/ai-workbench-mcp-doc.test.ts',
   'test/dockerfile-vm-bundle.test.ts',
   'test/english-docs.test.ts',
   // 批次 1 起该用例需要 dist loader/构建（平台 .ts 的运行期入口）；公开导出树不构建后端，

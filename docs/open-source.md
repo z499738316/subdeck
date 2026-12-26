@@ -16,7 +16,7 @@ supersedes: []
   - `include` 默认 `**`（git 跟踪与待提交、未被 `.gitignore` 忽略的文件）；
   - `exclude` 当前为内部工具目录、`docs/archive/**`，以及内部流水线 CLI 与其测试（`tools/feishu-pipeline*.ts`、`scripts/check-pipeline-artifacts.ts`、对应测试）。
 - 已 gitignore 的 `data/`、`public/`、`.testdata/`、`test-results/`、`.env`、`node_modules/` 不进入公开树；`public:check` 另对 `data/`、`public/`、`.testdata`、`.env*`（`.env.example` 占位除外）、`secret.key`、数据库/证书/私钥扩展名做显式断言，force-add 也直接失败。
-- `npm run public:check` 从 git 文件构建临时树，先跑公开树版 `docs:check` 与导出树测试（5 个结构不变式测试 + 全部读取 docs 的公开测试：`open-source-files`、`fastify-b2-report`、`ai-assistant-mcp-doc`、`dockerfile-vm-bundle`、`english-docs`、`vm-docs-contract`、`i18n-policy`、`api-reference-doc`、`api-reference-drift`、`release-policy`、`plugin-decision`），再扫描全部文本与二进制可读字符串；引用 `docs/archive/**` 的断言在文件缺失时 skip，不得把历史归档加入公开集。末行输出 `scanned=<n> hits=0 export_failures=0` 表示通过；导出树测试失败时末行带 `export_failures=1` 且退出码非 0，不得只看 `hits=0`。
+- `npm run public:check` 从 git 文件构建临时树，先跑公开树版 `docs:check` 与导出树测试（5 个结构不变式测试 + 全部读取 docs 的公开测试：`open-source-files`、`fastify-b2-report`、`ai-workbench-mcp-doc`、`dockerfile-vm-bundle`、`english-docs`、`vm-docs-contract`、`i18n-policy`、`api-reference-doc`、`api-reference-drift`、`release-policy`、`plugin-decision`），再扫描全部文本与二进制可读字符串；引用 `docs/archive/**` 的断言在文件缺失时 skip，不得把历史归档加入公开集。末行输出 `scanned=<n> hits=0 export_failures=0` 表示通过；导出树测试失败时末行带 `export_failures=1` 且退出码非 0，不得只看 `hits=0`。
 - 清单文件本身也在扫描范围内，不得写入真实内部路径；公开前的精确 denylist 用环境变量 `SUB_DECK_PUBLIC_DENY_PATHS`（JSON 数组，元素为正则字符串或 `{pattern, reason}`）在仓库外注入。
 - `.quality/project-profile.json` 是风险路径与健康检查的唯一消费源（测试只读该文件）；内部参考副本不参与测试/脚本/工具消费，避免双份漂移。
 - 不直接 `git archive` 导出；`.gitignore` 对 `git archive` 无效，必须走本清单。

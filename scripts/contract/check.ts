@@ -14,6 +14,36 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { API_REFERENCE_REL } from '../lib/api-reference.ts';
 import { installSignalCleanup, removeOwnedTempDir } from '../lib/secure-tmp.ts';
+import { registerTypeScriptResolution } from './load-registry.ts';
+import type { AiExposureOperation } from '../../src/modules/ai-workbench/rules.js';
+
+type AiExposureRules = {
+  collectAiExposureViolations: (operations: readonly AiExposureOperation[]) => string[];
+  openApiPathShape: (path: string) => string;
+};
+
+// AI 暴露规则模块（src/**，单一实现）：以 .js 说明符动态导入——
+// 直跑（node scripts/...）由 registerTypeScriptResolution 钩子映射到 .ts，
+// 测试 dist-loader 把同一说明符映射到 dist 产物。
+// 这里不顶层 await：加载失败统一在 main() 内抛出，由调用方 catch → fail()
+// 输出明确错误并保持退出码 1（不静默跳过，安全 prep T2-04）。
+// 先挂空 catch：仅 import 本模块而不调用 main 的调用方（如测试）不会遭遇未处理的拒绝。
+registerTypeScriptResolution();
+const aiExposureRulesPromise: Promise<AiExposureRules> =
+  import('../../src/modules/ai-workbench/rules.js');
+aiExposureRulesPromise.catch(() => {});
+
+/** 规则不可用时抛出带明确前缀的错误（经 fail() 输出，退出码 1）。 */
+async function loadAiExposureRules(): Promise<AiExposureRules> {
+  try {
+    return await aiExposureRulesPromise;
+  } catch (error) {
+    throw new Error(
+      `AI 暴露规则模块加载失败：${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
 
 const CONTRACT_TEMP_PREFIX = 'subdeck-contract-';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -35,7 +65,7 @@ export type GeneratedContractFiles = {
   apiReference: Buffer;
 };
 
-type OpenApiOperation = { operationId?: string };
+type OpenApiOperation = { operationId?: string; 'x-ai'?: unknown; 'x-ai-reason'?: unknown };
 type OpenApiPathItem = Record<string, OpenApiOperation | null | undefined>;
 type OpenApiDocument = {
   paths?: Record<string, OpenApiPathItem>;
@@ -143,6 +173,31 @@ function scanCalls(openApi: OpenApiDocument, root: string = REPO_ROOT): string[]
   return violations;
 }
 
+/*
+ * AI 暴露声明检查：对 openapi.json 的每个操作执行 A1–A10 + 安全 prep 补充规则。
+ * 规则纯函数只此一份（src/modules/ai-workbench/rules.ts），启动校验复用同一实现；
+ * 本检查的数据源是契约 registry（x-ai），对路由侧 config.ai 是盲的——由 npm test 的
+ * 「config.ai 与 registry 深度相等」等价性测试与启动期全量校验兜底（安全 prep T2-01 路径甲）。
+ * OpenAPI 路径按 PAT 策略同法折叠为 :param 形状后再判定（A8-a / A8-d）。
+ */
+function scanAiExposure(openApi: OpenApiDocument, rules: AiExposureRules): string[] {
+  const { collectAiExposureViolations, openApiPathShape } = rules;
+  const operations: AiExposureOperation[] = [];
+  for (const [rawPath, item] of Object.entries(openApi.paths ?? {})) {
+    const path = openApiPathShape(rawPath);
+    for (const [method, operation] of Object.entries(item ?? {})) {
+      if (!operation || typeof operation !== 'object') continue;
+      operations.push({
+        method: method.toUpperCase(),
+        path,
+        ai: operation['x-ai'],
+        aiReason: operation['x-ai-reason'],
+      });
+    }
+  }
+  return collectAiExposureViolations(operations);
+}
+
 function scanGenerated(
   openApi: OpenApiDocument,
   typesSource: string,
@@ -170,7 +225,7 @@ function scanGenerated(
   return violations;
 }
 
-export function main(argv: string[] = process.argv.slice(2)): number {
+export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   let root = REPO_ROOT;
   const rootIndex = argv.indexOf('--root');
   if (rootIndex >= 0) {
@@ -181,6 +236,8 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     }
     root = path.resolve(value);
   }
+  // 规则先于重新生成加载：规则不可用时不做任何比较，直接以明确错误失败（退出码 1）。
+  const aiExposureRules = await loadAiExposureRules();
   let activeTempDir: string | null = null;
   const uninstallSignals = installSignalCleanup(() => {
     if (activeTempDir) removeOwnedTempDir(activeTempDir, { prefix: CONTRACT_TEMP_PREFIX });
@@ -192,6 +249,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     const openApi = JSON.parse(fs.readFileSync(path.join(root, OPENAPI_REL), 'utf8'));
     const typesSource = fs.readFileSync(path.join(root, TYPES_REL), 'utf8');
     violations.push(...scanGenerated(openApi, typesSource, temp.apiReference));
+    violations.push(...scanAiExposure(openApi, aiExposureRules));
     violations.push(...scanCalls(openApi, root));
     if (violations.length) {
       fail(`发现 ${violations.length} 个契约问题`, violations.slice(0, 50));
@@ -209,10 +267,17 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  try {
-    process.exitCode = main();
-  } catch (error) {
-    fail(`执行失败：${error instanceof Error ? error.message : String(error)}`);
-  }
+const isDirect =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1] as string)).href;
+if (isDirect) {
+  // 任何失败（含规则模块加载失败）都经 fail() 输出明确错误并保持退出码 1。
+  main().then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      fail(`执行失败：${error instanceof Error ? error.message : String(error)}`);
+    },
+  );
 }

@@ -268,6 +268,7 @@ async function handleDeliveries(context: RouteContext, request: RouteRequest, re
 
 const ROUTES: NotificationRoute[] = [
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/notification-channels',
     schema: {
@@ -277,6 +278,7 @@ const ROUTES: NotificationRoute[] = [
     handler: handleList,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'post',
     path: '/api/v1/notification-channels',
     schema: {
@@ -289,7 +291,11 @@ const ROUTES: NotificationRoute[] = [
   {
     method: 'post',
     path: '/api/v1/notification-channels/actions/test',
-    config: { rateLimit: TEST_RATE_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: TEST_RATE_LIMIT,
+    },
     schema: {
       querystring: S.NotificationEmptyQuery,
       body: S.NotificationChannelDraft,
@@ -298,6 +304,7 @@ const ROUTES: NotificationRoute[] = [
     handler: handleTestDraft,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'put',
     path: '/api/v1/notification-channels/:id',
     schema: {
@@ -309,12 +316,14 @@ const ROUTES: NotificationRoute[] = [
     handler: handleUpdate,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'delete',
     path: '/api/v1/notification-channels/:id',
     schema: { querystring: S.NotificationEmptyQuery, params: ID_PARAMS },
     handler: handleDelete,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'put',
     path: '/api/v1/notification-channels/:id/enabled',
     schema: {
@@ -328,7 +337,11 @@ const ROUTES: NotificationRoute[] = [
   {
     method: 'post',
     path: '/api/v1/notification-channels/:id/actions/test',
-    config: { rateLimit: TEST_RATE_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: TEST_RATE_LIMIT,
+    },
     schema: {
       querystring: S.NotificationEmptyQuery,
       params: ID_PARAMS,
@@ -338,6 +351,7 @@ const ROUTES: NotificationRoute[] = [
     handler: handleTestSaved,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/notification-deliveries',
     schema: {

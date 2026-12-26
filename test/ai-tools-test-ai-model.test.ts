@@ -7,7 +7,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { toolTestAiModel } from '../src/modules/ai-tools/tools/ai.js';
 import { testAiUpstream } from '../src/modules/ai-gateway/test-upstream.js';
-import { createB5aToolData } from '../src/modules/b5a/ai-chat/tool-data.js';
+import { createMcpToolData } from '../src/modules/b5b/mcp/tool-data.js';
 import { HttpError } from '../src/infra/errors.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
@@ -510,7 +510,7 @@ test('A8：总 deadline 60s 到期后不再发新请求并标注剩余项', asyn
 
 test('A8：tool-data 转发 deadlineAt/endpointTimeoutMs/now 给 testAiUpstream', async () => {
   let fetchCalls = 0;
-  const toolData = createB5aToolData({
+  const toolData = createMcpToolData({
     db: {
       prepare: () => ({ get: () => undefined, all: () => [], run: () => ({}) }),
     } as unknown as PlatformDatabase,

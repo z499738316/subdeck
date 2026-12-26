@@ -393,6 +393,41 @@ function validationItems(rows: ResourceRow[], ctx: ResourcesContext) {
   return items;
 }
 
+/**
+ * 资源校验的能力侧变体（批次 5，T26-01）：管线与 validation() 同源，
+ * 但固定排除 AI 模型行（裁决 5：能力出参不含 AI 模型行）且不接受关键词参数
+ * （q 对隐藏列做模糊匹配构成推断通道）；摘要按过滤后的行集合重算，避免口径矛盾。
+ * 既有 validation() 行为零改动。
+ */
+export function validateResourcesForTool(
+  ctx: ResourcesContext,
+  query: { page?: unknown; pageSize?: unknown } = {},
+) {
+  const { page, pageSize } = readPagination(query);
+  const rows = listAllResourceRowsForFilter(ctx.db, {}).filter(
+    (row) => normalizedKind(row) !== 'ai_model',
+  );
+  const withIssues = validationItems(rows, ctx);
+  let errors = 0;
+  let warnings = 0;
+  for (const item of withIssues) {
+    errors += item.errors;
+    warnings += item.warnings;
+  }
+  const summary = {
+    resources: rows.length,
+    clean: rows.length - withIssues.length,
+    withIssues: withIssues.length,
+    errors,
+    warnings,
+  };
+  return {
+    items: withIssues.slice((page - 1) * pageSize, page * pageSize),
+    pagination: paginationOf({ page, pageSize, total: withIssues.length }),
+    summary,
+  };
+}
+
 export function validation(ctx: ResourcesContext, query: ValidationQuery = {}) {
   const { page, pageSize } = readPagination(query);
   const q = String(query.q || '')

@@ -38,6 +38,7 @@ import {
   versionsRestore,
 } from './operations.js';
 import { validation } from './validation.js';
+import { rulesAuditForTool } from './rules-audit.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 import type { B3bCrypto } from '../crypto.js';
 import type { NormalizeDeps } from './normalize.js';
@@ -78,6 +79,7 @@ export interface ResourcesServices {
   db: PlatformDatabase;
   list(query: ResourceListInput): unknown;
   validation(query: ValidationQuery): unknown;
+  rulesAudit(id: unknown): unknown;
   get(id: unknown): unknown;
   create(input: ResourceCreateInput): unknown;
   update(id: unknown, input: ResourceCreateInput, revision: unknown): unknown;
@@ -164,6 +166,7 @@ export function createResourcesServices({
     db,
     list: (query: ResourceListInput) => list(ctx, query),
     validation: (query: ValidationQuery) => validation(ctx, query),
+    rulesAudit: (id: unknown) => rulesAuditForTool(ctx.db, id),
     get: (id: unknown) => get(ctx, id),
     create: (input: ResourceCreateInput) => create(ctx, input),
     update: (id: unknown, input: ResourceCreateInput, revision: unknown) =>

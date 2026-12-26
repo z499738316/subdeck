@@ -15,7 +15,7 @@ import {
   type JsonRecord,
   type SubscriptionHostHarness,
 } from './helpers/plugin-host-subscriptions.ts';
-import { MIGRATION_LATEST } from './helpers/structure-baseline.ts';
+import { MIGRATION_LATEST, MIGRATION_VERSIONS } from './helpers/structure-baseline.ts';
 
 const C0 = 'proxies:\n- name: zz-ps-node-c0\n  type: ss\n';
 const C1 = 'proxies:\n- name: zz-ps-node-c1\n  type: ss\n';
@@ -543,8 +543,14 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
   generateSecretKey(path.join(dataDir, 'secret.key'));
   const source = initDb({ dataDir });
   source.db.exec(
-    // 模拟 4.24.0 旧库：L2 三表与 011–014 记录均不存在（014 不改表，仅删记录）。
-    "DROP TABLE host_plugin_configs; DROP TABLE host_plugin_versions; DROP TABLE host_plugins; DELETE FROM schema_migrations WHERE version IN ('011', '012', '013', '014');",
+    // 模拟 4.24.0 旧库：L2 三表与 011 起的表与记录均不存在（014 不改表，015–017 仅建表）。
+    'DROP TABLE host_plugin_configs; DROP TABLE host_plugin_versions; DROP TABLE host_plugins;' +
+      ' DROP TABLE IF EXISTS subscription_speedtest_results; DROP TABLE IF EXISTS ai_workbench_capabilities;' +
+      ' DROP TABLE IF EXISTS ai_workbench_run_events; DROP TABLE IF EXISTS ai_workbench_messages;' +
+      ' DROP TABLE IF EXISTS ai_workbench_runs; DROP TABLE IF EXISTS ai_workbench_conversations;' +
+      ' DROP TABLE IF EXISTS ai_workbench_proposals; DROP TABLE IF EXISTS ai_workbench_knowledge_chunks;' +
+      ' DROP TABLE IF EXISTS ai_workbench_agents;' +
+      " DELETE FROM schema_migrations WHERE version >= '011';",
   );
   source.db.close();
   const backupRoot = tempDir(t, 'zz-ps-old4-bak-');
@@ -565,13 +571,13 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
   try {
     assert.deepEqual(
       applied.map((item) => item.version),
-      ['011', '012', '013', '014'],
+      MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('011')), // 现行链尾自动跟随
     );
     const versions = db
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all()
       .map((row) => String((row as { version?: unknown }).version));
-    assert.equal(versions.at(-1), '015');
+    assert.equal(versions.at(-1), MIGRATION_LATEST);
     assert.equal(versions.includes('011'), true);
   } finally {
     db.close();

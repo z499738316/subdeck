@@ -18,7 +18,11 @@ import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
-import { MIGRATION_COUNT, MIGRATION_FILES } from './helpers/structure-baseline.ts';
+import {
+  MIGRATION_VERSIONS,
+  MIGRATION_COUNT,
+  MIGRATION_FILES,
+} from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SQL_DIR = path.join(ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
@@ -69,23 +73,7 @@ function tableColumns(db: Database, table: string) {
 
 // 批次 10j：计数/单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
 /** 当前迁移链（001–015；014 为 4.30.0 聚合目标按对外名展开，015 为测速结果表）。 */
-const FULL_CHAIN = [
-  '001',
-  '002',
-  '003',
-  '004',
-  '005',
-  '006',
-  '007',
-  '008',
-  '009',
-  '010',
-  '011',
-  '012',
-  '013',
-  '014',
-  '015',
-];
+const FULL_CHAIN = [...MIGRATION_VERSIONS]; // 现行迁移链自动跟随
 
 function requireRow(db: Database, sql: string) {
   const row = db.prepare(sql).get();
@@ -151,6 +139,14 @@ const UPGRADED_TABLES = (oldTables: ReadonlyArray<string | number | bigint | Uin
     'mcp_aggregation_versions',
     ...PLUGIN_TABLES,
     'subscription_speedtest_results',
+    'ai_workbench_capabilities', // 016
+    'ai_workbench_agents', // 017
+    'ai_workbench_conversations',
+    'ai_workbench_runs',
+    'ai_workbench_messages',
+    'ai_workbench_run_events',
+    'ai_workbench_proposals',
+    'ai_workbench_knowledge_chunks',
   ].sort();
 
 test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回填/不通知', (t) => {
@@ -183,7 +179,7 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['005', '006', '007', '008', '009', '010', '011', '012', '013', '014', '015'],
+    MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('005')), // 现行链尾自动跟随
   );
   assert.deepEqual(tableNames(upgraded.db), UPGRADED_TABLES(oldTables));
   assert.equal(

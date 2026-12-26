@@ -91,7 +91,8 @@ test('空 baseline：三域主路径落在 3.0 库，auth_sessions 0 行，审�
 
   const { cookie } = await setupAdmin(app);
   const request = inject(app, cookie);
-  const update = await request('PUT', '/api/v1/settings', { aiModel: 'db-test-model' });
+  // 批次 5：aiModel 从通用设置更新移除（422）；改用常规字段验证落库与审计链。
+  const update = await request('PUT', '/api/v1/settings', { icpNumber: '测试备案号' });
   assert.equal(update.statusCode, 200);
   const requestId = update.headers['x-request-id'];
   const audit = db
@@ -99,9 +100,10 @@ test('空 baseline：三域主路径落在 3.0 库，auth_sessions 0 行，审�
     .get();
   assert.ok(audit);
   assert.equal(audit.request_id, requestId);
-  const modelRow = db.prepare("SELECT value FROM settings WHERE key = 'ai_model'").get();
-  assert.ok(modelRow);
-  assert.equal(modelRow.value, 'db-test-model');
+  // 批次 5：ai_model 不再经通用设置更新写入（改走工作台配置端点）。
+  const icpRow = db.prepare("SELECT value FROM settings WHERE key = 'icp_number'").get();
+  assert.ok(icpRow);
+  assert.equal(icpRow.value, '测试备案号');
 
   const logs = await request('GET', '/api/v1/logs/access');
   assert.equal(logs.statusCode, 200);

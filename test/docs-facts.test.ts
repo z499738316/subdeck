@@ -234,7 +234,7 @@ test('F17 D 批文档：secret.key 空库不自动生成与加密范围', () => 
   assert.match(security, /does not create `secret\.key` automatically/);
   assert.match(usage, /`secret\.key` 不会在空库首次启动时自动生成/);
   for (const needle of [
-    '加密保存 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥',
+    '加密保存 AI 工作台 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥',
     '订阅访问令牌',
     'MCP 服务器/聚合配置',
     'TOTP 密钥（含待启用）',
@@ -361,7 +361,7 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     assert.ok(types.includes(term), `ai-model-types.md 缺少：${term}`);
   }
   for (const term of [
-    '60 张表',
+    '68 张表',
     'mcp_aggregation_versions',
     'detail.attribution',
     'subscription_speedtest_results',
@@ -374,7 +374,7 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     'architecture.md 不得再列 L1 绑定表',
   );
   for (const term of [
-    '001–015',
+    '001–018',
     '010_plugins',
     '011_plugin_host',
     '012_drop_l1_plugins',

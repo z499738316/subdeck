@@ -132,6 +132,14 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
           'host_plugin_versions',
           'host_plugin_configs',
           'subscription_speedtest_results', // 015
+          'ai_workbench_capabilities', // 016
+          'ai_workbench_agents', // 017
+          'ai_workbench_conversations',
+          'ai_workbench_runs',
+          'ai_workbench_messages',
+          'ai_workbench_run_events',
+          'ai_workbench_proposals', // 018
+          'ai_workbench_knowledge_chunks',
         ].includes(name),
     ),
     oldTables,

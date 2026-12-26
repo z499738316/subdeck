@@ -64,6 +64,7 @@ const OLD_PATHS = [
   '/api/settings',
   '/api/settings/ai-key',
   '/api/settings/password',
+  // 负面断言豁免（取舍 4）：旧路径 404 验证保留字面量。
   '/api/settings/ai/test',
   '/api/ai/pricing/preview',
   '/api/settings/ai-holidays',
@@ -158,8 +159,38 @@ function generate(outDir: string) {
   });
 }
 
-function strictObjectExceptions(propertyName: string | undefined): boolean {
-  return ['detail', 'variables', 'values', 'secrets'].includes(String(propertyName));
+function strictObjectExceptions(propertyName: string | undefined, trail: string[]): boolean {
+  const name = String(propertyName);
+  // AI 工作台（批次 2）：meta/summary/budgetUsage/diagnosis 为落库 JSON 的解析投影（值开放、
+  // 字段集合本身封闭），与 detail/values 同类，按属性名放行。
+  if (
+    [
+      'detail',
+      'variables',
+      'values',
+      'secrets',
+      'meta',
+      'summary',
+      'budgetUsage',
+      'diagnosis',
+    ].includes(name)
+  ) {
+    return true;
+  }
+  // AI 工作台提案（P1-2 裁决豁免登记；批次 4 复验轮适配嵌套结构；批次 6 收窄）：
+  // payload/diff 为内容载体字段（落库 JSON 投影）——契约层保留「顶层属性白名单
+  // （id/body/enabled/expectedRevision）+ maxProperties=8」，顶层值与 body 值允许嵌套对象/数组
+  // 到嵌套值层（标量/标量数组/标量值对象，叶值标量化、不再向下自由嵌套；见
+  // `test/ai-workbench-declarations.test.ts` 的嵌套结构锁定）；敏感性由写路径 sanitizeForStore
+  // 失败关闭兜底；payload.body 为请求体载体（键集合随资源类型变化，如 budget 对象 /
+  // monitor_ids 数组，写路径 validateBodyObject 递归封闭）。
+  // 批次 6 收窄（01 §4.2 组二）：payload/diff/body 的豁免从「按属性名全局匹配」收窄为
+  // 只限提案契约路由（/api/v1/ai-workbench/proposals*）的响应载体——其他契约里同名属性
+  // 一律仍强制 additionalProperties:false（复核无外溢：收窄后全量契约断言通过）。
+  if (['payload', 'diff', 'body'].includes(name)) {
+    return String(trail[0]).startsWith('/api/v1/ai-workbench/proposals');
+  }
+  return false;
 }
 
 function assertStrictObjects(
@@ -169,7 +200,7 @@ function assertStrictObjects(
 ): void {
   if (!schema || typeof schema !== 'object') return;
   if (Array.isArray(schema.type) ? schema.type.includes('object') : schema.type === 'object') {
-    if (schema.additionalProperties !== false && !strictObjectExceptions(trail.at(-1))) {
+    if (schema.additionalProperties !== false && !strictObjectExceptions(trail.at(-1), trail)) {
       errors.push(`${trail.join('.')} 缺少 additionalProperties:false`);
     }
   }
@@ -272,9 +303,7 @@ function assertResponseSchemas(root: ManifestRoute[]): void {
     assert.ok(meta, `${route.url} 不在契约 registry`);
     const successStatus = String(meta.success.status);
     const success = route.schema?.response;
-    // AI 助手响应含开放式 actions/steps（工具运行时生成），运行时不做序列化约束；
-    // OpenAPI 仍以 AiChatResponse 描述（B6a-AC-09）。
-    if (route.url === '/api/v1/ai/chat') continue;
+    // 批次 5：旧对话路由随旧助手下线（其 actions/steps 序列化豁免一并删除）。
     // 下载/流式/CSV 等非 JSON 成功响应不注册 response schema（契约 registry 不描述 body）。
     if (meta.success.contentType || !meta.success.schema) continue;
     if (successStatus === '204') {

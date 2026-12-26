@@ -13,6 +13,7 @@ import { internalErrorLogFields, moduleLogger } from '../infra/logger.js';
 import { initDb } from '../platform/db.js';
 import { buildApp } from '../composition/fastify-app.js';
 import type { BuiltApp } from '../composition/fastify-app.js';
+import { syncCapabilitiesFromApp } from '../composition/ai-workbench-startup.js';
 import {
   forceStopEmbeddedSubStore,
   startEmbeddedSubStore,
@@ -153,20 +154,24 @@ async function cleanupStartupFailure(state: EntryState, err: unknown): Promise<v
   fail('3.0 入口启动失败，进程退出', err);
 }
 
-export async function runFastifyEntry(): Promise<void> {
-  const paths = resolvePaths();
-  const connection = await openConnection(paths);
-  if (!connection) return;
-  const state: EntryState = {
+function createEntryState(db: EntryState['db']): EntryState {
+  return {
     app: null,
     proxySocketServer: null,
     proxySocket: PROXY_SOCKET,
-    db: connection.db,
+    db,
     tasks: null,
     services: null,
     notifier: null,
     shuttingDown: false,
   };
+}
+
+export async function runFastifyEntry(): Promise<void> {
+  const paths = resolvePaths();
+  const connection = await openConnection(paths);
+  if (!connection) return;
+  const state: EntryState = createEntryState(connection.db);
   // 边界：入口 state 与生命周期 seam 结构重叠，运行期同一对象。
   const early = setupEarlyShutdown(state as Parameters<typeof setupEarlyShutdown>[0]);
   try {
@@ -177,6 +182,13 @@ export async function runFastifyEntry(): Promise<void> {
     state.app = app;
     state.services = app.services as object as EntryServices;
     state.notifier = connection.notifier || null;
+    // AI 能力注册表启动同步：全量校验 config.ai 并落库；违规即启动失败（fail-closed）。
+    // MIN-10：先等 Fastify 就绪，确保 onRoute 清单完整（显式锁定前提）。
+    await app.ready();
+    syncCapabilitiesFromApp({ app, db: connection.db });
+    // 工作台启动收敛（listen 前，T8-05）+ listen 后后台知识构建（不阻塞）。
+    state.services?.aiWorkbench?.convergeAtStartup?.();
+    scheduleKnowledgeBuild(state.services);
     const tasks = createBackgroundTasks({
       db: connection.db,
       // 边界：后台任务只读取既有服务集合字段，运行期同一 RuntimeServices 对象。
@@ -212,4 +224,16 @@ const isDirect =
   process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
 if (isDirect) {
   runFastifyEntry().catch((err) => fail('3.0 入口未捕获异常，进程退出', err));
+}
+
+/** 知识块构建（T15-02）：listen 之后后台触发，不阻塞启动（未就绪时检索返回「知识库准备中」）。 */
+function scheduleKnowledgeBuild(services: EntryServices | null | undefined): void {
+  const timer = setTimeout(() => {
+    try {
+      services?.aiWorkbench?.buildKnowledgeNow?.();
+    } catch {
+      /* 知识构建失败不阻断服务运行 */
+    }
+  }, 0);
+  timer.unref();
 }

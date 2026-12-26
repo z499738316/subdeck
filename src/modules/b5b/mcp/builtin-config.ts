@@ -81,7 +81,7 @@ function toolConfigRow(
   const permission = builtin.toolPermission(tool);
   const available = exposed && dependency.available;
   let unavailableReason = '';
-  if (!exposed) unavailableReason = 'P0 不通过 MCP 暴露，仅网页 AI 可用';
+  if (!exposed) unavailableReason = 'P0 不通过 MCP 暴露，仅 AI 工作台可用';
   else if (!dependency.available) unavailableReason = dependency.reason;
   return {
     name: tool.name,
@@ -96,7 +96,7 @@ function toolConfigRow(
       tool.risk === 'network'
         ? '会访问外部网络；已做 SSRF 拦截、重定向逐跳校验和结果截断。'
         : tool.risk === 'write'
-          ? '会修改数据；P0 不通过 MCP 暴露，只能在网页 AI 中生成提案。'
+          ? '会修改数据；P0 不通过 MCP 暴露，AI 工作台侧写能力走提案审批。'
           : '只读取本地数据，不访问外部网络。',
     scopes: tool.scopes,
     mcpExposed: exposed,
@@ -206,7 +206,7 @@ function getMcpToolConfigForClient(ctx: BuiltinConfigContext) {
     toolsVersion: toolsVersion(ctx),
     version: toolsVersion(ctx),
     notice:
-      'MCP 只暴露非写工具；propose_* 与管理写工具不会出现在 tools/list。网页 AI 不受此开关影响。',
+      'MCP 只暴露非写工具；propose_* 与管理写工具不会出现在 tools/list。AI 工作台不受此开关影响。',
   };
 }
 

@@ -1,6 +1,7 @@
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
+import type { AiCapabilityDeclaration } from '../../../modules/ai-workbench/rules.js';
 import { createOfflinePackageStream } from '../../../modules/monitor-hosts/offline-package.js';
-import { ROUTES } from '../contracts/b4-hosts-routes-contracts.js';
+import { ROUTES, HOSTS_AI_DECLS } from '../contracts/b4-hosts-routes-contracts.js';
 import { isPositiveIdLiteral } from '../contracts/runtime-params.js';
 import {
   adminUsername,
@@ -130,7 +131,7 @@ interface RouteContext {
 
 interface HostOperation {
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
-  config?: { rateLimit: RateLimit };
+  config?: { rateLimit?: RateLimit; ai?: boolean | AiCapabilityDeclaration; aiReason?: string };
   methods?: string[];
   preValidation?: (context: RouteContext) => (request: RouteRequest) => Promise<unknown>;
 }
@@ -374,28 +375,98 @@ async function handleMetrics(context: RouteContext, request: RouteRequest, reply
 }
 
 const HOST_OPERATIONS: Record<string, HostOperation> = {
-  hostsList: { handler: handleList },
-  hostsCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
-  hostsGet: { handler: handleGet },
-  hostsUpdate: { handler: handleUpdate, config: { rateLimit: RATE_WRITE } },
-  hostsDelete: { handler: handleDelete, config: { rateLimit: RATE_WRITE } },
-  hostsRotateToken: { handler: handleRotate, config: { rateLimit: RATE_WRITE } },
-  hostsRevealToken: { handler: handleReveal, config: { rateLimit: RATE_WRITE } },
-  hostsInstallCommand: { handler: handleInstallCommand, config: { rateLimit: RATE_WRITE } },
-  hostsInstallLink: { handler: handleInstallLink, config: { rateLimit: RATE_WRITE } },
+  hostsList: {
+    handler: handleList,
+    config: {
+      ai: HOSTS_AI_DECLS.hostsList.ai,
+      aiReason: HOSTS_AI_DECLS.hostsList.aiReason,
+    },
+  },
+  hostsCreate: {
+    handler: handleCreate,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  hostsGet: {
+    handler: handleGet,
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+  },
+  hostsUpdate: {
+    handler: handleUpdate,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  hostsDelete: {
+    handler: handleDelete,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  hostsRotateToken: {
+    handler: handleRotate,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  hostsRevealToken: {
+    handler: handleReveal,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  hostsInstallCommand: {
+    handler: handleInstallCommand,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  hostsInstallLink: {
+    handler: handleInstallLink,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
   hostsInstallScript: {
     handler: handleInstallScript,
-    config: { rateLimit: RATE_SCRIPT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_SCRIPT,
+    },
     methods: ['GET', 'HEAD'],
   },
   hostsOfflinePackage: {
     handler: handleOfflinePackage,
-    config: { rateLimit: RATE_OFFLINE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_OFFLINE,
+    },
     methods: ['GET', 'HEAD'],
   },
   hostsMetrics: {
     handler: handleMetrics,
-    config: { rateLimit: RATE_METRICS },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_METRICS,
+    },
     preValidation: metricsPreValidation,
   },
 };

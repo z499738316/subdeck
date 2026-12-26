@@ -207,7 +207,11 @@ const AI_ROUTES: AiRoute[] = [
   {
     method: 'post',
     path: '/api/v1/resources/:id/secrets/ai-key/reveal',
-    config: { rateLimit: RATE_REVEAL },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_REVEAL,
+    },
     schema: {
       querystring: EMPTY,
       params: RUNTIME_ID_PARAMS,
@@ -217,6 +221,7 @@ const AI_ROUTES: AiRoute[] = [
     handler: handleReveal,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/resources/:id/ai-upstream-keys',
     schema: {
@@ -227,6 +232,7 @@ const AI_ROUTES: AiRoute[] = [
     handler: handleListKeys,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'post',
     path: '/api/v1/resources/:id/ai-upstream-keys',
     schema: {
@@ -238,6 +244,7 @@ const AI_ROUTES: AiRoute[] = [
     handler: handleCreateKey,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'put',
     path: '/api/v1/resources/:id/ai-upstream-keys/order',
     schema: {
@@ -249,6 +256,7 @@ const AI_ROUTES: AiRoute[] = [
     handler: handleOrderKeys,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'put',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
     schema: {
@@ -260,6 +268,7 @@ const AI_ROUTES: AiRoute[] = [
     handler: handleUpdateKey,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'delete',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId',
     schema: { querystring: EMPTY, params: RUNTIME_KEY_PARAMS },
@@ -268,7 +277,11 @@ const AI_ROUTES: AiRoute[] = [
   {
     method: 'post',
     path: '/api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test',
-    config: { rateLimit: RATE_KEY_TEST },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_KEY_TEST,
+    },
     schema: {
       querystring: EMPTY,
       params: RUNTIME_KEY_PARAMS,

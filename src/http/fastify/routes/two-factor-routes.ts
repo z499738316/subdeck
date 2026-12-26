@@ -14,8 +14,10 @@ import {
 } from '../contracts/two-factor-contracts.js';
 import { EmptyBodySchema, sendData } from './route-helpers.js';
 import { adminUsername, writeAudit } from './audit-helper.js';
+import { AI_SENSITIVE_DECL } from '../security.js';
 
 const SETUP_RATE_LIMIT = { max: 5, windowMs: 60_000, key: 'ip' };
+
 const ENABLE_RATE_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
 const DISABLE_RATE_LIMIT = { max: 5, windowMs: 60_000, key: 'ip' };
 const EMPTY_STATUS = {
@@ -201,6 +203,7 @@ export function registerTwoFactorRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings/2fa',
     {
+      config: { ...AI_SENSITIVE_DECL },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         response: { 200: TWO_FACTOR_STATUS_RESPONSE },
@@ -211,7 +214,7 @@ export function registerTwoFactorRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/2fa/setup',
     {
-      config: { rateLimit: SETUP_RATE_LIMIT },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: SETUP_RATE_LIMIT },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: EmptyBodySchema,
@@ -223,7 +226,7 @@ export function registerTwoFactorRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/2fa/enable',
     {
-      config: { rateLimit: ENABLE_RATE_LIMIT },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: ENABLE_RATE_LIMIT },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: TWO_FACTOR_ENABLE_REQUEST,
@@ -235,7 +238,7 @@ export function registerTwoFactorRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/2fa/disable',
     {
-      config: { rateLimit: DISABLE_RATE_LIMIT },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: DISABLE_RATE_LIMIT },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: TWO_FACTOR_DISABLE_REQUEST,

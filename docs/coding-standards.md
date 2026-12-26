@@ -1,12 +1,12 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-26
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
 
-# Sub-Deck 代码规范 v3.4
+# Sub-Deck 代码规范 v3.6
 
 - 生效日期：2026-11-11
 - 适用范围：`server.ts`、`src/`、`web/`、`public/`（构建产物）、`scripts/`、`test/`
@@ -18,6 +18,8 @@ supersedes: []
 - v3.3 变更（2026-11-25）：S6-7c 把 `tools/**` 单函数上限由 90 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js`、`test/function-size-s6-7b.test.ts` 同批；第 5 节）
 - v3.4 变更（2026-12-10）：全量 TS 批次 0；生产构建改为 tsc → `dist/`，新增「新代码必须 `.ts`」与冻结期规则（第 27 节）
 - v3.4 解冻记录（2026-12-15）：用户决定解除全量 TS 冻结观察期（第 27.4 节）；第 27.1–27.3 的构建/启动、tsconfig 与「新代码必须 `.ts`」规则继续有效
+- v3.5 变更（2026-12-24）：新增 §26.5「接口 AI 暴露声明」硬规则——每个 `/api/v1` 操作必填二选一（声明或 false + 理由），检查落在 `contract:check` 进 `gate:dev`，敏感面机器判定（A8 三段），与 PAT 登记是两个独立判断；§26 其余条款本次未改（整体改写留待后续版本）
+- v3.6 变更（2026-12-26，批次 5）：§26 按 Phase 0 修订草案整体改写——标题改「AI 工作台能力声明与内置 MCP 工具注册（硬规则）」，废除「双入口默认暴露」，确立工作台接口暴露评估（§26.2）与内置 MCP 注册（§26.3）两个独立判断；PAT 策略同步条款进 §26.2；§12/§23/§24.1 与附录 A 的「AI 助手」口径改为「AI 工作台」；工具表文档改指 `docs/ai-workbench-mcp.md`；工具回归测试名跟随 `fastify-b5a-ai-tools` 的 MCP 回归口径
 - 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
@@ -71,7 +73,7 @@ src/
   modules/
     b3b/ b3c/ b4/ b5a/ b5b/ b6a/  # 3.0 业务域（资源/聚合/订阅/设置/日志/体检/监控/AI/MCP/公开订阅）
     auth/ holidays/ logs/ notifications/ settings/ tvbox/ legado/ profile/ proxy/
-    rule-formats/ slug/ ai-gateway/ ai-tools/ ai-assistant/ mcp/ mcp-server/
+    rule-formats/ slug/ ai-gateway/ ai-tools/ ai-workbench/ mcp/ mcp-server/
     monitor-hosts/ monitor-services/ vm-metrics/
   shared/                 # 无副作用共享纯函数
 web/
@@ -348,7 +350,7 @@ async function handleCreateResource(request, reply) {
 - 新增一个资源类型 = 新增一个 kind 模块 + 注册，不改核心 switch。
 - 新增一个上游协议 = 新增一个 adapter + 注册，不改路由与计费核心。
 - 新增一个设置分区 = 新增一个 section 模块 + Tab 注册，不改设置页主模板。
-- 新增一个 AI 工具 = 新增 tool 定义 + 注册到 `AI_TOOL_REGISTRY`，并默认同时暴露给 AI 助手与内置 MCP（见第 26 节），不改网关主流程。
+- 新增一个内置 MCP 工具 = 新增 tool 定义 + 注册到 `AI_TOOL_REGISTRY`（见第 26 节），不改网关主流程；是否同时暴露给 AI 工作台按 §26.2 单独评估。
 
 ---
 
@@ -387,7 +389,7 @@ web/
       mcp/
       logs/
       services/
-      ai-assistant/
+      ai-workbench/
       login/
       stats/
     components/
@@ -431,7 +433,7 @@ public/                  # Vite 构建产物（index.html、assets/）
 
 - 只用函数组件 + hooks；禁止 class 组件、`eval`、`new Function`、动态脚本注入。
 - TypeScript `strict`；props 显式类型，禁止 `any`（确需逃生用 `unknown` + 收窄）。
-- 用户数据默认按文本渲染（React 自动转义）；`dangerouslySetInnerHTML` 只允许对白名单清洗后的内容使用，并写明理由。
+- 用户数据默认按文本渲染（React 自动转义）；全仓禁止 `dangerouslySetInnerHTML` 等原生 HTML 注入用法（2026-12-25 起 `web/src` 由静态断言锁定 0 命中），无白名单清洗例外。
 - 列表使用稳定 key；可重排列表禁止用数组下标作 key。
 - 交互优先使用原生控件或 Radix/shadcn 组件，禁止用 `div` 模拟按钮。
 - 事件处理函数具名；`useEffect` 必须返回清理函数；不在 render 中发请求或写状态。
@@ -518,7 +520,7 @@ AI 生成的界面显得假，根源是"求全、求平均"：满屏解释性文
 
 - 禁止把密钥、Token 写入 `localStorage` / `sessionStorage` / IndexedDB / URL 历史。
 - 禁止把密钥拼进页面 URL；复制链接时单独提示。
-- React 默认转义；富文本必须白名单清洗；禁止 `dangerouslySetInnerHTML` 直接渲染用户输入。
+- React 默认转义；富文本经安全渲染器输出元素树（不产 HTML 字符串）；全仓禁止原生 HTML 注入用法（静态断言锁定）。
 - 不使用 `eval`、`new Function`、动态 `script` 注入。
 - 第三方资源必须固定版本并随构建打包；不引入来源不明的 CDN。
 - 错误信息不展示堆栈、接口地址、内部路径；生产构建关闭 debug 信息。
@@ -541,7 +543,7 @@ AI 生成的界面显得假，根源是"求全、求平均"：满屏解释性文
 
 - 组件/页面/表单/状态用 Vitest + React Testing Library；mock 请求用 fetch stub 或本地测试服务。
 - 每个页面至少一个 Playwright 真实 Chromium 冒烟：渲染、主操作、390px、深浅色。
-- Playwright 覆盖全部路由、登录、资源/聚合/MCP/日志/服务/AI 编辑器/AI 助手/统计主路径与键盘操作。
+- Playwright 覆盖全部路由、登录、资源/聚合/MCP/日志/服务/AI 编辑器/AI 工作台/统计主路径与键盘操作。
 - 组件测试覆盖：默认态、loading、empty、error、disabled、键盘操作。
 - 表单测试覆盖：校验失败、错误定位、保存成功、dirty guard；密钥测试覆盖不回显、轮换后旧 token 失效、复制链接提示。
 - `tsc --noEmit` 与 `vite build` 必须通过；构建产物不得包含旧 `public/js`/`public/css`。
@@ -595,7 +597,7 @@ npm run lint          # ESLint（后端 + 前端）
 npm run format:check  # Prettier check（变更集）
 npm run format:check:all # Prettier check（全仓，违规阻断）
 npm run typecheck     # tsc --noEmit（web/）
-npm run typecheck:backend # tsc --noEmit（后端类型检查，批次 4b 起 TS-only：62 个 shared .ts（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform .ts + 523 个 modules .ts（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-assistant 8 + ai-tools 42：批次 10d/10e；backup 18：批次 10f 收口；tvbox 17 + vm-metrics 9：批次 10g 收口；monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy 各 1：批次 10h 收口；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）+ 112 个 http TS（49 contracts + 41 routes + 22 fastify 顶层）；733 个受检 TS（根入口 server.ts + 62 + 15 + 523 + 112 + 20 个 infra/composition/entry TS：infra 11 + composition 8 + entry 1） + 4 个 src/types 骨架 = 737 个仓库 TS；include 738；--listFiles 738（0 个传递加载 JS；src/** 递归 0 .js；批次 10k 起 backend `allowJs:false`、移除 `checkJs`））
+npm run typecheck:backend # tsc --noEmit（后端类型检查，批次 4b 起 TS-only：62 个 shared .ts（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform .ts + 523 个 modules .ts（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 22 + ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-workbench 65（批次 1–5）+ ai-tools 42：批次 10d/10e；backup 18：批次 10f 收口；tvbox 17 + vm-metrics 9：批次 10g 收口；monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy 各 1：批次 10h 收口；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）+ 112 个 http TS（49 contracts + 41 routes + 22 fastify 顶层）；733 个受检 TS（根入口 server.ts + 62 + 15 + 523 + 112 + 20 个 infra/composition/entry TS：infra 11 + composition 8 + entry 1） + 4 个 src/types 骨架 = 737 个仓库 TS；include 738；--listFiles 738（0 个传递加载 JS；src/** 递归 0 .js；批次 10k 起 backend `allowJs:false`、移除 `checkJs`））
 npm run typecheck:test # tsc --noEmit（测试类型检查，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 370 个（323 用例 + 43 helpers + 4 fixtures）；批次 10j 起 `allowJs:false`、移除 `checkJs`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264 → 0；`test/**` 无 `.js`/`.mjs`）
 npm run typecheck:scripts # tsc -p tsconfig.scripts.json --noEmit（批次 9a/9c 起收范围，批次 10i 起 `allowJs:false`、移除 `checkJs`，10k 起 strict 家族继承 base：scripts/** 44 个 `.ts` + tools/** 41 个 `.ts` = program 85，strict 错误 283 → 0；tools 无 `.mjs`；`allowImportingTsExtensions: true`）
 npm run build:web     # vite build（输出 public/）
@@ -632,12 +634,12 @@ npm run e2e           # Playwright 真实 Chromium
 以上规则不变；本节只说明落地方式。
 
 - 工具：pinned devDependencies（ESLint flat config、Prettier、TypeScript、Vite、Vitest、React Testing Library、Playwright、espree、globals）+ `scripts/` 下的变更集/规模检查脚本；`npm ci` 可复现。
-- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.ts`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `check:no-new-js`（批次 0 起；批次 10k 起覆盖仓库根、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 新增业务 JS，无目录豁免，固定基线 `79df9c73`（公开全新历史无该提交时回退公开快照根提交 `f356d681`）→ `typecheck:backend`（批次 4b 起 TS-only：62 个 `src/shared` `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 `src/platform` `.ts` + 523 个 `src/modules` `.ts`（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123：notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54 + resources 45；b3c 51：book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6；b5a 10：ai-chat 2 + gateway 8；b5b/mcp 递归 47：顶层 23 + gateway 13 + upstream 11 + b6a 递归 22：顶层 15 + public 7；ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-assistant 8 收口 + ai-tools 42：批次 10e 收口 + backup 18：批次 10f 收口 + tvbox 17 + vm-metrics 9：批次 10g 收口 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy 各 1：批次 10h 收口，mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）+ **112 个 http TS**（49 contracts：access-token 1 + aggregates 5 + ai-sampling 1 + auth 1 + b3c 8 + b4 7 + b5a-ai-chat 1 + b5b 8 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1 + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3 + traffic 1 + two-factor 1；41 routes：批次 7c 前 21（access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1 + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1）+ 批次 7d 其余 20：b5b-mcp 6 + backup-auto 1 + holiday 1 + logs 1 + notifications 1 + pat-cookie-only 1 + resources 5（ai/route-utils/routes/tvbox/version）+ route-helpers 1 + settings 1 + subscriptions 1 + two-factor 1 + fastify 顶层 22：批次 7e 全部 22 个横切模块）+ **20 个 infra/composition/entry `.ts`（批次 7f：infra 11 + composition 8 + entry 1）+ 根入口 `server.ts` = 733 个受检 TS** + 4 个 `src/types` 骨架 = 737 个仓库 TS，include 738；`--listFiles` 738（0 个未迁移 JS；`src/**` 递归 0 `.js`）；`src/shared` 62/62、`src/modules` 基础域/资源监控域/b3b（aggregates 递归 54/54、resources 递归 45/45）、b3c 递归 51/51、b5a 递归 10/10、b5b/mcp 递归 47/47、b6a 递归 22/22、**ai-assistant 8/8（批次 10d 收口）、ai-tools 42/42（批次 10e 收口）、backup 18/18（批次 10f 收口）、tvbox 17/17 与 vm-metrics 9/9（批次 10g 收口）、monitor-services 9/9、legado 6/6、notifications 5/5、monitor-hosts 5/5、rule-formats/proxy 各 1/1（批次 10h 收口；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）**、**contracts 49/49 全部 `.ts`**、**routes 41/41 已迁 `.ts`（routes 收口）**、**fastify 顶层 22/22 已迁 `.ts`（批次 7e 收口；`src/http/fastify` 递归 112/112）**（b3c 批次 5h 收口、b5a 批次 6a 收口、b5b/mcp 批次 6c 收口、b6a 顶层批次 6d 收口、b6a/public 批次 6e 收口、contracts 批次 7b 收口、routes 批次 7c 前 21 个 + 批次 7d 其余 20 个迁移、fastify 顶层批次 7e 迁移；contracts 目录 49 `.ts`/0 `.js`、routes 目录 41 `.ts`/0 `.js`、fastify 顶层 22 `.ts`/0 `.js`；infra/composition/entry 批次 7f 已迁 `.ts`（infra 11/11、composition 8/8、entry 1/1）；test/** 全部 `.ts`（批次 8a–8i：323 个用例 + 43 个 helpers + 4 个 fixtures，`test/**` 的 JS/MJS 为 0）、scripts 批次 9a 起 44 个全部 `.ts`（根 27 + lib 14 + contract 3；`scripts/**` 的 `.js`/`.mjs` 为 0）、tools 批次 9c 起 41 个全部 `.ts`（根 4 + fixture 37；`tools/**` 的 `.js`/`.mjs` 为 0；根业务入口 `server.ts`））；`tsconfig.backend.json`）→ `typecheck:test`（批次 8 起（8a–8i）：`tsconfig.test.json` 检查 `test/**/*.ts`，批次 10j 起 `allowJs:false`、批次 10k 起 strict 家族继承 base 且移除 `checkJs`，370 个 `.ts` 在 program（323 用例 + 43 helpers + 4 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`gate:test` 不新增独立步骤）→ `typecheck:scripts`（批次 9a/9c：`tsc -p tsconfig.scripts.json --noEmit`，gate:dev 第 10 步；批次 10i 起 `allowJs:false`、10k 起 strict 家族继承 base 且移除 `checkJs`；`scripts/**` 44 个 `.ts` + tools/** 41 个 `.ts` 在 program、0 个 scripts `.js`/`.mjs`、tools 无 `.mjs`；`gate:test` 不新增独立步骤）→ `build:web`（内含 typecheck）→ `build:backend`（tsc → `dist`）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.ts`）= gate:dev（或复用）→ `check:no-new-js`（复用路径也重跑）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.ts`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
+- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.ts`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `check:no-new-js`（批次 0 起；批次 10k 起覆盖仓库根、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 新增业务 JS，无目录豁免，固定基线 `79df9c73`（公开全新历史无该提交时回退公开快照根提交 `f356d681`）→ `typecheck:backend`（批次 4b 起 TS-only：62 个 `src/shared` `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 `src/platform` `.ts` + 523 个 `src/modules` `.ts`（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123：notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54 + resources 45；b3c 51：book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6；b5a 8：gateway 8（批次 5 删 ai-chat 2）；b5b/mcp 递归 53：顶层 27（含批次 5 迁入 tool-data）+ gateway 13 + upstream 11 + 其余子目录 2 + b6a 递归 22：顶层 15 + public 7；ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-workbench 65（批次 1–5）+ ai-tools 42：批次 10e 收口 + backup 18：批次 10f 收口 + tvbox 17 + vm-metrics 9：批次 10g 收口 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy 各 1：批次 10h 收口，mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）+ **129 个 http TS**（57 contracts（批次 5 删 b5a-ai-chat）：access-token 1 + aggregates 5 + ai-sampling 1 + auth 1 + b3c 8 + b4 7 + b5b 9 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1 + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3 + traffic 1 + two-factor 1；41 routes：批次 7c 前 21（access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1 + b3b-helpers 1 + b3c 3 + b4 8 + b5b-mcp-aggregations-handlers 1）+ 批次 7d 其余 20：b5b-mcp 6 + backup-auto 1 + holiday 1 + logs 1 + notifications 1 + pat-cookie-only 1 + resources 5（ai/route-utils/routes/tvbox/version）+ route-helpers 1 + settings 1 + subscriptions 1 + two-factor 1 + fastify 顶层 22：批次 7e 全部 22 个横切模块）+ **20 个 infra/composition/entry `.ts`（批次 7f：infra 11 + composition 8 + entry 1）+ 根入口 `server.ts` = 733 个受检 TS** + 4 个 `src/types` 骨架 = 737 个仓库 TS，include 738；`--listFiles` 738（0 个未迁移 JS；`src/**` 递归 0 `.js`）；`src/shared` 62/62、`src/modules` 基础域/资源监控域/b3b（aggregates 递归 54/54、resources 递归 45/45）、b3c 递归 51/51、b5a 递归 10/10、b5b/mcp 递归 47/47、b6a 递归 22/22、**ai-assistant 8/8（批次 10d 收口）、ai-tools 42/42（批次 10e 收口）、backup 18/18（批次 10f 收口）、tvbox 17/17 与 vm-metrics 9/9（批次 10g 收口）、monitor-services 9/9、legado 6/6、notifications 5/5、monitor-hosts 5/5、rule-formats/proxy 各 1/1（批次 10h 收口；mcp-server 兜底常量已于 2026-12-22 随发版位点 6 → 5 删除）**、**contracts 49/49 全部 `.ts`**、**routes 41/41 已迁 `.ts`（routes 收口）**、**fastify 顶层 22/22 已迁 `.ts`（批次 7e 收口；`src/http/fastify` 递归 112/112）**（b3c 批次 5h 收口、b5a 批次 6a 收口、b5b/mcp 批次 6c 收口、b6a 顶层批次 6d 收口、b6a/public 批次 6e 收口、contracts 批次 7b 收口、routes 批次 7c 前 21 个 + 批次 7d 其余 20 个迁移、fastify 顶层批次 7e 迁移；contracts 目录 49 `.ts`/0 `.js`、routes 目录 41 `.ts`/0 `.js`、fastify 顶层 22 `.ts`/0 `.js`；infra/composition/entry 批次 7f 已迁 `.ts`（infra 11/11、composition 8/8、entry 1/1）；test/** 全部 `.ts`（批次 8a–8i：323 个用例 + 43 个 helpers + 4 个 fixtures，`test/**` 的 JS/MJS 为 0）、scripts 批次 9a 起 44 个全部 `.ts`（根 27 + lib 14 + contract 3；`scripts/**` 的 `.js`/`.mjs` 为 0）、tools 批次 9c 起 41 个全部 `.ts`（根 4 + fixture 37；`tools/**` 的 `.js`/`.mjs` 为 0；根业务入口 `server.ts`））；`tsconfig.backend.json`）→ `typecheck:test`（批次 8 起（8a–8i）：`tsconfig.test.json` 检查 `test/**/*.ts`，批次 10j 起 `allowJs:false`、批次 10k 起 strict 家族继承 base 且移除 `checkJs`，370 个 `.ts` 在 program（323 用例 + 43 helpers + 4 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`gate:test` 不新增独立步骤）→ `typecheck:scripts`（批次 9a/9c：`tsc -p tsconfig.scripts.json --noEmit`，gate:dev 第 10 步；批次 10i 起 `allowJs:false`、10k 起 strict 家族继承 base 且移除 `checkJs`；`scripts/**` 44 个 `.ts` + tools/** 41 个 `.ts` 在 program、0 个 scripts `.js`/`.mjs`、tools 无 `.mjs`；`gate:test` 不新增独立步骤）→ `build:web`（内含 typecheck）→ `build:backend`（tsc → `dist`）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.ts`）= gate:dev（或复用）→ `check:no-new-js`（复用路径也重跑）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.ts`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
 - gate:dev 结果复用（S2a）：gate:dev 全部步骤成功且运行前后指纹不变时写 `.tmp-gate-dev.json`（被 `.tmp-*` 忽略；只含指纹哈希、HEAD、base ref、base commit、环境指纹（关键测试环境变量与 uid 的 sha256，不含明文）、时间戳）。指纹 = HEAD + 解析出的 base commit（S6-Opt-6b 归一化：`GATE_BASE_REF` 原值不参与指纹，同 commit 的完整/短 sha/tag/空=merge-base 写法等价；baseRef 仍写入记录供查）+ 关键测试环境指纹（`VM_ENABLED`、`VM_URL`、`VM_TEST_BINARY`、`SUBDECK_REALTEST_DIR`、`E2E_VM_URL`、`E2E_VM_ENABLED`、`E2E_SHARDS`、`HOST_AGENT_ASSET_DIR` 的值 sha256 与 uid，不含明文）+ 工作区相对 HEAD 的 diff + 暂存区 diff + 未跟踪且未忽略文件的路径与内容哈希；gitignored 文件不计入。gate:test 指纹一致时打印“复用 gate:dev 结果（HEAD、记录时间）”并跳过 gate:dev 步骤；HEAD、任一已跟踪/暂存/删除/未跟踪文件内容、解析出的 base commit 变化或记录缺失/损坏/失败未写时一律全跑。测试步骤任何情况下都不跳过，任一步失败即停止并返回非 0。`node scripts/gate-test.ts --explain` 只打印判定。
 - 后端本地类型声明维护：`types/node-sqlite.d.ts` 只补 `@types/node` 缺失的 `node:sqlite` `Database`（运行期等价 `DatabaseSync`），不复制上游签名，不用 `any`/压制指令；Node 或 `@types/node` 升级后按声明头复核（复核基线 Node v26.15.0、@types/node 26.6.12），上游一旦声明 `Database` 即删除该文件与 `tsconfig.backend.json` 的 include。契约测试 `test/backend-typecheck-pilot.test.ts` 锁定声明必须存在、不可省略（移除后类型检查必须失败）与受检范围。
 - gate:test 结果复用（S6-Opt-6）：全量 `gate:test` 全部步骤成功、运行前后指纹一致且 `git status --porcelain` 为空时写 `.tmp-gate-test.json`（同 dev 记录字段 + `logPath`，均 gitignored）；全量输出 tee 到内部流水线日志目录（不随公开仓库发布），记录里 `logPath` 为仓库根相对路径。复用前提 = 记录存在且格式/version 合法 + 指纹/HEAD/base 与当前一致 + 工作区干净（ignored 文件不算脏）；工作区脏时 `--explain` 明确输出“不复用（工作区不干净）”。记录缺失/损坏/版本不符/缺 `logPath`、上次失败、指纹无法计算（非 git 目录/无效 `GATE_BASE_REF`）一律不复用全跑且不抛异常；失败/工作区脏/指纹失败不写记录，退出码原样透传、后续步骤不执行。`--explain` 同时打印 gate:dev 与 gate:test 两级判定，exit 0，不执行步骤、不写记录、不建日志；复用路径不新建日志、不改记录。复用不跳过任何测试步骤：test 记录等价于该指纹下 `gate:test` 全量（含 `ui:check` 口径）已通过；`gate:dev` 记录与复用语义不变（仍含 `envHash`、无 `logPath`、脏工作区可写可用）。
 - 备份演练分级：L1/L2 定义、触发条件、观察窗口（L1 5 分钟 / L2 2 分钟）与产品定档责任见内部部署手册（不随公开仓库发布）；发布记录必须记录档位、依据与结果（本文不复述分级表）。
-- 布局自检 `npm run ui:check`（`scripts/ui-check.ts` + `e2e/ui-check.config.ts`）：资源 `#/rules`、聚合 `#/aggregates`、MCP `#/mcp`、AI 助手 `#/ai`、日志 `#/logs`、设置 `#/settings` × 390/900/1440 × 浅/深色共 36 组合，每个组合在默认态之外复测登记的交互状态（日志页“数据表展开”、设置页“渠道编辑弹窗”“插件列表”“安装插件弹窗”，缺状态按工具失败处理）；检测横向溢出（页面与卡片/面板，容差 1px）、触控目标 <40×40（仅 390 宽；被关联 `<label>` 包住的控件按两者外包矩形计）、相邻可点控件命中区重叠 overlap（仅 390 宽：矩形相交，或上下两行控件纵向交叠且水平间距 <40px；忽略祖先/后代、label 与其控件、不同 fixed/sticky 层、不可见与 pointer-events:none，禁用控件参与；只被非公共 overflow 祖先裁剪）、标题/徽标文字竖排。每条违规一行 `页面（状态） | 宽×主题 | 类型 | 选择器 | 尺寸`，汇总前打印已执行的检测项与交互状态，末尾汇总组合数/违规数/豁免数/耗时。exit 0 无违规、1 有违规、2 工具自身失败（输出“运行失败”）。临时 DATA_DIR/视觉/报告目录均为系统临时目录 `subdeck-uicheck-*`，默认端口 18797，不清空 e2e 的内部证据目录；豁免只能登记在 `e2e/ui-check/layout.uicheck.ts` 的 `EXEMPTIONS` 并写理由。门禁口径（S2c）：gate:dev 相对门禁 base（与指纹同序：`GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`）检测 `web/` 改动，集合 = base..HEAD 已提交 ∪ 工作区 ∪ 暂存区 ∪ 未跟踪且未忽略文件，重命名源/目标任一在 `web/` 下都算；有改动时在 `build:web` 之后执行 ui:check，打印“相对 base `<短 hash>`（来源）检测到 N 个 web/ 改动”，标准为违规 0、豁免 0，rc 非 0（含 2=Chromium 缺失等工具失败）即阻断且不写复用记录；没改 web 时打印“ui:check 跳过：相对 base `<短 hash>`（来源）未改动 web/”；base 或 git 判定失败时照常执行并打印原因。触发集只看 `web/`，`e2e/ui-check/**`、`scripts/ui-check.ts` 的改动靠评审把关。指纹定义不变，gate:test 复用记录即视为 ui:check 已按同一口径完成。
+- 布局自检 `npm run ui:check`（`scripts/ui-check.ts` + `e2e/ui-check.config.ts`）：资源 `#/rules`、聚合 `#/aggregates`、MCP `#/mcp`、AI 工作台 `#/ai`、日志 `#/logs`、设置 `#/settings` × 390/900/1440 × 浅/深色共 36 组合，每个组合在默认态之外复测登记的交互状态（日志页“数据表展开”、设置页“渠道编辑弹窗”“插件列表”“安装插件弹窗”，缺状态按工具失败处理）；检测横向溢出（页面与卡片/面板，容差 1px）、触控目标 <40×40（仅 390 宽；被关联 `<label>` 包住的控件按两者外包矩形计）、相邻可点控件命中区重叠 overlap（仅 390 宽：矩形相交，或上下两行控件纵向交叠且水平间距 <40px；忽略祖先/后代、label 与其控件、不同 fixed/sticky 层、不可见与 pointer-events:none，禁用控件参与；只被非公共 overflow 祖先裁剪）、标题/徽标文字竖排。每条违规一行 `页面（状态） | 宽×主题 | 类型 | 选择器 | 尺寸`，汇总前打印已执行的检测项与交互状态，末尾汇总组合数/违规数/豁免数/耗时。exit 0 无违规、1 有违规、2 工具自身失败（输出“运行失败”）。临时 DATA_DIR/视觉/报告目录均为系统临时目录 `subdeck-uicheck-*`，默认端口 18797，不清空 e2e 的内部证据目录；豁免只能登记在 `e2e/ui-check/layout.uicheck.ts` 的 `EXEMPTIONS` 并写理由。门禁口径（S2c）：gate:dev 相对门禁 base（与指纹同序：`GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`）检测 `web/` 改动，集合 = base..HEAD 已提交 ∪ 工作区 ∪ 暂存区 ∪ 未跟踪且未忽略文件，重命名源/目标任一在 `web/` 下都算；有改动时在 `build:web` 之后执行 ui:check，打印“相对 base `<短 hash>`（来源）检测到 N 个 web/ 改动”，标准为违规 0、豁免 0，rc 非 0（含 2=Chromium 缺失等工具失败）即阻断且不写复用记录；没改 web 时打印“ui:check 跳过：相对 base `<短 hash>`（来源）未改动 web/”；base 或 git 判定失败时照常执行并打印原因。触发集只看 `web/`，`e2e/ui-check/**`、`scripts/ui-check.ts` 的改动靠评审把关。指纹定义不变，gate:test 复用记录即视为 ui:check 已按同一口径完成。
 - 发版 `node scripts/release.ts <X.Y.Z> [--dry-run|--write]`：默认与 `--dry-run` 只预览（`路径:行号 旧 → 新`），显式 `--write` 才写盘；白名单 = `package.json` version、`package-lock.json` 根与 `packages[""]` version、`README.md`“当前版本”、`README.en.md`“Current version”，外加 CHANGELOG 顶部插入 `### <版本>（YYYY-MM-DD）` 模板段。每个位点必须恰好 1 处，任一失败整体不写；版本须严格大于当前；不碰“x.y.z 起”等历史注释与已有 CHANGELOG 段；不执行 git/npm 命令；`--write` 后提示运行 `npm run contract:generate` 同步 `contracts/openapi.json`。测试断言当前版本一律读 `package.json`，有意断言历史版本的行标注 `历史版本`。
 - 全仓 size/format 检查：`npm run check:size` / `npm run format:check` 保持默认变更集口径；`npm run check:size:all` 与 `npm run format:check:all` 为全仓 full 模式，发现违规非零退出（exit 1）并接入可阻断的 CI/gate 校验点；豁免清单 `.quality/size-exempt.json`、`.quality/format-exempt.json` 保持为空且不得新增/扩大，full 模式不自动改写文件、不跳过排除路径。注：`format:check --all` 的候选列表硬编码跳过内部流水线隐藏工具目录（不随公开树发布）与构建产物目录 `public/`、`web/dist/`，并跳过非普通文件/符号链接；该排除口径记录于此，其余 `git ls-files` 候选文件违规即阻断。
 - base 解析与 gate 复用：`scripts/lib/gate-common.ts` 的 `resolveBase(cwd, env = process.env)` 是唯一实现（`gate-fingerprint.ts` 只保留 `resolveGateBase` 兼容导出），所有脚本、指纹与条件步骤共用；解析顺序 `GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`，非 git、无效 ref 与以 `-` 开头的 ref 失败关闭，错误不回显环境敏感值；gate 复用记录字段（version/head/baseRef/baseCommit/envHash/fingerprint/recordedAt/logPath）与指纹口径不变。
@@ -690,46 +692,71 @@ npm run e2e           # Playwright 真实 Chromium
 
 ---
 
-## 26. AI 工具注册与双入口暴露（硬规则）
+## 26. AI 工作台能力声明与内置 MCP 工具注册（硬规则）
 
-**新功能只要能被查看、检查或执行，就必须注册为 AI 工具，并默认同时暴露给网页 AI 助手和内置 MCP。** 不允许只做页面按钮或 HTTP API 而不注册工具，也不允许只接其中一个入口。
+AI 工作台与内置 MCP 是**两个独立入口**，各自判断是否暴露，不是二选一，也不要求同时暴露（批次 5 起生效；旧「双入口默认暴露」规则废除）。
+
+- **AI 工作台**：通过**接口 AI 暴露评估**决定（§26.2）。每个 `/api/v1` 操作必须有明确结论——声明 AI 元数据成为能力，或写明不暴露理由。
+- **内置 MCP**：通过 `src/modules/ai-tools/` 工具注册表决定（§26.3），规则与现行一致，本节修订不改变 MCP 的任何暴露行为。
 
 ### 26.1 单一事实来源
 
-- 工具只在 `src/modules/ai-tools/` 注册一次；助手、MCP、前端不得另维护工具清单。
-- 每个工具必须同时提供：
+- AI 工作台能力的事实来源是**路由声明**：路由 `config.ai` 上的元数据是唯一声明处；`ai_workbench_capabilities` 表是启动扫描的派生物，不得手改。
+- 内置 MCP 工具的事实来源是 `src/modules/ai-tools/` 注册表：工具只在 `src/modules/ai-tools/` 注册一次；MCP、工作台、前端不得另维护工具清单。每个工具必须同时提供：
   1. `definitions/<分类>.ts`：OpenAI schema。`name` 匹配 `^[a-z][a-z0-9_]{1,63}$`，`description` ≥ 20 字，`inputSchema.type === 'object'`。
   2. `definitions/index.ts` 的 `TOOL_SPEC_ORDER`：加入工具名，顺序与数量必须一致。
   3. `registry.ts` 的 `TOOL_META`：`title`、`category`、`risk`、`scopes`、`label`、`describe`、`summarize`。
   4. `registry.ts` 的 `HANDLERS`：执行函数；业务逻辑复用所属模块 service，不在工具里重写。
 - `createToolRegistry` 在启动 / 测试时校验并冻结；缺声明、缺元数据、缺 handler 直接报错，禁止“声明了但执行不到”。
 - 工具参数统一 `additionalProperties: false`；密钥、Token、Cookie、完整 URL 不进入 schema、结果或日志。
+- 两套清单各自独立；同一业务能力可以只在一侧出现。共用实现只有 `src/shared/tool-registry.ts` 的注册表派生函数（`createToolRegistry` / `toOpenAiSpec` / `toMcpTool`），不得为工作台另写一份业务逻辑。
 
-### 26.2 双入口默认暴露
+### 26.2 接口 AI 暴露评估（必填）
 
-- **AI 助手**：`AI_TOOL_SPECS` 由 `AI_TOOL_REGISTRY` 派生，`/api/v1/ai/chat`（3.0 AI 网关）每次请求全量下发，注册即生效。
-- **内置 MCP**：`mcpExposed` 默认 `true`。当前只暴露非写工具，自动进入 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 的 `tools/list`；`propose_*` 与写工具不暴露。Profile、分类与单工具开关只做收窄。
+见 §26.5（检查落点与规则细则）；两条要点：
+
+1. **暴露给 AI 工作台**：在路由 `config.ai` 声明 `{ tool, description, risk, elevated?, inputSchema? }`；`risk` 只取 `read` / `write` / `delete`，`read` 可被模型直接调用，`write` / `delete` 只走提案路径（预演 → 影响与差异 → 管理员确认 → 同一服务执行 → 审计），模型不可直接执行。
+2. **不暴露**：`config.ai` 写严格布尔 `false` 并在 `config.aiReason` 写类别化理由（≥ 8 字）。未声明（`undefined`）即违规。
+
+任务留痕：任务单与研发产物须列出本次涉及的操作及其评估结论（暴露 + 风险等级 / 不暴露 + 理由）。
+
+**PAT 策略同步（与 AI 暴露评估是两个独立判断）**：PAT 访问策略是登记制——未登记为 Cookie-only 的路由，读写 PAT 默认全放行、只读 PAT 放行 GET；子路径不继承父模板，须逐条登记。新增路由若只应由登录会话使用（工作台的全部运行、审批、配置、能力开关端点，以及任何能改上游地址或携带已存凭据出站的端点），必须同时在 `src/modules/auth/pat/policy.ts` 登记并补 `test/pat-permissions.test.ts` 断言。`config.ai: false` 只表示不暴露给模型，不影响 PAT 可达性；登记了 Cookie-only 也不替代 AI 暴露评估。
+
+### 26.3 内置 MCP 工具注册（规则不变）
+
+- `mcpExposed` 默认 `true`。当前只暴露非写工具，自动进入 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 的 `tools/list`；`propose_*` 与写工具不暴露。Profile、分类与单工具开关只做收窄。
 - `risk` 只能取 `read` / `network` / `write`；`category` 必须取现有 `TOOL_CATEGORIES`，新增分类要同时扩展 `TOOL_CATEGORY_LABELS` 和前端筛选。
 - **写能力（目标口径，当前未实现）**：MCP 目前是只读通道。新增写工具时必须同时落地显式 `write` scope（默认仍为 `read`），只有创建 / 轮换时明确勾选“允许写入”的 Token 才能在 `tools/list` 看到写工具并调用；只读 Token 的 `tools/list` 不得出现写工具。落地前不得在文档、页面或汇报中声称 MCP 已支持写入。
 - **写工具分级**：`create_*` / `update_*` 在 `write` scope 下可直接调用；删除、批量覆盖、修改设置 / Token 等破坏性操作必须额外要求 `admin` scope 与二次确认参数（如 `confirm` 传对象 slug / 名称），并在审计中单独标记。
-- **实现边界**：MCP 写工具复用所属模块 service、校验与事务，不得在工具里重写业务，不得绕过 slug 规则、密钥规则、权限与审计。AI 助手仍用 `propose_*` 提案 + 网页确认。
-- 默认暴露。确需不暴露（会泄露密钥、绕过鉴权、具有破坏性等）必须在任务需求与研发产物中写明理由、影响和替代方案，并经产品 / 测试确认。
+- **实现边界**：MCP 写工具复用所属模块 service、校验与事务，不得在工具里重写业务，不得绕过 slug 规则、密钥规则、权限与审计。AI 工作台的写能力走提案路径（§26.2），不经 `propose_*` 工具。
+- 是否注册 MCP 工具按本节规则判断；是否暴露给 AI 工作台按 §26.2 判断，两者互不推导。
 
-### 26.3 同步更新
+### 26.4 同步更新与验收
 
-- 更新数量与契约测试：`test/fastify-b5a-ai-tools.test.ts`、`test/fastify-b5b-mcp-contracts.test.ts`、`test/mcp-p4-tools-export.test.ts`、`test/mcp-endpoints.test.ts`、`test/fastify-b5b-mcp-servers.test.ts`。
-- 更新 `docs/ai-assistant-mcp.md` 的工具表与数量；README 中涉及工具数量的口径同步。
-- 新增工具必须补测试：schema 校验、handler 成功 / 失败、MCP `tools/list` 可见性、`AI_TOOL_SPECS` 可见性；写提案工具额外验证“不落库”。
+- 更新数量与契约测试：`test/fastify-b5a-ai-tools.test.ts`（批次 5 起为内置 MCP 工具回归）、`test/fastify-b5b-mcp-contracts.test.ts`、`test/mcp-endpoints.test.ts`、`test/fastify-b5b-mcp-servers.test.ts`。
+- 更新 `docs/ai-workbench-mcp.md` 的 MCP 工具表与数量；README 中涉及工具数量的口径同步。
+- 新增工具必须补测试：schema 校验、handler 成功 / 失败、MCP `tools/list` 可见性；写提案工具额外验证“不落库”。
 - 新增写工具时必须补 MCP 专项测试：只读 Token 看不到 / 调不到写工具；`write` Token 可以；破坏性操作缺 `confirm` 被拒；每次写调用有 `mcp.write` 审计（参数摘要、before / after、结果）。
 - 只在运行时动态加入、不写注册表的工具不算完成，不予合并。
+- 验收：`npm test` 的注册表校验与数量契约通过；MCP 页面统计（总数 / 可暴露 / 只读 / 可用）与代码派生值一致；MCP `tools/list` 能列出新工具；只读 Token 的 `tools/list` 不含写工具；工作台运行事件流能看到能力被调用（或契约测试等价覆盖）。
 
-### 26.4 验收
+### 26.5 接口 AI 暴露声明（硬规则）
 
-- `npm test` 的注册表校验与数量契约通过。
-- MCP 页面统计（总数 / 可暴露 / 只读 / 可用）与代码派生值一致。
-- 助手对话能看到新工具被调用（或契约测试等价覆盖）；MCP `tools/list` 能列出新工具。
-- 只读 Token 的 `tools/list` 不含写工具；新增写工具后，`write` Token 含写工具且调用成功、破坏性操作二次确认生效。
-- 附录 A 自检项：新功能已注册 AI 工具，并同时暴露给 AI 助手与内置 MCP，或已批准例外。
+**每个 `/api/v1` 操作必须有明确的 AI 暴露结论，二选一并在代码留痕**；遗漏即 `gate:dev` 红灯。非 `/api/v1` 路由不强制声明，但携带 `config.ai` 即违规（启动失败）。
+
+1. **暴露给 AI 工作台**：路由 `config.ai` 声明 `{ tool, description, risk, elevated?, inputSchema? }`。
+   - `tool` 匹配 `^[a-z][a-z0-9_]{1,63}$`；`description` ≥ 20 字且不含内部路径、敏感词；
+   - `risk` 只取 `read` / `write` / `delete`（与内置 MCP 工具的 `read` / `network` / `write` 是两套，互不映射）；`elevated` 仅用于 `write`；
+   - 方法与 risk 一致：`GET`/`HEAD` 只能 `read`，`DELETE` 只能 `delete`，其余方法不得 `read`；
+   - `inputSchema`（如声明）每一层对象都须 `type: 'object'` 且 `additionalProperties: false`，禁止 `$ref`；属性名按「含」匹配拒绝凭据 / 出站地址词根（`key`、`secret`、`token`、`password`、`passwd`、`credential`、`cookie`、`authorization`、`authHeader`、`bearer`、`url`、`host`、`endpoint`、`proxy`、`allowPrivate`），只有显式白名单内的完整属性名放行（`maxTokens`、`tokenCount`、`sortKey`、`idempotencyKey`、`keyword`、`hostId`；清单以 `src/modules/ai-workbench/schema-rules.ts` 为准，新增须经评审）；
+   - 声明对象不得携带 `method` / `path` / `operationId` 等身份键（三者取自路由与契约 registry）。
+2. **不暴露**：`config.ai` 写严格布尔 `false`，并在 `config.aiReason` 写类别化理由（去空格 ≥ 8 字、≤ 120 字，不含 URL/IP/邮箱/密钥模式/绝对路径）。
+
+- **敏感面默认不暴露（门禁机器判定，A8 四段）**：PAT Cookie-only / 只读拒绝面（直接 import `src/modules/auth/pat/policy.ts` 名单，形状归一同法）；敏感首段 `auth`、`settings`、`extensions`、`mcp`、`notification-channels`、`notification-deliveries`、`ai-workbench`；路径含 `secrets`、`reveal`、`tokens`、`keys`、`actions/test`、`actions/check`、`install-`、`rotate` 子串（「含」匹配，`keys` 同时覆盖 `/keys` 与 `/ai-upstream-keys`）；请求体可写凭据的写操作按方法 + 路径逐条登记（现为 `POST /api/v1/aggregates`、`PUT /api/v1/aggregates/:id`，清单在 `src/modules/ai-workbench/rules.ts`）。
+- **单一事实来源**：路由 `config.ai` 是唯一声明处；`ai_workbench_capabilities` 表是启动扫描的派生物，不得手改。契约 registry 条目携带同一份声明（`ai` / `aiReason` 字段，生成 OpenAPI `x-ai` / `x-ai-reason`），与路由侧的深度相等由等价性测试与启动期全量校验兜底。
+- **PAT 策略同步（与 AI 暴露评估是两个独立判断）**：PAT 是登记制，未登记为 Cookie-only 的路由读写 PAT 默认放行；只应由登录会话使用的路由必须同时在 `policy.ts` 登记并补 `test/pat-permissions.test.ts` 断言。`config.ai: false` 不影响 PAT 可达性，反之亦然。
+- **检查落点**：`scripts/contract/check.ts` 的 AI 暴露检查（`npm run contract:check`，`gate:dev` 第 7 步、无条件执行）；违规消息形如 `METHOD path：缺少 AI 暴露声明，须设置 config.ai（声明或 false）`。不提供警告模式、豁免开关或白名单文件。契约检查对路由侧 `config.ai` 是盲的——由 `npm test` 的等价性断言与启动期全量校验（任一违规即启动失败）兜底。
+- 任务留痕：任务单与研发产物须列出本次涉及的操作及其评估结论（暴露 + 风险等级 / 不暴露 + 理由）。存量操作已一次性补齐（全部不暴露 + 类别理由）；任何新增或修改不带声明即红。理由文本随 OpenAPI 进入公开仓库：只写类别化短语，不写内部任务、批次或产品计划语境。
 
 ---
 
@@ -782,6 +809,6 @@ npm run e2e           # Playwright 真实 Chromium
 - [ ] slug 自动填充与后端规则一致
 - [ ] 旧 `public/js`、`public/css`、`app.js`、`stats.js` 已删除且无引用
 - [ ] 新功能有测试，bugfix 有回归用例；前端有 Vitest/Playwright 覆盖
-- [ ] 新功能已注册 AI 工具，并同时暴露给 AI 助手与内置 MCP；未暴露的有批准理由
+- [ ] 新增/修改的每个 `/api/v1` 操作有 AI 暴露评估结论（`config.ai` 声明含风险等级，或 `false` + 理由）；内置 MCP 是否注册工具另按 §26.3 判断
 - [ ] 破坏性变更已列「旧 → 新」，数据变更可回滚
 - [ ] `npm run lint && npm run format:check && npm run typecheck && npm run typecheck:backend && npm run typecheck:test && npm run typecheck:scripts && npm run build:web && npm run check:size && npm test && npm run test:web && npm run e2e` 通过

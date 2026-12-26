@@ -330,14 +330,22 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/tools',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: { querystring: EMPTY_QUERY, response: { 200: S.MCP_BUILTIN_TOOLS_RESPONSE } },
     handler: handleGetTools,
   },
   {
     method: 'put',
     path: '/api/v1/mcp/tools',
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       body: API_SCHEMAS.MCP_BUILTIN_TOOLS_UPDATE,
@@ -348,7 +356,11 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'post',
     path: '/api/v1/mcp/tools/actions/reset',
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       body: EMPTY_BODY,
@@ -359,14 +371,22 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/profiles',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: { querystring: API_SCHEMAS.MCP_LIST_QUERY, response: { 200: S.MCP_PROFILES_RESPONSE } },
     handler: handleListProfiles,
   },
   {
     method: 'get',
     path: '/api/v1/mcp/tokens',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_LIST_QUERY,
       response: { 200: S.MCP_TOKEN_LIST_RESPONSE },
@@ -376,7 +396,11 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'post',
     path: '/api/v1/mcp/tokens',
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       body: API_SCHEMAS.MCP_TOKEN_CREATE,
@@ -387,14 +411,22 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'delete',
     path: `/api/v1/mcp/tokens/${POSITIVE_ROUTE_ID}`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: { querystring: EMPTY_QUERY, params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS },
     handler: handleRevokeToken,
   },
   {
     method: 'get',
     path: `/api/v1/mcp/tokens/${POSITIVE_ROUTE_ID}/tools`,
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_TOKEN_TOOLS_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -405,7 +437,11 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'post',
     path: `/api/v1/mcp/tokens/${POSITIVE_ROUTE_ID}/actions/rotate`,
-    config: { rateLimit: RATE_WRITE },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
     schema: {
       querystring: EMPTY_QUERY,
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
@@ -417,7 +453,11 @@ const ROUTES: TokenRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/preview',
-    config: { rateLimit: RATE_READ },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_READ,
+    },
     schema: {
       querystring: API_SCHEMAS.MCP_PREVIEW_QUERY,
       response: { 200: S.MCP_PREVIEW_RESPONSE },

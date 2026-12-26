@@ -63,13 +63,14 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 152],
+    // 批次 6：新增 rules-audit.ts（+1）。
+    ['b3b', 151],
     ['b3c', 53],
-    ['b5a', 10],
-    ['b5b/mcp', 52],
-    ['b6a', 25],
-    ['ai-gateway', 65],
-    ['ai-assistant', 8],
+    ['b5a', 8],
+    ['b5b/mcp', 53],
+    ['b6a', 26],
+    // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
+    ['ai-gateway', 66],
     ['ai-tools', 42],
     ['backup', 19],
     ['tvbox', 17],
@@ -112,7 +113,7 @@ export function stripComments(text: string) {
 function assertInfraCompositionEntryCookieScanned(scanned: Set<string>) {
   for (const [dir, expected] of [
     ['src/infra', 12],
-    ['src/composition', 9],
+    ['src/composition', 13],
     ['src/entry', 1],
   ] as Array<[string, number]>) {
     const files = fs
