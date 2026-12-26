@@ -90,7 +90,6 @@ COPY scripts/build-backend.ts \
      scripts/db-backup-verify.ts \
      scripts/db-restore.ts \
      scripts/backup-decrypt.ts \
-     scripts/migrate-2.10.2-to-3.0.ts \
      ./scripts/
 RUN node --no-warnings scripts/build-backend.ts
 

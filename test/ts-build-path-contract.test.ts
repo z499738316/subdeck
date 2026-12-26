@@ -94,7 +94,6 @@ function assertBuildConfigContract(): void {
     'db-backup-verify.ts',
     'db-restore.ts',
     'backup-decrypt.ts',
-    'migrate-2.10.2-to-3.0.ts',
   ]) {
     assert.ok(
       build.include.some((entry: string) => entry.endsWith(cli)),

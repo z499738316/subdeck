@@ -119,9 +119,11 @@ test('B10/W1-1/M21 文档同步：WAL、冷备范围、008 登记与 allow-data-
   ]) {
     assert.ok(schemaDoc.includes(term), `schema-3.0.md 缺少 008 登记「${term}」`);
   }
+  const archivedUpgrade = 'docs/archive/migrations/3.0-upgrade.md';
   assert.ok(
-    !read('docs/migrations/3.0-upgrade.md').includes('只解除 `/data` 与仓库 `data/`'),
-    '3.0-upgrade.md 不得声称 --allow-data-root 解除仓库 data 限制',
+    !fs.existsSync(archivedUpgrade) ||
+      !read(archivedUpgrade).includes('只解除 `/data` 与仓库 `data/`'),
+    '归档 3.0-upgrade.md 不得声称 --allow-data-root 解除仓库 data 限制',
   );
 });
 
@@ -157,7 +159,8 @@ test('AC-05/AC-11 契约与管理端入口：四个新操作、无恢复/解密/
 test('AC-10 恢复/回滚文档：非 --force、FK 冲突与极端回滚失败人工恢复脚本口径', () => {
   const usage = read('docs/usage.md');
   const enDeployment = read('docs/en/deployment.md');
-  const upgrade = read('docs/migrations/3.0-upgrade.md');
+  const archivedUpgrade = 'docs/archive/migrations/3.0-upgrade.md';
+  const upgrade = fs.existsSync(archivedUpgrade) ? read(archivedUpgrade) : '';
   for (const term of [
     '--recover-rollback',
     '恢复未完成，需人工处理',
@@ -182,7 +185,7 @@ test('AC-10 恢复/回滚文档：非 --force、FK 冲突与极端回滚失败�
     '恢复未完成，需人工处理',
     'RESTORE_ROLLBACK_FAILED',
   ]) {
-    assert.ok(upgrade.includes(term), `3.0-upgrade.md 缺少人工恢复口径：${term}`);
+    assert.ok(upgrade.includes(term), `归档 3.0-upgrade.md 缺少人工恢复口径：${term}`);
   }
   assert.ok(!usage.includes('任何失败都会自动还原'));
   assert.ok(
