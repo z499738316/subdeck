@@ -43,6 +43,28 @@ const testFiles = fs
   .filter((name) => name.endsWith('.test.js') || name.endsWith('.test.ts'))
   .sort()
   .map((name) => path.join('test', name));
+// 定向子集：SUB_DECK_TEST_FILES 以冒号分隔 test/ 下相对路径，仅缩小本运行文件集；
+// 沙箱、孤儿清扫与残留终检照常生效（裸跑 dist-register 会绕过这三层，勿用于多文件）。
+const requestedFiles = String(process.env.SUB_DECK_TEST_FILES || '').trim();
+const runFiles = (() => {
+  if (!requestedFiles) return testFiles;
+  const selected = [
+    ...new Set(
+      requestedFiles
+        .split(':')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const invalid = selected.filter((file) => !testFiles.includes(file));
+  if (!selected.length || invalid.length) {
+    console.error(
+      `SUB_DECK_TEST_FILES 必须是冒号分隔的 test/ 下已存在测试文件（相对仓库根），无效：${invalid.join(', ') || '（空）'}`,
+    );
+    process.exit(1);
+  }
+  return selected;
+})();
 const passthrough = process.argv.slice(2);
 const runId = `${Date.now()}-${process.pid}`;
 const externalDataDir = Boolean(process.env.DATA_DIR);
@@ -78,7 +100,7 @@ const args = [
   '--test',
   `--test-concurrency=${testConcurrency}`,
   ...passthrough,
-  ...testFiles,
+  ...runFiles,
 ];
 
 function cleanupDataDir(): void {
@@ -121,6 +143,32 @@ function signalExitCode(signal: NodeJS.Signals | null): number {
   return 1;
 }
 
+// 测试进程被强杀（SIGKILL/超时杀树）时 after() 不会执行，mcp-mock 夹具会变孤儿常驻；
+// 按「夹具脚本 + 已成孤儿（ppid=1）」清扫，活测试的夹具父进程存活，不受影响。
+function sweepOrphanMocks(): void {
+  const res = spawnSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8' });
+  if (res.status !== 0 || !res.stdout) return;
+  const victims: number[] = [];
+  for (const line of res.stdout.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (Number(m[2]) !== 1) continue;
+    if (!/mcp-mock-(http|ws)\.ts/.test(m[3])) continue;
+    victims.push(pid);
+  }
+  for (const pid of victims) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* 已退出 */
+    }
+  }
+  if (victims.length) {
+    console.warn(`[test-cleanup] 清扫孤儿 mock 进程 ${victims.length} 个（${victims.join(',')}）`);
+  }
+}
+
 function runTestChild(): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: 'inherit' });
@@ -160,6 +208,7 @@ async function main(): Promise<number> {
   try {
     const result = await runTestChild();
     cleanupTempDirs();
+    sweepOrphanMocks();
     const residueClean = checkResidue();
     const childCode = result.signal
       ? signalExitCode(result.signal)

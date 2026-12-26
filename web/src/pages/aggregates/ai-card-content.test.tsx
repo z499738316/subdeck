@@ -93,7 +93,6 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     enabled: true,
     hidden: false,
     revision: 1,
-    cachedAt: '',
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     subscriptions: [],

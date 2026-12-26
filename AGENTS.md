@@ -18,9 +18,9 @@ npm run build:backend   # tsc -> dist（生产启动入口；失败先清理旧 
 npm start               # 运行 dist/server.js（需先 build:backend + build:web）
 npm run dev             # 后端开发：先 build:backend 再运行 dist/server.js（无源码直跑）
 npm run dev:web         # 前端开发服务（长驻，后台运行）
-npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/禁新增JS/typecheck:backend/typecheck:test/typecheck:scripts/build:web/build:backend/size；改了 web/ 时加跑 ui:check
+npm run gate:dev        # 提交前门禁：diff/docs/lint/lint:all/format/baseline/contract/禁新增JS/typecheck:backend/typecheck:test/typecheck:scripts/build:web/build:backend/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端类型检查（tsc --noEmit，批次 4b 起 TS-only：76 个 shared TS（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）+ 21 个 platform TS + 710 个 modules TS（含 ai-workbench 66；各域明细以 `test/backend-typecheck-pilot.test.ts` 的派生断言为准）+ 129 个 http TS（57 contracts + 50 routes + 22 fastify 顶层）+ 26 个 infra/composition/entry TS（infra 12 + composition 13 + entry 1）+ 根入口 server.ts = 963 个受检 TS；+4 个 src/types 骨架 = 967 个仓库 TS；include 969；--listFiles 969（969 项 + 0 传递加载 JS；src/modules 710/710、src/** 递归 0 .js）；src/shared 76/76、src/platform 21/21、src/http 129/129 维持）；test 批次 8a–8i 起全部 .ts（570 个 `test/**/*.ts` = 514 用例 + 52 helpers + 4 fixtures）、scripts 批次 9a 起 74 个全部 `.ts`（根 37 + lib 34 + contract 3）、tools 批次 9c 起 41 个全部 `.ts`（根 4 + fixture 37）；批次 10k 起 `tsconfig.base` 统一 strict 家族 8 项（单一事实来源，派生配置不再重复覆盖），backend/build `allowJs:false`、移除 `checkJs`、build include 去 `src/**/*.js`；test 批次 10j 起 `allowJs:false`（strict 错误 0，program 570）；scripts 批次 10i 起 `allowJs:false`（283→0，program 115）；CI 静态检查显式 `check:no-new-js`，JSDoc 类型标签全仓 0）
+npm run typecheck:backend # 后端类型检查（tsc --noEmit，批次 4b 起 TS-only：76 个 shared TS（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）+ 21 个 platform TS + 710 个 modules TS（含 ai-workbench 66；各域明细以 `test/backend-typecheck-pilot.test.ts` 的派生断言为准）+ 129 个 http TS（fastify/ 下 contracts 57 + routes 50 + 顶层 22）+ 26 个 infra/composition/entry TS（infra 12 + composition 13 + entry 1）+ 根入口 server.ts = 963 个受检 TS；+4 个 src/types 骨架 = 967 个仓库 TS；include 969；--listFiles 969（969 项 + 0 传递加载 JS；src/modules 710/710、src/** 递归 0 .js）；src/shared 76/76、src/platform 21/21、src/http 129/129 维持）；test 批次 8a–8i 起全部 .ts（570 个 `test/**/*.ts` = 514 用例 + 52 helpers + 4 fixtures）、scripts 批次 9a 起 74 个全部 `.ts`（根 37 + lib 34 + contract 3）、tools 批次 9c 起 41 个全部 `.ts`（根 4 + fixture 37）；批次 10k 起 `tsconfig.base` 统一 strict 家族 8 项（单一事实来源，派生配置不再重复覆盖），backend/build `allowJs:false`、移除 `checkJs`、build include 去 `src/**/*.js`；test 批次 10j 起 `allowJs:false`（strict 错误 0，program 570）；scripts 批次 10i 起 `allowJs:false`（283→0，program 115）；CI 静态检查显式 `check:no-new-js`，JSDoc 类型标签全仓 0）
 npm run typecheck:test  # 测试类型检查（tsc --noEmit，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 570 个（514 用例 + 52 helpers + 4 fixtures）；批次 10j 起 `allowJs:false`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264→0；`test/**` 无 `.js`/`.mjs`）
 npm run typecheck:scripts # scripts/tools 类型检查（tsc -p tsconfig.scripts.json --noEmit，批次 9a/9c 起收范围、10i 起 `allowJs:false`、10k 起 strict 家族继承 base：scripts/** 74 个 `.ts`（根 37 + lib 34 + contract 3）+ tools/** 41 个 `.ts` = program 115，strict 错误 283 → 0；tools 无 `.mjs`）
 npm test                # 后端单测：先 build:backend，再用 dist loader 跑 dist（需先 build:web 产出 public/；发现 `.test.ts`（`.test.js` 兼容发现，当前 0），全量测试必须走此入口）
@@ -36,7 +36,7 @@ node dist/scripts/db-restore.js --backup <目录> --data-dir <绝对目录> [--f
 node dist/scripts/db-backup-verify.js --bundle <备份目录> [--min-rows <表>=<N>]   # 备份校验（只读；发版回滚点必跑）
 ```
 
-单测示例：先 `npm run build:backend`，再 `node --import ./test/helpers/dist-register.ts --test test/xxx.test.ts`（或直接 `npm test`）；`npx vitest run web/src/...`、`npx playwright test e2e/xxx.spec.ts`。
+单测示例：先 `npm run build:backend`；定向子集用 `SUB_DECK_TEST_FILES=test/xxx.test.ts:test/yyy.test.ts npm test`（走沙箱与残留终检）；单文件调试可 `node --import ./test/helpers/dist-register.ts --test test/xxx.test.ts`（用 `timeout` 包裹；裸跑绕过沙箱易留 /tmp 残留）；全量直接 `npm test`；`npx vitest run --config web/vitest.config.ts web/src/...`（从仓库根跑必须带 `--config`，否则 `@/` 别名不生效）、`npx playwright test e2e/xxx.spec.ts`。
 
 ## 硬约束（必须）
 

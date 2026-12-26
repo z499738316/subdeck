@@ -53,7 +53,8 @@ test('无认证：纯文本发送、UTF-8 标题编码、正文解码一致', as
     assert.equal(session.authenticated, false);
     const { headers, text } = decodeBody(session.mail);
     assert.match(headers, /Subject: =\?UTF-8\?B\?/);
-    assert.equal(text, '测试通知\n\n第一行\n第二行');
+    // nodemailer 11 起 SMTP DATA 正文行结尾规范为 CRLF（RFC 5321 口径）。
+    assert.equal(text, '测试通知\r\n\r\n第一行\r\n第二行');
     assert.ok(!headers.includes('Bcc:'));
   } finally {
     await stub.close();

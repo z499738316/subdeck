@@ -11,7 +11,7 @@ export function safeHref(rawUrl: string): string | null {
   if (trimmed === '' || trimmed.length > 2_000) return null;
   // 控制字符、反斜杠与协议相对/相对地址一律降级（取舍 1）；
   // 控制字符类是协议清洗的有意使用（AC-09），禁用该处规则。
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- 协议清洗有意检测控制字符（AC-09）
   if (/[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   if (/^[/\\]/.test(trimmed)) return null;
   try {

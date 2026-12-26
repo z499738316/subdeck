@@ -18,11 +18,10 @@ const CI_WORKFLOWS = [
 const CONTROLLED_WORKFLOWS = ['nightly.yml'];
 const RELEASE_WORKFLOWS = ['docker-publish.yml'];
 const AUTOMATION_WORKFLOWS = [
+  // dependabot-auto-merge / dependabot-update-branches 已停用（用户裁决：私有 main
+  // 是依赖单一事实来源，公开 PR 自动合并会绕过私有依赖治理并与快照同步成回退循环）。
   'dependabot-notices.yml',
-  'dependabot-auto-merge.yml',
-  'dependabot-update-branches.yml',
 ];
-const NO_CHECKOUT_WORKFLOWS = ['dependabot-auto-merge.yml', 'dependabot-update-branches.yml'];
 const WORKFLOWS = [
   ...CI_WORKFLOWS,
   ...CONTROLLED_WORKFLOWS,
@@ -118,8 +117,7 @@ test('所有 checkout 关闭凭据持久化', () => {
   for (const [name, text] of Object.entries(workflows)) {
     const blocks = checkoutBlocks(text);
     if (blocks.length === 0) {
-      assert.ok(NO_CHECKOUT_WORKFLOWS.includes(name), `${name} 未找到 checkout`);
-      continue;
+      assert.fail(`${name} 未找到 checkout`);
     }
     for (const block of blocks)
       assert.match(block, /persist-credentials:\s*false/, `${name} checkout 未关闭凭据持久化`);
@@ -368,51 +366,6 @@ test('Dependabot PR 自动同步许可证清单与基础镜像引用并重新触
   assert.match(sync, /permissions:\s*\n\s+contents: write\s*\n\s+actions: write/);
   for (const name of ['ci.yml', 'e2e.yml', 'docker-build.yml', 'codeql.yml'])
     assert.match(workflows[name], /^ {2}workflow_dispatch:$/m);
-});
-
-test('Dependabot PR（含 major）自动启用 squash 合并', () => {
-  const autoMerge = workflows['dependabot-auto-merge.yml'];
-  assert.match(autoMerge, /^ {2}pull_request_target:/m);
-  assert.match(autoMerge, /github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'/);
-  assert.match(
-    autoMerge,
-    /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
-  );
-  assert.doesNotMatch(autoMerge, /fetch-metadata|semver-patch|semver-minor|semver-major/);
-  assert.match(autoMerge, /gh pr merge --auto --squash "\$PR_URL"/);
-  assert.match(autoMerge, /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write/);
-  assert.ok(!autoMerge.includes('actions/checkout'), '自动合并 workflow 不应 checkout PR 代码');
-});
-
-test('自动更新落后的 Dependabot PR 分支、批准待审批运行并补启用 auto-merge', () => {
-  const update = workflows['dependabot-update-branches.yml'];
-  assert.match(update, /^on:\s*\n\s+push:\s*\n\s+branches: \[main\]\n\s+schedule:/m);
-  assert.match(update, /workflow_dispatch:/);
-  assert.match(update, /repos\/\$\{GH_REPO\}\/pulls\?state=open&per_page=100/);
-  assert.match(update, /\[ "\$author" = "dependabot\[bot\]" \]/);
-  assert.match(update, /\[ "\$head_repo" = "\$GH_REPO" \]/);
-  assert.match(
-    update,
-    /gh api "repos\/\$\{GH_REPO\}\/compare\/\$\{BASE_SHA\}\.\.\.\$\{head_sha\}" --jq '\.behind_by'/,
-  );
-  assert.match(
-    update,
-    /gh api -X PUT "repos\/\$\{GH_REPO\}\/pulls\/\$\{pr\}\/update-branch" -f update_method=merge/,
-  );
-  assert.match(update, /APPROVE_TOKEN: \$\{\{ secrets\.DEPENDABOT_APPROVE_TOKEN \}\}/);
-  assert.match(update, /status=action_required/);
-  assert.match(update, /actions\/runs\/\$\{run_id\}\/approve/);
-  assert.match(update, /approve_pending_runs "\$new_sha" "\$pr" 10/);
-  assert.match(update, /for workflow in ci\.yml e2e\.yml docker-build\.yml codeql\.yml; do/);
-  assert.match(update, /gh workflow run "\$workflow" --repo "\$GH_REPO" --ref "\$head_ref"/);
-  assert.match(update, /gh pr merge "\$pr" --repo "\$GH_REPO" --auto --squash/);
-  assert.doesNotMatch(update, /major_of|is_patch_or_minor|from_major/);
-  assert.match(update, /if \[ "\$has_auto" != "true" \]; then/);
-  assert.match(
-    update,
-    /permissions:\s*\n\s+contents: write\s*\n\s+pull-requests: write\s*\n\s+actions: write/,
-  );
-  assert.ok(!update.includes('actions/checkout'), '更新分支 workflow 不应 checkout PR 代码');
 });
 
 test('CI/E2E/Docker 工作流支持 merge_group 事件（供将来 merge queue 复用）', () => {

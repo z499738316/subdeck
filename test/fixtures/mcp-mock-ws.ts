@@ -194,3 +194,11 @@ server.on('upgrade', (req, socket) => {
 server.listen(port, '127.0.0.1', () => {
   console.log(`mcp mock ws on ${port}`);
 });
+
+// 兜底自毁：测试进程被强杀时 after() 不会执行，孤儿夹具需自行退出
+// （ppid=1 即父已死；max-life 防其他形式的永久常驻）。
+const MOCK_MAX_LIFE_MS = 30 * 60 * 1000;
+const MOCK_STARTED_AT = Date.now();
+setInterval(() => {
+  if (process.ppid === 1 || Date.now() - MOCK_STARTED_AT > MOCK_MAX_LIFE_MS) process.exit(0);
+}, 5000).unref?.();

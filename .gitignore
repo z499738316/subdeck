@@ -6,6 +6,8 @@ data/
 tmp/
 .shots/
 .env
+.env.*
+!.env.example
 *.log
 .claude/pipeline/
 .quality/logs/

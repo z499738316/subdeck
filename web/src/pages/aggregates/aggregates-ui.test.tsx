@@ -120,7 +120,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     enabled: true,
     hidden: false,
     revision: 1,
-    cachedAt: '2026-11-11T00:00:00Z',
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: ['节点'],

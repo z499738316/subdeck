@@ -49,10 +49,6 @@ export type Aggregate = Omit<
   options: JsonObject;
   rulePolicies: JsonObject;
   stats: JsonObject;
-  /** @deprecated 3.0 无顶层缓存字段；读取 `cache?.cachedAt`。仅兼容旧测试夹具。 */
-  cachedAt?: string;
-  /** @deprecated 3.0 无顶层缓存字段；读取 `cache?.bytes`。仅兼容旧测试夹具。 */
-  cachedBytes?: number;
 };
 
 export type AggregateDetail = Aggregate;

@@ -68,6 +68,10 @@ export const STALE_PATHS = [
   'src/tvbox-checks.js',
   'src/mcp-upstream.js',
   'src/holiday-fetch.js',
+  // 2.10.2→3.0 迁移文档已归档至 docs/archive/migrations/，迁移 CLI 已删除；
+  // current 文档不得再引用旧位置（历史行用 <!-- stale-path-ok --> 豁免）。
+  'docs/migrations/3.0-upgrade.md',
+  'docs/migrations/3.0-deploy.md',
 ];
 const STALE_ALLOW = '<!-- stale-path-ok -->';
 
@@ -402,7 +406,9 @@ function checkLinks(files: string[], base: string, add: AddFinding): void {
     const data = frontmatter(text);
     const current =
       r.startsWith('docs/') && data && !['archived', 'deprecated'].includes(data.status ?? '');
-    for (const m of stripCode(text).matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
+    // 链接匹配限制在单行：跨行的 `[`…`](…)` 巨吞匹配会把 `[`/`]` 混入捕获组、
+    // 被 isLink 过滤后整段跳过，遮蔽同段真实链接（曾致 usage.md 失效链接漏检）。
+    for (const m of stripCode(text).matchAll(/!?\[[^\]\n]*\]\(([^)\n]+)\)/g)) {
       const raw = m[1].trim();
       if (isExternal(raw)) {
         // D016：外链只做格式校验（不联网）；错误不回显完整 URL。

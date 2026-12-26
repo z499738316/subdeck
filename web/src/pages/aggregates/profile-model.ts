@@ -272,7 +272,7 @@ export function validateProfileConfig(config: ProfileConfig): string[] {
     const name = group.name.trim();
     if (!name) errors.push('策略组名称不能为空');
     if (Array.from(name).length > 40) errors.push('策略组名称不能超过 40 个字符');
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- 检测名称中的控制字符
     if (/[\u0000-\u001f\u007f,]/.test(name)) errors.push('策略组名称不能包含逗号或控制字符');
     if (names.has(name)) errors.push(`策略组名称「${name}」重复`);
     names.add(name);

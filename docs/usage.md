@@ -121,7 +121,7 @@ cp -a "backups/substore-$STAMP" substore-data
 docker compose up -d
 ```
 
-> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`。命令行恢复方式与路径限制见 [`docs/migrations/3.0-upgrade.md`](migrations/3.0-upgrade.md) 与 `dist/scripts/db-restore.js`。
+> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`（恢复用 `dist/scripts/db-restore.js`）。
 
 内置转换核心固定在上游发布版本，升级时修改 `Dockerfile`（build args）中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，重新构建镜像后再启动 `docker compose up -d`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
 
@@ -202,6 +202,8 @@ npm start
 | `VM_LISTEN_ADDR` | `127.0.0.1:8428` | 仅 Docker：VM 监听地址；只接受 loopback，不要改成 `0.0.0.0` |
 | `VM_URL` | `http://127.0.0.1:8428`（仅 Docker 默认注入） | Node 侧写入/查询地址；只接受 `http` + loopback 主机（`127.0.0.1`、`localhost`、`[::1]`），无 userinfo/query/hash。非 loopback 地址会被拒绝并禁用集成（只记类别日志），不支持远程 VictoriaMetrics。Docker 未设置时用默认 loopback；显式空值（`.env` 中写 `VM_URL=`）禁用集成。本地 `npm start` 未设置或空值=禁用（不会自动连本机 8428） |
 | `VM_QUEUE_MAX` | `2000` | 异步写入队列上限（行）；非法值回落 2000，上限钳制 100000 |
+| `SECRET_KEY_PATH` | `<DATA_DIR>/secret.key` | 密钥文件路径覆盖；文件必须与数据库配对（权限 `0600`），改路径后成对备份/恢复口径不变 |
+| `PLUGIN_NPM_REGISTRY` | 空 | 插件宿主的 npm registry 覆盖；为空用默认 registry，只影响插件包来源，不改变插件权限模型 |
 
 修改对外端口时，编辑 `.env` 中的 `PORT` 即可；Compose 会同步调整容器监听与端口映射。
 
@@ -1026,7 +1028,7 @@ GET /api/v1/resources/validation
 
 ### 8. 监控（主机管理 / 服务监控）
 
-侧栏「监控」（`#/monitor`）默认打开主机 tab，并 `replace` 到 `#/monitor/hosts`；主机与服务两个 tab 切换会 push 历史，可后退。旧「接入与状态」、家庭服务、客户端接入及其页面/API/接入向导已移除：`#/services*`、`#/hosts` 不注册，落到资源首页；旧 `/status-page` 前缀（含 `/status-page/<slug>`）返回 404，现行公开路径为 `/status/<slug>`。数据库旧表与历史数据不迁入 3.0 baseline，详见 `docs/migrations/3.0-upgrade.md`。MCP 服务与 MCP 聚合仍在「资源配置 → MCP」和「聚合配置 → MCP 聚合」，旧 `#/services/mcp*` 使用 `#/mcp`、`#/aggregates?kind=mcp` 等新入口。
+侧栏「监控」（`#/monitor`）默认打开主机 tab，并 `replace` 到 `#/monitor/hosts`；主机与服务两个 tab 切换会 push 历史，可后退。旧「接入与状态」、家庭服务、客户端接入及其页面/API/接入向导已移除：`#/services*`、`#/hosts` 不注册，落到资源首页；旧 `/status-page` 前缀（含 `/status-page/<slug>`）返回 404，现行公开路径为 `/status/<slug>`。数据库旧表与历史数据不迁入 3.0 baseline（2.10.2 及更早无升级路径，启动 fail-fast）。MCP 服务与 MCP 聚合仍在「资源配置 → MCP」和「聚合配置 → MCP 聚合」，旧 `#/services/mcp*` 使用 `#/mcp`、`#/aggregates?kind=mcp` 等新入口。
 
 **主机管理（`#/monitor/hosts`）**
 

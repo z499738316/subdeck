@@ -40,7 +40,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     enabled: true,
     hidden: false,
     revision: 3,
-    cachedAt: '2026-11-11T00:00:00.000Z',
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-10T00:00:00.000Z',
     subscriptions: ['主力节点', '备用节点'],
@@ -493,10 +492,9 @@ describe('聚合已有访问密钥判定（N4）', () => {
 
 describe('links and metadata', () => {
   it('describes tvbox fallback without the removed cache copy', () => {
-    const tvbox = aggregate({ kind: 'tvbox', cachedAt: '2026-11-11T00:00:00Z' });
+    const tvbox = aggregate({ kind: 'tvbox' });
     expect(aggregateMeta(tvbox)).toEqual(['0 个源', '0 个资源']);
     expect(aggregateMeta(tvbox)).not.toContain('缓存正常');
-    expect(aggregateMeta(aggregate({ kind: 'tvbox', cachedAt: '' }))).not.toContain('待刷新');
   });
 });
 

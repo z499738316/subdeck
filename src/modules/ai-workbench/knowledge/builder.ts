@@ -10,10 +10,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { VERSION } from '../../../infra/config.js';
 import { hasSensitiveResidue, sanitizeValue } from '../../../shared/version-redaction.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 
-export const KNOWLEDGE_VERSION = '4.34.0';
+/** 知识版本跟随产品版本：升级后首次启动自动重建（buildKnowledgeNow 在 listen 后触发）。 */
+export const KNOWLEDGE_VERSION = VERSION;
 export const KNOWLEDGE_MAX_RESULTS = 5;
 export const KNOWLEDGE_QUERY_MAX_CHARS = 200;
 export const KNOWLEDGE_CHUNK_MAX_CHARS = 8000;

@@ -9,73 +9,83 @@
   },
   "entry": {
     "js": {
-      "raw": 622260,
-      "gzip": 192227
+      "raw": 635991,
+      "gzip": 199274
     },
     "css": {
-      "raw": 113011,
-      "gzip": 22157
+      "raw": 115419,
+      "gzip": 22458
     }
   },
   "pages": {
     "login": {
       "js": {
-        "raw": 764979,
-        "gzip": 236123
+        "raw": 778357,
+        "gzip": 242946
       },
       "css": {
-        "raw": 113011,
-        "gzip": 22157
+        "raw": 115419,
+        "gzip": 22458
       }
     },
     "resources": {
       "js": {
-        "raw": 868739,
-        "gzip": 281322
+        "raw": 886272,
+        "gzip": 290400
       },
       "css": {
-        "raw": 113011,
-        "gzip": 22157
+        "raw": 115419,
+        "gzip": 22458
       }
     },
     "aggregates": {
       "js": {
-        "raw": 1236659,
-        "gzip": 395065
+        "raw": 1264007,
+        "gzip": 406885
       },
       "css": {
-        "raw": 113011,
-        "gzip": 22157
+        "raw": 115419,
+        "gzip": 22458
       }
     },
     "logs": {
       "js": {
-        "raw": 894085,
-        "gzip": 280873
+        "raw": 912936,
+        "gzip": 290256
       },
       "css": {
-        "raw": 113011,
-        "gzip": 22157
+        "raw": 115419,
+        "gzip": 22458
       }
     },
     "mcp": {
       "js": {
-        "raw": 1068135,
-        "gzip": 350047
+        "raw": 1087033,
+        "gzip": 359583
       },
       "css": {
-        "raw": 113011,
-        "gzip": 22157
+        "raw": 115419,
+        "gzip": 22458
       }
     },
     "settings": {
       "js": {
-        "raw": 1057752,
-        "gzip": 329198
+        "raw": 1036900,
+        "gzip": 326324
       },
       "css": {
-        "raw": 113011,
-        "gzip": 22157
+        "raw": 115419,
+        "gzip": 22458
+      }
+    },
+    "ai-workbench": {
+      "js": {
+        "raw": 724294,
+        "gzip": 228174
+      },
+      "css": {
+        "raw": 115419,
+        "gzip": 22458
       }
     }
   },
@@ -88,11 +98,12 @@
         "aggregates": false,
         "logs": false,
         "mcp": false,
-        "settings": false
+        "settings": false,
+        "ai-workbench": false
       },
       "total": {
-        "raw": 454004,
-        "gzip": 126278
+        "raw": 454058,
+        "gzip": 126292
       }
     },
     "codemirror": {
@@ -103,11 +114,12 @@
         "aggregates": false,
         "logs": false,
         "mcp": false,
-        "settings": false
+        "settings": false,
+        "ai-workbench": false
       },
       "total": {
-        "raw": 343554,
-        "gzip": 109899
+        "raw": 343598,
+        "gzip": 109914
       }
     }
   }

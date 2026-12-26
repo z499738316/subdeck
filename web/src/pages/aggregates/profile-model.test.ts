@@ -27,7 +27,6 @@ function profileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     enabled: true,
     hidden: false,
     revision: 5,
-    cachedAt: '',
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: [],

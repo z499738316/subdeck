@@ -34,7 +34,7 @@ import { resolveSafeTarget, type ResolveSafeHostOptions } from '../../../../infr
 import { type SpeedtestNode } from './nodes.js';
 import type { TcpProbeDeps } from './probe-tcp.js';
 
-export function readProbeTarget(db: PlatformDatabase): string {
+function readProbeTarget(db: PlatformDatabase): string {
   const stored = readSetting(db, SPEEDTEST_TARGET_SETTING_KEY, '');
   return stored || SPEEDTEST_DEFAULT_TARGET;
 }

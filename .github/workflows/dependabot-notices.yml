@@ -56,6 +56,8 @@ jobs:
             case "$file" in
               package.json|package-lock.json) npm_change=1 ;;
               Dockerfile) docker_change=1 ;;
+              # GitHub Actions 生态（工作流/dependabot 配置）无 notices 需同步：按 skip 处理，不算 unexpected。
+              .github/workflows/*|.github/dependabot.yml) : ;;
               *) unexpected="${unexpected} ${file}" ;;
             esac
           done <<< "$changed"

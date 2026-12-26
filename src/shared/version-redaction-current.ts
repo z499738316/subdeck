@@ -54,10 +54,3 @@ export function currentAuthSchemeValue(currentText: string, scheme: string): str
   const value = match[1];
   return value.includes(REDACTION_MARKER) ? '' : value;
 }
-
-export function findKeyValuePair(text: string, key: string): SensitivePair | null {
-  for (const pair of scanSensitivePairs(text)) {
-    if (keyNamesMatch(pair.keyName, key.toLowerCase())) return pair;
-  }
-  return null;
-}

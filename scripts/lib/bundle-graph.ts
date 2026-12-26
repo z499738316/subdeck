@@ -44,6 +44,7 @@ const PAGE_PATTERNS: Record<PageKey, RegExp[]> = {
   logs: [/^logs-page-.*\.js$/],
   mcp: [/^resources-page-.*\.js$/, /^mcp-resources-view-.*\.js$/],
   settings: [/^settings-page-.*\.js$/],
+  'ai-workbench': [/^ai-workbench-page-.*\.js$/],
 };
 
 const EXTRA_ROUTE_PATTERNS: Record<string, RegExp> = {

@@ -676,7 +676,8 @@ test('AC-12 邮件编码：UTF-8 标题 B 编码、正文 base64、结构与标�
     const headers = headerBlock(mail);
     assert.match(headers, /Subject: =\?UTF-8\?B\?/);
     assert.equal(decodedSubject(headers), title);
-    assert.equal(bodyText(mail), `${title}\n\n${message}`);
+    // nodemailer 11 起 SMTP DATA 正文行结尾规范为 CRLF（RFC 5321 口径）。
+    assert.equal(bodyText(mail), '测试通知\r\n\r\n第一行\r\n第二行');
     assert.match(headers, /Content-Type: text\/plain; charset=utf-8/i);
     assert.match(headers, /Content-Transfer-Encoding: base64/i);
     assert.match(headers, new RegExp(`From: <?${FROM}>?`));
@@ -692,7 +693,7 @@ test('AC-12 邮件编码：UTF-8 标题 B 编码、正文 base64、结构与标�
     await sendSmtpMail({ config: config(stub), title: 'ASCII', message: 'plain body' });
     const asciiMail = stub.sessions[1].mail;
     assert.match(headerBlock(asciiMail), /Content-Transfer-Encoding: base64/i);
-    assert.equal(bodyText(asciiMail), 'ASCII\n\nplain body');
+    assert.equal(bodyText(asciiMail), 'ASCII\r\n\r\nplain body');
 
     await sendSmtpMail({
       config: config(stub),

@@ -73,11 +73,6 @@ export function aiStoredRowPricing(value: unknown): AiRowPricing | null {
   return Object.keys(out).length ? out : null;
 }
 
-/** 行是否显式启用计费（仅 configured === true 生效）。 */
-export function aiRowPricingConfigured(row: AiBillingRow | null | undefined) {
-  return isPlainObject(row?.pricing) && row.pricing.configured === true;
-}
-
 function rowScope(row: AiBillingRow | null | undefined) {
   const rowType = normalizeAiModelType(row?.effectiveType || row?.type);
   const pricing: Record<string, unknown> = isPlainObject(row?.pricing) ? row.pricing : {};

@@ -56,7 +56,6 @@ function aggregate(): Aggregate {
     enabled: true,
     hidden: false,
     revision: 1,
-    cachedAt: '2026-12-01T00:00:00Z',
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
     subscriptions: ['节点'],

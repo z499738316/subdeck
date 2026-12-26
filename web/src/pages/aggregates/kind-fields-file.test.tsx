@@ -269,7 +269,6 @@ function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     enabled: true,
     hidden: false,
     revision: 1,
-    cachedAt: '',
     createdAt: '',
     updatedAt: '',
     subscriptions: [],

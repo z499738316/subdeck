@@ -32,23 +32,23 @@ supersedes: []
 
 | 项 | 结论 | 关键理由/库版本 | 重评触发条件 |
 | --- | --- | --- | --- |
-| A1 `configSchema.pattern` | 替换为 `re2js` 2.11.0 | 纯 JS RE2 线性引擎、0 传递依赖；薄层保留结构白名单/长度/输入上限 | 上游停止维护或需要 RE2 不支持的安全语法 |
-| A1 插件包 tar/tar.gz | 替换为 `tar@8.1.9` Parser + Header + 共享严格扫描 | 通用解码/PAX/结束块由库；薄层保留类型/路径/PAX 全局头/尾部/体积/条目边界；A2 已与备份/离线包统一到 `src/shared/tar-ustar.ts` | `tar` Parser 无法满足边界或库停止维护 |
+| A1 `configSchema.pattern` | 替换为 `re2js` 2.13.1 | 纯 JS RE2 线性引擎、0 传递依赖；薄层保留结构白名单/长度/输入上限 | 上游停止维护或需要 RE2 不支持的安全语法 |
+| A1 插件包 tar/tar.gz | 替换为 `tar@8.2.1` Parser + Header + 共享严格扫描 | 通用解码/PAX/结束块由库；薄层保留类型/路径/PAX 全局头/尾部/体积/条目边界；A2 已与备份/离线包统一到 `src/shared/tar-ustar.ts` | `tar` Parser 无法满足边界或库停止维护 |
 | A1 插件包 zip | 替换为 `yauzl` 3.4.0 + `node:zlib` crc32 | 流式 lazy entries；薄层保留 zip64/方法/flags/体积/CRC/安全落盘 | `yauzl` 停止维护或需要 zip64 |
 | A1 SSRF/IP/CIDR | 统一为 `ipaddr.js` 2.5.0 + `proxy-addr` 2.0.8 | 地址解析/规范化/range 由库；薄层保留严格 IPv4/无 zone/内嵌 IPv4/元数据 fail-closed | `ipaddr.js` range 语义不满足边界 |
 | A1 semver | 替换为 `semver` 7.8.6 | 比较/约束由库；仍要求严格 `x.y.z` | 需要区间语法扩展 |
 | A1 manifest/configSchema | 迁移为 `zod` 4.6.7 | 结构校验由 zod；语义 refine 与 `fieldErrors` 形状保持 | zod 大版本升级改变路径/语义 |
 | A1 lockfile | 替换为 `ssri` 14.0.0 + `npm-package-arg` 14.0.0 | integrity 与包名/spec 由库；薄层保留 registry/递归/深度/键形状 | lockfile 新版本或 workspace 协议 |
 | A2-1 受限 YAML | 替换为 `yaml` 2.9.1（ISC，0 依赖） | Lexer/Parser/Composer 增量驱动 + 256 token checkpoint；薄层投影 `proxies` 与安全策略；旧自写解析器删除 | `yaml` 变更 token/AST 或需要非同步解析能力 |
-| A2-2 WebDAV PROPFIND XML | 替换为 `fast-xml-parser` 5.12.1（MIT） | `preserveOrder` 迭代遍历 + `XMLValidator` + 单次实体解码；传输层未替换 | 需要替换传输层（须安全适配评审）或库语义变化 |
+| A2-2 WebDAV PROPFIND XML | 替换为 `fast-xml-parser` 5.12.2（MIT） | `preserveOrder` 迭代遍历 + `XMLValidator` + 单次实体解码；传输层未替换 | 需要替换传输层（须安全适配评审）或库语义变化 |
 | A2-3 HTML/正文 | 替换为 `htmlparser2` 12.0.0 + `he` 2.0.0 | 流式 Parser 替代正则标签/属性/正文；薄层保留 Legado 语法/预算/深度/转义与自有属性 JSON 读取 | HTML5 分词器/Parser API 变化或 Legado 规则扩展 |
 | A2-4 SSE | 替换为 `eventsource-parser` 4.1.3（MIT，0 依赖） | 块内字段解析由库；薄层保留 idle/取消/8 MiB 上限/CRLF/EOF/仅 event 帧与 MCP 差异 | 库转向异步流 API 或不再支持自定义缓冲上限 |
-| A2-5 WAV/MP3 时长 | 替换为 `music-metadata` 13.6.1（MIT） | 容器/帧/格式/时长由库；薄层保留头字段自洽、data 边界、CBR/Xing 与旧估算公式 | 库暴露声明字段/同步 API 或其他等价库可完整覆盖计费边界 |
+| A2-5 WAV/MP3 时长 | 替换为 `music-metadata` 13.8.0（MIT） | 容器/帧/格式/时长由库；薄层保留头字段自洽、data 边界、CBR/Xing 与旧估算公式 | 库暴露声明字段/同步 API 或其他等价库可完整覆盖计费边界 |
 | A2-6 TOTP/Base32 | 替换为 `otplib` 13.6.0（MIT） | Base32/HMAC/时间步/常量时间由库；薄层保留归一化、`lastStep` 业务与错误映射 | 需要 `node:crypto.timingSafeEqual` 或库取消自定义 guardrails |
 | A2-7 计费表达式解析 | 保留自研（候选不兼容） | `jsep@1.6.0` 无节点 start/end、UTF-16 偏移、接受 JS 超集且无中文/码点错误；`expr-eval` 依赖动态 Function/member；保留现有语法/码点/上限/求值器 | 候选库支持受限语法、码点位置、错误映射、节点/步数上限；或引擎重写 |
-| A2-8 tar 统一 | 统一为 `src/shared/tar-ustar.ts` + `tar@8.1.9` | 备份/离线包/插件包共用头写入、严格字段/PAX 校验与单块扫描器；插件仍用 `tar` Parser 取体；旧备份字节兼容 | `tar` 提供严格字段/尾部/PAX 策略钩子，或 `tar-stream` 重新评审 |
+| A2-8 tar 统一 | 统一为 `src/shared/tar-ustar.ts` + `tar@8.2.1` | 备份/离线包/插件包共用头写入、严格字段/PAX 校验与单块扫描器；插件仍用 `tar` Parser 取体；旧备份字节兼容 | `tar` 提供严格字段/尾部/PAX 策略钩子，或 `tar-stream` 重新评审 |
 | A2-9 CSV | 替换为 `csv-stringify` 6.9.0（MIT，0 依赖） | 同步 API 负责 RFC 4180 引号/转义/分行；薄层保留清洗/截断/公式前缀/数值格式/BOM/CRLF | 导出 API 需流式改造或库默认转义变化 |
-| A2-10 OPML XML | 替换为 `fast-xml-parser` 5.12.1 XMLBuilder | 仅引入 XMLBuilder 负责输出；规范化/限制/容错不变；不新增 XML 解析入口 | Builder 输出/转义语义变化或新增导入需求 |
+| A2-10 OPML XML | 替换为 `fast-xml-parser` 5.12.2 XMLBuilder | 仅引入 XMLBuilder 负责输出；规范化/限制/容错不变；不新增 XML 解析入口 | Builder 输出/转义语义变化或新增导入需求 |
 | A2-11 随机 base62/token | 替换为 `nanoid` 6.0.2（MIT，0 依赖） | `customRandom` + `node:crypto.randomBytes` 无偏拒绝采样；保留两模块字母表/长度契约与 `timingSafeEqual` | `nanoid` 改变采样算法或需要 RNG 注入评测 |
 | A2-12 断言 JSONPath | 保留自研（候选不兼容） | `jsonpath-plus@11.3.0` 扩大语法且带 eval/sandbox/过滤/递归；现有受限语法仅点键+下标+16 段+自有属性，保留更小攻击面 | 库提供禁用扩展语法的严格模式且可证明无原型/脚本路径 |
 | A2-13 slug 规范化 | 保留自研（候选不兼容） | `slugify@1.6.9` 对分隔符/`ß`/中文/长度规则不等价，会改变公开 slug 映射；保留 NFKD/ASCII 规则 | 库可配置为当前 NFKD/连字符合并/截断/保留字/冲突语义 |
@@ -168,3 +168,11 @@ supersedes: []
 - **对外不兼容变更（唯一）**：视频内容链接 token 格式——旧自写三段 `sdv1.<payload>.<sig16>` → jose compact JWS（HS256，`eyJ...` 三段），升级前签发的视频链接升级后一律 404（用户已确认接受）；路径形状 `/ai/<slug>/v1/videos/<token>/content` 不变。回滚视频签名 = 恢复自写 HMAC 实现（旧格式重新生效，已失效链接不可恢复）；其余替换/保留项对外契约不变。
 - **供应链**：新增运行时直接依赖仅 `jose@6.3.1`（精确版本 + lock；MIT；0 传递依赖；无安装脚本/原生模块）；`dependencies` 与 lock 根依赖一致、不与 devDependencies 重复；`npm audit --omit=dev --audit-level=high` 0 high/critical；`licenses:check`/`THIRD_PARTY_NOTICES.md`/`licenses/`/SBOM 随批同步；`public:check` 0 命中（jose 无新增公开域名命中）。scratch 实验仅存在于仓库外 `/tmp/dep-p2-scratch`，不进依赖树。
 - **回滚**：按 P2-A/P2-B 批次 commit 边界整体回退 DEP-P2 增量即可恢复基线（`12c4d877` 合流基线）；依赖回滚同步回退 `package.json`/`package-lock.json`/`THIRD_PARTY_NOTICES.md`/`licenses/` 与源码及测试。
+
+## 7. 依赖版本升级批（2026-12-26，用户裁决按推荐执行）
+
+- **升级清单（dependencies，精确锁）**：`nodemailer` 10.6.6 → **11.4.0**（唯一主版本升级；11.0.0 BREAKING——畸形地址由「自动修复」改为「拒绝」，无效发件人/无有效收件人报 EENVELOPE；与 4.3.0 通知收敛后的邮件渠道口径一致，生产当前无 SMTP 渠道，无存量影响）；`re2js` 2.11.0 → 2.13.1；`music-metadata` 13.6.1 → 13.8.0；`tar` 8.1.9 → 8.2.1；`@fastify/multipart` 10.1.9 → 10.1.10；`@fastify/rate-limit` 11.3.0 → 11.3.1；`fast-xml-parser` 5.12.1 → 5.12.2；范围内更新 `fastify` → 5.12.10、`@fastify/cookie` → 11.1.6。**devDependencies 对账**：`@types/react` 19.3.1 → 19.3.4（公开 main Dependabot PR #31 已合并，私有对账一致）。
+- **动机**：`npm outdated` 清零，消除私有侧依赖欠账；公开仓库 Dependabot 自动合并工作流已停用（`ci-workflows` 契约同步），依赖升级统一在私有 main 走本流程后随发版快照同步公开。
+- **门禁证据**：`npm audit --omit=dev --audit-level=high` 0；`licenses:check` 270 组件全覆盖 0 错误（`THIRD_PARTY_NOTICES.md` 随 `--write` 重生成）；全量 `gate:test` 通过。
+- **§1 总览同步**：re2js/tar（两处）/fast-xml-parser（两处）/music-metadata 行版本号已更新。
+- **回滚**：整体回退本批 commit（`package.json`/lock/`THIRD_PARTY_NOTICES.md`/docs 同步回退）；nodemailer 11 的地址严格化行为随回滚消失。

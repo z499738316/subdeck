@@ -19,7 +19,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     enabled: true,
     hidden: false,
     revision: 1,
-    cachedAt: '2026-11-11T00:00:00Z',
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     subscriptions: [],
@@ -422,11 +421,7 @@ describe('AggregateCard 第一行到期徽标（AC-02）到期/停用态', () =>
 
 describe('AggregateCard 状态行去缓存（AC-20）', () => {
   it('启用且未到期只显示「已发布」+「更新于 …」，不再出现缓存文案', () => {
-    renderCard(
-      aggregate({ id: 99, cachedAt: '2026-11-11T00:00:00Z', cachedBytes: 2048 }),
-      null,
-      NOW,
-    );
+    renderCard(aggregate({ id: 99 }), null, NOW);
     const card = screen.getByTestId('card-substore-99');
     const meta = card.querySelector('[data-slot="meta"]')!;
     expect(meta.textContent).toContain('已发布');

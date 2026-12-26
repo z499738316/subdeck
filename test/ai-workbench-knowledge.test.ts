@@ -13,6 +13,7 @@ import {
   buildKnowledge,
   searchKnowledge,
   loadKnowledgeDocs,
+  KNOWLEDGE_VERSION,
 } from '../src/modules/ai-workbench/knowledge/builder.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
@@ -132,7 +133,7 @@ test('AC-12/K4/K5/K6/K7：检索命中 / 未命中 / 未就绪 / 只查当前版
   assert.ok(hit.hits.length <= 5);
   assert.equal(hit.hits[0].docPath, 'docs/guide.md');
   assert.ok(hit.hits[0].snippet.includes('占位'));
-  assert.equal(hit.hits[0].version, '4.34.0');
+  assert.equal(hit.hits[0].version, KNOWLEDGE_VERSION);
   const miss = searchKnowledge(db, '完全不存在的词汇xyz');
   assert.equal(miss.ready, true);
   assert.equal(miss.hits.length, 0);

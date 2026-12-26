@@ -29,7 +29,7 @@ const logger = moduleLogger(LOG_MODULE);
 const MAX_PATH_LENGTH = 500;
 const MAX_USER_AGENT_LENGTH = 300;
 const MAX_VARIANT_LENGTH = 80;
-const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex
+const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 拒绝 UA/上下文中的 C0/DEL
 const CONTEXT_KEYS = [
   'targetType',
   'targetId',

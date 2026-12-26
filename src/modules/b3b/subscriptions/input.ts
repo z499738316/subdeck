@@ -9,9 +9,9 @@ import { isBlockedHostname, isPrivateIp, normalizeHostname } from '../../../shar
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝 C0/DEL
 // 多行文本（remark/content）允许 \t \n \r，仍拒绝其余 C0/DEL 控制字符。
-const MULTILINE_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // eslint-disable-line no-control-regex
+const MULTILINE_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 允许 \t \n \r，拒绝其余 C0/DEL
 // 订阅 URL 仅允许换行（统一为 \n），禁止 \t 等其余 C0/DEL 控制字符。
-const URL_CONTROL_PATTERN = /[\u0000-\u0009\u000b-\u001f\u007f]/; // eslint-disable-line no-control-regex
+const URL_CONTROL_PATTERN = /[\u0000-\u0009\u000b-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝 \t 等其余 C0/DEL，保留 \n
 const NAME_MAX = 128;
 const DISPLAY_NAME_MAX = 200;
 const REMARK_MAX = 2000;

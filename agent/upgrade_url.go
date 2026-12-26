@@ -10,8 +10,8 @@ import (
 const maxUpgradeURLLength = 2048
 
 // validateUpgradeURL 校验服务端下发的升级地址：
-// HTTPS、与配置基地址同源、基地址路径只允许空或 /deck、路径精确为
-// <basePath>/api/host/agent/<version>/<arch>。
+// HTTPS、与配置基地址同源、基地址路径只允许空或 /deck、路径为
+// <basePath>/api/v1/host/agent/<version>/<arch>（兼容旧无 v1 路径；服务端 4.1 起只下发 v1）。
 func validateUpgradeURL(baseURL, rawURL, version, arch string) *upgradeError {
 	originInvalid := newUpgradeError(upgradeErrorOriginInvalid)
 	if _, ok := parseAgentVersion(version); !ok {

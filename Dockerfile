@@ -123,7 +123,7 @@ RUN --mount=type=secret,id=agent_signing_key,required=true \
 #
 # 固定 tag，不使用 latest；官方镜像多架构，Docker 按目标平台取对应二进制。
 # 版本升级需同时更新本行、docker-vm-start.sh 的 VM_VERSION 与
-# THIRD_PARTY_NOTICES.md，并由 test/dockerfile-vm-bundle.test.js 校验一致性。
+# THIRD_PARTY_NOTICES.md，并由 test/dockerfile-vm-bundle.test.ts 校验一致性。
 # ---------------------------------------------------------------------------
 FROM victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af AS vm
 
@@ -178,7 +178,7 @@ COPY package.json ./
 # dist/package.json 供 src/infra/config.js 与 MCP 常量按相对路径读取版本。
 COPY --from=backend /app/dist/server.js ./dist/server.js
 COPY --from=backend /app/dist/src ./dist/src
-# 数据库维护 CLI：备份/恢复/初始化迁移/2.10.2→3.0 一次性迁移。
+# 数据库维护 CLI：备份/恢复/初始化迁移/备份校验/备份解密。
 # 脚本按 ../src/platform|modules 引用实现，运行镜像只保留 dist；/app/scripts 链接保持既有命令入口。
 COPY --from=backend /app/dist/scripts ./dist/scripts
 RUN ln -s /app/dist/scripts /app/scripts

@@ -72,7 +72,6 @@ function aiAggregate(
     enabled: true,
     hidden: false,
     revision: 1,
-    cachedAt: '',
     createdAt: '',
     updatedAt: '',
     subscriptions: [],

@@ -9,7 +9,7 @@ import { stringify } from 'csv-stringify/sync';
 export const CSV_CELL_MAX = 8000;
 
 // 控制字符（保留制表符，它在公式前缀检查里仍需可见；CR/LF 单独折叠）。
-const CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g; // eslint-disable-line no-control-regex
+const CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 拒绝控制字符（保留 TAB，见上）
 
 const CSV_ROW_OPTIONS = {
   record_delimiter: '',

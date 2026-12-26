@@ -10,7 +10,6 @@
 import { pad2 } from '../string.js';
 import type { AiBudgetUsage, AiBudgetValue } from '../../types/ai.js';
 
-export const AI_BUDGET_PERIODS = ['day', 'month'];
 export const AI_BUDGET_DEFAULT_SOFT_PERCENT = 80;
 export const AI_BUDGET_HARD_ACTIONS = ['reject', 'warn'];
 export const AI_BUDGET_DEFAULT_HARD_ACTION = 'reject';

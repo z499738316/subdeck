@@ -53,15 +53,3 @@ export function isAggregateExpired(expiresAt: unknown, now: number = Date.now())
   if (!Number.isFinite(time)) return true;
   return time <= Number(now);
 }
-
-/**
- * 供审计/日志使用的脱敏到期值；非法值不回显原文。
- */
-export function expiryAuditValue(expiresAt: unknown): string | null {
-  if (expiresAt === null || expiresAt === undefined) return null;
-  if (typeof expiresAt !== 'string') return 'invalid';
-  const text = expiresAt.trim();
-  if (!text) return 'invalid';
-  const time = Date.parse(text);
-  return Number.isFinite(time) ? new Date(time).toISOString() : 'invalid';
-}

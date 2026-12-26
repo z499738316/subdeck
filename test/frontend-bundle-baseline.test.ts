@@ -41,6 +41,7 @@ function fixtureFiles(): Record<string, string> {
     'public/assets/chart-body-0000.js': 'export const ChartBody="recharts-surface";',
     'public/assets/logs-page-0000.js': 'export default 1;',
     'public/assets/mcp-resources-view-0000.js': 'export default 1;',
+    'public/assets/ai-workbench-page-0000.js': 'export default 1;',
     'public/assets/settings-page-0000.js':
       'import{x}from"./lazy-code-editor-0000.js";export default x;',
     'public/assets/lazy-code-editor-0000.js':

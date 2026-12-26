@@ -335,6 +335,42 @@ test('负向 10：非法外链命中 D016 且不回显 URL', () => {
   }
 });
 
+test('负向 11：跨行未闭合 [ 不遮蔽同段失效链接（D007）', () => {
+  const root = makeFixture();
+  const file = 'docs/architecture.md';
+  const original = fs.readFileSync(path.join(root, file), 'utf8');
+  try {
+    // 前一行有未闭合 `[` 与全角括号：修复前巨吞匹配会把 `[` 混入捕获组、被
+    // isLink 过滤后整段跳过，遮蔽下一行的真实失效链接。
+    fs.writeFileSync(
+      path.join(root, file),
+      `${original}\n[开放（未闭合的方括号与中文文本\n\n恢复指引见 [旧指引](migrations/gone.md)\n`,
+    );
+    assertRule(root, 'D007');
+    fs.writeFileSync(path.join(root, file), original);
+    assertClean(root, '恢复后');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('负向 12：current 文档引用已归档迁移文档路径命中 D017', () => {
+  const root = makeFixture();
+  const file = 'docs/usage.md';
+  const original = fs.readFileSync(path.join(root, file), 'utf8');
+  try {
+    fs.writeFileSync(
+      path.join(root, file),
+      `${original}\n历史升级步骤见 \`docs/migrations/3.0-upgrade.md\`。\n`,
+    );
+    assertRule(root, 'D017');
+    fs.writeFileSync(path.join(root, file), original);
+    assertClean(root, '恢复后');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('负向后恢复的仓库副本不污染真实仓库', () => {
   const root = makeFixture();
   try {
