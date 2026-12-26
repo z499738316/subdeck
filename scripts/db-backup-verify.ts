@@ -2,7 +2,8 @@
 /*
  * 备份校验 CLI（20261221132344-备份校验脚本固化）。
  *
- * 用法：node scripts/db-backup-verify.js --bundle <绝对目录>
+ * 用法：npm run db:verify -- --bundle <绝对目录>
+ *       （等价：node dist/scripts/db-backup-verify.js --bundle <绝对目录>）
  *       [--expect-table <表>...] [--min-rows <表=N>...]
  *       [--source-version <文字>] [--target-version <文字>] [--backup-note <文字>]
  *       [--write-summary <绝对路径>] [-h|--help]
@@ -36,7 +37,7 @@ type VerifyCliOptions = {
 const SUMMARY_HEADER = 'Subdeck 备份校验汇总';
 
 const USAGE = [
-  '用法：node scripts/db-backup-verify.js --bundle <绝对目录> [选项]',
+  '用法：npm run db:verify -- --bundle <绝对目录> [选项]（等价：node dist/scripts/db-backup-verify.js …）',
   '  --bundle <绝对目录>           待校验的 db-backup 产物目录（必填）',
   '  --expect-table <表>           断言表存在，可重复',
   '  --min-rows <表>=<最小行数>    断言表行数下限，可重复',
