@@ -43,10 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: '.node-version'
           cache: npm
@@ -102,8 +102,9 @@ jobs:
             esac
           } >> "$GITHUB_ENV"
       - run: npm ci
-      - run: npm run build:backend
+      # 2026-12-26 修复：build:backend 对 public/ 构建输入 fail-fast，必须先 build:web（此前顺序颠倒，nightly 自该断言引入起每晚失败）
       - run: npm run build:web
+      - run: npm run build:backend
       - name: Run controlled suites
         run: |
           set -euo pipefail

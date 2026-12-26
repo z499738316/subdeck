@@ -4,7 +4,8 @@
  * - 每条声明 risk=read、方法 GET、tool 名唯一且等于 schemas 的键，整条声明与 schemas 常量深度相等；
  * - 结构基线 routes.aiCapabilityOperations 与该集合排序后相等（数量一律从文件读取，不写死）；
  * - /api/v1/ai-workbench 前缀全部操作 x-ai === false（A8-b 防漂移不回归）；
- * - 15 个存量操作「仅声明变化」：剥离 x-ai/x-ai-reason 后与 git HEAD 同名操作逐字段相等。
+ * - 15 个存量操作与 git HEAD 双向锁定：剥离声明后契约形状零变化，声明（x-ai）本身与 HEAD 相等
+ *   （2026-12-26 幂等化：原「HEAD 不应已有声明」是一次性断言，本批合入后在任意含声明的 HEAD 上永久失败）。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -285,7 +286,7 @@ test('MIN-2：ai-workbench 前缀除知识检索例外外全部 x-ai === false �
   assert.ok(checked >= 1, 'ai-workbench 前缀至少有一条真实操作');
 });
 
-test('MIN-2：15 个存量操作剥离声明后与 git HEAD 同名操作逐字段相等（仅声明变化）', () => {
+test('MIN-2：15 个存量操作剥离声明后与 git HEAD 同名操作逐字段相等（契约形状零变化，声明与 HEAD 相等）', () => {
   const current = loadJson(OPENAPI_PATH);
   const head = spawnSync('git', ['show', 'HEAD:contracts/openapi.json'], {
     cwd: REPO_ROOT,
@@ -309,15 +310,20 @@ test('MIN-2：15 个存量操作剥离声明后与 git HEAD 同名操作逐字�
     const method = operation.method.toLowerCase();
     const headOperation = headDoc.paths?.[routePath]?.[method];
     assert.ok(headOperation, `HEAD 缺少 ${operation.method} ${routePath}`);
-    assert.equal(
-      'x-ai' in headOperation,
-      false,
-      `HEAD 的 ${operation.method} ${routePath} 不应已有声明`,
+    const currentOperation = current.paths?.[routePath]?.[method] ?? {};
+    // 2026-12-26 幂等化：原断言「HEAD 不应已有声明」是一次性断言——本批合入后 HEAD
+    // 即含声明，测试在 commit 后永久失败（公开 CI 于 4.35.0 快照首次暴露，私有 HEAD
+    // 本地复跑同样失败）。改为双向锁定：剥离声明后契约形状零变化，且声明（x-ai）
+    // 本身与 HEAD 逐字段相等（防声明漂移），对任意 HEAD 均成立。
+    assert.deepEqual(
+      stripAiDeclaration(currentOperation),
+      stripAiDeclaration(headOperation),
+      `${operation.method} ${routePath} 剥离声明后必须与 HEAD 逐字段相等（请求/响应契约零变化）`,
     );
     assert.deepEqual(
-      stripAiDeclaration(current.paths?.[routePath]?.[method] ?? {}),
-      headOperation,
-      `${operation.method} ${routePath} 剥离声明后必须与 HEAD 逐字段相等（请求/响应契约零变化）`,
+      headOperation['x-ai'] ?? null,
+      currentOperation['x-ai'] ?? null,
+      `${operation.method} ${routePath} 的 x-ai 声明与 HEAD 必须相等（防声明漂移）`,
     );
   }
 });
