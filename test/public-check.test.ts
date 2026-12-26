@@ -324,14 +324,15 @@ test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', ()
   for (const required of ['test/open-source-files.test.ts', 'test/fastify-b2-report.test.ts'])
     assert.ok(EXPORT_STRUCTURE_TESTS.includes(required), `缺少导出树验证：${required}`);
   // 批次 8a：文档静态断言测试迁为 .ts，导出树清单必须同步；不得残留 .js。
+  // 批次 5：文档守卫改名为 ai-workbench-mcp-doc（新文档承接）。
   assert.ok(
-    EXPORT_STRUCTURE_TESTS.includes('test/ai-assistant-mcp-doc.test.ts'),
-    '导出树验证必须指向 ai-assistant-mcp-doc.test.ts',
+    EXPORT_STRUCTURE_TESTS.includes('test/ai-workbench-mcp-doc.test.ts'),
+    '导出树验证必须指向 ai-workbench-mcp-doc.test.ts',
   );
   assert.equal(
-    EXPORT_STRUCTURE_TESTS.includes('test/ai-assistant-mcp-doc.test.js'),
+    EXPORT_STRUCTURE_TESTS.includes('test/ai-workbench-mcp-doc.test.js'),
     false,
-    '导出树验证不得残留 ai-assistant-mcp-doc.test.js',
+    '导出树验证不得残留 .js 兼容副本',
   );
   // 批次 8b：b7 两个结构测试迁为 .ts，导出树清单必须同步；不得残留 .js。
   for (const file of ['test/b7-structure-invariants.test.ts', 'test/b7-legacy-removal.test.ts'])

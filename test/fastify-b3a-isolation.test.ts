@@ -38,8 +38,11 @@ type JsonBody = {
   data: {
     username?: string | null;
     authenticated?: boolean;
-    settings?: { aiModel?: string; aiApiKeySet?: boolean };
+    settings?: Record<string, unknown>;
     apiKey?: string;
+    aiModel?: unknown;
+    aiApiKeySet?: unknown;
+    aiApiKeyMask?: unknown;
   };
 };
 
@@ -133,15 +136,15 @@ test('会话隔离：各自 Cookie 只在本实例有效，跨实例受保护接
   assert.equal(bravoSessions.n, 1);
 });
 
-test('设置与密钥隔离：写入/密文/视图/reveal 均只读本库', async (t) => {
+test('设置与密钥隔离：配置写入/密文/视图均只读本库（批次 5：三键走工作台配置端点）', async (t) => {
   const { alpha, bravo } = await setupTwo(t);
-  const alphaPut = await inject(alpha.app, alpha.cookie)('PUT', '/api/v1/settings', {
+  const alphaPut = await inject(alpha.app, alpha.cookie)('PUT', '/api/v1/ai-workbench/config', {
     aiModel: 'model-alpha',
   });
   assert.equal(alphaPut.statusCode, 200, alphaPut.payload);
-  const bravoPut = await inject(bravo.app, bravo.cookie)('PUT', '/api/v1/settings', {
+  const bravoPut = await inject(bravo.app, bravo.cookie)('PUT', '/api/v1/ai-workbench/config', {
     aiModel: 'model-bravo',
-    aiApiKey: KEY_SENTINEL,
+    apiKey: KEY_SENTINEL,
   });
   assert.equal(bravoPut.statusCode, 200, bravoPut.payload);
 
@@ -154,41 +157,36 @@ test('设置与密钥隔离：写入/密文/视图/reveal 均只读本库', asyn
   assert.equal(decryptCiphertext(bravo.key, bravoCipher), KEY_SENTINEL);
   assert.equal(decryptCiphertext(alpha.key, bravoCipher), null, '另一实例 key 不得解密');
 
+  // 通用设置视图不再含三键四字段；专用配置视图只读本库。
+  const alphaConfig = readJson(
+    await inject(alpha.app, alpha.cookie)('GET', '/api/v1/ai-workbench/config'),
+  );
+  const bravoConfig = readJson(
+    await inject(bravo.app, bravo.cookie)('GET', '/api/v1/ai-workbench/config'),
+  );
+  assert.equal(alphaConfig.data.aiModel as unknown, 'model-alpha');
+  assert.equal(alphaConfig.data.aiApiKeySet as unknown, false);
+  assert.equal(bravoConfig.data.aiModel as unknown, 'model-bravo');
+  assert.equal(bravoConfig.data.aiApiKeySet as unknown, true);
+  // 批次 5：通用设置视图不再含三键四字段（aiModel/aiApiKeySet 已不在响应中）。
   const alphaView = readJson(await inject(alpha.app, alpha.cookie)('GET', '/api/v1/settings'));
-  const bravoView = readJson(await inject(bravo.app, bravo.cookie)('GET', '/api/v1/settings'));
-  const alphaSettings = alphaView.data.settings;
-  assert.ok(alphaSettings);
-  const bravoSettings = bravoView.data.settings;
-  assert.ok(bravoSettings);
-  assert.equal(alphaSettings.aiModel, 'model-alpha');
-  assert.equal(alphaSettings.aiApiKeySet, false);
-  assert.equal(bravoSettings.aiModel, 'model-bravo');
-  assert.equal(bravoSettings.aiApiKeySet, true);
-
-  const revealPath = '/api/v1/settings/secrets/ai-key/reveal';
-  const alphaReveal = await inject(alpha.app, alpha.cookie)('POST', revealPath);
-  assert.equal(readJson(alphaReveal).data.apiKey, '');
-  const bravoReveal = await inject(bravo.app, bravo.cookie)('POST', revealPath);
-  assert.equal(readJson(bravoReveal).data.apiKey, KEY_SENTINEL);
+  assert.equal(alphaView.data.settings?.aiModel, undefined);
+  assert.equal(alphaView.data.settings?.aiApiKeySet, undefined);
 });
 
 test('日志隔离：审计只记录本实例变更，不含另一实例值', async (t) => {
   const { alpha, bravo } = await setupTwo(t);
-  await inject(alpha.app, alpha.cookie)('PUT', '/api/v1/settings', { aiModel: 'model-alpha' });
-  await inject(bravo.app, bravo.cookie)('PUT', '/api/v1/settings', {
-    aiModel: 'model-bravo',
-    aiApiKey: KEY_SENTINEL,
-  });
+  await inject(alpha.app, alpha.cookie)('PUT', '/api/v1/settings', { icpNumber: 'icp-alpha' });
+  await inject(bravo.app, bravo.cookie)('PUT', '/api/v1/settings', { icpNumber: 'icp-bravo' });
 
   const alphaAudit = auditDetails(alpha.db, 'settings.update');
   const bravoAudit = auditDetails(bravo.db, 'settings.update');
   assert.equal(alphaAudit.length, 1);
   assert.equal(bravoAudit.length, 1);
-  assert.ok(alphaAudit[0].includes('model-alpha'));
-  assert.ok(!alphaAudit[0].includes('model-bravo'));
-  assert.ok(bravoAudit[0].includes('model-bravo'));
-  assert.ok(!bravoAudit[0].includes('model-alpha'));
-  assert.ok(!bravoAudit[0].includes(KEY_SENTINEL));
+  assert.ok(alphaAudit[0].includes('icp-alpha'));
+  assert.ok(!alphaAudit[0].includes('icp-bravo'));
+  assert.ok(bravoAudit[0].includes('icp-bravo'));
+  assert.ok(!bravoAudit[0].includes('icp-alpha'));
 });
 
 function listJsFiles(target: string): string[] {
@@ -341,8 +339,6 @@ const B3A_SERVICE_FILES = [
   'src/modules/b3b/resources/key-change.ts',
   'src/modules/b3b/resources/normalize.ts',
   'src/modules/b3b/resources/constants.ts',
-  'src/modules/b3b/resources/kind-info.ts',
-  'src/modules/b3b/resources/context.ts',
   'src/modules/b3b/resources/intervals.ts',
   'src/modules/b3b/resources/version-diff.ts',
   // 批次 5f：resources 子目录 22 个 .ts 入口（b3b 123/123）。
@@ -368,8 +364,9 @@ const B3A_SERVICE_FILES = [
   'src/modules/b3b/resources/versions/restore.ts',
   'src/modules/b3b/resources/versions/shared.ts',
   'src/modules/b3b/resources/versions/summary.ts',
-  'src/modules/ai-assistant/chat-client.ts',
-  'src/modules/ai-assistant/test-service.ts',
+  // 批次 5：迁移件（upstream-client / connectivity）替代旧 ai-assistant 两文件。
+  'src/modules/ai-workbench/runtime/upstream-client.ts',
+  'src/modules/ai-workbench/config/connectivity.ts',
   'src/modules/audit-detail/core/settings-only.ts',
   // 批次 5g/5h：b3c 递归 51/51 入口已迁 .ts，必须仍被扫描（只增不减）。
   'src/modules/b3c/book-source/challenge.ts',
@@ -430,8 +427,6 @@ const B3A_SERVICE_FILES = [
   'src/modules/b5a/gateway/plugin.ts',
   'src/modules/b5a/gateway/access-log.ts',
   'src/modules/b5a/gateway/body.ts',
-  'src/modules/b5a/ai-chat/service.ts',
-  'src/modules/b5a/ai-chat/tool-data.ts',
   // 批次 6e：b6a 递归 22 个 .ts 必须仍被扫描（只增不减；顶层 15 + public 7）。
   'src/modules/b6a/access-log.ts',
   'src/modules/b6a/cert-notices.ts',

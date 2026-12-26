@@ -32,6 +32,7 @@ function registerKeyListRoutes(app: RouteApp, ctx: KeyCtx) {
   app.get(
     '/api/v1/aggregates/:id/keys',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -43,6 +44,7 @@ function registerKeyListRoutes(app: RouteApp, ctx: KeyCtx) {
   app.post(
     '/api/v1/aggregates/:id/keys',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -58,6 +60,7 @@ function registerKeyItemRoutes(app: RouteApp, ctx: KeyCtx) {
   app.patch(
     '/api/v1/aggregates/:id/keys/:keyId',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateKeyParams,
@@ -70,6 +73,7 @@ function registerKeyItemRoutes(app: RouteApp, ctx: KeyCtx) {
   app.patch(
     '/api/v1/aggregates/:id/keys/:keyId/enabled',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateKeyParams,
@@ -82,6 +86,7 @@ function registerKeyItemRoutes(app: RouteApp, ctx: KeyCtx) {
   app.post(
     '/api/v1/aggregates/:id/keys/:keyId/rotate',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateKeyParams,
@@ -97,6 +102,7 @@ function registerKeyRemoveRoutes(app: RouteApp, ctx: KeyCtx) {
   app.delete(
     '/api/v1/aggregates/:id/keys/:keyId',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateKeyParams,
@@ -107,7 +113,11 @@ function registerKeyRemoveRoutes(app: RouteApp, ctx: KeyCtx) {
   app.post(
     '/api/v1/aggregates/:id/keys/:keyId/link',
     {
-      config: { rateLimit: RATE_LINK },
+      config: {
+        ai: false,
+        aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+        rateLimit: RATE_LINK,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateKeyParams,

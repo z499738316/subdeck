@@ -63,6 +63,8 @@ interface HostListQuery {
   tag?: unknown;
   expiry?: unknown;
   sort?: unknown;
+  /** 内部能力侧标记（批次 6 T26-02）：关键词匹配不含最近采样 IP（地址不出现在能力出参）。 */
+  qExcludeAddress?: unknown;
 }
 
 const HOST_STATUS_VALUES = new Set(['online', 'offline', 'pending']);
@@ -202,18 +204,27 @@ function hostListFilters(query: HostListQuery) {
     .trim()
     .slice(0, 100)
     .toLowerCase();
-  return { status, expiry, sort, group, tag, q };
+  return {
+    status,
+    expiry,
+    sort,
+    group,
+    tag,
+    q,
+    qExcludeAddress: query.qExcludeAddress === true,
+  };
 }
 
 function matchesHostFilters(
   host: HostItem,
-  filters: ReturnType<typeof hostListFilters>,
+  filters: ReturnType<typeof hostListFilters> & { qExcludeAddress?: boolean },
   nowMs: number,
 ): boolean {
   if (filters.q) {
-    const haystack = [host.name, host.group, host.last?.ip ?? '', ...host.tags]
-      .join('\n')
-      .toLowerCase();
+    // 批次 6（T26-02 终审）：能力侧（qExcludeAddress）不把最近采样 IP 放进匹配面——
+    // IP 不在能力出参里，按地址片段匹配命中数会构成推断通道；管理页搜索行为不变。
+    const addressPart = filters.qExcludeAddress ? [] : [host.last?.ip ?? ''];
+    const haystack = [host.name, host.group, ...addressPart, ...host.tags].join('\n').toLowerCase();
     if (!haystack.includes(filters.q)) return false;
   }
   if (filters.group === '__none__') {

@@ -20,7 +20,7 @@ supersedes: []
 | 研发 | `docs/architecture.md` → `docs/coding-standards.md` → 相关领域文档 |
 | 测试 | `docs/test-data-fixture.md` → `docs/coding-standards.md` 测试章节 |
 | 部署 | `docs/architecture.md` → `docs/migrations/3.0-upgrade.md` → `docs/usage.md` 部署/反代/备份章节 |
-| AI 网关 | `docs/architecture.md` → `docs/usage.md` AI 网关章节 → `docs/ai-assistant-mcp.md` |
+| AI 网关 | `docs/architecture.md` → `docs/usage.md` AI 网关章节 → `docs/ai-workbench-mcp.md` |
 | 插件 | `docs/plugin-host.md` → `docs/plugin-system-decision.md` → `docs/schema-3.0.md` |
 
 ## 当前文档（current）
@@ -35,7 +35,7 @@ supersedes: []
 | `CHANGELOG.md` | 版本历史 | 按版本记录变更；只追加，不改写已发布版本 |
 | `docs/README.md` | 文档索引 | 本页 |
 | `docs/architecture.md` | runtime-architecture（运行架构） | 进程/端口/目录/数据流/仓库地图/公开端点摘要 |
-| `docs/coding-standards.md` | 代码规范 | v3.4；后端/前端/测试/门禁/AI 研发约定 |
+| `docs/coding-standards.md` | 代码规范 | v3.5；后端/前端/测试/门禁/AI 研发约定 |
 | `docs/usage.md` | 使用说明 | 部署、初始化、资源/聚合/监控/MCP/AI 网关、反代、备份等操作说明 |
 | `docs/en/deployment.md` | en-deployment（英文部署） | Docker/compose、反代、备份、升级、回滚、多架构与签名路径 |
 | `docs/en/security.md` | en-security（英文安全） | 威胁模型、单管理员、HTTPS、`secret.key`、披露与已知限制 |
@@ -43,7 +43,7 @@ supersedes: []
 | `docs/subscription-content-fallback.md` | subscription-content-fallback（代理订阅内容快照兜底） | 签名、回退边界、冷却、响应头、管理端、迁移与已知限制 |
 | `docs/schema-3.0.md` | schema-3.0（3.0 baseline 数据库） | 表/列/类型/约束/索引/JSON 形状/领域分类/ER 说明；3.0 唯一 schema 契约 |
 | `docs/migrations/3.0-upgrade.md` | migration-3.0-upgrade（2.10.2→3.0 升级） | 升级/备份/恢复/回滚步骤与退出码；不原地降级 |
-| `docs/ai-assistant-mcp.md` | AI 助手与 MCP | 现状、调用链与边界 |
+| `docs/ai-workbench-mcp.md` | AI 工作台与内置 MCP | 两个入口的能力、鉴权与计费边界、下线记录 |
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
 | `docs/tech-debt.md` | tech-debt（技术债） | 当前规模快照、门禁已知限制、a11y 与全项目审计待处理；历史台账已归档 |

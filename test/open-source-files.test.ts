@@ -33,7 +33,7 @@ const CURRENT_DOCS = [
   'docs/subscription-content-fallback.md',
   'docs/schema-3.0.md',
   'docs/migrations/3.0-upgrade.md',
-  'docs/ai-assistant-mcp.md',
+  'docs/ai-workbench-mcp.md',
   'docs/ai-model-types.md',
   'docs/test-data-fixture.md',
   'docs/tech-debt.md',

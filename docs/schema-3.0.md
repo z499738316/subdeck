@@ -30,6 +30,14 @@ supersedes: []
 | `aggregates` | asset | copy | 聚合资产（公开链接只属于聚合） |
 | `ai_upstream_keys` | asset | copy | AI 上游密钥池（密文） |
 | `ai_request_samples` | derived | — | AI 请求采样脱敏摘要（4.11.0 新增，重置） |
+| `ai_workbench_capabilities` | config | — | AI 工作台能力注册表（路由 config.ai 声明经启动扫描落库的派生表；不存凭据/设置值；016 新增，重置） |
+| `ai_workbench_agents` | config | — | AI 工作台角色（六内置角色随迁移预置；提示词、工具策略、预算策略；017 新增，重置） |
+| `ai_workbench_conversations` | runtime | — | AI 工作台会话（标题、软删标记；017 新增，重置） |
+| `ai_workbench_runs` | runtime | — | AI 工作台运行（状态机 5 值、预算用量、用量明细、审计快照；删除会话后保留元数据行；017 新增，重置） |
+| `ai_workbench_messages` | runtime | — | AI 工作台消息时间线（用户/助手/澄清/系统注记；随会话级联删除；017 新增，重置） |
+| `ai_workbench_run_events` | runtime | — | AI 工作台运行事件（写入侧脱敏的单行 JSON；SSE 回放与工具调用分批同源；017 新增，重置） |
+| `ai_workbench_proposals` | runtime | — | AI 工作台提案（状态机 7 值、请求体/对比/快照列脱敏后存储、执行结果与编号 PB- 6 位；018 新增，重置） |
+| `ai_workbench_knowledge_chunks` | runtime | — | AI 工作台知识块（随版本构建的文档片段、内容哈希判重、三列唯一；018 新增，重置） |
 | `ai_usage_counters` | config | copy | AI 用量计数 |
 | `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据；含订阅待清理键与插件宿主订阅本地元数据键（哈希键，不含名称明文/内容） |
 | `audit_logs` | history | copy | 审计历史（默认复制） |
@@ -264,6 +272,180 @@ supersedes: []
 | updated_at | TEXT | 是 | — | — |
 
 索引：`idx_ai_usage_counters_period` (period_type ASC, period_key ASC)
+外键：无
+
+### ai_workbench_agents
+
+> 领域：config；2.10.2 迁移：—（017 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | UNIQUE（1–64 字符） |
+| builtin | INTEGER | 是 | 0 | CHECK (0/1) |
+| system_prompt | TEXT | 是 | — | 角色提示词（固定安全块由运行时包裹） |
+| model_override | TEXT | 否 | — | 为空取全局模型 |
+| tool_policy | TEXT | 是 | '[]' | JSON 数组；空即无工具 |
+| budget_policy | TEXT | 是 | '{}' | JSON 对象；空即继承全局默认 |
+| enabled | INTEGER | 是 | 1 | CHECK (0/1) |
+| revision | INTEGER | 是 | 1 | — |
+| created_at | INTEGER | 是 | 0 | epoch 毫秒 |
+| updated_at | INTEGER | 是 | 0 | epoch 毫秒 |
+
+索引：`sqlite_autoindex_ai_workbench_agents_1` (name UNIQUE)
+外键：无。六内置角色（值班诊断员 / 配置师 / 预算管家 / 事故复盘员 / 安全审计员 / 通用助手）随迁移幂等预置。
+
+### ai_workbench_conversations
+
+> 领域：runtime；2.10.2 迁移：—（017 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| title | TEXT | 是 | — | ≤200 字符 |
+| status | TEXT | 是 | 'active' | CHECK (active/archived) |
+| deleted_at | INTEGER | 否 | — | 软删标记（正文已清除，读取路径过滤） |
+| created_at | INTEGER | 是 | 0 | epoch 毫秒 |
+| updated_at | INTEGER | 是 | 0 | epoch 毫秒 |
+| last_message_at | INTEGER | 是 | 0 | epoch 毫秒 |
+
+索引：`idx_ai_workbench_conversations_last` (last_message_at DESC)
+外键：无
+
+### ai_workbench_runs
+
+> 领域：runtime；2.10.2 迁移：—（017 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| conversation_id | INTEGER | 否 | — | FK → ai_workbench_conversations(id) ON DELETE SET NULL |
+| source | TEXT | 是 | 'conversation' | CHECK (conversation/trigger) |
+| agent_id | INTEGER | 否 | — | FK → ai_workbench_agents(id) ON DELETE SET NULL |
+| agent_reason | TEXT | 是 | 'auto' | CHECK (auto/specified) |
+| status | TEXT | 是 | 'running' | CHECK (running/completed/failed/aborted/budget_exceeded) |
+| input | TEXT | 是 | — | 脱敏后的运行输入副本；删除会话置 `[已删除]` |
+| title | TEXT | 是 | '' | ≤200 字符 |
+| model | TEXT | 是 | '' | 角色覆盖或全局模型名 |
+| error | TEXT | 否 | — | 固定文案 |
+| budget_usage | TEXT | 是 | '{}' | 四维 used/limit/exceeded JSON |
+| usage_json | TEXT | 是 | '[]' | 逐次模型调用用量明细 |
+| tokens_in | INTEGER | 是 | 0 | — |
+| tokens_out | INTEGER | 是 | 0 | — |
+| cost | REAL | 是 | 0 | 估算成本 |
+| rounds | INTEGER | 是 | 0 | — |
+| tool_calls | INTEGER | 是 | 0 | — |
+| event_cursor | INTEGER | 是 | 0 | 事件序号游标 |
+| interrupted | INTEGER | 是 | 0 | CHECK (0/1) |
+| summary_json | TEXT | 是 | '{}' | 关联对象数 / 检查数 / 工具调用数 |
+| diagnosis_json | TEXT | 否 | — | 诊断结论结构 |
+| started_by | TEXT | 是 | '' | 发起管理员用户名快照 |
+| started_at | INTEGER | 否 | — | epoch 毫秒 |
+| finished_at | INTEGER | 否 | — | epoch 毫秒 |
+| created_at | INTEGER | 是 | 0 | — |
+
+索引：`uq_ai_workbench_runs_conversation_running`（部分唯一：conversation_id WHERE status='running'，会话内串行兜底）、`idx_ai_workbench_runs_conversation`、`idx_ai_workbench_runs_status`、`idx_ai_workbench_runs_agent`
+外键：`conversation_id` → `ai_workbench_conversations`(id) ON DELETE SET NULL；`agent_id` → `ai_workbench_agents`(id) ON DELETE SET NULL。不建触发器两列（K5）。
+
+### ai_workbench_messages
+
+> 领域：runtime；2.10.2 迁移：—（017 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| conversation_id | INTEGER | 是 | — | FK → ai_workbench_conversations(id) ON DELETE CASCADE |
+| run_id | INTEGER | 否 | — | FK → ai_workbench_runs(id) ON DELETE SET NULL |
+| role | TEXT | 是 | 'user' | CHECK (user/assistant/clarification/system_note) |
+| content | TEXT | 是 | — | — |
+| meta | TEXT | 否 | — | 澄清候选 / 诊断结构 / 中断原因 JSON |
+| parent_id | INTEGER | 否 | — | — |
+| interrupted | INTEGER | 是 | 0 | CHECK (0/1) |
+| created_at | INTEGER | 是 | 0 | — |
+
+索引：`idx_ai_workbench_messages_conversation` (conversation_id, id)、`idx_ai_workbench_messages_run` (run_id)
+外键：`conversation_id` → `ai_workbench_conversations`(id) ON DELETE CASCADE；`run_id` → `ai_workbench_runs`(id) ON DELETE SET NULL
+
+### ai_workbench_run_events
+
+> 领域：runtime；2.10.2 迁移：—（017 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| run_id | INTEGER | 是 | — | FK → ai_workbench_runs(id) ON DELETE CASCADE |
+| seq | INTEGER | 是 | — | ≥1；UNIQUE(run_id, seq) |
+| type | TEXT | 是 | 'run.status' | CHECK（run.started / run.round / tool.call.started / tool.call.finished / message.delta / clarification / run.status / run.done / proposal.created） |
+| payload | TEXT | 是 | — | 写入侧脱敏的单行 JSON（≥2 字符） |
+| created_at | INTEGER | 是 | 0 | — |
+
+索引：`idx_ai_workbench_run_events_run` (run_id, seq)；UNIQUE(run_id, seq) 自动索引 `sqlite_autoindex_ai_workbench_run_events_1`
+外键：`run_id` → `ai_workbench_runs`(id) ON DELETE CASCADE。事件表 INSERT 在代码中恰一处（写入即脱敏）。这五张表保存对话正文与工具结果（脱敏后），备份产物随之敏感。
+
+
+### ai_workbench_proposals
+
+> 领域：runtime；2.10.2 迁移：—（018 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| number_text | TEXT | 是 | — | 人类可读编号 PB- + 6 位（= 自增主键派生，UNIQUE） |
+| run_id | INTEGER | 否 | — | FK → ai_workbench_runs(id) ON DELETE RESTRICT |
+| conversation_id | INTEGER | 否 | — | FK → ai_workbench_conversations(id) ON DELETE SET NULL |
+| tool_name | TEXT | 是 | — | 能力工具名 |
+| operation_id | TEXT | 是 | — | 能力 operationId（取能力表行） |
+| method | TEXT | 是 | 'POST' | CHECK POST/PUT/PATCH/DELETE |
+| path | TEXT | 是 | — | 能力路径形状（取能力表行） |
+| capability_hash | TEXT | 是 | '' | 创建时能力 schema_hash（执行前复核 T11-05） |
+| kind | TEXT | 是 | 'update' | CHECK create/update/delete/toggle/merge/batch/config |
+| target_type | TEXT | 是 | '' | 对象类型 |
+| target_id | TEXT | 否 | — | 目标标识 |
+| target_revision | INTEGER | 否 | — | 目标版本（有版本号对象） |
+| target_fingerprint | TEXT | 否 | — | 目标内容指纹（无版本号对象） |
+| title | TEXT | 是 | — | 固定句式「提案 PB-xxxxxx · 动作 + 对象名称」 |
+| payload | TEXT | 是 | — | 脱敏后的请求体 JSON（≤256KB，失败关闭） |
+| diff_json | TEXT | 否 | — | 变更对比 JSON（脱敏后） |
+| summary | TEXT | 是 | '' | 影响摘要 |
+| risk | TEXT | 是 | 'write' | CHECK read/write/delete |
+| elevated | INTEGER | 是 | 0 | CHECK 0/1 且仅 risk='write' 可为 1 |
+| status | TEXT | 是 | 'awaiting_approval' | CHECK 7 值：pending/awaiting_approval/executing/completed/failed/rejected/cancelled |
+| proposal_revision | INTEGER | 是 | 1 | 乐观锁版本号；每次迁移 +1 |
+| failure_kind | TEXT | 否 | — | 失败类别（interrupted / target_changed / snapshot_too_large 等） |
+| retryable | INTEGER | 是 | 0 | CHECK 0/1（可重试失败类别） |
+| attempts | INTEGER | 是 | 0 | 执行尝试次数 |
+| origin | TEXT | 是 | '[]' | 提案溯源 JSON（工具调用序号与对象类型，不记值） |
+| snapshot_json | TEXT | 否 | — | 删除前快照（脱敏后，≤256KB，超限不截断） |
+| snapshot_size | INTEGER | 否 | — | 快照字节数 |
+| snapshot_taken_at | INTEGER | 否 | — | 快照时间 |
+| decided_by | TEXT | 否 | — | 决定人（管理员用户名或 system） |
+| decided_at | INTEGER | 否 | — | 决定时间 |
+| executed_at | INTEGER | 否 | — | 执行完成时间 |
+| exec_result | TEXT | 否 | — | 执行结果 JSON（已脱敏） |
+| created_by | TEXT | 是 | '' | 发起人（管理员用户名快照） |
+| created_at | INTEGER | 是 | — | epoch 毫秒 |
+| updated_at | INTEGER | 是 | 0 | epoch 毫秒 |
+
+索引：`idx_ai_workbench_proposals_status` (status, created_at)、`idx_ai_workbench_proposals_run` (run_id)、`idx_ai_workbench_proposals_target` (target_type, target_id)、`idx_ai_workbench_proposals_conversation` (conversation_id)；`number_text` 唯一自动索引
+外键：`run_id` → `ai_workbench_runs`(id) ON DELETE RESTRICT；`conversation_id` → `ai_workbench_conversations`(id) ON DELETE SET NULL
+
+### ai_workbench_knowledge_chunks
+
+> 领域：runtime；2.10.2 迁移：—（018 新增，重置）
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| doc_path | TEXT | 是 | — | 相对仓库根的文档路径（路径收窄，归档目录不入库） |
+| doc_version | TEXT | 是 | — | 构建时 package.json 版本 |
+| chunk_index | INTEGER | 是 | — | 块序（≥0） |
+| title | TEXT | 是 | — | 标题锚点 |
+| content | TEXT | 是 | — | 块正文（入库前脱敏扫描，失败关闭） |
+| content_hash | TEXT | 是 | '' | 内容哈希（写入层 64 位 SHA-256，判重） |
+| token_count | INTEGER | 是 | 0 | 估算 token 数 |
+| built_at | INTEGER | 是 | — | 构建时间 |
+
+索引：`idx_ai_workbench_knowledge_version` (doc_version)；UNIQUE(doc_path, doc_version, chunk_index) 自动索引
 外键：无
 
 ### app_meta
@@ -1400,6 +1582,34 @@ supersedes: []
 - `aggregates.cached_content`、`aggregates.cached_at`：旧展示缓存，改用派生缓存表/快照。
 - 旧 settings marker：`publish_conversion_v1`、`subscription_content_cache_clear_v1`、`ai_base_url_merge_v1`、`mcp_schema_version` 不迁移。
 
+### ai_workbench_capabilities
+
+> 领域：config；016 新增。AI 工作台能力注册表：路由 `config.ai` 声明经启动扫描落库的派生表（事实来源是路由声明，本表不得手改）。不存任何凭据/密钥/设置值/环境值；声明移除置 `stale=1` 不物理删除；覆盖列（`enabled`/`description_override`/`role_visibility`）目前没有写入口，恒为默认值（覆盖写入口在后续版本提供）。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| tool_name | TEXT | 是 | — | UNIQUE；模型侧工具名（2–64 字符） |
+| operation_id | TEXT | 是 | — | 契约 operationId（能力身份键） |
+| method | TEXT | 是 | 'GET' | HTTP 方法 CHECK 枚举（GET/HEAD/POST/PUT/PATCH/DELETE，批次 2 MIN-11） |
+| path | TEXT | 是 | — | 路由路径（≤500 字符） |
+| description | TEXT | 是 | — | 模型可读描述（≥20 字符） |
+| input_schema | TEXT | 是 | — | 入参 schema JSON 文本（递归封闭对象） |
+| risk | TEXT | 是 | 'read' | `read`/`write`/`delete` CHECK |
+| elevated | INTEGER | 是 | 0 | 0/1 CHECK；仅 `risk='write'` 可为 1 |
+| enabled | INTEGER | 是 | 1 | 0/1 CHECK；管理员启停（覆盖列） |
+| description_override | TEXT | 否 | — | 管理员描述覆盖（覆盖列） |
+| role_visibility | TEXT | 是 | '[]' | 角色可见性 JSON（覆盖列） |
+| source | TEXT | 是 | 'route' | CHECK 只取 `route`（代码声明） |
+| schema_hash | TEXT | 是 | '' | 声明派生字段 SHA-256（写入层恒 64 位；无长度 CHECK，默认空串供迁移器探针跳过） |
+| stale | INTEGER | 是 | 0 | 0/1 CHECK；声明已变更/删除置 1（清除路径属端点 22 批次） |
+| created_at | INTEGER | 是 | — | epoch 毫秒 |
+| updated_at | INTEGER | 是 | — | epoch 毫秒 |
+
+索引：`uq_ai_workbench_capabilities_operation`(`operation_id` UNIQUE，批次 2 MIN-6)、`idx_ai_workbench_capabilities_stale`(`stale`)、`tool_name` 唯一（sqlite_autoindex）
+外键：无（不指向任何既有表）
+
+
 ### host_plugins
 
 > 领域：asset；011 新增，013 加 `display_name` 可空列。L2 受控插件元数据（当前版本 manifest JSON、来源摘要、启用/自动更新/自动重启、运行意图、最近错误与自定义显示名）；当前版本由元数据唯一记录，无 `current` 符号链接；不存密码明文（配置在 `host_plugin_configs` 加密）。
@@ -1488,7 +1698,7 @@ supersedes: []
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
 
-### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–015）
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持迁移清单最新号）
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1498,7 +1708,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–015）
+### 迁移清单（001–018）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1517,3 +1727,6 @@ supersedes: []
 | 013 | `plugin_display_name`（`013_plugin_display_name.sql`） | 插件自定义显示名：`host_plugins` 加可空列 `display_name`（无默认值、不回填、不改既有列）；升级/回滚/启停/重启/宿主重启保留，卸载随行删除；回退到不含 013 的旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast，禁止仅退镜像或手工删列） |
 | 014 | `ai_target_mappings`（`014_ai_target_mappings.sql`） | AI 聚合目标按对外名展开（方案 B）：`kind='ai'` 聚合 `config.targets` 中无 `mapping` 的目标按其唯一定位模型行的 `mappings` 逐个展开（每对外名一条、按 mappings 顺序连续占原位置、priority/weight 复制；行缺 mappings 回退 `[model]`；定位不到行或多行匹配的原样保留为失效）；已有 `mapping` 的目标原样保留；不改表结构、不动 mode/budget/访问密钥/slug/旧键/updated_at/revision；幂等（全部已有 mapping 时零变化）、失败整体回滚；迁移为升级必跑项，跳过时无 `mapping` 的目标一律判失效（网关 404/503），回滚禁止只退镜像（须成对恢复发布前备份，旧代码会把 `mapping` 当未知字段拒绝、把同行两目标当重复） |
 | 015 | `subscription_speedtest`（`015_subscription_speedtest.sql`） | 订阅节点测速结果表：新表 `subscription_speedtest_results`（`aggregate_id` 外键 `ON DELETE CASCADE`、节点显示名/协议/层级/延迟/成败/失败类别固定枚举/时间，全部 NOT NULL 或显式可空 + CHECK）与两个索引（每节点最近记录、聚合时间线）；只增不改，不动任何既有表列；每节点每层级保留最近 20 条由写入路径滚动删除；隐私口径：不保存服务器地址、端口、认证信息、路径、SNI 及其哈希；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast） |
+| 016 | `ai_workbench_capabilities`（`016_ai_workbench_capabilities.sql`） | AI 工作台能力注册表：新表 `ai_workbench_capabilities`（工具名唯一、`operation_id`/`method`/`path`/`description`/`input_schema`/`risk`/`elevated`/`source`/`schema_hash` 派生列 + `enabled`/`description_override`/`role_visibility` 覆盖列 + `stale`，全部 NOT NULL 或显式可空 + CHECK 兜底，`elevated` 仅 `risk='write'` 可为 1）与两个索引（`operation_id` 唯一索引 `uq_ai_workbench_capabilities_operation`——批次 2 MIN-6 就地修改、`method` 枚举 CHECK——批次 2 MIN-11 就地修改、`stale`）；只增不改，不动任何既有表列，无外键指向既有表；隐私口径：只保存路由 AI 声明元数据，不存凭据/密钥/设置值/环境值；启动扫描只更新派生列、覆盖列不动，声明移除置 `stale=1` 不物理删除；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast），手工 drop 仅限演练并按表名字面量 |
+| 017 | `ai_workbench_runtime`（`017_ai_workbench_runtime.sql`） | AI 工作台运行时五表：`ai_workbench_agents`（name UNIQUE；六内置角色幂等预置，工具策略显式列出、空即无工具；预算预置诊断类 10 轮/20 次/240 秒）、`ai_workbench_conversations`、`ai_workbench_runs`（状态 5 值 CHECK、`event_cursor` 事件游标、会话内串行部分唯一索引 `uq_ai_workbench_runs_conversation_running`）、`ai_workbench_messages`（角色 4 值 CHECK，随会话级联删除）、`ai_workbench_run_events`（9 值事件类型 CHECK、UNIQUE(run_id, seq)）；枚举列全部带 DEFAULT，外键只在新表之间，不建触发器两列；只增不改，不动任何既有表列；这些表保存对话正文与工具结果（写入侧脱敏），备份产物随之敏感；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast），手工 drop 仅限演练并按表名字面量（外键逆序） |
+| 018 | `ai_workbench_proposals_knowledge`（`018_ai_workbench_proposals_knowledge.sql`） | AI 工作台提案与知识块：新表 `ai_workbench_proposals`（状态机 7 值 CHECK、kind/risk 枚举、elevated 仅 write 可为 1、risk=delete ⇔ kind∈(delete,batch)、payload/snapshot ≤256KB、外键 run_id→ai_workbench_runs RESTRICT / conversation_id→ai_workbench_conversations SET NULL，4 索引 + number_text 唯一）与 `ai_workbench_knowledge_chunks`（UNIQUE(doc_path, doc_version, chunk_index)、版本索引）；只增不改，不动既有表列；隐私口径：payload/diff/snapshot 均为脱敏后内容，不含凭据，备份产物随之敏感；回滚口径同上（成对恢复发布前备份，禁止只退镜像，手工 drop 按表名字面量） |

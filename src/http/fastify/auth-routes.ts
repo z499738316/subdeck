@@ -10,7 +10,7 @@
 import { VERSION } from '../../infra/config.js';
 import { resolveClientIp } from '../../infra/client-ip.js';
 import { createApiError, sanitizeText } from './errors.js';
-import { isHttpsRequest } from './security.js';
+import { aiHidden, isHttpsRequest } from './security.js';
 import {
   AUTH_LOGIN_RESPONSE,
   AUTH_USER_RESPONSE,
@@ -23,6 +23,7 @@ import {
 } from './contracts/auth-contracts.js';
 
 const COOKIE_DOMAIN_PATTERN = /^\.?[A-Za-z0-9.-]+$/;
+const LOGIN_IP_LIMIT = { max: 20, windowMs: 60_000, key: 'ip' }; // 2FA 登录的路由级兜底限流（应用层独立计数为主）
 const SETUP_USERNAME_MESSAGE = '账号需要 3 到 32 个字符，且不能包含空格';
 
 /** 原始请求 seam：Cookie 安全属性按可信代理判定，只读取 socket/headers。 */
@@ -507,8 +508,7 @@ function registerTwoFactorLoginRoute(app: AuthRouteApp, context: AuthRouteContex
   app.post(
     '/api/v1/auth/login/2fa',
     {
-      // 纵深防御：应用层独立计数桶为主，路由级 20 次/分钟兜底。
-      config: { auth: false, rateLimit: { max: 20, windowMs: 60_000, key: 'ip' } },
+      config: aiHidden({ auth: false, rateLimit: LOGIN_IP_LIMIT }),
       schema: {
         body: LOGIN_TWO_FACTOR_REQUEST,
         querystring: EMPTY_QUERY,
@@ -549,7 +549,7 @@ export function registerAuthRoutes(app: AuthRouteApp, options: AuthRoutesOptions
   app.post(
     '/api/v1/auth/setup',
     {
-      config: { auth: false },
+      config: aiHidden({ auth: false }),
       schema: {
         body: SETUP_REQUEST,
         querystring: EMPTY_QUERY,
@@ -561,7 +561,7 @@ export function registerAuthRoutes(app: AuthRouteApp, options: AuthRoutesOptions
   app.post(
     '/api/v1/auth/login',
     {
-      config: { auth: false },
+      config: aiHidden({ auth: false }),
       schema: {
         body: LOGIN_REQUEST,
         querystring: EMPTY_QUERY,
@@ -586,13 +586,13 @@ export function registerAuthRoutes(app: AuthRouteApp, options: AuthRoutesOptions
   registerTwoFactorLoginRoute(app, context);
   app.post(
     '/api/v1/auth/logout',
-    { config: { auth: false }, schema: { querystring: EMPTY_QUERY } },
+    { config: aiHidden({ auth: false }), schema: { querystring: EMPTY_QUERY } },
     (request, reply) => handleLogout(request, reply, context),
   );
   app.get(
     '/api/v1/auth/me',
     {
-      config: { auth: false },
+      config: aiHidden({ auth: false }),
       schema: { querystring: EMPTY_QUERY, response: { 200: ME_RESPONSE } },
     },
     (request, reply) => handleMe(request, reply, context),

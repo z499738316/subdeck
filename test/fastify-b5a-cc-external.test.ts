@@ -275,7 +275,7 @@ test('B5a-AC-07：未知路径按 Anthropic/OpenAI 协议体返回，B1 横切�
   assert.notEqual(noType.statusCode, 403);
 });
 
-test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型，契约只新增 /api/v1/ai/chat', () => {
+test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型；旧对话路径批次 5 起删除（基线计数）', () => {
   const openapi = fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8');
   const types = fs.readFileSync(path.join(ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8');
   assert.ok(!openapi.includes('/cc'));
@@ -284,8 +284,10 @@ test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型，契约只�
     JSON.parse(openapi);
   assert.equal(Object.hasOwn(doc.paths, '/ai'), false);
   assert.equal(Object.hasOwn(doc.paths, '/ai/*'), false);
-  assert.ok(doc.paths['/api/v1/ai/chat']);
-  assert.equal(doc.paths['/api/v1/ai/chat'].post.operationId, 'aiChat');
+  // 批次 5：旧对话端点从契约删除（404 矩阵另行覆盖），不新增替代登记。
+  assert.equal(Object.hasOwn(doc.paths, '/api/v1/ai/chat'), false);
+  assert.equal(openapi.includes('aiChat'), false);
+  assert.equal(types.includes('aiChat'), false);
   assert.equal(Object.keys(doc.paths).length, OPENAPI_PATHS);
   const operations = Object.values(doc.paths).reduce(
     (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,

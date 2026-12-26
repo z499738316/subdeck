@@ -84,6 +84,9 @@ export function ipAllowed(value: unknown, allowlist: readonly HostPattern[]): bo
   return false;
 }
 
+/** 精确 token 允许（MIN-8）：只做全等，不做后缀连带放行（代码字段路径 config.ai）。 */
+const EXACT_HOST_TOKENS: ReadonlySet<string> = new Set(['config.ai']);
+
 export function hostAllowed(
   host: unknown,
   allowlist: readonly HostPattern[],
@@ -93,6 +96,7 @@ export function hostAllowed(
     .toLowerCase()
     .replace(/\.$/, '');
   if (!value) return true;
+  if (EXACT_HOST_TOKENS.has(value)) return true;
   if (net.isIP(value)) return ipAllowed(value, ips);
   return allowlist.some((entry) => {
     const pattern = String(entry.pattern).toLowerCase();

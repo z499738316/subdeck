@@ -7,7 +7,7 @@ import test from 'node:test';
 
 /*
  * B6a 后台任务/生命周期接线（替代旧 src/infra/background-tasks.js 断言）。
- * 任务清单以 src/modules/b6a/tasks.ts 的 20 个 start 名为唯一来源：
+ * 任务清单以 src/modules/b6a/tasks.ts 的 21 个 start 名为唯一来源：
  * - 漏注入任一任务即启动失败；
  * - 启动顺序固定（假日调度仅在远端开关打开时启动）；
  * - 关闭时 stopAll 停止全部任务。
@@ -55,6 +55,7 @@ const EXPECTED_ORDER = [
   'startLogRetention',
   'startBackupAuto',
   'startAiSamplingRetention',
+  'startAiWorkbenchRetention',
 ];
 
 type BackgroundTasks = ReturnType<typeof createBackgroundTasks>;
@@ -113,10 +114,10 @@ function fakeApp(events: string[]) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test('任务清单：20 个 start 名固定且顺序固定', () => {
-  assert.equal(BACKGROUND_TASK_NAMES.length, 20);
+test('任务清单：21 个 start 名固定且顺序固定', () => {
+  assert.equal(BACKGROUND_TASK_NAMES.length, 21);
   assert.deepEqual([...BACKGROUND_TASK_NAMES], EXPECTED_ORDER);
-  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 20);
+  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 21);
 });
 
 test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行不会饿死', () => {

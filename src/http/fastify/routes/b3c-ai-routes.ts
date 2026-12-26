@@ -1,12 +1,16 @@
 /* B3c AI 管理路由：用量只读/导出、模型测试、模型拉取。 */
 import { Readable } from 'node:stream';
+import type { AiCapabilityDeclaration } from '../../../modules/ai-workbench/rules.js';
 import { API_SCHEMAS } from '../contracts/index.js';
+import { B3C_AI_DECLS } from '../contracts/b3c-contracts.js';
 import { HttpError } from '../../../infra/errors.js';
+import { isAiUsageScope } from '../../../shared/ai/usage-scopes.js';
 import {
   buildBudgetExport,
   buildChannelsExport,
   buildKeyBudgetExport,
   buildKeysExport,
+  buildWorkbenchExport,
   csvChunks,
   exportFilename,
 } from '../../../modules/b3c/ai/usage-export.js';
@@ -97,7 +101,9 @@ interface RouteReply {
 type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
 
 interface RouteConfig {
-  rateLimit: { max: number; windowMs: number; key: string };
+  rateLimit?: { max: number; windowMs: number; key: string };
+  ai?: boolean | AiCapabilityDeclaration;
+  aiReason?: string;
 }
 
 interface AiRoute {
@@ -178,8 +184,9 @@ function assertExportQuery(q: ExportQuery) {
         'budget 导出不支持 range/channel/model/tzMinutes/aggregateId/keyId',
       );
     }
-    if (q.scope !== undefined && !['aggregate', 'model', 'key'].includes(q.scope)) {
-      throw invalid('query.scope', 'scope 仅支持 aggregate、model 或 key');
+    // 枚举单一来源（AI_USAGE_SCOPES，含 workbench）；未知值 422，不静默回落（T20-01）。
+    if (q.scope !== undefined && !isAiUsageScope(q.scope)) {
+      throw invalid('query.scope', `scope 仅支持 aggregate、model、key 或 workbench`);
     }
     if (q.period !== undefined && !['day', 'month'].includes(q.period)) {
       throw invalid('query.period', 'period 仅支持 day 或 month');
@@ -217,10 +224,20 @@ function buildExport(context: RouteContext, q: ExportQuery): ExportResult {
     };
   }
   if (q.section === 'budget') {
-    const scope = q.scope === 'model' ? 'model' : q.scope === 'key' ? 'key' : 'aggregate';
+    // schema 与 assertExportQuery 已把 scope 限定到 AI_USAGE_SCOPES；此处 fail-closed：
+    // 缺省 aggregate，未知值拒绝（不回落，T20-01——删除旧三元回落）。
+    if (q.scope !== undefined && !isAiUsageScope(q.scope)) {
+      throw invalid('query.scope', 'scope 仅支持 aggregate、model、key 或 workbench');
+    }
+    const scope = q.scope === undefined ? 'aggregate' : q.scope;
     const period = q.period === 'month' ? 'month' : 'day';
     const items = context.b3c.ai.usageReportAll({ scope, period });
-    const built = scope === 'key' ? buildKeyBudgetExport(items) : buildBudgetExport(items);
+    const built =
+      scope === 'key'
+        ? buildKeyBudgetExport(items)
+        : scope === 'workbench'
+          ? buildWorkbenchExport(items)
+          : buildBudgetExport(items);
     return { built, detail: { section: 'budget', scope, period } };
   }
   const range = typeof q.range === 'string' && ['7d', '30d'].includes(q.range) ? q.range : '24h';
@@ -277,7 +294,11 @@ const ROUTES: AiRoute[] = [
   {
     method: 'get',
     path: '/api/v1/ai/usage',
-    config: { rateLimit: USAGE_LIMIT },
+    config: {
+      ai: B3C_AI_DECLS.aiUsage.ai,
+      aiReason: B3C_AI_DECLS.aiUsage.aiReason,
+      rateLimit: USAGE_LIMIT,
+    },
     schema: {
       querystring: API_SCHEMAS.AiUsageQuery,
       response: { 200: API_SCHEMAS.AiUsageResponse },
@@ -287,7 +308,11 @@ const ROUTES: AiRoute[] = [
   {
     method: 'get',
     path: '/api/v1/ai/usage/keys',
-    config: { rateLimit: USAGE_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: USAGE_LIMIT,
+    },
     schema: {
       querystring: API_SCHEMAS.AiUsageKeysQuery,
       response: { 200: API_SCHEMAS.AiUsageKeysResponse },
@@ -297,7 +322,11 @@ const ROUTES: AiRoute[] = [
   {
     method: 'get',
     path: '/api/v1/ai/usage/export',
-    config: { rateLimit: EXPORT_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: EXPORT_LIMIT,
+    },
     // CSV 为流式响应，不注册 JSON response schema；OpenAPI 由 registry 的
     // contentType: text/csv 描述。
     schema: { querystring: API_SCHEMAS.AiUsageExportQuery },
@@ -306,7 +335,11 @@ const ROUTES: AiRoute[] = [
   {
     method: 'post',
     path: '/api/v1/ai/models/actions/test',
-    config: { rateLimit: TEST_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: TEST_LIMIT,
+    },
     schema: {
       querystring: EMPTY,
       body: API_SCHEMAS.AiModelTestRequest,
@@ -317,7 +350,11 @@ const ROUTES: AiRoute[] = [
   {
     method: 'post',
     path: '/api/v1/ai/models/actions/fetch',
-    config: { rateLimit: FETCH_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: FETCH_LIMIT,
+    },
     schema: {
       querystring: EMPTY,
       body: API_SCHEMAS.AiModelFetchRequest,

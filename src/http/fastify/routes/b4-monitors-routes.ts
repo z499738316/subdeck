@@ -1,5 +1,7 @@
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
-import { ROUTES } from '../contracts/b4-monitors-contracts.js';
+import { writeDecl } from '../contracts/ai-workbench-write-decls.js';
+import type { AiCapabilityDeclaration } from '../../../modules/ai-workbench/rules.js';
+import { MONITORS_AI_DECLS, ROUTES } from '../contracts/b4-monitors-contracts.js';
 import { isPositiveIdLiteral } from '../contracts/runtime-params.js';
 import {
   adminUsername,
@@ -91,7 +93,7 @@ interface RouteContext {
 
 interface MonitorOperation {
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
-  config?: { rateLimit: RateLimit };
+  config?: { rateLimit?: RateLimit; ai?: boolean | AiCapabilityDeclaration; aiReason?: string };
   preValidation?: (context: RouteContext) => (request: RouteRequest) => Promise<unknown>;
 }
 
@@ -231,16 +233,64 @@ async function handleMetrics(context: RouteContext, request: RouteRequest, reply
 }
 
 const MONITOR_OPERATIONS: Record<string, MonitorOperation> = {
-  monitorsList: { handler: handleList },
-  monitorsCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
-  monitorsGet: { handler: handleGet },
-  monitorsUpdate: { handler: handleUpdate, config: { rateLimit: RATE_WRITE } },
-  monitorsDelete: { handler: handleDelete, config: { rateLimit: RATE_WRITE } },
-  monitorsEnabled: { handler: handleEnabled, config: { rateLimit: RATE_WRITE } },
-  monitorsRevealTarget: { handler: handleRevealTarget, config: { rateLimit: RATE_WRITE } },
+  monitorsList: {
+    handler: handleList,
+    config: {
+      ai: MONITORS_AI_DECLS.monitorsList.ai,
+      aiReason: MONITORS_AI_DECLS.monitorsList.aiReason,
+    },
+  },
+  monitorsCreate: {
+    handler: handleCreate,
+    config: {
+      ai: writeDecl('monitorsCreate').ai,
+      aiReason: writeDecl('monitorsCreate').aiReason,
+      rateLimit: RATE_WRITE,
+    },
+  },
+  monitorsGet: {
+    handler: handleGet,
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+  },
+  monitorsUpdate: {
+    handler: handleUpdate,
+    config: {
+      ai: writeDecl('monitorsUpdate').ai,
+      aiReason: writeDecl('monitorsUpdate').aiReason,
+      rateLimit: RATE_WRITE,
+    },
+  },
+  monitorsDelete: {
+    handler: handleDelete,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  monitorsEnabled: {
+    handler: handleEnabled,
+    config: {
+      ai: writeDecl('monitorsEnabled').ai,
+      aiReason: writeDecl('monitorsEnabled').aiReason,
+      rateLimit: RATE_WRITE,
+    },
+  },
+  monitorsRevealTarget: {
+    handler: handleRevealTarget,
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_WRITE,
+    },
+  },
   monitorsMetrics: {
     handler: handleMetrics,
-    config: { rateLimit: RATE_METRICS },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_METRICS,
+    },
     preValidation: metricsPreValidation,
   },
 };

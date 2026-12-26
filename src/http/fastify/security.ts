@@ -171,3 +171,18 @@ export async function registerSecurityHeaders(app: SecurityApp) {
     return payload;
   });
 }
+
+/**
+ * 合成路由 config：把「敏感面不暴露」的 AI 声明并入既有 config
+ * （AI 暴露面属安全边界；契约 registry ai/aiReason 同值，等价性测试锁定）。
+ */
+export const AI_SENSITIVE_DECL = {
+  ai: false,
+  aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+} as const;
+
+/** 把 AI 暴露声明并入既有 config 对象；返回值保持入参形状不变。 */
+export function aiHidden<T extends object>(config: T): T & typeof AI_SENSITIVE_DECL {
+  // 声明键后置展开：入参 config 不得覆盖 ai / aiReason（MIN-7）。
+  return { ...config, ...AI_SENSITIVE_DECL };
+}

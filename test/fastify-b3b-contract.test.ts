@@ -143,13 +143,10 @@ test('路由清单：根 228（226 操作 + 2 HEAD 别名）、B3b 恰 69、全�
     apiRoutes.some((route) => route.config?.csrf === false),
     false,
   );
-  // B5a：AI 助手路由启用访问日志（499 口径）；其余管理路由仍不启用。
+  // 批次 5：旧对话路由随旧助手下线；管理路由仍全部不启用访问日志。
   assert.deepEqual(
-    apiRoutes
-      .filter((route) => route.config?.accessLog === true)
-      .map((route) => route.url)
-      .sort(),
-    ['/api/v1/ai/chat'],
+    apiRoutes.filter((route) => route.config?.accessLog === true).map((route) => route.url),
+    [],
   );
   for (const route of apiRoutes) {
     const meta = API_ROUTES.find(
@@ -248,6 +245,14 @@ test('严格 body 布尔/未知字段 422；空集合 totalPages=1；删除 204 
 });
 
 const EXPECTED_RATE_ROUTES = new Set([
+  'POST /api/v1/ai-workbench/config/test',
+  'PUT /api/v1/ai-workbench/config',
+  'POST /api/v1/ai-workbench/conversations/:id/messages',
+  'GET /api/v1/ai-workbench/runs/:id/events',
+  'POST /api/v1/ai-workbench/runs/:id/stop',
+  'POST /api/v1/ai-workbench/proposals/:id/approve',
+  'POST /api/v1/ai-workbench/proposals/:id/reject',
+  'POST /api/v1/ai-workbench/proposals/:id/cancel',
   'POST /api/v1/resources/import',
   'POST /api/v1/resources/:id/actions/sync',
   'POST /api/v1/resources/:id/secrets/ai-key/reveal',
@@ -266,7 +271,6 @@ const EXPECTED_RATE_ROUTES = new Set([
   // B3a 既有受限路由（同一 manifest）
   'GET /api/v1/logs/audit/export',
   'POST /api/v1/settings/backup/export',
-  'POST /api/v1/settings/ai/test',
   'POST /api/v1/settings/backup/auto/run',
   'POST /api/v1/auth/login/2fa',
   'POST /api/v1/settings/2fa/setup',
@@ -284,8 +288,7 @@ const EXPECTED_RATE_ROUTES = new Set([
   'GET /api/v1/ai/usage/export',
   'POST /api/v1/ai/models/actions/test',
   'POST /api/v1/ai/models/actions/fetch',
-  // B5a 新增受限路由
-  'POST /api/v1/ai/chat',
+  // 批次 5：旧对话限流路由随旧助手下线删除
   // 插件宿主 L2 限流路由（重接口 10 / 其他写 30 / ui-token 60）；L1 插件路由已于 4.26.0 移除
   'POST /api/v1/extensions/plugins',
   'POST /api/v1/extensions/plugins/preview',
@@ -355,7 +358,7 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   await assertRateLimitExhaustion(ctx, pathname);
 });
 
-test('OpenAPI committed 产物：175 路径/226 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：基线路径/操作数（structure-baseline）、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).reduce(

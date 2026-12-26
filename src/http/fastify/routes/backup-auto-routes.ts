@@ -73,6 +73,7 @@ function registerGetConfig(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings/backup/auto',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         response: { 200: BACKUP_AUTO_CONFIG_RESPONSE },
@@ -101,6 +102,7 @@ function registerUpdateConfig(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/backup/auto',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: BACKUP_AUTO_UPDATE,
@@ -115,6 +117,7 @@ function registerStatus(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings/backup/auto/status',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         response: { 200: BACKUP_AUTO_STATUS_RESPONSE },
@@ -143,7 +146,11 @@ function registerRun(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/backup/auto/run',
     {
-      config: { rateLimit: MANUAL_RATE_LIMIT },
+      config: {
+        ai: false,
+        aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+        rateLimit: MANUAL_RATE_LIMIT,
+      },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: EmptyBodySchema,

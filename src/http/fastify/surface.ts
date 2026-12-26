@@ -24,8 +24,8 @@ import { registerB4StatusPagesRoutes } from './routes/b4-status-pages-routes.js'
 import { registerB4MaintenanceRoutes } from './routes/b4-maintenance-routes.js';
 import { registerB4StatusEventRoutes } from './routes/b4-status-events-routes.js';
 import { registerB4ExternalRoutes } from './routes/b4-external-routes.js';
-import { registerB5aAiChatRoutes } from './routes/b5a-ai-chat-routes.js';
 import { registerB5bMcpRoutes } from './routes/b5b-mcp-routes.js';
+import { registerAiWorkbenchRoutes } from './routes/ai-workbench-routes.js';
 import { registerPluginHostRoutes } from './routes/plugin-host-routes.js';
 import { registerPluginHostSurfaceRoutes } from './routes/plugin-host-surface-routes.js';
 import type { PluginHostService } from '../../modules/plugin-host/service.js';
@@ -54,8 +54,8 @@ type B4StatusPagesCtx = Parameters<typeof registerB4StatusPagesRoutes>[1];
 type B4MaintenanceCtx = Parameters<typeof registerB4MaintenanceRoutes>[1];
 type B4StatusEventsCtx = Parameters<typeof registerB4StatusEventRoutes>[1];
 type B4ExternalCtx = Parameters<typeof registerB4ExternalRoutes>[1];
-type B5aCtx = Parameters<typeof registerB5aAiChatRoutes>[1];
 type B5bCtx = Parameters<typeof registerB5bMcpRoutes>[1];
+type AiWorkbenchCtx = Parameters<typeof registerAiWorkbenchRoutes>[1];
 
 /** 组合根 settings 服务：settings 自身方法 + check-view 要求的 string 化 baseUrl。 */
 type SurfaceSettingsService = Omit<SettingsCtx['services']['settingsService'], 'publicBase'> & {
@@ -83,7 +83,8 @@ type SurfaceServices = Omit<
     LogsCtx['services'] &
     B3cViewCtx['services'] &
     SubscriptionsCtx['services'] &
-    AiSamplingCtx['services'],
+    AiSamplingCtx['services'] &
+    AiWorkbenchCtx['services'],
   'settingsService' | 'trafficStatsService'
 > & {
   settingsService: SurfaceSettingsService;
@@ -99,7 +100,7 @@ type SurfaceServices = Omit<
     B4MaintenanceCtx['b4'] &
     B4StatusEventsCtx['b4'] &
     B4ExternalCtx['b4'];
-  b5a: B5aCtx['b5a'];
+  b5a: { runtime: unknown };
   b5b: B5bCtx['b5b'];
   auditWriter: SettingsCtx['auditWriter'];
   pluginHost?: PluginHostService;
@@ -110,6 +111,16 @@ interface SurfaceOptions {
   getAuthService?: () => Promise<SurfaceAuthService>;
   auditSink?: NonNullable<AuthRoutesOptions['auditSink']>;
   cookieDomain?: string;
+  /** 会话 Cookie 名（批次 4：工作台 SSE 心跳重校验绑定原会话）。 */
+  sessionCookieName?: string;
+  /** Cookie 令牌 → SHA-256 哈希（auth 服务公开面注入；路由不 import auth 模块）。 */
+  sessionHashToken?: (token: unknown) => string;
+  /** 只读会话复核（哈希 → 是否有效；不续期、失败关闭）。 */
+  sessionCheck?: (
+    tokenHash: string,
+    now: number,
+    onStorageError?: (err: unknown) => void,
+  ) => boolean;
   getFilingNumbers?: NonNullable<AuthRoutesOptions['getFilingNumbers']>;
   services?: SurfaceServices;
   staticRoot?: string;
@@ -149,10 +160,73 @@ type SurfaceApp = HealthApp &
   Parameters<typeof registerB4MaintenanceRoutes>[0] &
   Parameters<typeof registerB4StatusEventRoutes>[0] &
   Parameters<typeof registerB4ExternalRoutes>[0] &
-  Parameters<typeof registerB5aAiChatRoutes>[0] &
   Parameters<typeof registerB5bMcpRoutes>[0] &
+  Parameters<typeof registerAiWorkbenchRoutes>[0] &
   Parameters<typeof registerPluginHostRoutes>[0] &
   Parameters<typeof registerPluginHostSurfaceRoutes>[0];
+
+/** 组合根公共 routeContext：services + auth 兜底 provider + 会话复核注入缝（批次 4）。 */
+function buildRouteContext(options: SurfaceOptions, services: SurfaceServices) {
+  return {
+    services,
+    getAuthService: createSurfaceAuthProvider(options.getAuthService),
+    auditWriter: services.auditWriter,
+    cookieDomain: options.cookieDomain,
+    sessionCookieName: options.sessionCookieName,
+    sessionHashToken: options.sessionHashToken,
+  };
+}
+
+/** services 注入后的业务路由注册：settings/插件宿主/备份/令牌/节假日/日志 + b3c/b3b/b4/b5a/b5b/工作台。 */
+function registerServiceRoutes(
+  app: SurfaceApp,
+  options: SurfaceOptions,
+  routeContext: ReturnType<typeof buildRouteContext>,
+  services: SurfaceServices,
+) {
+  registerSettingsRoutes(app, routeContext);
+  registerPluginHostRoutes(app, routeContext as never);
+  registerPluginHostSurfaceRoutes(app, routeContext as never);
+  registerBackupAutoRoutes(app, routeContext);
+  registerAccessTokenRoutes(app, routeContext);
+  registerHolidayRoutes(app, routeContext);
+  registerLogsRoutes(app, routeContext);
+  if (services.b3c) {
+    const b3cContext = { ...routeContext, b3c: services.b3c };
+    registerB3cCheckRunRoutes(app, b3cContext);
+    registerB3cCheckViewRoutes(app, b3cContext);
+    registerB3cAiRoutes(app, b3cContext);
+  }
+  if (services.b3b) {
+    const b3bContext = { ...routeContext, b3b: services.b3b };
+    registerResourcesRoutes(app, b3bContext);
+    registerAggregatesRoutes(app, b3bContext);
+    registerSubscriptionsRoutes(app, b3bContext);
+    registerNotificationsRoutes(app, b3bContext);
+  }
+  if (services.b4) {
+    const b4Context = {
+      ...routeContext,
+      b4: services.b4,
+      internalErrorSink: options.internalErrorSink,
+    };
+    registerB4HostsRoutes(app, b4Context);
+    registerB4MonitorsRoutes(app, b4Context);
+    registerB4StatusPagesRoutes(app, b4Context);
+    registerB4MaintenanceRoutes(app, b4Context);
+    registerB4StatusEventRoutes(app, b4Context);
+    // 外部冻结面逐方法显式注册（只注册 4.1 新路径）。
+    registerB4ExternalRoutes(app, b4Context);
+  }
+  if (services.b5a) {
+    // 批次 5：旧对话路由随旧助手下线删除；采样/配额仍按「有 b5a 才注册」。
+    registerAiSamplingRoutes(app, routeContext);
+  }
+  if (services.b5b) {
+    registerB5bMcpRoutes(app, { ...routeContext, b5b: services.b5b });
+  }
+  registerAiWorkbenchRoutes(app, routeContext);
+}
 
 export async function registerSurface(app: SurfaceApp, options: SurfaceOptions = {}) {
   registerHealth(app);
@@ -162,54 +236,9 @@ export async function registerSurface(app: SurfaceApp, options: SurfaceOptions =
     cookieDomain: options.cookieDomain,
     getFilingNumbers: options.getFilingNumbers,
   });
-  if (options.services) {
-    const routeContext = {
-      services: options.services,
-      getAuthService: createSurfaceAuthProvider(options.getAuthService),
-      auditWriter: options.services.auditWriter,
-      cookieDomain: options.cookieDomain,
-    };
-    registerSettingsRoutes(app, routeContext);
-    registerPluginHostRoutes(app, routeContext as never);
-    registerPluginHostSurfaceRoutes(app, routeContext as never);
-    registerBackupAutoRoutes(app, routeContext);
-    registerAccessTokenRoutes(app, routeContext);
-    registerHolidayRoutes(app, routeContext);
-    registerLogsRoutes(app, routeContext);
-    if (options.services.b3c) {
-      const b3cContext = { ...routeContext, b3c: options.services.b3c };
-      registerB3cCheckRunRoutes(app, b3cContext);
-      registerB3cCheckViewRoutes(app, b3cContext);
-      registerB3cAiRoutes(app, b3cContext);
-    }
-    if (options.services.b3b) {
-      const b3bContext = { ...routeContext, b3b: options.services.b3b };
-      registerResourcesRoutes(app, b3bContext);
-      registerAggregatesRoutes(app, b3bContext);
-      registerSubscriptionsRoutes(app, b3bContext);
-      registerNotificationsRoutes(app, b3bContext);
-    }
-    if (options.services.b4) {
-      const b4Context = {
-        ...routeContext,
-        b4: options.services.b4,
-        internalErrorSink: options.internalErrorSink,
-      };
-      registerB4HostsRoutes(app, b4Context);
-      registerB4MonitorsRoutes(app, b4Context);
-      registerB4StatusPagesRoutes(app, b4Context);
-      registerB4MaintenanceRoutes(app, b4Context);
-      registerB4StatusEventRoutes(app, b4Context);
-      // 外部冻结面逐方法显式注册（只注册 4.1 新路径）。
-      registerB4ExternalRoutes(app, b4Context);
-    }
-    if (options.services.b5a) {
-      registerB5aAiChatRoutes(app, { ...routeContext, b5a: options.services.b5a });
-      registerAiSamplingRoutes(app, routeContext);
-    }
-    if (options.services.b5b) {
-      registerB5bMcpRoutes(app, { ...routeContext, b5b: options.services.b5b });
-    }
+  const services = options.services;
+  if (services) {
+    registerServiceRoutes(app, options, buildRouteContext(options, services), services);
   }
   await registerStatic(app, { staticRoot: options.staticRoot });
 }

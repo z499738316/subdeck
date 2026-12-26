@@ -8,7 +8,6 @@ import { createB5aGatewayRuntime } from '../modules/b5a/gateway/runtime.js';
 import type { B5aTimeoutOverrides } from '../modules/b5a/gateway/runtime.js';
 import { createCcAccessLogWriter } from '../modules/b5a/gateway/access-log.js';
 import { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
-import { createB5aAiChatService } from '../modules/b5a/ai-chat/service.js';
 import { createSamplingService } from '../modules/ai-gateway/sampling/service.js';
 import { outboundFetch } from '../infra/outbound-http.js';
 import type { PlatformDatabase } from '../types/db.js';
@@ -20,10 +19,6 @@ type LoadHolidayCalendarPort = NonNullable<
   Parameters<typeof createB5aGatewayRuntime>[0]
 >['loadHolidayCalendar'];
 type QuotaStatePort = NonNullable<Parameters<typeof createCcDispatcher>[0]>['quotaState'];
-type SettingsServicePort = NonNullable<
-  Parameters<typeof createB5aAiChatService>[0]
->['settingsService'];
-type SubscriptionsPort = NonNullable<Parameters<typeof createB5aAiChatService>[0]>['subscriptions'];
 type NotifyFailureFn = NonNullable<Parameters<typeof createB5aGatewayRuntime>[0]>['notifyFailure'];
 type NotificationDeliveryPort = NotifyFailureFn | { handle?: NotifyFailureFn } | null;
 
@@ -58,8 +53,6 @@ interface CreateB5aFromAppOptions {
   db?: PlatformDatabase;
   options?: B5aAppOptions;
   crypto?: B5aCryptoPort;
-  settingsService?: SettingsServicePort;
-  subscriptions?: SubscriptionsPort;
   loadHolidayCalendar?: LoadHolidayCalendarPort;
   quotaState?: QuotaStatePort;
 }
@@ -68,8 +61,6 @@ export function createB5aServicesFromApp({
   db,
   options = {},
   crypto,
-  settingsService,
-  subscriptions,
   loadHolidayCalendar,
   quotaState = null,
 }: CreateB5aFromAppOptions) {
@@ -83,8 +74,6 @@ export function createB5aServicesFromApp({
     getSetting: options.b5aGetSetting ?? null,
     notificationDelivery: options.notificationDelivery,
     secretKey: options.b5aSecretKey,
-    settingsService,
-    subscriptions,
     loadHolidayCalendar,
     quotaState,
     samplingRandom: options.b5aSamplingRandom,
@@ -131,8 +120,6 @@ interface CreateB5aOptions {
   getSetting?: SettingGetterPort;
   notificationDelivery?: NotificationDeliveryPort;
   secretKey?: string | Buffer | null;
-  settingsService?: SettingsServicePort;
-  subscriptions?: SubscriptionsPort;
   loadHolidayCalendar?: LoadHolidayCalendarPort;
   quotaState?: QuotaStatePort;
   samplingRandom?: (() => number) | null;
@@ -167,8 +154,6 @@ interface ConnectedB5aOptions extends CreateB5aOptions {
 type SamplingHooksPort = NonNullable<Parameters<typeof createCcDispatcher>[0]>['sampling'];
 type DispatcherRuntimePort = Parameters<typeof createCcDispatcher>[0]['runtime'];
 type DispatcherAccessLogPort = Parameters<typeof createCcDispatcher>[0]['accessLogWriter'];
-type AiChatRuntimePort = NonNullable<Parameters<typeof createB5aAiChatService>[0]>['runtime'];
-
 /** 边界：采样服务 begin 在关闭采样时返回 null，dispatcher seam 声明非空；运行期同一对象。 */
 function createGatewayDispatcher(
   runtime: DispatcherRuntimePort,
@@ -182,11 +167,6 @@ function createGatewayDispatcher(
     quotaState,
     sampling: sampling as SamplingHooksPort,
   });
-}
-
-/** 边界：AI 助手 toolData seam 以 unknown 形参声明，运行期同一网关 runtime。 */
-function asAiChatRuntime(runtime: ReturnType<typeof createBundleRuntime>): AiChatRuntimePort {
-  return runtime as AiChatRuntimePort;
 }
 
 interface BundleRuntimeOptions {
@@ -251,8 +231,6 @@ function buildB5aBundle(options: ConnectedB5aOptions) {
     getSetting = null,
     notificationDelivery = null,
     secretKey = undefined,
-    settingsService = null,
-    subscriptions = null,
     loadHolidayCalendar = null,
     quotaState = null,
     samplingRandom = undefined,
@@ -281,15 +259,6 @@ function buildB5aBundle(options: ConnectedB5aOptions) {
     samplingStore,
   });
   const dispatcher = createGatewayDispatcher(runtime, accessLogWriter, quotaState, sampling);
-  const aiChat = createB5aAiChatService({
-    db,
-    runtime: asAiChatRuntime(runtime),
-    settingsService,
-    fetchImpl,
-    clock,
-    getSetting,
-    subscriptions,
-  });
   return {
     runtime,
     accessLogWriter,
@@ -297,6 +266,5 @@ function buildB5aBundle(options: ConnectedB5aOptions) {
     // 与 dispatcher 共用同一配额实例；管理端删除密钥/关闭配额时直接清理。
     quotaState: dispatcher.quotaState,
     sampling,
-    aiChat,
   };
 }

@@ -38,6 +38,8 @@ export interface StructureBaseline {
     openapiPaths: number;
     subsets: Record<string, RouteCounts>;
     hostApiPermissions: number;
+    /** 声明为能力的操作清单（MIN-2 机器锁定）：x-ai 为对象的 [METHOD + 路径]，排序。 */
+    aiCapabilityOperations: string[];
   };
   dirs: Record<string, DirStats>;
   counts: Record<string, number>;
@@ -234,12 +236,30 @@ function collectRoutes(root: string): StructureBaseline['routes'] {
     b5bMcp: countSubset(entries, (p) => p.startsWith('/api/v1/mcp/')),
     pluginHost: countSubset(entries, (p) => p.startsWith('/api/v1/extensions/plugins')),
   };
+  // MIN-2 机器锁定：x-ai 为对象（能力声明）的操作清单。
+  const aiCapabilityOperations: string[] = [];
+  for (const [routePath, item] of entries) {
+    for (const [method, operation] of Object.entries(item ?? {})) {
+      const record = operation as Record<string, unknown> | null | undefined;
+      if (
+        record &&
+        typeof record === 'object' &&
+        Object.hasOwn(record, 'x-ai') &&
+        record['x-ai'] !== false &&
+        record['x-ai'] != null
+      ) {
+        aiCapabilityOperations.push(`${method.toUpperCase()} ${routePath}`);
+      }
+    }
+  }
+  aiCapabilityOperations.sort();
   return {
     apiRoutes: operations,
     openapiOperations: operations,
     openapiPaths: entries.length,
     subsets,
     hostApiPermissions: hostApiPermissionCount(doc),
+    aiCapabilityOperations,
   };
 }
 

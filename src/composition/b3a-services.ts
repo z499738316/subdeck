@@ -24,7 +24,7 @@ import { createHolidayCalendarAccess } from '../modules/holidays/calendar.js';
 import { createHolidayDescriber } from '../modules/holidays/describe.js';
 import { createHolidayCalendarService } from '../modules/holidays/calendar-service.js';
 import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../shared/ai/holidays/index.js';
-import { createAiTestService } from '../modules/ai-assistant/test-service.js';
+import { createConnectivityTestService } from '../modules/ai-workbench/config/connectivity.js';
 import { createPricingService } from '../modules/settings/pricing-service.js';
 import { createBackupAutoService } from '../modules/backup/service.js';
 import { cleanupVersionTable } from '../modules/b6a/tasks-support.js';
@@ -329,7 +329,7 @@ function buildLogsAndAi({
     }),
     trafficStatsService,
     auditWriter: createAuditWriter({ db }),
-    aiTestService: createAiTestService({ settingsService, timeoutMs: aiTestTimeoutMs }),
+    aiTestService: createConnectivityTestService({ settingsService, timeoutMs: aiTestTimeoutMs }),
     pricingService: createPricingService({
       loadHolidayCalendar: () => holidaysService.loadHolidayCalendar(),
     }),

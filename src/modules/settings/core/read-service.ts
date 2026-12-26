@@ -4,11 +4,13 @@
  */
 import {
   getSettingsForClient,
+  readAiWorkbenchConfigView,
   readAggregateExpiryReminderDays,
   readAiConfig,
   readAiThinkingMinMaxTokens,
   readAiThinkingMode,
   readAiThinkingOverride,
+  readAiWorkbenchRetentionDays,
   readBookSourceCheckSettings,
   readCheckSettings,
   readLogRetentionDays,
@@ -44,6 +46,7 @@ export function createSettingsReadService(deps: SettingsReadServiceDeps) {
     getPoliceNumber: () => normalizeFilingNumber(getSetting('police_number', '')),
     readStoredLogRetentionDays: () => readStoredLogRetentionDays(getSetting),
     readLogRetentionDays: () => readLogRetentionDays(getSetting),
+    readAiWorkbenchRetentionDays: () => readAiWorkbenchRetentionDays(getSetting),
     readCheckSettings: () => readCheckSettings(getSetting),
     readBookSourceCheckSettings: () => readBookSourceCheckSettings(getSetting),
     readNotificationDedupeMinutes: () => readNotificationDedupeMinutes(getSetting),
@@ -55,6 +58,8 @@ export function createSettingsReadService(deps: SettingsReadServiceDeps) {
     readAiThinkingMode: () => readAiThinkingMode(getSetting, env),
     readAiThinkingMinMaxTokens: () => readAiThinkingMinMaxTokens(getSetting, env),
     readAiConfig: () => readAiConfig(ctx),
+    // 工作台配置端点专用投影（批次 5）：通用视图不再含三键、不再解密（T25-05）。
+    readAiWorkbenchConfigView: () => readAiWorkbenchConfigView(ctx),
     getSettingsForClient: () => getSettingsForClient(ctx),
   };
 }

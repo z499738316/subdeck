@@ -1,4 +1,6 @@
-import { ROUTES } from '../contracts/b4-maintenance-contracts.js';
+import { MAINTENANCE_AI_DECLS, ROUTES } from '../contracts/b4-maintenance-contracts.js';
+import { writeDecl } from '../contracts/ai-workbench-write-decls.js';
+import type { AiCapabilityDeclaration } from '../../../modules/ai-workbench/rules.js';
 import { adminUsername, sendCreated, sendData, sendNoContent, writeAudit } from './b3b-helpers.js';
 import { registerContractRoutes } from './b4-route-utils.js';
 
@@ -61,7 +63,7 @@ interface RouteContext {
 
 interface MaintenanceOperation {
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
-  config?: { rateLimit: RateLimit };
+  config?: { rateLimit?: RateLimit; ai?: boolean | AiCapabilityDeclaration; aiReason?: string };
 }
 
 /** Fastify app seam（只声明 route 注册）。 */
@@ -169,11 +171,45 @@ async function handleDelete(context: RouteContext, request: RouteRequest, reply:
 }
 
 const MAINTENANCE_OPERATIONS: Record<string, MaintenanceOperation> = {
-  maintenanceList: { handler: handleList },
-  maintenanceCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
-  maintenanceUpdate: { handler: handleUpdate, config: { rateLimit: RATE_WRITE } },
-  maintenanceEnd: { handler: handleEnd, config: { rateLimit: RATE_WRITE } },
-  maintenanceDelete: { handler: handleDelete, config: { rateLimit: RATE_WRITE } },
+  maintenanceList: {
+    handler: handleList,
+    config: {
+      ai: MAINTENANCE_AI_DECLS.maintenanceList.ai,
+      aiReason: MAINTENANCE_AI_DECLS.maintenanceList.aiReason,
+    },
+  },
+  maintenanceCreate: {
+    handler: handleCreate,
+    config: {
+      ai: writeDecl('maintenanceCreate').ai,
+      aiReason: writeDecl('maintenanceCreate').aiReason,
+      rateLimit: RATE_WRITE,
+    },
+  },
+  maintenanceUpdate: {
+    handler: handleUpdate,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  maintenanceEnd: {
+    handler: handleEnd,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  maintenanceDelete: {
+    handler: handleDelete,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
 };
 
 function operationsFor(context: RouteContext) {

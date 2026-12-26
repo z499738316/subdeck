@@ -3,16 +3,10 @@
  * 定价试算（details、无审计、3.0 节假日覆盖注入）。
  */
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import test from 'node:test';
-import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
-import { setTimeout as delay } from 'node:timers/promises';
 import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 import { createPricingService } from '../src/modules/settings/pricing-service.js';
-
-const KEY_SENTINEL = 'sk-b3a-ai-test-sentinel-1234567890';
-const UPSTREAM_ECHO = 'upstream-secret-echo-xyz';
 
 type InjectedResponse = {
   statusCode: number;
@@ -35,42 +29,6 @@ type InjectedApp = Awaited<ReturnType<typeof createB3aApp>>['app'] & {
   close: () => Promise<unknown>;
 };
 type B3aContext = Omit<Awaited<ReturnType<typeof createB3aApp>>, 'app'> & { app: InjectedApp };
-
-async function startAiStub() {
-  const state = { mode: 'ok', hits: 0 };
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => {
-      body += chunk;
-    });
-    req.on('end', async () => {
-      state.hits += 1;
-      if (state.mode === 'timeout') {
-        await delay(400);
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ choices: [{ message: { content: 'late' } }], model: 'late-model' }),
-        );
-        return;
-      }
-      if (state.mode === 'fail') {
-        res.writeHead(500, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: UPSTREAM_ECHO } }));
-        return;
-      }
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(
-        JSON.stringify({
-          choices: [{ message: { content: 'ok' } }],
-          model: 'stub-model-1',
-          echoed: body.length,
-        }),
-      );
-    });
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve as () => void));
-  return { server, state, port: (server.address() as AddressInfo).port };
-}
 
 test('密码：错误 400 / 无变化 422 / 只改用户名保留会话 / 改密清 Cookie 与旧会话', async (t) => {
   const context = (await createB3aApp()) as B3aContext;
@@ -201,80 +159,6 @@ test('密码修改 10 次/60s：第 11 次 429 + Retry-After', async (t) => {
   });
   assert.equal(limited.statusCode, 429);
   assert.equal(JSON.parse(limited.payload).error.code, 'rate_limited');
-  assert.equal(limited.headers['retry-after'], '60');
-});
-
-test('AI test：未配置 400、成功 200、500→502、超时→504、第 6 次 429，无 key/URL/原文', async (t) => {
-  const stub = await startAiStub();
-  const context = (await createB3aApp({ aiTestTimeoutMs: 100 })) as B3aContext;
-  t.after(async () => {
-    await closeB3a(context);
-    await new Promise((resolve) => stub.server.close(resolve));
-  });
-  const { app } = context;
-  const { cookie } = await setupAdmin(app);
-  const request = inject(app, cookie);
-
-  const notConfigured = await request('POST', '/api/v1/settings/ai/test');
-  assert.equal(notConfigured.statusCode, 400);
-  assert.equal(JSON.parse(notConfigured.payload).error.code, 'ai_not_configured');
-
-  await request('PUT', '/api/v1/settings', {
-    aiBaseUrl: `http://127.0.0.1:${stub.port}/v1`,
-    aiModel: 'stub-model-1',
-    aiApiKey: KEY_SENTINEL,
-  });
-
-  stub.state.mode = 'ok';
-  const success = await request('POST', '/api/v1/settings/ai/test');
-  assert.equal(success.statusCode, 200, success.payload);
-  const data = JSON.parse(success.payload).data;
-  assert.equal(data.ok, true);
-  assert.equal(data.model, 'stub-model-1');
-  assert.equal(typeof data.latencyMs, 'number');
-  assert.ok(stub.state.hits >= 1);
-
-  stub.state.mode = 'fail';
-  const failed = await request('POST', '/api/v1/settings/ai/test');
-  assert.equal(failed.statusCode, 502);
-  assert.equal(JSON.parse(failed.payload).error.code, 'upstream_error');
-  assert.ok(!failed.payload.includes(UPSTREAM_ECHO));
-  assert.ok(!failed.payload.includes(KEY_SENTINEL));
-  assert.ok(!failed.payload.includes('127.0.0.1'));
-
-  stub.state.mode = 'timeout';
-  const timeout = await request('POST', '/api/v1/settings/ai/test');
-  assert.equal(timeout.statusCode, 504);
-  assert.equal(JSON.parse(timeout.payload).error.code, 'timeout');
-
-  stub.state.mode = 'ok';
-  const fifth = await request('POST', '/api/v1/settings/ai/test');
-  assert.equal(fifth.statusCode, 200, '第 5 次仍应放行');
-  stub.state.mode = 'ok';
-  const limited = await request('POST', '/api/v1/settings/ai/test');
-  assert.equal(limited.statusCode, 429);
-  assert.equal(JSON.parse(limited.payload).error.code, 'rate_limited');
-  assert.equal(limited.headers['retry-after'], '60');
-});
-
-test('AI test 限流按根路径计数；旧 /deck 404 且不占桶', async (t) => {
-  const context = (await createB3aApp()) as B3aContext;
-  t.after(() => closeB3a(context));
-  const { app } = context;
-  const { cookie } = await setupAdmin(app);
-  const call = (url: string) => app.inject({ method: 'POST', url, headers: { cookie } });
-  // 旧 /deck 前缀已 404，不进入限流器，也不消耗根路径名额。
-  for (let index = 0; index < 5; index += 1) {
-    const legacy = await call('/deck/api/v1/settings/ai/test');
-    assert.equal(legacy.statusCode, 404);
-    assert.equal(legacy.headers['retry-after'], undefined);
-  }
-  for (let index = 0; index < 5; index += 1) {
-    const res = await call('/api/v1/settings/ai/test');
-    assert.equal(res.statusCode, 400, '未配置 AI 但限流名额仍应消耗');
-  }
-  const limited = await call('/api/v1/settings/ai/test');
-  assert.equal(limited.statusCode, 429);
   assert.equal(limited.headers['retry-after'], '60');
 });
 

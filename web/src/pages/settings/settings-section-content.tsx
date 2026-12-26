@@ -3,6 +3,7 @@ import { AccessTokensSection } from './access-tokens/access-tokens-section';
 import { AboutSection } from './about/about-section';
 import { AiBillingSection } from './ai-billing/ai-billing-section';
 import { AiBudgetSection } from './ai-budget/ai-budget-section';
+import { AiWorkbenchSection } from './ai-workbench/ai-workbench-section';
 import { AppearanceSection } from './appearance/appearance-section';
 import { NotifySection } from './notify/notify-section';
 import { ServiceSection } from './service/service-section';
@@ -37,6 +38,9 @@ export function SettingsSectionContent({
     );
   }
   if (section === 'ai-billing') return <AiBillingSection />;
+  if (section === 'ai-workbench') {
+    return <AiWorkbenchSection />;
+  }
   if (section === 'ai-budget') {
     return <AiBudgetSection defaultEnabled={data.data.settings.aiBudgetEnforcement !== false} />;
   }

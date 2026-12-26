@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 export const REQUIRED_FILES =
-  'AGENTS.md,CLAUDE.md,DESIGN.md,README.md,CHANGELOG.md,docs/README.md,docs/architecture.md,docs/coding-standards.md,docs/usage.md,docs/ai-assistant-mcp.md,docs/ai-model-types.md,docs/test-data-fixture.md,docs/pipeline-artifacts.md'.split(
+  'AGENTS.md,CLAUDE.md,DESIGN.md,README.md,CHANGELOG.md,docs/README.md,docs/architecture.md,docs/coding-standards.md,docs/usage.md,docs/ai-workbench-mcp.md,docs/ai-model-types.md,docs/test-data-fixture.md,docs/pipeline-artifacts.md'.split(
     ',',
   );
 const SKIP = new Set(['docs/pipeline-artifacts.md']);
@@ -40,6 +40,10 @@ const STALE_VALUES = ['1.32.0', '92 个测试', '16 个测试', '16 个并行', 
 export const STALE_PATHS = [
   'src/modules/ai-admin/handlers.js',
   'src/modules/ai-assistant/upstream.js',
+  'src/modules/ai-assistant/chat.ts',
+  'src/modules/ai-assistant/budgets.ts',
+  'src/modules/b5a/ai-chat/service.ts',
+  'src/http/fastify/routes/b5a-ai-chat-routes.ts',
   'src/modules/ai-gateway/usage/counters.js',
   'src/modules/mcp/patrol.js',
   'src/modules/versions/redact/index.js',

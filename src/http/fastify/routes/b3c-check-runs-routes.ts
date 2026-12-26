@@ -1,5 +1,7 @@
 /* B3c check-runs 路由：创建/列表/详情/取消/CSV 导出。 */
 import { API_SCHEMAS } from '../contracts/index.js';
+import type { AiCapabilityDeclaration } from '../../../modules/ai-workbench/rules.js';
+import { B3C_AI_DECLS } from '../contracts/b3c-contracts.js';
 import { HttpError } from '../../../infra/errors.js';
 import { adminUsername, locationFor, sendData, sendList, writeAudit } from './b3b-helpers.js';
 
@@ -75,7 +77,9 @@ interface RouteReply {
 type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
 
 interface RouteConfig {
-  rateLimit: { max: number; windowMs: number; key: string };
+  rateLimit?: { max: number; windowMs: number; key: string };
+  ai?: boolean | AiCapabilityDeclaration;
+  aiReason?: string;
 }
 
 interface CheckRunRoute {
@@ -211,7 +215,11 @@ const ROUTES: CheckRunRoute[] = [
   {
     method: 'post',
     path: '/api/v1/check-runs',
-    config: { rateLimit: CREATE_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: CREATE_LIMIT,
+    },
     schema: {
       querystring: EMPTY,
       body: API_SCHEMAS.CheckRunCreateRequest,
@@ -220,6 +228,10 @@ const ROUTES: CheckRunRoute[] = [
     handler: handleCreate,
   },
   {
+    config: {
+      ai: B3C_AI_DECLS.checkRunList.ai,
+      aiReason: B3C_AI_DECLS.checkRunList.aiReason,
+    },
     method: 'get',
     path: '/api/v1/check-runs',
     schema: {
@@ -229,6 +241,7 @@ const ROUTES: CheckRunRoute[] = [
     handler: handleList,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/check-runs/:id',
     schema: {
@@ -241,7 +254,11 @@ const ROUTES: CheckRunRoute[] = [
   {
     method: 'post',
     path: '/api/v1/check-runs/:id/actions/cancel',
-    config: { rateLimit: CANCEL_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: CANCEL_LIMIT,
+    },
     schema: {
       params: API_SCHEMAS.CheckRunIdParams,
       querystring: EMPTY,
@@ -253,7 +270,11 @@ const ROUTES: CheckRunRoute[] = [
   {
     method: 'get',
     path: '/api/v1/check-runs/:id/export',
-    config: { rateLimit: EXPORT_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: EXPORT_LIMIT,
+    },
     schema: {
       params: API_SCHEMAS.CheckRunIdParams,
       querystring: API_SCHEMAS.CheckRunExportQuery,

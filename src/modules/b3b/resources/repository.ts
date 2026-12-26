@@ -69,6 +69,8 @@ export interface ResourceListQuery {
   q?: string;
   ruleType?: string;
   enabled?: string;
+  /** 内部能力侧筛选（批次 6）：带 q 时排除 AI 模型行；HTTP 查询契约不暴露该参数。 */
+  excludeKinds?: string[];
   limit?: number;
   offset?: number;
 }
@@ -279,6 +281,12 @@ function resourceListWhere(query: ResourceListQuery = {}): {
   if (ruleType) {
     clauses.push("COALESCE(NULLIF(rule_type, ''), 'proxy') = ?");
     params.push(ruleType);
+  }
+  // 批次 6（T26-02）：能力侧关键词路径排除 AI 模型行——值全部参数绑定，
+  // 该键只由能力执行器传入，HTTP 查询 schema 为封闭对象不可达。
+  if (Array.isArray(query.excludeKinds) && query.excludeKinds.length > 0) {
+    clauses.push(`kind NOT IN (${query.excludeKinds.map(() => '?').join(', ')})`);
+    params.push(...query.excludeKinds.map((kind) => String(kind)));
   }
   if (query.enabled === 'on') clauses.push('COALESCE(enabled, 0) = 1');
   else if (query.enabled === 'off') clauses.push('COALESCE(enabled, 0) = 0');
