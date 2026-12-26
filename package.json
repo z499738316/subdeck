@@ -73,6 +73,7 @@
     "db:migrate": "node --no-warnings dist/scripts/db-migrate.js",
     "db:backup": "node --no-warnings dist/scripts/db-backup.js",
     "db:restore": "node --no-warnings dist/scripts/db-restore.js",
+    "db:verify": "node --no-warnings dist/scripts/db-backup-verify.js",
     "db:migrate:2.10.2": "node --no-warnings dist/scripts/migrate-2.10.2-to-3.0.js",
     "typecheck:scripts": "tsc -p tsconfig.scripts.json --noEmit"
   },
