@@ -1002,8 +1002,8 @@
       "js": 0
     },
     "test": {
-      "ts": 568,
-      "topTs": 512,
+      "ts": 571,
+      "topTs": 515,
       "js": 0
     },
     "test/fixtures": {
@@ -1022,13 +1022,13 @@
       "js": 0
     },
     "tools": {
-      "ts": 39,
+      "ts": 45,
       "topTs": 2,
       "js": 0
     },
     "tools/fixture": {
-      "ts": 37,
-      "topTs": 37,
+      "ts": 43,
+      "topTs": 43,
       "js": 0
     },
     "web/src": {
@@ -1259,8 +1259,8 @@
   },
   "counts": {
     "gateDevSteps": 15,
-    "testTestFiles": 512,
-    "testTopTsFiles": 512,
+    "testTestFiles": 515,
+    "testTopTsFiles": 515,
     "testHelpersTs": 52,
     "testFixturesTs": 4
   },
@@ -1269,7 +1269,7 @@
       "c": 10,
       "d": 10,
       "e": 3,
-      "f": 131,
+      "f": 134,
       "g": 3,
       "h": 2,
       "l": 11,
@@ -1284,7 +1284,7 @@
       "v": 13,
       "w": 14
     },
-    "migrated": 509,
+    "migrated": 512,
     "bPrefix": 46
   }
 }

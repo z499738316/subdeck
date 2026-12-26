@@ -357,7 +357,12 @@ const BUSINESS_KEYS = [
 ];
 
 export const KNOWN_JSON_KEYS = new Set([
+  // app_meta 内部键的公开结构键（src/modules/b3b/subscriptions/repository.ts）。
   ...PRESERVE_KEYS,
+  'gen',
+  'updatedat',
+  'names',
+  'hiddenids',
   ...BUSINESS_KEYS.map((key) => normalizeKey(key)),
 ]);
 

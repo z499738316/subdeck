@@ -497,11 +497,6 @@ function maskResourceContentColumns(row: JsonObject, out: MaskOutput, ctx: Setti
       'S',
     );
   }
-  if (row.access_token) {
-    ctx.bumpClass('plaintext_token');
-    setColumn(row, out, 'access_token', mapToken(`resource-token:${row.id}`), 'S');
-  }
-  if (row.ai_key) setEncrypted(row, out, ctx, 'ai_key', 'ai-key', `resource-ai-key:${row.id}`);
   if (row.ai_base_url) {
     ctx.bumpClass('url');
     setColumn(row, out, 'ai_base_url', sanitizeUrl(row.ai_base_url, `resource-ai:${row.id}`), 'S');

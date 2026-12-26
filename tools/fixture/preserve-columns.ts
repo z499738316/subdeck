@@ -1,5 +1,6 @@
 // 显式“保留”列表：只允许列出可公开/结构字段，并写明保留理由。
 // 未出现在 SENSITIVE_COLUMN_ACTIONS 或本文件中的列，一律 fail-closed 清空。
+// 表/列集合以迁移全链为权威，test/fixture-schema-derived.test.ts 派生断言守卫。
 // 本文件只含表名/列名，不含任何数据。
 interface PreserveEntry {
   columns: string[];
@@ -10,6 +11,19 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
   settings: {
     columns: ['key'],
     reason: '配置键名，服务端按固定 key 逻辑读取；value 按 settings key 策略单独处理',
+  },
+  app_meta: {
+    columns: ['updated_at'],
+    reason: '键值行的时间戳；key/value 逐行按 app_meta 策略脱敏（固定键重写、派生键重派生）',
+  },
+  auth_sessions: {
+    columns: ['created_at', 'expires_at', 'last_seen_at'],
+    reason: '会话时间戳；id/token_hash/username 按凭据口径脱敏',
+  },
+  schema_migrations: {
+    columns: ['version', 'name', 'checksum', 'applied_at'],
+    reason:
+      '迁移簿记：版本/文件名/文件 SHA-256/应用时间，均由仓库迁移文件派生；审计按迁移目录逐行核对',
   },
   resources: {
     columns: [
@@ -29,7 +43,6 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'rule_type',
       'ai_protocol',
       'ai_auth',
-      'ai_allow_private',
       'ai_thinking_policy',
       'ai_price_input',
       'ai_price_output',
@@ -44,7 +57,6 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'ai_billing_unit_size',
       'ai_billing_unit_price',
       'ai_budget',
-      'ai_key_strategy',
       'ai_model_type',
       'ai_capabilities',
       'merged_into',
@@ -78,9 +90,10 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'kind',
       'hidden',
       'expires_at',
+      'access_keys_migrated',
     ],
     reason:
-      '主键/资源引用/开关/时间戳/类型/到期时刻；collection/name/slug 已映射，options 与 rule_policies 已按 S 处理',
+      '主键/资源引用/开关/时间戳/类型/到期时刻/多密钥迁移标记位；collection/name/slug 已映射，config 等已按 S 处理',
   },
   aggregate_versions: {
     columns: [
@@ -93,6 +106,23 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'restored_from_version_no',
     ],
     reason: '版本序号/来源/差异摘要；config_json 与重算字节/哈希已脱敏',
+  },
+  aggregate_access_keys: {
+    columns: [
+      'id',
+      'aggregate_id',
+      'enabled',
+      'is_legacy',
+      'last_used_at',
+      'request_count',
+      'quota_enabled',
+      'quota_rpm',
+      'quota_tpm',
+      'quota_concurrency',
+      'created_at',
+      'updated_at',
+    ],
+    reason: '密钥调度元数据与限额开关；名称/备注/密文/提示/摘要/限额 JSON 已脱敏',
   },
   ai_upstream_keys: {
     columns: [
@@ -132,10 +162,6 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     ],
     reason: '用量计数的 scope 为内部 ID/枚举，不含名称或密钥；保持聚合计数可用于测试',
   },
-  tvbox_cache: {
-    columns: ['resource_id', 'cached_at'],
-    reason: '缓存归属与时间戳；content/signature/last_error 已脱敏',
-  },
   aggregate_tvbox_cache: {
     columns: ['aggregate_id', 'cached_at'],
     reason: '缓存归属与时间戳；content/signature/last_error 已脱敏',
@@ -172,6 +198,46 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     ],
     reason:
       '体检状态/流量/时间戳等公共指标；名称/host/签名已脱敏，content_type 按 MIME 归一化并作为敏感列处理',
+  },
+  subscription_node_stats: {
+    columns: [
+      'id',
+      'aggregate_id',
+      'format',
+      'stats_at',
+      'node_count',
+      'dedupe_count',
+      'duplicate_count',
+      'partial',
+      'unchanged',
+      'repeat_count',
+    ],
+    reason: '统计归属/格式枚举/计数摘要与时间戳；成员序列指纹与协议/地区分布 JSON 已脱敏',
+  },
+  subscription_node_stats_state: {
+    columns: [
+      'aggregate_id',
+      'format',
+      'last_failure',
+      'last_attempt_at',
+      'last_notified_at',
+      'member_epoch',
+    ],
+    reason:
+      '状态归属/格式枚举/时间戳/成员代次；last_failure 为封闭失败类别（src/modules/b3b/aggregates/node-stats/record.ts）',
+  },
+  subscription_speedtest_results: {
+    columns: [
+      'id',
+      'aggregate_id',
+      'layer',
+      'latency_ms',
+      'ok',
+      'failure',
+      'run_seq',
+      'measured_at',
+    ],
+    reason: '测速层级/延迟/成败/失败类别枚举/轮次与时间戳；节点显示名与协议已映射',
   },
   book_source_checks: {
     columns: [
@@ -269,16 +335,7 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     reason: '频道序号/可达性/时间戳；名称/分组/tvg_id/host/run_id/哈希已脱敏',
   },
   notification_channels: {
-    columns: [
-      'id',
-      'type',
-      'enabled',
-      'events',
-      'allow_private',
-      'last_test_at',
-      'created_at',
-      'updated_at',
-    ],
+    columns: ['id', 'type', 'enabled', 'events', 'last_test_at', 'created_at', 'updated_at'],
     reason: '渠道类型/事件枚举/开关/时间戳；名称与配置密文已脱敏',
   },
   notification_deliveries: {
@@ -330,22 +387,6 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     ],
     reason: '固定上游枚举、状态码与时间戳；last_error_host 仅白名单公开 host 保留',
   },
-  family_services: {
-    columns: ['id', 'allow_private', 'enabled', 'interval_seconds', 'created_at', 'updated_at'],
-    reason: '服务开关/间隔/时间戳；名称/分组/host/密文已脱敏',
-  },
-  family_service_checks: {
-    columns: [
-      'id',
-      'service_id',
-      'status',
-      'http_status',
-      'elapsed_ms',
-      'error_code',
-      'checked_at',
-    ],
-    reason: '服务 ID 与体检指标，不含名称或 URL',
-  },
   access_logs: {
     columns: [
       'id',
@@ -362,11 +403,12 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'is_stream',
       'first_byte_ms',
     ],
-    reason: '访问日志公共指标/内部 ID；目标名/slug/路径/IP/UA/detail/模型名/variant 已脱敏',
+    reason:
+      '访问日志公共指标/内部 ID；目标名/slug/路径/IP/UA/detail/模型名/variant/request_id 已脱敏',
   },
   audit_logs: {
     columns: ['id', 'created_at', 'action', 'target_type', 'target_id'],
-    reason: '审计动作与内部目标 ID；目标名/detail/用户名/IP/UA 已脱敏',
+    reason: '审计动作与内部目标 ID；目标名/detail/用户名/IP/UA/request_id 已脱敏',
   },
   mcp_servers: {
     columns: [
@@ -413,8 +455,8 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     reason: '令牌端点/scope/限额/时间戳；名称/哈希/前缀/tool_scope 已脱敏',
   },
   mcp_aggregations: {
-    columns: ['id', 'enabled', 'expires_at', 'created_at', 'updated_at'],
-    reason: '开关与时间戳；名称/描述/slug 已脱敏',
+    columns: ['id', 'enabled', 'expires_at', 'revision', 'created_at', 'updated_at'],
+    reason: '开关/修订号与时间戳；名称/描述/slug 已脱敏',
   },
   mcp_aggregation_servers: {
     columns: [
@@ -434,6 +476,18 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     columns: ['aggregation_id', 'server_id', 'enabled'],
     reason: '聚合工具映射归属；工具名按一致性映射，不保留源值',
   },
+  mcp_aggregation_versions: {
+    columns: [
+      'id',
+      'aggregation_id',
+      'version_no',
+      'created_at',
+      'source',
+      'summary',
+      'restored_from_version_no',
+    ],
+    reason: '版本序号/来源/差异摘要；config_json 与重算字节/哈希已脱敏',
+  },
   mcp_tool_cache: {
     columns: ['server_kind', 'server_id', 'last_seen_at'],
     reason: '缓存归属/枚举/时间戳；tools_json/tool_count/last_error 已脱敏或重算',
@@ -448,6 +502,17 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'last_agent_version',
       'last_rotated_at',
       'auto_update',
+      'alert_enabled',
+      'alert_cpu_pct',
+      'alert_memory_pct',
+      'alert_disk_pct',
+      'alert_load_per_core',
+      'alert_duration_minutes',
+      'alert_enabled_at_ms',
+      'offline_notified',
+      'offline_suppressed',
+      'offline_notice_at_ms',
+      'offline_attempt_at_ms',
       'last_upgrade_status',
       'last_upgrade_from',
       'last_upgrade_to',
@@ -456,13 +521,13 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'created_at',
       'updated_at',
     ],
-    reason: '主机 ID/时间戳/到期日/采集器版本；名称/分组/token/标签/快照已脱敏',
+    reason:
+      '主机 ID/时间戳/到期日/采集器版本/告警阈值与离线通知状态；名称/分组/token/标签/快照已脱敏',
   },
   host_samples: {
     columns: [
       'id',
       'host_id',
-      'sampled_at',
       'received_ms',
       'ts',
       'cpu_pct',
@@ -480,8 +545,12 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     reason: '采样数值/归属/时间戳；上报 IP 已脱敏',
   },
   host_install_links: {
-    columns: ['host_id', 'created_ms', 'expires_ms', 'used_ms'],
+    columns: ['host_id', 'expires_ms', 'used_ms'],
     reason: '短链接归属与 TTL/已用时间；id 哈希、token 哈希与基地址已脱敏',
+  },
+  host_alert_state: {
+    columns: ['host_id', 'metric', 'last_attempt_at', 'last_alert_at'],
+    reason: '纯状态：主机外键/指标代码常量（src/modules/b6a/host-alerts.ts）/时间戳',
   },
   service_monitors: {
     columns: [
@@ -502,16 +571,16 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'last_error_type',
       'last_http_status',
       'cert_expires_at',
-      'last_redirects',
-      'last_attempts',
       'last_notified_status',
       'last_notified_at',
       'last_notify_result',
+      'last_failure_reason',
       'target_version',
       'created_at',
       'updated_at',
     ],
-    reason: '监控项配置/状态/时间戳/枚举错误码；名称/分组/目标密文已脱敏',
+    reason:
+      '监控项配置/状态/时间戳/枚举错误码；last_failure_reason 为固定原因码（src/modules/monitor-services/assertions.ts）；名称/分组/目标密文/断言 JSON 已脱敏',
   },
   service_heartbeats: {
     columns: [
@@ -527,6 +596,203 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'redirects',
     ],
     reason: '心跳状态/时延/枚举错误码/时间戳，不含目标',
+  },
+  service_cert_notice_state: {
+    columns: ['monitor_id', 'cert_expires_at', 'tier', 'last_attempt_at', 'sent_at'],
+    reason: '纯状态：监控外键/证书到期时间/档位序号/时间戳',
+  },
+  monitor_maintenance_windows: {
+    columns: [
+      'id',
+      'scope_type',
+      'scope_monitor_ids',
+      'starts_at',
+      'ends_at',
+      'created_at',
+      'updated_at',
+    ],
+    reason:
+      '窗口归属/范围类型枚举/内部监控 id 数组/起止时间戳；标题/分组名/备注已映射（scope_monitor_ids 为 JSON 数字数组）',
+  },
+  monitor_maintenance_notify_state: {
+    columns: ['monitor_id', 'pending_down', 'updated_at'],
+    reason: '纯状态：监控外键/待通知标记/时间戳',
+  },
+  status_page_events: {
+    columns: [
+      'id',
+      'status',
+      'scope_type',
+      'scope_monitor_ids',
+      'created_at',
+      'updated_at',
+      'resolved_at',
+    ],
+    reason: '事件状态枚举/范围类型/内部 id 数组/时间戳；标题与分组名已映射',
+  },
+  status_page_event_updates: {
+    columns: ['id', 'event_id', 'status', 'created_at'],
+    reason: '事件外键/状态枚举/时间戳；备注已映射',
+  },
+  resource_change_notify_state: {
+    columns: ['resource_id', 'last_notified_at'],
+    reason: '纯状态：资源外键与时间戳',
+  },
+  aggregate_expiry_notice_state: {
+    columns: ['aggregate_id', 'expires_at', 'kind', 'last_attempt_at', 'sent_at'],
+    reason: '纯状态：聚合外键/到期时间/提醒类型代码常量/时间戳',
+  },
+  mcp_aggregate_expiry_notice_state: {
+    columns: ['aggregation_id', 'expires_at', 'kind', 'last_attempt_at', 'sent_at'],
+    reason: '纯状态：MCP 聚合外键/到期时间/提醒类型代码常量/时间戳',
+  },
+  pat_tokens: {
+    columns: ['id', 'permission', 'created_at', 'expires_at', 'last_used_at', 'revoked_at'],
+    reason: '令牌权限 CHECK 枚举与时间戳；名称/哈希已脱敏（无明文/前缀列）',
+  },
+  ai_request_samples: {
+    columns: [
+      'id',
+      'created_at',
+      'aggregate_id',
+      'resource_id',
+      'protocol',
+      'endpoint_type',
+      'is_stream',
+      'candidate_index',
+      'attempts',
+      'upstream_status',
+      'client_status',
+      'response_type',
+      'usage_source',
+      'first_byte_ms',
+      'duration_ms',
+      'input_tokens',
+      'output_tokens',
+      'cache_read_tokens',
+      'cache_write_tokens',
+      'message_count',
+      'has_system',
+      'tool_count',
+      'max_tokens',
+      'stop_reason',
+      'error_category',
+      'upstream_error_status',
+      'stream_error',
+      'abort_stage',
+    ],
+    reason:
+      '007 白名单：计数/延迟/token 数/CHECK 枚举与时间戳；request_id 与聚合/资源名/模型名已脱敏（禁止列 IP/UA/密钥/正文）',
+  },
+  host_plugins: {
+    columns: [
+      'type',
+      'enabled',
+      'auto_update',
+      'auto_restart',
+      'config_reload',
+      'data_version',
+      'source_kind',
+      'source_ref_kind',
+      'installed_at',
+      'updated_at',
+      'health_at',
+      'last_error_at',
+      'last_status',
+      'revision',
+    ],
+    reason:
+      '插件类型/开关/CHECK 枚举/时间戳/修订号；id/名称/显示名/描述/版本串/错误类别已映射，清单密文与哈希已脱敏/重算，快照引用与错误文案清空',
+  },
+  host_plugin_versions: {
+    columns: ['source_kind', 'source_ref_kind', 'installed_at'],
+    reason: '来源枚举与安装时间；插件 id/版本/清单/来源私名已映射，哈希已重算',
+  },
+  host_plugin_configs: {
+    columns: ['updated_at'],
+    reason: '配置更新时间；插件 id 已映射、配置密文已重加密',
+  },
+  ai_workbench_capabilities: {
+    columns: [
+      'id',
+      'method',
+      'risk',
+      'elevated',
+      'enabled',
+      'source',
+      'stale',
+      'created_at',
+      'updated_at',
+    ],
+    reason:
+      'HTTP 方法/CHECK 风险枚举/开关/来源枚举/时间戳；工具名/操作 id/路径/描述/入参 schema/覆盖列已映射或清洗，schema_hash 重算',
+  },
+  ai_workbench_agents: {
+    columns: ['id', 'builtin', 'enabled', 'revision', 'created_at', 'updated_at'],
+    reason: '角色主键/内置标记/开关/修订号/时间戳；名称/提示词/模型覆盖已映射，策略 JSON 已清洗',
+  },
+  ai_workbench_conversations: {
+    columns: ['id', 'status', 'deleted_at', 'created_at', 'updated_at', 'last_message_at'],
+    reason: '会话主键/状态枚举/删除与时间戳；标题已映射',
+  },
+  ai_workbench_runs: {
+    columns: [
+      'id',
+      'conversation_id',
+      'source',
+      'agent_id',
+      'agent_reason',
+      'status',
+      'tokens_in',
+      'tokens_out',
+      'cost',
+      'rounds',
+      'tool_calls',
+      'event_cursor',
+      'interrupted',
+      'started_at',
+      'finished_at',
+      'created_at',
+    ],
+    reason:
+      '运行归属/来源与角色来源枚举/状态枚举/用量计数/时间戳；标题/正文/模型/启动人已映射，错误文案清空，JSON 摘要已清洗',
+  },
+  ai_workbench_messages: {
+    columns: ['id', 'conversation_id', 'run_id', 'role', 'parent_id', 'interrupted', 'created_at'],
+    reason: '消息归属/角色 CHECK 枚举/层级/时间戳；正文已映射、meta JSON 已清洗',
+  },
+  ai_workbench_run_events: {
+    columns: ['id', 'run_id', 'seq', 'type', 'created_at'],
+    reason: '事件归属/序号/事件类型 CHECK 枚举/时间戳；payload JSON 已清洗',
+  },
+  ai_workbench_proposals: {
+    columns: [
+      'id',
+      'run_id',
+      'conversation_id',
+      'method',
+      'kind',
+      'target_type',
+      'target_revision',
+      'risk',
+      'elevated',
+      'status',
+      'proposal_revision',
+      'retryable',
+      'attempts',
+      'snapshot_taken_at',
+      'decided_at',
+      'executed_at',
+      'created_at',
+      'updated_at',
+    ],
+    reason:
+      '提案归属/HTTP 方法/类型与目标类型代码常量/风险与状态枚举/修订与时间戳；编号/工具名/操作 id/路径/标题/摘要/正文/decision 人已映射，target_id 按模型入参脱敏（2026-12-27 勘误）',
+  },
+  ai_workbench_knowledge_chunks: {
+    columns: ['id', 'chunk_index', 'token_count', 'built_at'],
+    reason:
+      '知识块主键/分片序号/ token 数/构建时间戳；标题/正文/文档路径/版本串已映射、内容哈希重算（取舍 #2 从严）',
   },
 };
 

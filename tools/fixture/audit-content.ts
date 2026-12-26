@@ -15,11 +15,20 @@ const JSON_COLUMNS: Record<string, string[]> = {
   resources: ['content', 'ai_endpoints', 'ai_type_config', 'ai_limits'],
   aggregates: ['config', 'rule_policies', 'options'],
   aggregate_versions: ['config_json'],
-  tvbox_cache: ['content'],
+  aggregate_access_keys: ['budget_json'],
+  mcp_aggregation_versions: ['config_json'],
   aggregate_tvbox_cache: ['content'],
+  subscription_node_stats: ['protocol_counts', 'region_counts'],
+  service_monitors: ['assertions_json'],
   access_logs: ['detail'],
   audit_logs: ['detail'],
   mcp_tool_cache: ['tools_json'],
+  ai_workbench_capabilities: ['role_visibility', 'input_schema'],
+  ai_workbench_agents: ['tool_policy', 'budget_policy'],
+  ai_workbench_runs: ['budget_usage', 'usage_json', 'summary_json', 'diagnosis_json'],
+  ai_workbench_messages: ['meta'],
+  ai_workbench_run_events: ['payload'],
+  ai_workbench_proposals: ['payload', 'diff_json', 'origin', 'snapshot_json'],
 };
 
 interface RawContentResult {
@@ -151,6 +160,19 @@ export function auditJsonContent(db: Database): JsonContentResult {
     if (typeof row.value !== 'string' || !row.value.trim()) continue;
     result.values_checked += 1;
     const audit = auditOneJson(row.value, 'settings', 'value', row.id);
+    result.violations.push(...audit.violations);
+    result.keys.push(...audit.keys);
+  }
+  // app_meta.value 与 settings.value 同口径：整列混合形状，仅审计 JSON 形状的行
+  // （固定键/派生键的 JSON 行；纯数字/ISO/哨兵行由值级与等值检查覆盖）。
+  const appMeta = db.prepare(
+    `SELECT rowid AS id, key AS key, value AS value FROM app_meta
+     WHERE key = 'subscription_engine_cleanup_v1' OR key LIKE 'subscription_host_meta_v1:%'`,
+  );
+  for (const row of appMeta.iterate()) {
+    if (typeof row.value !== 'string' || !row.value.trim()) continue;
+    result.values_checked += 1;
+    const audit = auditOneJson(row.value, 'app_meta', 'value', row.id);
     result.violations.push(...audit.violations);
     result.keys.push(...audit.keys);
   }

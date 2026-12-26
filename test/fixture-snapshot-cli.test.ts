@@ -68,9 +68,9 @@ test('AC-07 输出已存在拒绝覆盖，--force 后可重建', () => {
     (err) => err instanceof FixtureError && err.exitCode === 2,
   );
   assert.equal(fileDigest(path.join(out, 'subdeck.db')).sha256, dbSha);
-  // B7 起夹具源库直接使用冻结的 2.10.2 schema.sql，不再经过旧启动迁移，
-  // settings 行数即合成种子值（12）；旧迁移 marker 不属于 2.10.2 数据面。
-  assert.equal(first.manifest.output.db.row_counts.settings, 12);
+  // 合成源库用迁移重放 + 种子（fixture-synthetic.ts）；settings 行数即种子值
+  // （含 4.x 新增状态页/测速配置键）。
+  assert.equal(first.manifest.output.db.row_counts.settings, 16);
   generateFixture({ source: ctx.source, out, force: true, quiet: true, logger: () => {} });
   const manifest = JSON.parse(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'));
   assert.equal(manifest.output.db.table_count, TABLE_NAMES.length);

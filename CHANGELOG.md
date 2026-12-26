@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-26
+updated: 2026-12-27
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,26 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.36.0（2026-12-27）
+
+排查与基建合流版（2026-12-26~27 二轮全量排查裁决项 + 公开夹具工具对齐）：无新迁移、无新功能端点；面向测试/开源基建的收口。
+
+- **公开夹具工具（任务 20261226153624）**：`tools/fixture` 表清单/列清单/脱敏矩阵/脱敏器从 2.10.2 口径（41 表）对齐迁移全链 68 表（001–018 重放，含 `schema_migrations`），30 张 3.x 新增表逐表显式脱敏动作（安全终审返工一轮：插件三表哈希/加密种子去原始私名）；新增派生一致性断言（重放 ↔ 常量 ↔ 结构基线三方比对，漂移即红）与 precheck 通过/拒绝路径用例；夹具工具测试合成源库改用 `initDb` 重放迁移建库。`.testdata` 重生成待生产快照源（移交）。
+- **迁移 CLI 移除**：`b56d5962` 删除 2.10.2 → 3.0 迁移 CLI 与相关入口；3.0 起以迁移链（`node dist/scripts/db-migrate.js`）为唯一升级路径（上一版漏记，本版入册，见不兼容变更 1）。
+- **测试基建**：`mcp-mock` 夹具进程孤儿自毁（宿主退出即回收）；`SUB_DECK_TEST_FILES` 定向测试通道（夹具全家桶/回归定向跑）；p2cd 临时实例登录加退避重试，根治并发全量的就绪竞态 flake（`59509418`）。
+- **工具链与门禁**：`check-docs` 链接检查跨行假阴性修复 + `STALE_PATHS` 增补；dependabot 自动合并工作流停用（依赖对账以私有 main 为单一事实来源）；bundle 体积基线纳入 AI 工作台页。
+- **依赖**：`nodemailer` 8.x → 11.4.0（主版本，见不兼容变更 3）、`re2js` 2.13.1、`music-metadata` 13.8.0、`tar` 8.2.1、`fastify` 5.12.10 等；`npm outdated` 归零。
+- **API 清理**：聚合响应顶层废弃字段 `cachedAt`/`cachedBytes` 删除（见不兼容变更 2）。
+- **其他**：`KNOWLEDGE_VERSION`（AI 工作台知识库构建版本标识）跟随产品版本；环境变量文档补漏（`SECRET_KEY_PATH`、`PLUGIN_NPM_REGISTRY`）。
+
+不兼容变更（旧 → 新）：
+
+1. 移除 2.10.2 → 3.0 迁移 CLI：2.10.2 及更早版本的库无自动升级路径，旧版本启动 fail-fast；3.x → 当前版本仍走迁移链（`node dist/scripts/db-migrate.js apply`）。
+2. `GET /api/v1/aggregates` 等聚合响应顶层废弃字段 `cachedAt`/`cachedBytes` 删除：聚合内容快照读取走订阅内容缓存接口；消费方不得再读取这两个字段。
+3. `nodemailer` 升级到 11.x（主版本）：SMTP 收件人地址解析严格化（非法地址在发送前即报错，不再静默拼接）；内置通知渠道仍只有通用 Webhook 与邮件两类，生产未登记 SMTP 渠道，实际影响面≈0。
+
+- **版本**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`AGENT_VERSION`（`src/shared/agent-version.ts`）统一为 4.36.0；`/health` 返回 `{"status":"ok","version":"4.36.0"}`，MCP `serverInfo.version` 同步；无新迁移，回滚允许仅退镜像（4.31 判例口径）。
 
 ### 4.35.0（2026-12-26）
 

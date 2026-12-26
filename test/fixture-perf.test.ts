@@ -1,8 +1,9 @@
-// 真实规模性能回归：合成源 41 表矩阵，覆盖生成→自检→C1。
+// 真实规模性能回归：合成源为迁移全链 68 表矩阵，覆盖生成→自检→C1。
 // 默认跳过；运行：FIXTURE_PERF=1 npm test
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
+import { EXPECTED_COLUMNS } from '../tools/fixture/schema-columns.ts';
 import { auditFixture } from '../tools/fixture-audit.ts';
 import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createLargeSyntheticSource } from './helpers/fixture-large-source.ts';
@@ -82,9 +83,15 @@ function assertBudget({
   const peakRss = rss.stop();
   const profile = generated.report.profile;
   if (profile === undefined) throw new Error('性能报告缺少 profile');
-  assert.equal(ctx.columns, 435, '合成源列数必须与真实规模一致');
-  assert.equal(ctx.rows, 137291, '合成源总行数必须与真实规模一致');
-  assert.equal(profile.stats.rows, 137291);
+  // 列数从矩阵派生（不硬编码；迁移演进时随 EXPECTED_COLUMNS 变化）。
+  const expectedColumns = Object.values(EXPECTED_COLUMNS).reduce(
+    (total, columns) => total + columns.length,
+    0,
+  );
+  assert.equal(ctx.columns, expectedColumns, '合成源列数必须与全链矩阵一致');
+  // 行数下限保持真实规模（种子行数随矩阵演进可能小幅超过填充目标）。
+  assert.ok(ctx.rows >= 137291, '合成源总行数必须不低于真实规模');
+  assert.equal(profile.stats.rows, ctx.rows);
   assert.ok(profile.stats.text_cells > 1_000_000);
   assert.equal(generated.report.ok, true, generated.report.errors.join('; '));
   assert.equal(generated.report.scan.hits, 0);

@@ -1,4 +1,4 @@
-// 合成源库 → 脱敏夹具：41 表矩阵、扫描、一致性与幂等（不接触真实数据）。
+// 合成源库 → 脱敏夹具：全链 68 表矩阵、扫描、一致性与幂等（不接触真实数据）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -160,12 +160,12 @@ before(async () => {
 
 after(() => ctx?.cleanup());
 
-test('AC-01 41 表结构、行数、索引触发器与源一致', () => {
+test('AC-01 全链表结构、行数、索引触发器与源一致', () => {
   const source = openReadOnly(ctx.source);
   const output = openReadOnly(path.join(generated.out, 'subdeck.db'));
   try {
     const tables = countBusinessTables(output);
-    assert.equal(tables.count, 41);
+    assert.equal(tables.count, TABLE_NAMES.length);
     assert.deepEqual(tables.names, TABLE_NAMES.slice().sort());
     assert.deepEqual(collectRowCounts(output), collectRowCounts(source));
     assert.deepEqual(generated.manifest.output.db.row_counts, collectRowCounts(source));
@@ -264,12 +264,14 @@ function assertSentinelSlugs(db: Database) {
 }
 
 function assertResourcePayload(db: Database, key: Buffer) {
-  const empty = one<{ content: string; access_token: string }>(
+  // 旧锚点 resources.access_token（3.0 已删列）→ 新锚点 resources.source_error。
+  const empty = one<{ content: string; source_error: string }>(
     db,
-    'SELECT content, access_token FROM resources WHERE id = 2',
+    'SELECT content, source_error FROM resources WHERE id = 2',
   );
   assert.equal(empty.content, '');
-  assert.equal(empty.access_token, null);
+  // source_error 为 NOT NULL DEFAULT ''（旧锚点 access_token 是可空列，形状不同）。
+  assert.equal(empty.source_error, '');
   const hashes = one<{ content_hash: string; content_bytes: number; payload_encrypted: string }>(
     db,
     'SELECT content_hash, content_bytes, payload_encrypted FROM resource_versions WHERE id = 1',
@@ -291,9 +293,13 @@ function assertHashColumns(db: Database) {
     ['tvbox_checks', 'target_hash', 64],
     ['tvbox_live_channels', 'target_hash', 64],
     ['subscription_checks', 'config_signature', 40],
-    ['tvbox_cache', 'signature', 40],
+    // 旧锚点 tvbox_cache（008 已删表）→ 新锚点 aggregate_tvbox_cache 与
+    // aggregate_access_keys.key_digest（重算摘要）。
     ['aggregate_tvbox_cache', 'signature', 40],
+    ['aggregate_access_keys', 'key_digest', 64],
     ['mcp_tokens', 'token_hash', 64],
+    ['pat_tokens', 'token_hash', 64],
+    ['auth_sessions', 'token_hash', 64],
   ]) {
     for (const row of rows<{ v: string }>(db, `SELECT "${column}" AS v FROM "${table}"`)) {
       if (row.v) assert.match(row.v, new RegExp(`^[a-f0-9]{${length}}$`));
@@ -358,61 +364,79 @@ test('AC-02 哨兵格式、唯一约束、NULL 与空串、manifest 统计', () 
   }
 });
 
+// 订阅/聚合/日志/体检段的跨表一致性断言（拆出以控制单测函数规模）。
+function assertSubscriptionConsistency(db: Database, key: Buffer): void {
+  const resource = one(db, 'SELECT id, slug, name FROM resources WHERE id = 1');
+  const aggregate = one(db, 'SELECT id, slug, name, config FROM aggregates WHERE id = 1');
+  const hidden = one(db, 'SELECT access_token, config FROM aggregates WHERE id = 2');
+  const subscription = one(db, 'SELECT name FROM subscription_states');
+  const secret = one(db, 'SELECT name, secret_encrypted FROM subscription_access_tokens');
+  assert.equal(secret.name, subscription.name);
+  assert.equal(hidden.access_token, decryptWithKey(key, secret.secret_encrypted));
+  const hiddenConfig = JSON.parse(hidden.config);
+  assert.equal(hiddenConfig.subscriptions[0], subscription.name);
+  const profile = JSON.parse(aggregate.config);
+  assert.equal(profile.subscriptions[0].name, subscription.name);
+  assert.equal(profile.rules[0].name, resource.name);
+  assert.equal(profile.groups[0].name, profile.final);
+  const access = one(db, 'SELECT target_name, slug, path FROM access_logs');
+  assert.equal(access.slug, aggregate.slug);
+  assert.equal(access.target_name, aggregate.name);
+  assert.equal(access.path, `/sub/${resource.slug}`);
+  const delivery = one(db, 'SELECT object_name, channel_name FROM notification_deliveries');
+  assert.equal(delivery.object_name, resource.name);
+  assert.equal(delivery.channel_name, one(db, 'SELECT name FROM notification_channels').name);
+}
+
+function assertCheckRunConsistency(db: Database): void {
+  const bookCheck = one(db, 'SELECT run_id, source_group FROM book_source_checks');
+  const bookRun = one(db, 'SELECT run_id, scope_names FROM book_source_check_runs');
+  assert.equal(bookCheck.run_id, bookRun.run_id);
+  assert.equal(JSON.parse(bookRun.scope_names)[0], bookCheck.source_group);
+  const tvCheck = one(
+    db,
+    'SELECT resource_name, run_id, target_hash, target_name FROM tvbox_checks',
+  );
+  const tvRun = one(db, 'SELECT run_id, scope_names FROM tvbox_check_runs');
+  const live = one(db, 'SELECT run_id, target_hash FROM tvbox_live_channels');
+  const resource = one(db, 'SELECT name FROM resources WHERE id = 1');
+  assert.equal(tvCheck.resource_name, resource.name);
+  assert.equal(tvCheck.run_id, tvRun.run_id);
+  assert.equal(tvCheck.run_id, live.run_id);
+  assert.equal(tvCheck.target_hash, live.target_hash);
+  assert.equal(JSON.parse(tvRun.scope_names)[0], resource.name);
+}
+
+// 旧锚点 tvbox_cache（008 已删表）/ family_services（001 不进入 3.0）→
+// 新锚点 aggregate_tvbox_cache 与 aggregate_access_keys 密文。
+function assertCacheAndAccessKeyConsistency(db: Database, key: Buffer): void {
+  const cache = JSON.parse(one(db, 'SELECT content FROM aggregate_tvbox_cache').content);
+  assert.equal(cache.lives[0].name, 'Fixture-' + cache.lives[0].name.slice(-8));
+  const accessKey = one(db, 'SELECT name, key_cipher FROM aggregate_access_keys WHERE id = 1');
+  assert.match(accessKey.name, /^Fixture-/);
+  assert.equal(decryptOrThrow(key, accessKey.key_cipher).startsWith('fixture-secret-'), true);
+  const channel = one(db, 'SELECT type, config_encrypted FROM notification_channels');
+  const channelConfig = JSON.parse(decryptOrThrow(key, channel.config_encrypted));
+  assert.equal(channelConfig.type, 'webhook');
+  assert.ok(new URL(channelConfig.url).hostname.endsWith('.example.test'));
+}
+
+function assertMcpConsistency(db: Database): void {
+  const mcp = one(db, 'SELECT slug FROM mcp_aggregation_servers');
+  const tool = one(db, 'SELECT tool_name FROM mcp_profile_tools');
+  assert.match(tool.tool_name, /^tool-[0-9a-f]{10}$/);
+  const scope = JSON.parse(one(db, 'SELECT tool_scope FROM mcp_tokens').tool_scope);
+  assert.equal(scope[0], `${mcp.slug}__${tool.tool_name}`);
+}
+
 test('AC-02 跨表一致性与夹具 key 可解', () => {
   const outputDb = openReadOnly(path.join(generated.out, 'subdeck.db'));
   const key = fs.readFileSync(path.join(generated.out, 'secret.key'));
   try {
-    const resource = one(outputDb, 'SELECT id, slug, name FROM resources WHERE id = 1');
-    const aggregate = one(outputDb, 'SELECT id, slug, name, config FROM aggregates WHERE id = 1');
-    const hidden = one(outputDb, 'SELECT access_token, config FROM aggregates WHERE id = 2');
-    const subscription = one(outputDb, 'SELECT name FROM subscription_states');
-    const secret = one(outputDb, 'SELECT name, secret_encrypted FROM subscription_access_tokens');
-    assert.equal(secret.name, subscription.name);
-    assert.equal(hidden.access_token, decryptWithKey(key, secret.secret_encrypted));
-    const hiddenConfig = JSON.parse(hidden.config);
-    assert.equal(hiddenConfig.subscriptions[0], subscription.name);
-    const profile = JSON.parse(aggregate.config);
-    assert.equal(profile.subscriptions[0].name, subscription.name);
-    assert.equal(profile.rules[0].name, resource.name);
-    assert.equal(profile.groups[0].name, profile.final);
-    const access = one(outputDb, 'SELECT target_name, slug, path FROM access_logs');
-    assert.equal(access.slug, aggregate.slug);
-    assert.equal(access.target_name, aggregate.name);
-    assert.equal(access.path, `/sub/${resource.slug}`);
-    const delivery = one(outputDb, 'SELECT object_name, channel_name FROM notification_deliveries');
-    assert.equal(delivery.object_name, resource.name);
-    assert.equal(
-      delivery.channel_name,
-      one(outputDb, 'SELECT name FROM notification_channels').name,
-    );
-    const bookCheck = one(outputDb, 'SELECT run_id, source_group FROM book_source_checks');
-    const bookRun = one(outputDb, 'SELECT run_id, scope_names FROM book_source_check_runs');
-    assert.equal(bookCheck.run_id, bookRun.run_id);
-    assert.equal(JSON.parse(bookRun.scope_names)[0], bookCheck.source_group);
-    const tvCheck = one(
-      outputDb,
-      'SELECT resource_name, run_id, target_hash, target_name FROM tvbox_checks',
-    );
-    const tvRun = one(outputDb, 'SELECT run_id, scope_names FROM tvbox_check_runs');
-    const live = one(outputDb, 'SELECT run_id, target_hash FROM tvbox_live_channels');
-    assert.equal(tvCheck.resource_name, resource.name);
-    assert.equal(tvCheck.run_id, tvRun.run_id);
-    assert.equal(tvCheck.run_id, live.run_id);
-    assert.equal(tvCheck.target_hash, live.target_hash);
-    assert.equal(JSON.parse(tvRun.scope_names)[0], resource.name);
-    const cache = JSON.parse(one(outputDb, 'SELECT content FROM tvbox_cache').content);
-    assert.equal(tvCheck.target_name, cache.sites[0].name);
-    const family = one(outputDb, 'SELECT url_host, url_cipher FROM family_services');
-    assert.equal(decryptWithKey(key, family.url_cipher), `https://${family.url_host}/fixture`);
-    const channel = one(outputDb, 'SELECT type, config_encrypted FROM notification_channels');
-    const channelConfig = JSON.parse(decryptOrThrow(key, channel.config_encrypted));
-    assert.equal(channelConfig.type, 'webhook');
-    assert.ok(new URL(channelConfig.url).hostname.endsWith('.example.test'));
-    const mcp = one(outputDb, 'SELECT slug FROM mcp_aggregation_servers');
-    const tool = one(outputDb, 'SELECT tool_name FROM mcp_profile_tools');
-    assert.match(tool.tool_name, /^tool-[0-9a-f]{10}$/);
-    const scope = JSON.parse(one(outputDb, 'SELECT tool_scope FROM mcp_tokens').tool_scope);
-    assert.equal(scope[0], `${mcp.slug}__${tool.tool_name}`);
+    assertSubscriptionConsistency(outputDb, key);
+    assertCheckRunConsistency(outputDb);
+    assertCacheAndAccessKeyConsistency(outputDb, key);
+    assertMcpConsistency(outputDb);
   } finally {
     outputDb.close();
   }
@@ -432,12 +456,15 @@ test('AC-04 输出/日志/manifest 无敏感残留', () => {
     const logText = runLogs.join('\n');
     for (const marker of MARKERS) assert.ok(!logText.includes(marker));
     assert.ok(!logText.includes('http'));
-    assert.equal(runLogs.filter((line) => line.startsWith('table ')).length, 41);
+    assert.equal(runLogs.filter((line) => line.startsWith('table ')).length, TABLE_NAMES.length);
     const lastLog = runLogs.at(-1);
     assert.ok(lastLog);
     assert.match(lastLog, /scan_hits=0/);
     assert.equal(quietLogs.length, 1, 'quiet 模式只输出汇总行');
-    assert.match(quietLogs[0], /tables=41 scan_hits=0 equality_hits=0/);
+    assert.match(
+      quietLogs[0],
+      new RegExp(`tables=${TABLE_NAMES.length} scan_hits=0 equality_hits=0`),
+    );
     const scan = generated.report.scan;
     assert.equal(scan.scrypt, 0);
     assert.equal(scan.v1_undecryptable_with_fixture_key, 0);
@@ -473,7 +500,7 @@ test('AC-07 同源两次生成逻辑一致', () => {
   );
   assert.deepEqual(decryptedSentinels(generated), decryptedSentinels(generated2));
   for (const [table, columns] of [
-    ['resources', ['slug', 'name', 'access_token']],
+    ['resources', ['slug', 'name']],
     ['aggregates', ['slug', 'name', 'access_token', 'config']],
     ['resource_versions', ['content_hash']],
     ['aggregate_versions', ['content_hash', 'content_bytes', 'config_json']],

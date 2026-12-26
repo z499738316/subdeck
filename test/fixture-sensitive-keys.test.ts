@@ -288,7 +288,9 @@ test('N4 manifest 双位置记录 sensitive_equality_hits，quiet 摘要含 equa
 test('N4 源敏感值残留非 0 时生成失败（退出 3）且不写 manifest', () => {
   const source = copySource('n4-leak-source');
   const db = open(source);
-  db.prepare("UPDATE resources SET behavior = 'REAL_ACCESS_TOKEN' WHERE id = 1").run();
+  // 旧锚点 REAL_ACCESS_TOKEN（resources.access_token 已删）→
+  // 用源敏感列真实值 aggregates.access_token 注入保留列。
+  db.prepare("UPDATE resources SET behavior = 'REAL_HIDDEN_AGG_TOKEN' WHERE id = 1").run();
   db.close();
   const out = path.join(ctx.root, 'n4-leak-out');
   assert.throws(
@@ -297,7 +299,7 @@ test('N4 源敏感值残留非 0 时生成失败（退出 3）且不写 manifest
       err instanceof FixtureError &&
       err.exitCode === 3 &&
       /源敏感值残留命中非 0/.test(err.message) &&
-      !err.message.includes('REAL_ACCESS_TOKEN'),
+      !err.message.includes('REAL_HIDDEN_AGG_TOKEN'),
   );
   assert.equal(fs.existsSync(out), false);
 });

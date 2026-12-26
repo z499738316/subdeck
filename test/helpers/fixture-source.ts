@@ -1,10 +1,11 @@
-// 测试用合成源库：按冻结的 test/fixtures/2.10.2/schema.sql 建库并写入假哨兵（不 import 旧 src/db.js）。
+// 测试用合成源库：临时 DATA_DIR + initDb 重放迁移 001..018（全链 68 表、
+// schema_migrations 为 runner 实建的 4 列）后拷出 db 文件，再写入固定假哨兵。
+// 不 import 2.10.2 冻结夹具（test/fixtures/2.10.2/** 保持不动，仅服务 legacy 用例）。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Database } from 'node:sqlite';
-import { FIXTURE_SCHEMA_PATH } from '../fixtures/2.10.2/seed.ts';
+import { initDb } from '../../src/platform/db.js';
 import { populateSyntheticSource } from './fixture-synthetic.ts';
 
 export function createSyntheticSource(): {
@@ -21,11 +22,14 @@ export function createSyntheticSource(): {
   process.env.SUBSTORE_EMBEDDED = 'false';
   process.env.SUB_DECK_MCP_SCHEDULER = '0';
   process.env.SUB_DECK_HOLIDAY_SCHEDULER = '0';
-  const source = path.join(root, 'source.db');
-  const db = new Database(source);
-  db.exec(fs.readFileSync(FIXTURE_SCHEMA_PATH, 'utf8'));
+  const { db, dbPath } = initDb({ dataDir });
   db.close();
+  const source = path.join(root, 'source.db');
+  fs.copyFileSync(dbPath, source);
   fs.chmodSync(source, 0o600);
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    fs.rmSync(`${source}${suffix}`, { force: true });
+  }
   const prodKey = crypto.randomBytes(32);
   const tokens = populateSyntheticSource(source, { prodKey });
   for (const suffix of ['-wal', '-shm']) fs.rmSync(`${source}${suffix}`, { force: true });

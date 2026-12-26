@@ -1,6 +1,10 @@
 // C1 P1：preserve-columns 的值级审计。只输出表/列/键名/长度/计数，不输出值。
 // 规则：数字/布尔/null/空串/严格哨兵/显式安全枚举/固定数字与日期/允许 host 与路径/
 // 受控 JSON 结构；自由文本（英文/拼音词、真实 URL/IP/UA/邮箱、短 token）一律违规。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Database } from 'node:sqlite';
 import { PRESERVE_COLUMNS } from './preserve-columns.ts';
 import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
@@ -32,6 +36,10 @@ const SETTINGS_KEYS = new Set([
   'ai_holiday_refresh_hours',
   'ai_holiday_remote_enabled',
   'ai_model',
+  'ai_sampling_enabled',
+  'ai_sampling_max_per_hour',
+  'ai_sampling_ratio_percent',
+  'ai_sampling_retention_hours',
   'ai_proxy_timeout_confirmed',
   'ai_thinking_min_max_tokens',
   'ai_thinking_mode',
@@ -48,6 +56,10 @@ const SETTINGS_KEYS = new Set([
   'mcp_builtin_enabled',
   'mcp_schema_version',
   'mcp_tools_version',
+  'monitor_status_page_slug',
+  'monitor_status_page_token_cipher',
+  'monitor_status_page_token_hint',
+  'monitor_status_page_token_required',
   'notification_dedupe_minutes',
   'password_hash',
   'police_number',
@@ -59,6 +71,7 @@ const SETTINGS_KEYS = new Set([
   'subscription_check_auto_last_at',
   'subscription_check_expire_days',
   'subscription_check_flow_threshold',
+  'speedtest_target',
   'subscription_check_interval_hours',
   'version_retention_count',
   'version_retention_days',
@@ -111,6 +124,7 @@ const JSON_COLUMNS = new Set([
   'ai_flags',
   'rule_ids',
   'scope_resource_ids',
+  'scope_monitor_ids',
   'ai_capabilities',
   'events',
   'source_years',
@@ -120,8 +134,208 @@ const JSON_COLUMNS = new Set([
   'warnings_json',
 ]);
 
+// 采集器版本串形状（hosts.last_agent_version，来源=发布元数据版本）。
+const AGENT_VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/;
+
+// schema_migrations 簿记核对：迁移目录清单（版本/文件名/SHA-256），单一事实来源。
+const MIGRATIONS_DIR = path.join(
+  path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url)))),
+  'src',
+  'platform',
+  'migrations',
+  'sql',
+);
+let MIGRATION_BOOK: Set<string> | null = null;
+function migrationBook(): Set<string> {
+  if (MIGRATION_BOOK) return MIGRATION_BOOK;
+  const book = new Set<string>();
+  try {
+    for (const entry of fs.readdirSync(MIGRATIONS_DIR, { withFileTypes: true })) {
+      if (!entry.isFile() || !/^\d{3,}_[a-z0-9_]+\.sql$/.test(entry.name)) continue;
+      const bytes = fs.readFileSync(path.join(MIGRATIONS_DIR, entry.name));
+      const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
+      const version = entry.name.split('_')[0];
+      // runner 写入口径：version=NNN、name=去版本前缀的迁移名（MIGRATION_FILE_PATTERN
+      // 的捕获组 2）、checksum=文件原始字节 SHA-256。
+      const name = entry.name.replace(/^\d+_/, '').replace(/\.sql$/, '');
+      book.add(version);
+      book.add(name);
+      book.add(checksum);
+    }
+  } catch {
+    // 迁移目录不可读时为空集：所有值按违规处理（fail-closed）。
+  }
+  MIGRATION_BOOK = book;
+  return book;
+}
+
+// 迁移 CHECK 或 src 常量来源的封闭枚举（表.列 作用域）。
+const STATUS_PAGE_SCOPE_TYPES = new Set(['all', 'monitors', 'group']);
+const STATUS_PAGE_STATUSES = new Set(['investigating', 'identified', 'monitoring', 'resolved']);
+const SPEEDTEST_FAILURES = new Set([
+  '',
+  'blocked',
+  'timeout',
+  'refused',
+  'reset',
+  'dns',
+  'tls',
+  'proxy',
+  'auth',
+  'target',
+  'invalid',
+  'aborted',
+  'other',
+]);
+const AI_SAMPLE_ENDPOINT_TYPES = new Set([
+  '',
+  'messages',
+  'chat',
+  'responses',
+  'embeddings',
+  'rerank',
+  'tts',
+  'asr',
+  'image',
+  'video',
+  'moderation',
+]);
+const AI_SAMPLE_STOP_REASONS = new Set([
+  '',
+  'end_turn',
+  'max_tokens',
+  'stop_sequence',
+  'tool_use',
+  'stop',
+  'length',
+  'content_filter',
+  'other',
+]);
+const AI_SAMPLE_ERROR_CATEGORIES = new Set([
+  'none',
+  'stream_mid_error',
+  'upstream_rate_limited',
+  'upstream_rejected',
+  'upstream_auth_address',
+  'upstream_unavailable',
+  'gateway_internal',
+  'client_abort',
+]);
+const AI_SAMPLE_ABORT_STAGES = new Set([
+  '',
+  'pre_upstream',
+  'awaiting_upstream_headers',
+  'upstream_responded',
+  'streaming',
+  'writing_response',
+  'unknown',
+]);
+const PLUGIN_SOURCE_KINDS = new Set(['git', 'upload']);
+const PLUGIN_SOURCE_REF_KINDS = new Set(['branch', 'tag', 'commit', 'default']);
+const PROPOSAL_TARGET_TYPES = new Set([
+  'aggregate',
+  'ai_capability',
+  'ai_proposal',
+  'maintenance_window',
+  'monitor',
+  'resource',
+  'status_event',
+  'subscription',
+]);
+const NODE_STATS_FAILURES = new Set([
+  'parse_failed',
+  'too_large',
+  'timeout',
+  'internal_error',
+  'aborted',
+]);
+const EXPIRY_NOTICE_KINDS = new Set(['expiring', 'expired']);
+// 监控固定原因码（src/modules/monitor-services/assertions.ts FAILURE_REASON_LABELS）与状态枚举。
+const MONITOR_FAILURE_REASONS = new Set([
+  '',
+  'keyword_missing',
+  'keyword_present',
+  'json_invalid',
+  'json_path_missing',
+  'json_value_mismatch',
+  'header_missing',
+  'header_value_mismatch',
+  'body_too_large',
+  'body_undecodable',
+]);
+const MONITOR_STATUSES = new Set(['pending', 'up', 'down', 'paused']);
 const EXACT_VALUES = new Map<string, Set<string>>([
   ['aggregates.kind', new Set(['profile', 'substore'])],
+  ['service_monitors.last_failure_reason', MONITOR_FAILURE_REASONS],
+  ['service_monitors.status', MONITOR_STATUSES],
+  ['service_heartbeats.status', MONITOR_STATUSES],
+  // 以下枚举值来源：迁移 CHECK（004/006/011/015/016/017/018）或 src 代码常量。
+  ['monitor_maintenance_windows.scope_type', STATUS_PAGE_SCOPE_TYPES],
+  ['status_page_events.scope_type', STATUS_PAGE_SCOPE_TYPES],
+  ['status_page_events.status', STATUS_PAGE_STATUSES],
+  ['status_page_event_updates.status', STATUS_PAGE_STATUSES],
+  ['pat_tokens.permission', new Set(['readonly', 'readwrite'])],
+  ['subscription_node_stats.format', new Set(['mihomo', 'singbox'])],
+  ['subscription_node_stats_state.format', new Set(['mihomo', 'singbox'])],
+  ['subscription_node_stats_state.last_failure', NODE_STATS_FAILURES],
+  ['subscription_speedtest_results.layer', new Set(['tcp', 'tunnel'])],
+  ['subscription_speedtest_results.failure', SPEEDTEST_FAILURES],
+  ['ai_request_samples.endpoint_type', AI_SAMPLE_ENDPOINT_TYPES],
+  ['ai_request_samples.response_type', new Set(['', 'json', 'sse', 'binary'])],
+  ['ai_request_samples.usage_source', new Set(['', 'upstream', 'estimated'])],
+  ['ai_request_samples.stop_reason', AI_SAMPLE_STOP_REASONS],
+  ['ai_request_samples.error_category', AI_SAMPLE_ERROR_CATEGORIES],
+  ['ai_request_samples.abort_stage', AI_SAMPLE_ABORT_STAGES],
+  ['host_alert_state.metric', new Set(['cpu', 'memory', 'disk', 'load'])],
+  ['aggregate_expiry_notice_state.kind', EXPIRY_NOTICE_KINDS],
+  ['mcp_aggregate_expiry_notice_state.kind', EXPIRY_NOTICE_KINDS],
+  ['host_plugins.type', new Set(['connector', 'ai-adapter', 'utility'])],
+  ['host_plugins.source_kind', PLUGIN_SOURCE_KINDS],
+  ['host_plugins.source_ref_kind', PLUGIN_SOURCE_REF_KINDS],
+  ['host_plugins.config_reload', new Set(['restart', 'live'])],
+  ['host_plugins.last_status', new Set(['stopped', 'running', 'error'])],
+  ['host_plugin_versions.source_kind', PLUGIN_SOURCE_KINDS],
+  ['host_plugin_versions.source_ref_kind', PLUGIN_SOURCE_REF_KINDS],
+  ['ai_workbench_capabilities.source', new Set(['route'])],
+  ['ai_workbench_conversations.status', new Set(['active', 'archived'])],
+  ['ai_workbench_runs.source', new Set(['conversation', 'trigger'])],
+  ['ai_workbench_runs.agent_reason', new Set(['auto', 'specified'])],
+  [
+    'ai_workbench_runs.status',
+    new Set(['running', 'completed', 'failed', 'aborted', 'budget_exceeded']),
+  ],
+  ['ai_workbench_messages.role', new Set(['user', 'assistant', 'clarification', 'system_note'])],
+  [
+    'ai_workbench_run_events.type',
+    new Set([
+      'run.started',
+      'run.round',
+      'tool.call.started',
+      'tool.call.finished',
+      'message.delta',
+      'clarification',
+      'run.status',
+      'run.done',
+      'proposal.created',
+    ]),
+  ],
+  [
+    'ai_workbench_proposals.kind',
+    new Set(['create', 'update', 'delete', 'toggle', 'merge', 'batch', 'config']),
+  ],
+  ['ai_workbench_proposals.target_type', PROPOSAL_TARGET_TYPES],
+  [
+    'ai_workbench_proposals.status',
+    new Set([
+      'pending',
+      'awaiting_approval',
+      'executing',
+      'completed',
+      'failed',
+      'rejected',
+      'cancelled',
+    ]),
+  ],
   ['ai_usage_counters.scope_type', new Set(['aggregate', 'model'])],
   ['mcp_profiles.key', MCP_PROFILE_KEYS],
   ['mcp_profile_tools.profile_key', MCP_PROFILE_KEYS],
@@ -172,7 +386,11 @@ function isAllowedString(table: string, column: string, value: string): boolean 
   if (column === 'etag' && ETAG_RE.test(value)) return true;
   if (column === 'last_modified' && HTTP_DATE_RE.test(value)) return true;
   if (column === 'action' && ACTION_RE.test(value)) return true;
+  // 采集器版本串：严格 semver 形状（host_plugins 等任意版本串不在此列，仍按违规）。
+  if (column === 'last_agent_version' && AGENT_VERSION_RE.test(value)) return true;
   if (column === 'ai_billing_expression' && expressionSafe(value)) return true;
+  // schema_migrations 簿记：version/name/checksum 逐值与迁移目录核对（更严的动态校验）。
+  if (table === 'schema_migrations' && migrationBook().has(value)) return true;
   return isSafePreservedValue(value);
 }
 

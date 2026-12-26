@@ -26,6 +26,7 @@ interface NotificationConsistency {
   subscriptionName(name: unknown): string;
   mapKnownSlug(value: unknown, seed?: string): string;
   mcpTokenPrefix(original: unknown): string;
+  requestId(value: unknown): string;
 }
 
 interface NotificationMaskContext extends MaskHelperContext {
@@ -314,6 +315,9 @@ export function maskAccessLog(
   ctx: NotificationMaskContext,
 ): MaskOutput {
   const out = newOutput();
+  // request_id 与 audit_logs / ai_request_samples 同一映射（三表一致）。
+  if (row.request_id)
+    setColumn(row, out, 'request_id', ctx.consistency.requestId(row.request_id), 'M');
   mapKnownNameColumn(row, out, 'target_name', `access-target:${row.id}`, ctx);
   if (row.slug)
     setColumn(
@@ -379,6 +383,9 @@ export function maskAuditLog(
   ctx: NotificationMaskContext,
 ): MaskOutput {
   const out = newOutput();
+  // request_id 与 access_logs / ai_request_samples 同一映射（三表一致）。
+  if (row.request_id)
+    setColumn(row, out, 'request_id', ctx.consistency.requestId(row.request_id), 'M');
   mapKnownNameColumn(row, out, 'target_name', `audit-target:${row.id}`, ctx);
   setColumn(row, out, 'username', mapUsername(row.username, ctx), 'M');
   if (row.ip) {

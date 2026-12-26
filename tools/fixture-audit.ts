@@ -262,7 +262,12 @@ function buildChecks(
   const ciphertext: CiphertextCheck = binding.key
     ? { ...checkCiphertexts(db, binding.key), skipped: false }
     : { ok: false, skipped: true, reason: binding.reason || 'secret_key_missing' };
-  const content = buildContentAudit(db);
+  // 版本闸 fail-fast：manifest 的工具/规则版本与当前常量不一致时跳过内容审计
+  // （旧 schema 库不适用当前矩阵，逐表查询只会得到库错误）；manifest 违规本身
+  // 已令报告 exit 2，与 ciphertext.skipped 同一先例，不放宽任何判定。
+  const versionMismatch =
+    !manifestCheck.fields.tool_version || !manifestCheck.fields.masking_rules_version;
+  const content = versionMismatch ? emptyContentAudit() : buildContentAudit(db);
   const checks = assembleChecks({
     structure,
     manifestCheck,
@@ -270,6 +275,7 @@ function buildChecks(
     git,
     tmp,
     ciphertext,
+    contentSkipped: versionMismatch ? 'manifest_version_mismatch' : undefined,
     ...content,
   });
   return { checks, unknownKeys: content.unknownKeys };
@@ -333,6 +339,22 @@ interface ContentAudit {
   unknownKeys: AggregatedKey[];
 }
 
+function emptyContentAudit(): ContentAudit {
+  return {
+    raw: { rows_checked: 0, violations: [], keys: [] },
+    json: { values_checked: 0, violations: [], keys: [] },
+    endpoints: { rows_checked: 0, violations: [] },
+    shapes: { hits: 0, entries: [] },
+    preserved: { values_checked: 0, violations: [] },
+    settingsValues: { values_checked: 0, violations: [] },
+    rawViolations: [],
+    jsonViolations: [],
+    preservedViolations: [],
+    settingsValueViolations: [],
+    unknownKeys: [],
+  };
+}
+
 function buildContentAudit(db: Database): ContentAudit {
   const raw = auditRawContent(db);
   const json = auditJsonContent(db);
@@ -368,7 +390,11 @@ interface AssembleChecksInput extends ContentAudit {
   tmp: ReturnType<typeof checkTmpDirs>;
   ciphertext: CiphertextCheck;
 }
-function assembleChecks(parts: AssembleChecksInput) {
+function contentSkipMarker(reason?: string): { ok: boolean; skipped: boolean; reason?: string } {
+  return { ok: true, skipped: Boolean(reason), reason };
+}
+
+function assembleChecks(parts: AssembleChecksInput & { contentSkipped?: string }) {
   const {
     structure,
     manifestCheck,
@@ -389,6 +415,7 @@ function assembleChecks(parts: AssembleChecksInput) {
     unknownKeys,
   } = parts;
   const checks = {
+    content_skipped: contentSkipMarker(parts.contentSkipped),
     structure: recordStructure(structure),
     manifest: manifestCheck,
     permissions,

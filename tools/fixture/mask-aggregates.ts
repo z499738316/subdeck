@@ -227,14 +227,6 @@ export function maskAggregates(row: JsonObject, ctx: AggregateMaskContext): Mask
   setColumn(row, out, 'config', config.value, config.parsed ? 'M/S' : 'C');
   sanitizeJsonColumn(row, out, 'rule_policies', ctx);
   sanitizeJsonColumn(row, out, 'options', ctx);
-  if (row.cached_content !== null && row.cached_content !== undefined) {
-    setColumn(row, out, 'cached_content', null, 'C');
-    ctx.allowedClear('aggregates.cached_content');
-  }
-  if (row.cached_at !== null && row.cached_at !== undefined) {
-    setColumn(row, out, 'cached_at', null, 'C');
-    ctx.allowedClear('aggregates.cached_at');
-  }
   return out;
 }
 

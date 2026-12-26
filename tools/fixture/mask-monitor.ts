@@ -1,5 +1,5 @@
 // 监控域（主机/服务）脱敏：token 与目标密文整体重加密，名称/分组按一致性映射。
-import { sanitizeHost } from './deterministic.ts';
+import { mapSecret, sanitizeHost } from './deterministic.ts';
 import type { MaskHelperContext, MaskOutput } from './mask-helpers.ts';
 import {
   mapNameColumn,
@@ -14,16 +14,20 @@ export function maskHost(row: Record<string, unknown>, ctx: MaskHelperContext): 
   mapNameColumn(row, out, 'name', `host-name:${row.id}`, ctx);
   mapNameColumn(row, out, 'name_key', `host-key:${row.id}`, ctx);
   mapNameColumn(row, out, 'group_name', `host-group:${row.id}`, ctx);
-  setEncrypted(row, out, ctx, 'token_cipher', 'host-token', `host-token:${row.id}`);
+  setEncrypted(row, out, ctx, 'token_cipher', 'token', `host-token:${row.id}`);
   if (row.token_hash) {
     ctx.bumpClass('token_hash');
     setColumn(row, out, 'token_hash', sha256HexSeed(`host-token:${row.id}`), 'S');
   }
-  if (row.token_hint) setColumn(row, out, 'token_hint', 'fixture', 'M');
+  if (row.token_hint) {
+    // 严格哨兵形状（裸 'fixture' 不是哨兵，会被 fixture-shape 审计命中）。
+    setColumn(row, out, 'token_hint', mapSecret(`host-token-hint:${row.id}`, 'token'), 'M');
+  }
   if (row.tags) {
     ctx.bumpClass('tags');
     const tags = String(row.tags || '').slice(0, 2) === '[]' ? '[]' : '["fixture"]';
-    setColumn(row, out, 'tags', tags, 'M');
+    const safe = tags === '[]' ? tags : JSON.stringify([mapSecret(`host-tags:${row.id}`, 'token')]);
+    setColumn(row, out, 'tags', safe, 'M');
   }
   if (row.last_sample_json) setColumn(row, out, 'last_sample_json', '{}', 'S');
   return out;
@@ -56,24 +60,25 @@ export function maskHostInstallLink(
   return out;
 }
 
-export function maskServiceMonitor(
-  row: Record<string, unknown>,
-  ctx: MaskHelperContext,
-): MaskOutput {
+type MonitorContext = MaskHelperContext & {
+  bumpClass(name: string, count?: number): void;
+  allowedClear(name: string): void;
+};
+
+export function maskServiceMonitor(row: Record<string, unknown>, ctx: MonitorContext): MaskOutput {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `monitor-name:${row.id}`, ctx);
   mapNameColumn(row, out, 'name_key', `monitor-key:${row.id}`, ctx);
   mapNameColumn(row, out, 'group_name', `monitor-group:${row.id}`, ctx);
-  setEncrypted(row, out, ctx, 'target_cipher', 'monitor-target', `monitor-target:${row.id}`);
-  setEncrypted(
-    row,
-    out,
-    ctx,
-    'target_summary_cipher',
-    'monitor-summary',
-    `monitor-summary:${row.id}`,
-  );
+  setEncrypted(row, out, ctx, 'target_cipher', 'token', `monitor-target:${row.id}`);
+  setEncrypted(row, out, ctx, 'target_summary_cipher', 'token', `monitor-summary:${row.id}`);
   if (row.last_notify_detail) setColumn(row, out, 'last_notify_detail', '', 'C');
+  if (row.assertions_json) {
+    // 断言配置 JSON：结构不可证明闭合（用户可自定义键），fail-closed 清洗为最小结构。
+    ctx.bumpClass('json_unknown_number');
+    ctx.allowedClear('service_monitors.assertions_json');
+    setColumn(row, out, 'assertions_json', '{}', 'C');
+  }
   return out;
 }
 

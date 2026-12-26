@@ -77,7 +77,20 @@ export function checkRowCounts(
   manifest: FixtureManifest | null,
 ): { ok: boolean; row_counts: Record<string, number>; mismatched: string[] } {
   const actual: Record<string, number> = {};
+  const tableNames = new Set(
+    (
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+        .all() as Array<{ name: string }>
+    ).map((row) => String(row.name)),
+  );
   for (const table of TABLE_NAMES) {
+    // 缺表不计为读取错误：结构检查已报 missing，行数按缺失（-1）参与比对，
+    // 让旧 schema 夹具得到干净的违规报告而不是库错误。
+    if (!tableNames.has(table)) {
+      actual[table] = -1;
+      continue;
+    }
     const row = db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get();
     if (!row) throw new Error(`无法读取表 ${table} 的行数`);
     actual[table] = Number(row.n);

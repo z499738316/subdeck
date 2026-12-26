@@ -16,7 +16,6 @@ import {
   maskNotificationDelivery,
   maskNotificationEventState,
 } from './mask-notifications-logs.ts';
-import { maskFamilyService, maskFamilyServiceCheck } from './mask-family.ts';
 import {
   maskHost,
   maskHostInstallLink,
@@ -44,6 +43,44 @@ import {
 } from './mask-settings-resources.ts';
 import type { MaskOutput } from './mask-helpers.ts';
 import {
+  maskAggregateAccessKey,
+  maskMcpAggregationVersion,
+  maskPatToken,
+} from './mask-credentials.ts';
+import {
+  maskAppMeta,
+  maskAggregateExpiryNoticeState,
+  maskAuthSession,
+  maskHostAlertState,
+  maskMcpAggregateExpiryNoticeState,
+  maskMonitorMaintenanceNotifyState,
+  maskResourceChangeNotifyState,
+  maskSchemaMigration,
+  maskServiceCertNoticeState,
+} from './mask-bookkeeping.ts';
+import {
+  maskAiWorkbenchAgent,
+  maskAiWorkbenchCapability,
+  maskAiWorkbenchConversation,
+  maskAiWorkbenchKnowledgeChunk,
+  maskAiWorkbenchMessage,
+  maskAiWorkbenchProposal,
+  maskAiWorkbenchRun,
+  maskAiWorkbenchRunEvent,
+} from './mask-ai-workbench.ts';
+import { maskAiRequestSample } from './mask-ai-samples.ts';
+import { maskHostPlugin, maskHostPluginConfig, maskHostPluginVersion } from './mask-plugins.ts';
+import {
+  maskMonitorMaintenanceWindow,
+  maskStatusPageEvent,
+  maskStatusPageEventUpdate,
+} from './mask-status-events.ts';
+import {
+  maskSubscriptionNodeStats,
+  maskSubscriptionNodeStatsState,
+  maskSubscriptionSpeedtestResult,
+} from './mask-subscription-stats.ts';
+import {
   maskBookSourceCheck,
   maskBookSourceCheckRun,
   maskHolidayCache,
@@ -52,7 +89,6 @@ import {
   maskSubscriptionContentCache,
   maskSubscriptionCheck,
   maskSubscriptionState,
-  maskTvboxCache,
   maskTvboxCheck,
   maskTvboxCheckRun,
   maskTvboxLiveChannel,
@@ -86,18 +122,24 @@ interface MaskContext {
 
 export const MASKERS: Record<string, Masker> = {
   settings: maskSettings,
+  app_meta: maskAppMeta,
+  auth_sessions: maskAuthSession,
+  schema_migrations: maskSchemaMigration,
   resources: maskResources,
   resource_versions: maskResourceVersions,
   aggregates: maskAggregates,
   aggregate_versions: maskAggregateVersions,
+  aggregate_access_keys: maskAggregateAccessKey,
   ai_upstream_keys: maskAiUpstreamKeys,
   ai_usage_counters: maskAiUsageCounters,
-  tvbox_cache: maskTvboxCache,
   aggregate_tvbox_cache: maskAggregateTvboxCache,
   subscription_content_cache: maskSubscriptionContentCache,
   subscription_states: maskSubscriptionState,
   subscription_access_tokens: maskSubscriptionAccessToken,
   subscription_checks: maskSubscriptionCheck,
+  subscription_node_stats: maskSubscriptionNodeStats,
+  subscription_node_stats_state: maskSubscriptionNodeStatsState,
+  subscription_speedtest_results: maskSubscriptionSpeedtestResult,
   book_source_checks: maskBookSourceCheck,
   book_source_check_runs: maskBookSourceCheckRun,
   tvbox_checks: maskTvboxCheck,
@@ -108,13 +150,33 @@ export const MASKERS: Record<string, Masker> = {
   notification_event_state: maskNotificationEventState,
   holiday_cache: maskHolidayCache,
   holiday_fetch_state: maskHolidayFetchState,
-  family_services: maskFamilyService,
-  family_service_checks: maskFamilyServiceCheck,
   hosts: maskHost,
   host_samples: maskHostSample,
   host_install_links: maskHostInstallLink,
+  host_alert_state: maskHostAlertState,
   service_monitors: maskServiceMonitor,
   service_heartbeats: maskServiceHeartbeat,
+  service_cert_notice_state: maskServiceCertNoticeState,
+  monitor_maintenance_windows: maskMonitorMaintenanceWindow,
+  monitor_maintenance_notify_state: maskMonitorMaintenanceNotifyState,
+  status_page_events: maskStatusPageEvent,
+  status_page_event_updates: maskStatusPageEventUpdate,
+  resource_change_notify_state: maskResourceChangeNotifyState,
+  aggregate_expiry_notice_state: maskAggregateExpiryNoticeState,
+  mcp_aggregate_expiry_notice_state: maskMcpAggregateExpiryNoticeState,
+  pat_tokens: maskPatToken,
+  ai_request_samples: maskAiRequestSample,
+  host_plugins: maskHostPlugin,
+  host_plugin_versions: maskHostPluginVersion,
+  host_plugin_configs: maskHostPluginConfig,
+  ai_workbench_capabilities: maskAiWorkbenchCapability,
+  ai_workbench_agents: maskAiWorkbenchAgent,
+  ai_workbench_conversations: maskAiWorkbenchConversation,
+  ai_workbench_runs: maskAiWorkbenchRun,
+  ai_workbench_messages: maskAiWorkbenchMessage,
+  ai_workbench_run_events: maskAiWorkbenchRunEvent,
+  ai_workbench_proposals: maskAiWorkbenchProposal,
+  ai_workbench_knowledge_chunks: maskAiWorkbenchKnowledgeChunk,
   access_logs: maskAccessLog,
   audit_logs: maskAuditLog,
   mcp_servers: maskMcpServer,
@@ -125,6 +187,7 @@ export const MASKERS: Record<string, Masker> = {
   mcp_aggregations: maskMcpAggregation,
   mcp_aggregation_servers: maskMcpAggregationServer,
   mcp_aggregation_tools: maskMcpAggregationTool,
+  mcp_aggregation_versions: maskMcpAggregationVersion,
   mcp_tool_cache: maskMcpToolCache,
 };
 
@@ -254,9 +317,12 @@ export function maskDatabase({ db, key }: { db: Database; key: Buffer }) {
   const consistency = buildConsistency(db);
   const ctx = createMaskContext({ key, consistency });
   db.exec('BEGIN');
+  // 父键重映射（如 host_plugins.id 三表同映射）需要延后外键到 COMMIT 统一校验；
+  // 约束本身不放宽，事务提交时仍全量校验（与迁移 runner 同一模式）。
+  db.exec('PRAGMA defer_foreign_keys = ON');
   try {
     for (const table of TABLE_NAMES) {
-      // 脱敏器注册表边界：41 个脱敏器均返回 newOutput() 形状（set/actions）。
+      // 脱敏器注册表边界：与迁移全链等长的脱敏器均返回 newOutput() 形状（set/actions）。
       const masker = MASKERS[table];
       if (!masker) throw new Error(`missing masker for table ${table}`);
       ctx.ensureTable(table);

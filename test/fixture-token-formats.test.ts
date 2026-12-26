@@ -52,7 +52,8 @@ before(async () => {
   const writer = new Database(fixtureSource);
   try {
     // 合成源同时含旧 sdk_ 与新 sk- 真实值，以及新格式的 MCP 前缀。
-    writer.prepare('UPDATE resources SET access_token = ? WHERE id = 1').run(OLD_REAL);
+    // 旧锚点 resources.access_token（3.0 已删列）→ 新锚点 aggregates.access_token(id=1)。
+    writer.prepare('UPDATE aggregates SET access_token = ? WHERE id = 1').run(OLD_REAL);
     writer.prepare('UPDATE aggregates SET access_token = ? WHERE id = 2').run(NEW_REAL);
     writer.prepare('UPDATE mcp_tokens SET token_prefix = ?').run(NEW_PREFIX);
   } finally {
@@ -147,7 +148,7 @@ test('AC-06 等值检查：精确哨兵不进入源 token 集，输出哨兵 0 �
   const sentinelSourcePath = copyDb(ctx.source, 'token-formats-sentinel-source.db');
   const writer = new Database(sentinelSourcePath);
   try {
-    writer.prepare('UPDATE resources SET access_token = ? WHERE id = 1').run(SK_SENTINEL);
+    writer.prepare('UPDATE aggregates SET access_token = ? WHERE id = 1').run(SK_SENTINEL);
   } finally {
     writer.close();
   }

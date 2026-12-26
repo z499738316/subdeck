@@ -13,7 +13,25 @@ import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
 import { isSensitiveKey, normalizeKey } from './key-policy.ts';
 import { isStrictSentinel } from './sentinel.ts';
 
-export const LONG_HEX_EXEMPT = new Set(['holiday_cache.etag', 'mcp_tokens.token_prefix']);
+// 重算哈希/摘要列的输出豁免：只允许 表.列 作用域（禁止加进跨表的 HASH_COLUMNS）。
+// 每条来源：对应表的动作列均为 R（重算摘要），输出为哨兵派生摘要。
+export const LONG_HEX_EXEMPT = new Set([
+  'holiday_cache.etag',
+  'mcp_tokens.token_prefix',
+  'aggregate_access_keys.key_digest',
+  'host_install_links.id_hash',
+  'host_plugins.source_commit',
+  'host_plugins.archive_sha256',
+  'host_plugins.lockfile_sha256',
+  'host_plugin_versions.source_commit',
+  'host_plugin_versions.archive_sha256',
+  'host_plugin_versions.lockfile_sha256',
+  'subscription_node_stats.member_sequence',
+  'ai_workbench_capabilities.schema_hash',
+  'ai_workbench_proposals.capability_hash',
+  'ai_workbench_proposals.target_fingerprint',
+  'schema_migrations.checksum',
+]);
 
 /** 单次扫描的计数集合；hits 由 addScanHits 汇总。 */
 export interface ScanCounts {

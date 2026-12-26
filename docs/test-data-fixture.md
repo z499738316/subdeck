@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-03
+updated: 2026-12-27
 canonical_for: ["test-data-fixture"]
 supersedes: []
 ---
@@ -16,7 +16,7 @@ supersedes: []
 
 | 文件 | 权限 | 内容 |
 |---|---|---|
-| `subdeck.db` | 600 | 41 张业务表的脱敏副本，行数/ID/FK/索引/触发器与源快照一致 |
+| `subdeck.db` | 600 | 迁移全链 68 张业务表（`src/platform/migrations/sql/001..018` 重放，含 `schema_migrations`）的脱敏副本，行数/ID/FK/索引/触发器与源快照一致 |
 | `secret.key` | 600 | `crypto.randomBytes(32)` 新生成的夹具 AES-256-GCM key；不复用生产 key |
 | `manifest.json` | 600 | 源/输出 SHA256、逐表行数、完整性检查、脱敏统计、扫描计数。只含表名/列名/计数，不含任何值 |
 
@@ -52,9 +52,9 @@ node tools/fixture-snapshot.ts \
 生成过程：
 
 1. 只读打开源库（`readOnly: true` + `PRAGMA query_only=ON`），记录源 SHA256；
-2. 预检 `integrity_check=ok`、恰好 41 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；
+2. 预检 `integrity_check=ok`、恰好全链 68 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；表集合与清单严格相等，2.10.2 旧库与中间版本库一律拒绝；
 3. 在 `os.tmpdir()` 创建 `subdeck-fixture-staging-<pid>-*` 700 暂存目录（带 `.fixture-snapshot.json` marker），复制 DB（600）；
-4. 按 `tools/fixture/constants.ts` 的 41 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
+4. 按 `tools/fixture/constants.ts` 的全链 68 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
 5. 自检通过后，在 `--out` 同文件系统旁的临时目录组装脱敏文件并 rename 发布；旧目录先移动到 `os.tmpdir()` 的 `subdeck-fixture-backup-*`（700，带 marker），成功后删除，失败回滚；
 6. 失败/中断删除暂存与备份目录，源库 SHA 不变；进程被 SIGKILL 后的残留可由启动清理或部署排查命令发现（见第 6 节）。
 
@@ -64,7 +64,8 @@ node tools/fixture-snapshot.ts \
 - 允许出现的网络标识：RFC 2606 保留的 `example.test` 本身及其子域 `*.example.test`、TEST-NET-1/2/3（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）、`2001:db8::/32`、`127.0.0.1`/`::1`。URL 解析失败时兜底为 `https://example.test/fx-<8hex>`；扫描器只放行该形状（以及 `p<8hex>`/`q<8hex>` 等既有路径段），其他裸域名仍按真实 URL 计数。URL 识别（扫描与文本脱敏）大小写不敏感，`HTTP://`/`Https://`/`hTtP://` 与 `https://` 同等处理。
 - 生产域名 denylist 不写入仓库：输出自检通过环境变量 `SUBDECK_FIXTURE_DENY_DOMAINS`（逗号分隔）注入，按 host/后缀匹配、大小写不敏感，命中计入 `production_domain`；未设置时按空 denylist 处理。日志只输出计数，不输出域名值。
 - `settings.password_hash` 清空为 `''`；`admin_username` 固定 `admin`；所有生产 `v1.*` 密文都不保留，改用夹具 key 重加密合成明文。`client_labels` 解析 JSON 后保留 `family`/`confirmed` 与条目数，`label` 走跨表名称映射；`ai_model` 仅保留精确公开模型名（`PUBLIC_MODEL_NAMES`，trim + 小写后完全相等），否则名称哨兵；其余 settings 键只保留严格哨兵、公开枚举、允许 host 的 URL、固定安全标量与空值，未知自由文本整值映射（R7/R8）。
-- 主机与服务监控表按同一矩阵脱敏：`hosts` 的 `token_cipher` 按 E、`token_hash` 按 S、`token_hint`/`tags`/`last_sample_json` 按 M/S，`host_samples.ip` 按 S；`host_install_links` 的 `id_hash`/`token_hash`/`base_url` 按 S，`host_id`/时间戳保留；`service_monitors` 的 `target_cipher`/`target_summary_cipher` 按 E、名称/分组按 M；`service_heartbeats` 只保留状态/时延/尝试次数/枚举错误码/HTTP 状态/证书时间/时间戳。旧 `family_services` / `family_service_checks` 已下线但仍属 41 表矩阵：按原规则脱敏、保留行，新代码不读不写。
+- 主机与服务监控表按同一矩阵脱敏：`hosts` 的 `token_cipher` 按 E、`token_hash` 按 S、`token_hint`/`tags`/`last_sample_json` 按 M/S，`host_samples.ip` 按 S；`host_install_links` 的 `id_hash`/`token_hash`/`base_url` 按 S，`host_id`/时间戳保留；`service_monitors` 的 `target_cipher`/`target_summary_cipher` 按 E、名称/分组按 M；`service_heartbeats` 只保留状态/时延/尝试次数/枚举错误码/HTTP 状态/证书时间/时间戳。3.0 已删除的 `family_services`/`family_service_checks`/`tvbox_cache` 不在矩阵内，含它们的旧库会被表集合校验拒绝。
+- 3.x 新增表逐表声明动作（详见 `tools/fixture/preserve-columns.ts` 与 `masker.ts`）：`app_meta` 键值逐行重写（固定产品键重写、订阅名派生键按映射后的名称重派生、未知键 fail-closed）；`auth_sessions` 按凭据口径（id/username 映射、token_hash 重算）；`schema_migrations` 迁移簿记保留（审计按迁移目录逐行核对）；六张告警/提醒去重状态表与订阅统计状态表最小动作；`aggregate_access_keys`/`pat_tokens` 凭据摘要按 R/E；插件三表（`host_plugins`/`host_plugin_versions`/`host_plugin_configs`）的清单/来源/哈希脱敏或重算、快照引用与错误文案清空；AI 工作台八表的正文/标题/提示词映射、JSON 投影 fail-closed 最小化；`request_id` 在 `access_logs`/`audit_logs`/`ai_request_samples` 三表同一映射。
 - 公开模型名判定（R8/RP-12b）：`settings.ai_model`、`resources.ai_model`、JSON `model` 键、访问日志模型名与等值豁免共用 `tools/fixture/deterministic.ts` 的 `PUBLIC_MODEL_NAMES` 精确白名单（当前 `claude-sonnet-5`、`claude-sonnet-5-5`、`deepseek-chat`、`gpt-4.1`、`gpt-4o`、`gpt-image-1`、`moonshot-v1-8k`、`qwen3-tts-flash`）；只做 trim + 小写归一，不做 `provider/` 前缀或 `:` 版本分隔推导。未列出的公开模型、自定义模型、公开前缀 + 私有后缀（如 `gpt-Alice-private`）一律按私有名称映射；新增公开模型必须同时更新代码清单、测试与版本号。
 - 逐表规则由本文与 `tools/fixture/masker.ts` 的 `MASKERS` 共同定义；实现入口是 `MASKERS`，缺任何一张表会直接报错。
 - `access_logs.variant` 按 `S` 处理：命中 UA 签名替换为 `SubDeckFixture/...`；JSON 走 `sanitizeJsonText`（未知/普通键自由文本整值映射，不再做 URL/邮箱片段替换；失败按形状兜底并记 `allowed_clears`）；`SAFE_ENUM_VALUES` 中的公开枚举与严格哨兵保留；其余自由文本映射为名称哨兵。`holiday_cache.papers_json` 按 `S` 处理，逐叶脱敏 URL/名称，解析失败按 `[]`/`{}` 兜底。
@@ -147,7 +148,7 @@ if (!fixtureExists()) {
 ## 5. 哪些测试用真实分布、哪些用合成
 
 - **必须用真实分布夹具（`.testdata`）**：AC-06 隔离实例只读矩阵（资源/聚合/设置/MCP/主机与服务监控/通知/日志接口）、公开链接状态、通知渠道与密钥掩码、真实数据下的 UNIQUE/复合主键与跨表映射回归、发布后回归；这些用例依赖真实行数、不同值基数和空值比例。
-- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.ts`、`test/fixture-snapshot-cli.test.ts`），以及只需 41 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.ts` 在临时 `DATA_DIR` 下按冻结的 `test/fixtures/2.10.2/schema.sql` 建表，只插入固定假哨兵；3.0 schema 以 `src/platform/migrations` 与 `docs/schema-3.0.md` 为准。
+- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.ts`、`test/fixture-snapshot-cli.test.ts`、`test/fixture-precheck-paths.test.ts`、`test/fixture-synthetic-coverage.test.ts`），以及只需全链 schema 的单元测试。合成源库由 `test/helpers/fixture-source.ts` 在临时 `DATA_DIR` 下用 `initDb` 重放迁移 001–018（与生产同一 runner，`schema_migrations` 为真实 4 列）建库，只插入固定假哨兵；3.0 schema 以 `src/platform/migrations` 与 `docs/schema-3.0.md` 为准。表/列清单与迁移链的一致性由 `test/fixture-schema-derived.test.ts` 派生断言守卫。
 - 任何测试都不得连接生产、不得真实外联；夹具 host 全在允许清单内，helper 关闭后台调度器。
 
 ## 6. 刷新、失效与删除
@@ -211,10 +212,17 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 
 ## 10. 不兼容变更
 
-本次为工具内部行为收紧，不修改业务代码、路由、schema、前端或运行时依赖。当前常量以 `tools/fixture/constants.ts` 为准（`TOOL_VERSION=1.6.0`、`MASKING_RULES_VERSION=2026-12-03.1`、`SCAN_PATTERNS_VERSION=2026-11-10.7`）；1.5.0 与 1.6.0 的逐项变更见 git 历史，旧夹具按 §6 重新生成。
+本次为工具内部行为收紧，不修改业务代码、路由、schema、前端或运行时依赖。当前常量以 `tools/fixture/constants.ts` 为准（`TOOL_VERSION=1.7.0`、`MASKING_RULES_VERSION=2026-12-27.1`、`SCAN_PATTERNS_VERSION=2026-11-10.7`）；1.5.0–1.6.0 的逐项变更见 git 历史，旧夹具按 §6 重新生成。
 
 | 旧行为 | 新行为 |
 |---|---|
+| `TOOL_VERSION=1.6.0`、规则版本 `2026-12-03.1`；源库只接受 2.10.2 的 41 表 | `TOOL_VERSION=1.7.0`、规则版本 `2026-12-27.1`；表清单/列清单/脱敏矩阵对齐迁移全链 68 表（001–018 重放），2.10.2 旧库与中间版本库一律拒绝；旧夹具必须重新生成 |
+| `family_services`/`family_service_checks`/`tvbox_cache` 属矩阵 | 三表已随 3.0 删除，从表清单/矩阵/保留清单/列清单/脱敏器注册表/结构化列清单移除 |
+| 夹具工具测试用 `test/fixtures/2.10.2/schema.sql` 建合成源库 | 用 `initDb` 重放迁移 001–018 建合成源库；`test/fixtures/2.10.2/**` 冻结夹具保留，仅服务 3 个 legacy 用例与「41 表库拒绝」负向用例 |
+| 无派生一致性断言 | 新增 `test/fixture-schema-derived.test.ts`：表/列/注册表与迁移重放 + 结构基线四方比对，漂移即红 |
+| precheck 表集合拒绝路径无测试 | 新增 `test/fixture-precheck-paths.test.ts`：通过路径 + 7 条拒绝路径（旧库/缺表/多表/换名/缺列/损坏/非空 sidecar）逐条断言退出码与输出目录不存在 |
+| 30 张 3.x 新增表不在矩阵（4.x 快照必然被拒） | 逐表显式动作：`app_meta`/`auth_sessions`/`aggregate_access_keys`/`pat_tokens`/插件三表/AI 工作台八表/统计测速三表/维护窗口与状态页三表/AI 采样/去重状态六表/迁移簿记 |
+| `settings` 未登记 4.x 新增敏感形状键 | 登记 `monitor_status_page_slug`/`monitor_status_page_token_cipher`/`monitor_status_page_token_hint`/`speedtest_target`（T1-8 部分，全量派生清单另行立项） |
 | 暂存目录 `<out>.tmp-<pid>-<rand>` 在仓库内 | 暂存/备份移出仓库到 `os.tmpdir()`，带 marker 可清理 |
 | `--manifest` 可在任意路径（含仓库外） | 必须是 `--out` 内直接文件，且不能覆盖源库/DB/key |
 | `--force` 仅检查目录存在 | 还校验本工具 manifest/marker/rules 版本，混合用户文件拒绝且不删除 |

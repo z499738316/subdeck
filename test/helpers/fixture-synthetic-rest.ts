@@ -1,4 +1,4 @@
-// 合成夹具的后半部分表：体检、通知、家庭服务、日志与 MCP。
+// 合成夹具的后半部分表：体检、通知、日志、MCP、插件宿主与 AI 工作台。
 import type { Database } from 'node:sqlite';
 import { encryptWithKey } from '../../tools/fixture/crypto.ts';
 import { insert } from './fixture-synthetic-insert.ts';
@@ -33,6 +33,8 @@ interface McpConfigs {
   httpConfig: McpTransportConfig;
 }
 
+const NOW = '2026-11-01T00:00:00.000Z';
+
 function insertSubscriptionChecks(db: Database, prodKey: Buffer, now: string): void {
   insert(db, 'subscription_states', { name: '真实订阅', enabled: 1, updated_at: now });
   insert(db, 'subscription_access_tokens', {
@@ -48,6 +50,39 @@ function insertSubscriptionChecks(db: Database, prodKey: Buffer, now: string): v
     config_signature: 'e'.repeat(40),
     checked_at: now,
     created_at: now,
+  });
+  // A4：订阅统计摘要与测速。
+  insert(db, 'subscription_node_stats', {
+    aggregate_id: 1,
+    format: 'mihomo',
+    member_sequence: 'REAL_MEMBER_SEQUENCE',
+    stats_at: now,
+    node_count: 12,
+    dedupe_count: 10,
+    duplicate_count: 2,
+    protocol_counts: JSON.stringify({ shadowsocks: 7, vmess: 3 }),
+    region_counts: JSON.stringify({ 香港: 6, 日本: 4 }),
+    partial: 0,
+    unchanged: 0,
+    repeat_count: 0,
+  });
+  insert(db, 'subscription_node_stats_state', {
+    aggregate_id: 1,
+    format: 'mihomo',
+    last_attempt_at: now,
+    last_failure: 'timeout',
+    member_epoch: 3,
+  });
+  insert(db, 'subscription_speedtest_results', {
+    aggregate_id: 1,
+    node_name: '真实节点',
+    protocol: 'shadowsocks',
+    layer: 'tcp',
+    latency_ms: 120,
+    ok: 1,
+    failure: '',
+    run_seq: 1,
+    measured_at: now,
   });
 }
 
@@ -104,10 +139,9 @@ function insertTvboxChecks(db: Database, tokens: SyntheticTokens, now: string): 
 }
 
 function insertChecks(db: Database, prodKey: Buffer, tokens: SyntheticTokens): void {
-  const now = '2026-11-01T00:00:00.000Z';
-  insertSubscriptionChecks(db, prodKey, now);
-  insertBookChecks(db, tokens, now);
-  insertTvboxChecks(db, tokens, now);
+  insertSubscriptionChecks(db, prodKey, NOW);
+  insertBookChecks(db, tokens, NOW);
+  insertTvboxChecks(db, tokens, NOW);
 }
 
 function insertNotificationRows(db: Database, prodKey: Buffer, now: string): void {
@@ -144,7 +178,7 @@ function insertNotificationRows(db: Database, prodKey: Buffer, now: string): voi
   });
 }
 
-function insertHolidayAndFamily(db: Database, prodKey: Buffer, now: string): void {
+function insertHolidayRows(db: Database, now: string): void {
   insert(db, 'holiday_cache', {
     year: 2026,
     source: 'holiday-cn',
@@ -159,29 +193,90 @@ function insertHolidayAndFamily(db: Database, prodKey: Buffer, now: string): voi
     year: 2026,
     last_error_host: 'cdn.jsdelivr.net',
   });
-  insert(db, 'family_services', {
-    name: '真实家庭服务',
-    group_name: '真实分组',
-    url_cipher: encryptWithKey(prodKey, 'https://real-family.example.com:8443/status'),
-    url_host: 'real-family.example.com:8443',
+}
+
+// A2：告警/提醒去重状态（纯状态，最小动作；依赖 hosts/monitors/aggregates/mcp 父行）。
+function insertAlertStateRows(db: Database, now: string): void {
+  insert(db, 'host_alert_state', {
+    host_id: 1,
+    metric: 'cpu',
+    last_attempt_at: now,
+    last_alert_at: now,
+  });
+  insert(db, 'service_cert_notice_state', {
+    monitor_id: 1,
+    cert_expires_at: '2026-12-01T00:00:00.000Z',
+    tier: 1,
+    last_attempt_at: now,
+    sent_at: now,
+  });
+  insert(db, 'aggregate_expiry_notice_state', {
+    aggregate_id: 2,
+    expires_at: '2026-12-01T00:00:00.000Z',
+    kind: 'expiring',
+    last_attempt_at: now,
+    sent_at: now,
+  });
+  insert(db, 'mcp_aggregate_expiry_notice_state', {
+    aggregation_id: 1,
+    expires_at: '2026-12-01T00:00:00.000Z',
+    kind: 'expired',
+    last_attempt_at: now,
+    sent_at: now,
+  });
+  insert(db, 'monitor_maintenance_notify_state', {
+    monitor_id: 1,
+    pending_down: 1,
+    updated_at: now,
+  });
+  insert(db, 'resource_change_notify_state', {
+    resource_id: 1,
+    last_notified_at: now,
+  });
+}
+
+// A5：维护窗口与状态页事件。
+function insertStatusEventRows(db: Database, now: string): void {
+  insert(db, 'monitor_maintenance_windows', {
+    id: 1,
+    title: '真实维护窗口',
+    scope_type: 'monitors',
+    scope_monitor_ids: '[1]',
+    scope_group: '真实分组',
+    starts_at: now,
+    ends_at: '2026-11-02T00:00:00.000Z',
+    note: '真实窗口备注',
     created_at: now,
     updated_at: now,
   });
-  insert(db, 'family_service_checks', {
-    service_id: 1,
-    status: 'ok',
-    checked_at: now,
+  insert(db, 'status_page_events', {
+    id: 1,
+    title: '真实状态事件',
+    status: 'investigating',
+    scope_type: 'all',
+    scope_monitor_ids: '[]',
+    scope_group: '真实分组',
+    created_at: now,
+    updated_at: now,
+  });
+  insert(db, 'status_page_event_updates', {
+    id: 1,
+    event_id: 1,
+    status: 'identified',
+    note: '真实事件更新',
+    created_at: now,
   });
 }
 
-function insertNotificationsFamily(db: Database, prodKey: Buffer): void {
-  const now = '2026-11-01T00:00:00.000Z';
-  insertNotificationRows(db, prodKey, now);
-  insertHolidayAndFamily(db, prodKey, now);
+function insertNotificationsState(db: Database, prodKey: Buffer): void {
+  insertNotificationRows(db, prodKey, NOW);
+  insertHolidayRows(db, NOW);
+  insertAlertStateRows(db, NOW);
+  insertStatusEventRows(db, NOW);
 }
 
-function insertLogs(db: Database): void {
-  const now = '2026-11-01T00:00:00.000Z';
+function insertAccessAuditLogs(db: Database): void {
+  const now = NOW;
   insert(db, 'access_logs', {
     created_at: now,
     kind: 'subscription',
@@ -195,6 +290,7 @@ function insertLogs(db: Database): void {
     bytes: 123,
     ip: '198.51.100.53',
     user_agent: 'Mozilla/5.0 RealBrowser',
+    request_id: 'real-request-id',
     detail: JSON.stringify({
       resource_name: '真实资源名',
       host: 'real.example.com',
@@ -207,6 +303,7 @@ function insertLogs(db: Database): void {
     action: 'settings.update',
     target_type: 'settings',
     target_name: '真实资源名',
+    request_id: 'real-request-id',
     detail: JSON.stringify({
       summary: { url: 'https://real.example.com/x', query: { token: 'REAL_TOKEN' } },
       secret: 'set',
@@ -222,6 +319,47 @@ function insertLogs(db: Database): void {
     detail: '{"token":"sdk_real1234"}',
     username: 'mcp:真实MCP',
   });
+}
+
+// A6：AI 请求采样（request_id 与访问/审计日志同值，验证三表同映射）。
+function insertAiRequestSampleRow(db: Database): void {
+  const now = NOW;
+  insert(db, 'ai_request_samples', {
+    created_at: now,
+    request_id: 'real-request-id',
+    aggregate_id: 1,
+    aggregate_name: '真实整包',
+    resource_id: 1,
+    resource_name: '真实资源名',
+    client_model: '私有模型-中文',
+    upstream_model: 'private-upstream-模型',
+    protocol: 'anthropic',
+    endpoint_type: 'messages',
+    is_stream: 1,
+    candidate_index: 1,
+    attempts: 2,
+    upstream_status: 200,
+    client_status: 200,
+    response_type: 'json',
+    usage_source: 'upstream',
+    first_byte_ms: 120,
+    duration_ms: 1500,
+    input_tokens: 100,
+    output_tokens: 50,
+    message_count: 2,
+    has_system: 1,
+    tool_count: 0,
+    max_tokens: 8192,
+    stop_reason: 'end_turn',
+    error_category: 'none',
+    stream_error: 0,
+    abort_stage: '',
+  });
+}
+
+function insertLogs(db: Database): void {
+  insertAccessAuditLogs(db);
+  insertAiRequestSampleRow(db);
 }
 
 function buildMcpConfigs(): McpConfigs {
@@ -307,6 +445,7 @@ function insertMcpAggregations(
     name: '真实MCP聚合',
     slug: 'real-mcp-agg',
     description: '真实聚合描述',
+    revision: 1,
     created_at: now,
     updated_at: now,
   });
@@ -326,6 +465,21 @@ function insertMcpAggregations(
     server_id: 1,
     tool_name: 'fixture_tool',
     enabled: 1,
+  });
+}
+
+function insertMcpVersionAndCache(db: Database, now: string): void {
+  insert(db, 'mcp_aggregation_versions', {
+    id: 1,
+    aggregation_id: 1,
+    version_no: 1,
+    created_at: now,
+    actor: 'realadmin',
+    source: 'manual',
+    content_bytes: 64,
+    content_hash: 'REAL_MCP_AGG_HASH',
+    summary: '{"mode":"initial"}',
+    config_json: JSON.stringify({ endpoints: [{ id: 'REAL_MCP_AGG_PAYLOAD' }] }),
   });
   insert(db, 'mcp_tool_cache', {
     server_kind: 'server',
@@ -347,11 +501,304 @@ function insertMcpAggregations(
 }
 
 function insertMcp(db: Database, prodKey: Buffer): void {
-  const now = '2026-11-01T00:00:00.000Z';
   const { stdioConfig, httpConfig } = buildMcpConfigs();
-  insertMcpServersAndProfiles(db, prodKey, now, stdioConfig);
-  insertMcpToken(db, now);
-  insertMcpAggregations(db, prodKey, now, httpConfig);
+  insertMcpServersAndProfiles(db, prodKey, NOW, stdioConfig);
+  insertMcpToken(db, NOW);
+  insertMcpAggregations(db, prodKey, NOW, httpConfig);
+  insertMcpVersionAndCache(db, NOW);
+}
+
+function insertHostRow(db: Database, prodKey: Buffer): void {
+  const now = NOW;
+  insert(db, 'hosts', {
+    id: 1,
+    name: '真实主机',
+    name_key: 'real-host-key',
+    group_name: '真实分组',
+    token_cipher: encryptWithKey(prodKey, 'REAL_HOST_TOKEN'),
+    token_hash: 'h'.repeat(64),
+    token_hint: 'REAL_HOST_HINT',
+    tags: '["真实标签"]',
+    last_sample_json: '{"cpu":12}',
+    last_agent_version: '2.8.3',
+    alert_enabled: 1,
+    alert_cpu_pct: 90,
+    alert_memory_pct: 90,
+    alert_disk_pct: 90,
+    alert_load_per_core: 2,
+    alert_duration_minutes: 5,
+    alert_enabled_at_ms: 0,
+    offline_notified: 0,
+    offline_suppressed: 0,
+    offline_notice_at_ms: 0,
+    offline_attempt_at_ms: 0,
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+function insertHostDerivedRows(db: Database, prodKey: Buffer): void {
+  const now = NOW;
+  insert(db, 'host_samples', {
+    host_id: 1,
+    received_ms: 1,
+    ts: 1,
+    cpu_pct: 12,
+    mem_total_bytes: 1,
+    mem_used_bytes: 1,
+    disk_total_bytes: 1,
+    disk_used_bytes: 1,
+    net_rx_total_bytes: 1,
+    net_tx_total_bytes: 1,
+    load1: 1,
+    load5: 1,
+    load15: 1,
+    uptime_seconds: 1,
+    ip: '198.51.100.53',
+  });
+  insert(db, 'host_install_links', {
+    id_hash: 'i'.repeat(64),
+    host_id: 1,
+    token_hash: 'j'.repeat(64),
+    base_url: 'https://install.real.example.com',
+    expires_ms: 1,
+  });
+  insert(db, 'service_monitors', {
+    id: 1,
+    name: '真实监控',
+    name_key: 'real-monitor-key',
+    type: 'http',
+    group_name: '真实分组',
+    target_cipher: encryptWithKey(prodKey, 'https://target.real.example.com/health'),
+    target_summary_cipher: encryptWithKey(prodKey, 'real-target-summary'),
+    assertions_json: JSON.stringify({ httpStatus: 200 }),
+    last_failure_reason: 'keyword_missing',
+    created_at: now,
+    updated_at: now,
+  });
+  insert(db, 'service_heartbeats', {
+    monitor_id: 1,
+    status: 'up',
+    checked_at: now,
+    response_ms: 42,
+  });
+}
+
+function insertHostsWithMonitors(db: Database, prodKey: Buffer): void {
+  insertHostRow(db, prodKey);
+  insertHostDerivedRows(db, prodKey);
+}
+
+function insertPlugins(db: Database, prodKey: Buffer): void {
+  const now = NOW;
+  insert(db, 'host_plugins', {
+    id: 'real-plugin',
+    name: '真实插件',
+    version: '1.2.3',
+    type: 'connector',
+    description: 'REAL_PLUGIN_DESCRIPTION',
+    display_name: '真实显示名',
+    manifest_json: 'REAL_PLUGIN_MANIFEST',
+    source_kind: 'git',
+    source_repo_url: 'https://git.real.example.com/org/repo.git',
+    source_path: 'src/plugin',
+    source_ref: 'main-branch-ref',
+    source_ref_kind: 'branch',
+    source_commit: 'REAL_PLUGIN_COMMIT',
+    archive_sha256: 'REAL_PLUGIN_ARCHIVE_SHA',
+    lockfile_sha256: 'REAL_PLUGIN_LOCKFILE_SHA',
+    last_snapshot: 'REAL_PLUGIN_SNAPSHOT',
+    installed_at: now,
+    updated_at: now,
+    health_at: now,
+    last_error_category: 'REAL_PLUGIN_ERROR',
+    last_error_at: now,
+    last_error_message: 'REAL_PLUGIN_ERROR',
+    last_status: 'stopped',
+    revision: 1,
+  });
+  insert(db, 'host_plugin_versions', {
+    plugin_id: 'real-plugin',
+    version: '1.2.2',
+    manifest_json: 'REAL_PLUGIN_MANIFEST',
+    source_kind: 'upload',
+    source_repo_url: 'https://git.real.example.com/org/repo.git',
+    source_path: 'src/plugin',
+    source_ref: 'main-branch-ref',
+    source_ref_kind: 'tag',
+    source_commit: 'REAL_PLUGIN_COMMIT',
+    archive_sha256: 'REAL_PLUGIN_ARCHIVE_SHA',
+    lockfile_sha256: 'REAL_PLUGIN_LOCKFILE_SHA',
+    installed_at: now,
+  });
+  insert(db, 'host_plugin_configs', {
+    plugin_id: 'real-plugin',
+    config_cipher: encryptWithKey(prodKey, 'REAL_PLUGIN_CONFIG'),
+    updated_at: now,
+  });
+}
+
+function insertWorkbenchCapabilityAndAgents(db: Database, epoch: number): void {
+  // 能力注册表（016：启动扫描派生）。
+  insert(db, 'ai_workbench_capabilities', {
+    id: 1,
+    tool_name: 'deck_resources_list',
+    operation_id: 'list_resources',
+    method: 'GET',
+    path: '/api/resources',
+    description: '列出订阅控制台的资源清单（能力注册表派生描述，不少于二十字）',
+    input_schema: JSON.stringify({ type: 'object', properties: {} }),
+    risk: 'read',
+    enabled: 1,
+    description_override: '真实覆盖描述',
+    role_visibility: '[]',
+    source: 'route',
+    schema_hash: 'k'.repeat(64),
+    stale: 0,
+    created_at: epoch,
+    updated_at: epoch,
+  });
+  // Agent（017）：内置六角色已随迁移预置（不再造数）；补一行自定义角色（按映射处理）。
+  insert(db, 'ai_workbench_agents', {
+    id: 7,
+    name: '真实自定义角色',
+    builtin: 0,
+    system_prompt: '真实提示词',
+    model_override: '私有模型-中文',
+    tool_policy: '[]',
+    budget_policy: '{}',
+    enabled: 1,
+    revision: 1,
+    created_at: epoch,
+    updated_at: epoch,
+  });
+}
+
+function insertWorkbenchConversationsAndRuns(db: Database, epoch: number): void {
+  insert(db, 'ai_workbench_conversations', {
+    id: 1,
+    title: '真实会话',
+    status: 'active',
+    created_at: epoch,
+    updated_at: epoch,
+    last_message_at: epoch,
+  });
+  insert(db, 'ai_workbench_runs', {
+    id: 1,
+    conversation_id: 1,
+    source: 'conversation',
+    agent_id: 7,
+    agent_reason: 'specified',
+    status: 'running',
+    input: '真实输入',
+    title: '真实运行',
+    model: '私有模型-中文',
+    budget_usage: '{"rounds":2}',
+    usage_json: '[]',
+    tokens_in: 100,
+    tokens_out: 50,
+    rounds: 1,
+    tool_calls: 0,
+    event_cursor: 1,
+    interrupted: 0,
+    summary_json: '{}',
+    started_by: 'realadmin',
+    created_at: epoch,
+  });
+  insert(db, 'ai_workbench_messages', {
+    id: 1,
+    conversation_id: 1,
+    run_id: 1,
+    role: 'user',
+    content: '真实消息内容',
+    meta: '{"origin":"user"}',
+    interrupted: 0,
+    created_at: epoch,
+  });
+  insert(db, 'ai_workbench_run_events', {
+    id: 1,
+    run_id: 1,
+    seq: 1,
+    type: 'run.started',
+    payload: '{"status":"running"}',
+    created_at: epoch,
+  });
+  // 提案（018）：target_id 为模型入参原样（2026-12-27 勘误 → M）。
+}
+
+// 提案（018）：target_id 为模型入参原样（2026-12-27 勘误 → M）。
+function insertWorkbenchProposal(db: Database, epoch: number): void {
+  insert(db, 'ai_workbench_proposals', {
+    id: 1,
+    number_text: 'PB-000001',
+    run_id: 1,
+    conversation_id: 1,
+    tool_name: 'deck_resources_list',
+    operation_id: 'list_resources',
+    method: 'POST',
+    path: '/api/resources/1',
+    capability_hash: 'REAL_PROPOSAL_CAPABILITY_HASH',
+    kind: 'update',
+    target_type: 'resource',
+    target_id: 'REAL_TARGET_ID',
+    target_revision: 3,
+    target_fingerprint: 'REAL_PROPOSAL_FINGERPRINT',
+    title: '真实提案',
+    payload: 'REAL_PROPOSAL_PAYLOAD',
+    diff_json: 'REAL_PROPOSAL_DIFF',
+    summary: '真实提案摘要',
+    risk: 'write',
+    status: 'awaiting_approval',
+    proposal_revision: 1,
+    failure_kind: 'REAL_PROPOSAL_FAILURE_KIND',
+    retryable: 0,
+    attempts: 1,
+    origin: 'REAL_PROPOSAL_ORIGIN',
+    snapshot_json: 'REAL_PROPOSAL_SNAPSHOT',
+    snapshot_size: 42,
+    snapshot_taken_at: epoch,
+    decided_by: 'realadmin',
+    decided_at: epoch,
+    exec_result: 'REAL_PROPOSAL_EXEC_RESULT',
+    created_by: 'realadmin',
+    created_at: epoch,
+    updated_at: epoch,
+  });
+  // 知识块（018）：仓库文档派生；按取舍 #2 从严（标题/正文/路径/版本映射、哈希重算）。
+}
+
+// 知识块（018）：仓库文档派生；按取舍 #2 从严（标题/正文/路径/版本映射、哈希重算）。
+function insertWorkbenchKnowledgeChunk(db: Database, epoch: number): void {
+  insert(db, 'ai_workbench_knowledge_chunks', {
+    id: 1,
+    doc_path: 'docs/README.md',
+    doc_version: 'v4.31.0',
+    chunk_index: 0,
+    title: '真实文档标题',
+    content: '真实文档内容',
+    content_hash: 'REAL_KNOWLEDGE_HASH',
+    token_count: 42,
+    built_at: epoch,
+  });
+}
+
+function insertAiWorkbench(db: Database): void {
+  const epoch = Date.parse(NOW);
+  insertWorkbenchCapabilityAndAgents(db, epoch);
+  insertWorkbenchConversationsAndRuns(db, epoch);
+  insertWorkbenchProposal(db, epoch);
+  insertWorkbenchKnowledgeChunk(db, epoch);
+}
+
+function insertPatToken(db: Database): void {
+  insert(db, 'pat_tokens', {
+    id: 1,
+    name: '真实PAT',
+    permission: 'readwrite',
+    token_hash: 'REAL_PAT_DIGEST',
+    created_at: NOW,
+    expires_at: '2026-12-01T00:00:00.000Z',
+  });
 }
 
 export function populateSyntheticRest(
@@ -359,8 +806,13 @@ export function populateSyntheticRest(
   prodKey: Buffer,
   tokens: SyntheticTokens,
 ): void {
+  // 插入顺序满足外键：hosts/monitors/mcp 父行先于 A2 状态表。
   insertChecks(db, prodKey, tokens);
-  insertNotificationsFamily(db, prodKey);
-  insertLogs(db);
+  insertHostsWithMonitors(db, prodKey);
   insertMcp(db, prodKey);
+  insertNotificationsState(db, prodKey);
+  insertLogs(db);
+  insertPlugins(db, prodKey);
+  insertAiWorkbench(db);
+  insertPatToken(db);
 }

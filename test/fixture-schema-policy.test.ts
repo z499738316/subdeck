@@ -78,10 +78,14 @@ test('B4 矩阵与当前 schema 双向对齐（含返工新增列）', () => {
     assert.ok(Array.isArray(EXPECTED_COLUMNS[table as keyof typeof EXPECTED_COLUMNS]), table);
   const required = {
     resources: ['ai_model'],
-    aggregates: ['options', 'rule_policies', 'cached_at'],
+    // 旧锚点 aggregates.cached_at（3.0 已删列）→ 新锚点 aggregates.access_keys_migrated。
+    aggregates: ['options', 'rule_policies', 'access_keys_migrated'],
     aggregate_versions: ['content_bytes', 'config_json'],
     tvbox_checks: ['run_id'],
     mcp_tool_cache: ['tool_count', 'tools_json'],
+    schema_migrations: ['version', 'name', 'checksum', 'applied_at'],
+    app_meta: ['key', 'value'],
+    ai_workbench_proposals: ['target_id'],
   };
   for (const [table, columns] of Object.entries(required)) {
     for (const column of columns)
@@ -225,10 +229,11 @@ test('非阻断：detail 未知键统一映射，query 非对象转 {} 且不残
 test('B4 源敏感值出现在保留列时被残留检查发现，且报告只含表/列/计数', () => {
   const source = copySource('leak-source');
   const db = open(source);
-  const tokenRow = db.prepare('SELECT access_token FROM resources WHERE id = 1').get();
+  // 旧锚点 resources.access_token（3.0 已删列）→ 新锚点 aggregates.access_token。
+  const tokenRow = db.prepare('SELECT access_token FROM aggregates WHERE id = 2').get();
   assert.ok(tokenRow);
-  assert.equal(tokenRow.access_token, 'REAL_ACCESS_TOKEN');
-  db.prepare("UPDATE resources SET behavior = 'REAL_ACCESS_TOKEN' WHERE id = 1").run();
+  assert.equal(tokenRow.access_token, 'REAL_HIDDEN_AGG_TOKEN');
+  db.prepare("UPDATE resources SET behavior = 'REAL_HIDDEN_AGG_TOKEN' WHERE id = 1").run();
   db.close();
   const out = path.join(ctx.root, 'leak-out');
   assert.throws(
@@ -245,7 +250,7 @@ test('B4 源敏感值出现在保留列时被残留检查发现，且报告只�
   generateFixture({ source: ctx.source, out: validOut, quiet: true, logger: () => {} });
   const output = open(path.join(validOut, 'subdeck.db'));
   try {
-    output.prepare("UPDATE resources SET behavior = 'REAL_ACCESS_TOKEN' WHERE id = 1").run();
+    output.prepare("UPDATE resources SET behavior = 'REAL_HIDDEN_AGG_TOKEN' WHERE id = 1").run();
     const equality = countSensitiveEquality(sourceDb, output);
     assert.ok(equality.hits >= 1);
     const hit = equality.columns.find(

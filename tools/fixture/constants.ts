@@ -1,27 +1,37 @@
 // 夹具生成工具的固定清单与逐表脱敏矩阵声明。
 // 只允许出现表名/列名/计数，不得出现任何真实值。
+// 表清单权威：src/platform/migrations/sql/001..018 重放结果 + .quality/structure-baseline.json
+// 的 tables.fullChain（迁移全链，schema_migrations 由 runner 建 4 列）；
+// 一致性由 test/fixture-schema-derived.test.ts 派生断言守卫，漂移即红。
 
 export const TOOL_NAME = 'fixture-snapshot';
-export const TOOL_VERSION = '1.6.0';
+export const TOOL_VERSION = '1.7.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-12-03.1';
+export const MASKING_RULES_VERSION = '2026-12-27.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
-// 与 src/db.js 的 CREATE TABLE 一一对应（41 张业务表，排除 sqlite_*）。
+// 与迁移全链（001..018 重放）的业务表一一对应（排除 sqlite_*；schema_migrations
+// 也在本清单内，全部 68 表都参与 precheck/脱敏）。
 export const TABLE_NAMES = [
   'settings',
+  'app_meta',
+  'auth_sessions',
+  'schema_migrations',
   'resources',
   'resource_versions',
   'aggregates',
   'aggregate_versions',
+  'aggregate_access_keys',
   'ai_upstream_keys',
   'ai_usage_counters',
-  'tvbox_cache',
   'aggregate_tvbox_cache',
   'subscription_content_cache',
   'subscription_states',
   'subscription_access_tokens',
   'subscription_checks',
+  'subscription_node_stats',
+  'subscription_node_stats_state',
+  'subscription_speedtest_results',
   'book_source_checks',
   'book_source_check_runs',
   'tvbox_checks',
@@ -32,8 +42,6 @@ export const TABLE_NAMES = [
   'notification_event_state',
   'holiday_cache',
   'holiday_fetch_state',
-  'family_services',
-  'family_service_checks',
   'access_logs',
   'audit_logs',
   'mcp_servers',
@@ -44,12 +52,35 @@ export const TABLE_NAMES = [
   'mcp_aggregations',
   'mcp_aggregation_servers',
   'mcp_aggregation_tools',
+  'mcp_aggregation_versions',
   'mcp_tool_cache',
   'hosts',
   'host_samples',
   'host_install_links',
+  'host_alert_state',
   'service_monitors',
   'service_heartbeats',
+  'service_cert_notice_state',
+  'monitor_maintenance_windows',
+  'monitor_maintenance_notify_state',
+  'status_page_events',
+  'status_page_event_updates',
+  'resource_change_notify_state',
+  'aggregate_expiry_notice_state',
+  'mcp_aggregate_expiry_notice_state',
+  'pat_tokens',
+  'ai_request_samples',
+  'host_plugins',
+  'host_plugin_versions',
+  'host_plugin_configs',
+  'ai_workbench_capabilities',
+  'ai_workbench_agents',
+  'ai_workbench_conversations',
+  'ai_workbench_runs',
+  'ai_workbench_messages',
+  'ai_workbench_run_events',
+  'ai_workbench_proposals',
+  'ai_workbench_knowledge_chunks',
 ];
 
 // 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
@@ -69,15 +100,31 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     // R7：用户自定义设备标签 / 模型名，不能原样进入夹具。
     client_labels: 'M',
     ai_model: 'M',
+    // 4.x 新增敏感形状键（安全 prep T1-8 部分；T1-8 全量派生清单登记为移交项）。
+    monitor_status_page_slug: 'M',
+    monitor_status_page_token_cipher: 'E',
+    monitor_status_page_token_hint: 'M',
+    speedtest_target: 'S',
   },
+  app_meta: {
+    // 键值表，逐行处理（同 settings）：固定产品键整键重写；订阅名派生键按映射后的
+    // 名称重派生；未知键 fail-closed（整键映射 + value 清空并计数）。
+    key: 'S',
+    value: 'S',
+  },
+  auth_sessions: {
+    // 凭据摘要与用户名（001「预留、空置」注释已过时，4.x 会话行真实写入）。
+    id: 'M',
+    token_hash: 'R',
+    username: 'M',
+  },
+  schema_migrations: {},
   resources: {
     slug: 'M',
     name: 'M',
     description: 'M',
     content: 'S',
     source_url: 'S',
-    access_token: 'S',
-    ai_key: 'E',
     ai_base_url: 'S',
     ai_model: 'M',
     ai_models: 'S',
@@ -101,8 +148,6 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     config: 'S',
     rule_policies: 'S',
     options: 'S',
-    cached_content: 'C',
-    cached_at: 'C',
   },
   aggregate_versions: {
     config_json: 'S',
@@ -110,17 +155,21 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     content_hash: 'R',
     actor: 'M',
   },
+  aggregate_access_keys: {
+    name: 'M',
+    remark: 'M',
+    key_cipher: 'E',
+    key_hint: 'R',
+    key_digest: 'R',
+    // 限额 JSON：R5 裁决——额度数值可能暴露套餐，未知键数字一律清零（比 AC 更严）。
+    budget_json: 'S',
+  },
   ai_upstream_keys: {
     name: 'M',
     key_cipher: 'E',
     key_prefix: 'R',
   },
   ai_usage_counters: {},
-  tvbox_cache: {
-    content: 'S',
-    signature: 'R',
-    last_error: 'C',
-  },
   aggregate_tvbox_cache: {
     content: 'S',
     signature: 'R',
@@ -144,6 +193,21 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     host: 'M',
     content_type: 'S',
     config_signature: 'R',
+  },
+  subscription_node_stats: {
+    // sha256({collection, members, epoch}) 截断指纹，可对候选订阅名做字典验证，必须重算。
+    member_sequence: 'R',
+    protocol_counts: 'S',
+    region_counts: 'S',
+  },
+  subscription_node_stats_state: {
+    // last_failure 为封闭失败类别（src/modules/b3b/aggregates/node-stats/record.ts
+    // FAILURE_CATEGORIES，写入前已钳制）→ 按保留 + EXACT_VALUES 处理。
+  },
+  subscription_speedtest_results: {
+    node_name: 'M',
+    // 无 CHECK 的协议名（节点类型小写）：按自由文本映射（更严）。
+    protocol: 'M',
   },
   book_source_checks: {
     run_id: 'M',
@@ -195,13 +259,6 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
   holiday_fetch_state: {
     last_error_host: 'M',
   },
-  family_services: {
-    name: 'M',
-    group_name: 'M',
-    url_cipher: 'E',
-    url_host: 'M',
-  },
-  family_service_checks: {},
   access_logs: {
     target_name: 'M',
     slug: 'M',
@@ -212,6 +269,8 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     variant: 'S',
     model: 'M',
     upstream_model: 'M',
+    // 与 audit_logs / ai_request_samples 同一映射（三表一致）。
+    request_id: 'M',
   },
   audit_logs: {
     target_name: 'M',
@@ -219,6 +278,7 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     username: 'M',
     ip: 'A',
     user_agent: 'A',
+    request_id: 'M',
   },
   mcp_servers: {
     name: 'M',
@@ -255,6 +315,12 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
   mcp_aggregation_tools: {
     tool_name: 'M',
   },
+  mcp_aggregation_versions: {
+    actor: 'M',
+    content_bytes: 'R',
+    content_hash: 'R',
+    config_json: 'S',
+  },
   mcp_tool_cache: {
     tools_json: 'S',
     tool_count: 'R',
@@ -278,6 +344,7 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     token_hash: 'S',
     base_url: 'S',
   },
+  host_alert_state: {},
   service_monitors: {
     name: 'M',
     name_key: 'S',
@@ -285,14 +352,152 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     target_cipher: 'E',
     target_summary_cipher: 'E',
     last_notify_detail: 'C',
+    // 断言配置 JSON（普通配置，不含目标/凭据）：结构化清洗。
+    assertions_json: 'S',
   },
   service_heartbeats: {},
+  service_cert_notice_state: {},
+  monitor_maintenance_windows: {
+    title: 'M',
+    scope_group: 'M',
+    note: 'M',
+  },
+  monitor_maintenance_notify_state: {},
+  status_page_events: {
+    title: 'M',
+    scope_group: 'M',
+  },
+  status_page_event_updates: {
+    note: 'M',
+  },
+  resource_change_notify_state: {},
+  aggregate_expiry_notice_state: {},
+  mcp_aggregate_expiry_notice_state: {},
+  pat_tokens: {
+    name: 'M',
+    token_hash: 'R',
+  },
+  ai_request_samples: {
+    request_id: 'M',
+    aggregate_name: 'M',
+    resource_name: 'M',
+    client_model: 'M',
+    upstream_model: 'M',
+  },
+  host_plugins: {
+    // 插件 id 来自 manifest，属私有命名；三张插件表同一映射。
+    id: 'M',
+    name: 'M',
+    display_name: 'M',
+    description: 'M',
+    manifest_json: 'S',
+    source_repo_url: 'S',
+    source_path: 'M',
+    source_ref: 'M',
+    source_commit: 'R',
+    archive_sha256: 'R',
+    lockfile_sha256: 'R',
+    last_snapshot: 'C',
+    last_error_message: 'C',
+    // 版本串/错误类别为插件 manifest 自由文本，比 AC（保留）更严：映射/重写。
+    version: 'M',
+    previous_version: 'M',
+    last_error_category: 'M',
+  },
+  host_plugin_versions: {
+    plugin_id: 'M',
+    manifest_json: 'S',
+    source_repo_url: 'S',
+    source_path: 'M',
+    source_ref: 'M',
+    source_commit: 'R',
+    archive_sha256: 'R',
+    lockfile_sha256: 'R',
+    version: 'M',
+  },
+  host_plugin_configs: {
+    plugin_id: 'M',
+    config_cipher: 'E',
+  },
+  ai_workbench_capabilities: {
+    // 能力引用（tool_name/operation_id）与描述按更严处理：映射（安全 prep 取舍 #3）。
+    tool_name: 'M',
+    operation_id: 'M',
+    path: 'S',
+    description: 'M',
+    input_schema: 'S',
+    description_override: 'M',
+    role_visibility: 'S',
+    // schema_hash 为 64 位 SHA-256（写入层常量形状），由脱敏后的 schema 重算。
+    schema_hash: 'R',
+  },
+  ai_workbench_agents: {
+    // 对话角色名/提示词一律映射（含迁移 017 预置的内置六角色，取舍 #3 更严）。
+    name: 'M',
+    system_prompt: 'M',
+    model_override: 'M',
+    tool_policy: 'S',
+    budget_policy: 'S',
+  },
+  ai_workbench_conversations: {
+    title: 'M',
+  },
+  ai_workbench_runs: {
+    title: 'M',
+    input: 'M',
+    model: 'M',
+    error: 'C',
+    budget_usage: 'S',
+    usage_json: 'S',
+    summary_json: 'S',
+    diagnosis_json: 'S',
+    started_by: 'M',
+  },
+  ai_workbench_messages: {
+    content: 'M',
+    meta: 'S',
+  },
+  ai_workbench_run_events: {
+    payload: 'S',
+  },
+  ai_workbench_proposals: {
+    title: 'M',
+    summary: 'M',
+    payload: 'S',
+    diff_json: 'S',
+    origin: 'S',
+    snapshot_json: 'S',
+    snapshot_size: 'R',
+    target_fingerprint: 'R',
+    capability_hash: 'R',
+    failure_kind: 'M',
+    exec_result: 'C',
+    decided_by: 'M',
+    created_by: 'M',
+    // 安全 prep 勘误（2026-12-27）：target_id 为模型入参原样落库，列入 M。
+    // 契约钉子：test/fixture-schema-derived.test.ts 断言恒为 M，漂移即红。
+    target_id: 'M',
+    // 能力引用与编号比 AC（保留）更严：映射。
+    number_text: 'M',
+    tool_name: 'M',
+    operation_id: 'M',
+    path: 'S',
+  },
+  ai_workbench_knowledge_chunks: {
+    // 仓库文档派生，但按安全 prep 取舍 #2 从严：正文/标题/路径/版本映射，哈希重算。
+    title: 'M',
+    content: 'M',
+    doc_path: 'M',
+    doc_version: 'M',
+    content_hash: 'R',
+  },
 };
 
 // 已知 JSON/OPML/结构化文本列：只有这些列（或值本身以 { / [ / <opml 开头）
 // 才做 pairs/OPML 解析，避免对日志/IP/UA 等普通文本逐值跑结构化正则。
 export const STRUCTURED_COLUMNS = new Set([
   'settings.value',
+  'app_meta.value',
   'resources.content',
   'resources.ai_endpoints',
   'resources.ai_models',
@@ -304,11 +509,14 @@ export const STRUCTURED_COLUMNS = new Set([
   'aggregates.rule_policies',
   'aggregates.options',
   'aggregates.config',
-  'aggregates.cached_content',
   'aggregate_versions.summary',
   'aggregate_versions.config_json',
-  'tvbox_cache.content',
+  'aggregate_access_keys.budget_json',
+  'mcp_aggregation_versions.config_json',
   'aggregate_tvbox_cache.content',
+  'subscription_node_stats.protocol_counts',
+  'subscription_node_stats.region_counts',
+  'service_monitors.assertions_json',
   'notification_channels.events',
   'book_source_check_runs.scope_resource_ids',
   'book_source_check_runs.scope_names',
@@ -320,6 +528,20 @@ export const STRUCTURED_COLUMNS = new Set([
   'holiday_cache.papers_json',
   'access_logs.detail',
   'audit_logs.detail',
+  'ai_workbench_capabilities.role_visibility',
+  'ai_workbench_capabilities.input_schema',
+  'ai_workbench_agents.tool_policy',
+  'ai_workbench_agents.budget_policy',
+  'ai_workbench_runs.budget_usage',
+  'ai_workbench_runs.usage_json',
+  'ai_workbench_runs.summary_json',
+  'ai_workbench_runs.diagnosis_json',
+  'ai_workbench_messages.meta',
+  'ai_workbench_run_events.payload',
+  'ai_workbench_proposals.payload',
+  'ai_workbench_proposals.diff_json',
+  'ai_workbench_proposals.origin',
+  'ai_workbench_proposals.snapshot_json',
 ]);
 
 // 整列都是公开枚举（状态/动作/类型）的列：等值扫描只做整值比对意义不大，
@@ -371,6 +593,7 @@ export const SAFE_URL_PATH_SEGMENTS = [
 ];
 
 // 这些列本身存的是脱敏后重算的哈希/签名，扫描 token 模式时按列豁免。
+// 裸列名跨表生效：新增列只允许确实全部是重算哈希形状的列名。
 export const HASH_COLUMNS = new Set([
   'content_hash',
   'source_hash',

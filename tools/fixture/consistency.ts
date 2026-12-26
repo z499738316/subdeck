@@ -1,4 +1,5 @@
 // 跨表一致性映射：除 MCP 工具名外，所有映射只由行号/主键/规则版本派生，不把真实值作为哈希输入。
+import crypto from 'node:crypto';
 import type { Database } from 'node:sqlite';
 import { digest, mapHash, mapName, mapRunId, mapSlug, mapToken } from './deterministic.ts';
 
@@ -48,6 +49,9 @@ interface ConsistencyState {
   channelNames: Map<string, string>;
   subscriptionSet: Set<string>;
   subscriptionNames: Map<string, SubscriptionNameEntry>;
+  subscriptionDigests: Map<string, string>;
+  pluginIds: Map<string, string>;
+  requestIds: Map<string, string>;
   tokenPrefixes: Map<string, string>;
   genericNames: Map<string, string>;
   bookRunIds: Map<string, string>;
@@ -57,6 +61,8 @@ interface ConsistencyState {
   tvRunCounter: number;
   genericCounter: number;
   targetCounter: number;
+  pluginCounter: number;
+  requestCounter: number;
   familySlug: string;
   familySlugOriginal: string;
 }
@@ -208,6 +214,30 @@ function loadNames(db: Database, state: ConsistencyState): void {
   }
 }
 
+function loadPlugins(db: Database, state: ConsistencyState): void {
+  // 插件 id 来自 manifest（私有命名）：按 rowid 序映射，禁止 sha256(原值)。
+  for (const row of db.prepare('SELECT rowid AS rid, id FROM host_plugins ORDER BY rowid').all()) {
+    const original = String(row.id || '');
+    if (!original || state.pluginIds.has(original)) continue;
+    state.pluginIds.set(original, mapName(`plugin-id:${row.rid}`, original.length));
+  }
+}
+
+function loadAppMetaSubscriptionDigests(db: Database, state: ConsistencyState): void {
+  // app_meta 派生键 = 'subscription_host_meta_v1:' + base64url(sha256(订阅名))。
+  // 反向无法求原值，只能对已知订阅名重算 digest 建立对应，再映射到映射后的名称。
+  for (const name of state.subscriptionSet) {
+    const digest = crypto
+      .createHash('sha256')
+      .update(String(name ?? ''), 'utf8')
+      .digest('base64url');
+    if (!state.subscriptionDigests.has(digest)) {
+      const entry = state.subscriptionNames.get(name);
+      state.subscriptionDigests.set(digest, entry?.mapped ?? '');
+    }
+  }
+}
+
 function loadRuns(db: Database, state: ConsistencyState): void {
   for (const row of db.prepare('SELECT run_id FROM book_source_check_runs ORDER BY rowid').all()) {
     const key = String(row.run_id || '');
@@ -225,6 +255,22 @@ function loadFamilySlug(db: Database, state: ConsistencyState): void {
   if (slug) {
     state.familySlugOriginal = slug;
     state.familySlug = `status-${mapHash(`family-slug:${slug.length}`, 8)}`;
+  }
+}
+
+function loadRequestIds(db: Database, state: ConsistencyState): void {
+  // request_id 跨 access_logs / audit_logs / ai_request_samples 同一映射（同一原始值
+  // 必须得到同一哨兵，否则按 request_id 关联的排障断言会在夹具内断开）。
+  // 哨兵形状 req-<10hex> 与 sentinel.ts 的严格形状保持一致。
+  const rows = [
+    ...db.prepare('SELECT request_id FROM access_logs ORDER BY rowid').all(),
+    ...db.prepare('SELECT request_id FROM audit_logs ORDER BY rowid').all(),
+    ...db.prepare('SELECT request_id FROM ai_request_samples ORDER BY rowid').all(),
+  ];
+  for (const row of rows) {
+    const original = String(row.request_id || '');
+    if (!original || state.requestIds.has(original)) continue;
+    state.requestIds.set(original, `req-${mapHash(`request-id:${state.requestCounter++}`, 10)}`);
   }
 }
 
@@ -247,6 +293,9 @@ export function buildConsistency(db: Database): ReturnType<typeof makeApi> {
     channelNames: new Map(),
     subscriptionSet: new Set(),
     subscriptionNames: new Map(),
+    subscriptionDigests: new Map(),
+    pluginIds: new Map(),
+    requestIds: new Map(),
     tokenPrefixes: new Map(),
     genericNames: new Map(),
     bookRunIds: new Map(),
@@ -256,6 +305,8 @@ export function buildConsistency(db: Database): ReturnType<typeof makeApi> {
     tvRunCounter: 0,
     genericCounter: 0,
     targetCounter: 0,
+    pluginCounter: 0,
+    requestCounter: 0,
     familySlug: '',
     familySlugOriginal: '',
   };
@@ -264,6 +315,8 @@ export function buildConsistency(db: Database): ReturnType<typeof makeApi> {
   loadMcp(db, state);
   loadNames(db, state);
   loadRuns(db, state);
+  loadPlugins(db, state);
+  loadRequestIds(db, state);
   loadFamilySlug(db, state);
   let index = 0;
   for (const name of state.subscriptionSet) {
@@ -276,6 +329,7 @@ export function buildConsistency(db: Database): ReturnType<typeof makeApi> {
       index += 1;
     }
   }
+  loadAppMetaSubscriptionDigests(db, state);
   return makeApi(state);
 }
 
@@ -450,6 +504,9 @@ function makeApi(state: ConsistencyState): {
   mcpToolName(value: unknown): string;
   channelName(value: unknown): string;
   familySlug(): string;
+  pluginId(value: unknown): string;
+  requestId(value: unknown): string;
+  subscriptionNameByMetaDigest(digest: unknown): string;
 } {
   const genericName = makeGenericName(state);
   return {
@@ -463,5 +520,28 @@ function makeApi(state: ConsistencyState): {
     ...makeMcpApi(state),
     ...makeNameApi(state, genericName),
     familySlug: () => state.familySlug,
+    // 插件 id 三表同一映射；未知（孤儿引用）按序映射，仍保证同值同映射。
+    pluginId: (value: unknown) => {
+      const text = String(value ?? '');
+      if (!text) return text;
+      const found = state.pluginIds.get(text);
+      if (found) return found;
+      const mapped = mapName(`plugin-id-orphan:${state.pluginCounter++}`, text.length);
+      state.pluginIds.set(text, mapped);
+      return mapped;
+    },
+    // request_id 三表同一映射。
+    requestId: (value: unknown) => {
+      const text = String(value ?? '');
+      if (!text) return text;
+      const found = state.requestIds.get(text);
+      if (found) return found;
+      const mapped = `req-${mapHash(`request-id:${state.requestCounter++}`, 10)}`;
+      state.requestIds.set(text, mapped);
+      return mapped;
+    },
+    // app_meta 派生键重派生：digest ↔ 订阅名对应；未知 digest 返回空串（fail-closed）。
+    subscriptionNameByMetaDigest: (value: unknown) =>
+      state.subscriptionDigests.get(String(value ?? '')) || '',
   };
 }
