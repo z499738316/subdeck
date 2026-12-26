@@ -29,7 +29,7 @@ const PUBLIC_TREE =
     cwd: ROOT,
     stdio: 'ignore',
   }).status === 0;
-// 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts，tools .mjs 归零；scripts+tools program 随脚本增长，2026-12-26 复核为 116。
+// 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts，tools .mjs 归零；scripts+tools program 随脚本增长，2026-12-26 复核为 115。
 const STRICT_FAMILY_KEYS: readonly string[] = [
   'strict',
   'strictNullChecks',
@@ -1470,7 +1470,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  // test/**/*.ts 当前总数：571 = 515 用例 + 52 helpers + 4 fixtures（2026-12-26 全库排查复核）。
+  // test/**/*.ts 当前总数：570 = 514 用例 + 52 helpers + 4 fixtures（2026-12-26 全库排查复核）。
   // 旧「逐批累计链」（…=552）已删除：新增用例后直接更新本注释的三段式总数，不再维护逐批加法链。
   if (!PUBLIC_TREE) assert.equal(diskTs.length, dirTs('test'));
   const listedTestTs = [...listed].filter(

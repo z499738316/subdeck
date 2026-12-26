@@ -157,7 +157,8 @@ test('D4/D5 文档口径：旧视频 ID 失效、TTS 旧结构、通知旧类型
   const schema = read('docs/schema-3.0.md');
   const enSecurity = read('docs/en/security.md');
   const enDeployment = read('docs/en/deployment.md');
-  const upgrade = read('docs/migrations/3.0-upgrade.md');
+  const archivedUpgrade = 'docs/archive/migrations/3.0-upgrade.md';
+  const upgrade = fs.existsSync(archivedUpgrade) ? read(archivedUpgrade) : '';
 
   assert.match(usage, /视频任务 ID/);
   assert.match(usage, /旧 v1 签名、旧视频任务\/旧链接/);
