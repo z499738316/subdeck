@@ -1,9 +1,10 @@
-# main 更新后自动把落后的 Dependabot PR 更新到最新，并补跑必需检查：
-# 仅处理同仓 dependabot[bot] PR；update-branch（merge 方式）成功后按 PR 分支重新 dispatch
-# CI/E2E/Docker build/CodeQL，并对所有未启用 auto-merge 的 PR 补启用。
-# 定时兜底处理 auto-merge 后 main 前进导致的再次落后
+# main 更新后自动把落后的 Dependabot PR 更新到最新，自动批准待审批的 pull_request 运行并补启用 auto-merge：
+# 仅处理同仓 dependabot[bot] PR；update-branch（merge 方式）成功后，用 DEPENDABOT_APPROVE_TOKEN
+# （Actions: write）批准由 github-actions[bot] 推送触发、停在 action_required 的 pull_request 运行；
+# 未配置该 secret 时回退为按 PR 分支 dispatch CI/E2E/Docker build/CodeQL。
+# 定时兜底处理 auto-merge 后 main 前进导致的再次落后与待审批运行
 # （GITHUB_TOKEN 合并产生的 push 事件不会触发 push workflow）。
-# 安全基线：不 checkout PR 代码；只调用 GitHub API；仅使用默认 GITHUB_TOKEN。
+# 安全基线：不 checkout PR 代码；只对同仓 dependabot[bot] PR 的当前 head 调用 GitHub API。
 name: Dependabot update branches
 
 on:
@@ -30,13 +31,43 @@ jobs:
       pull-requests: write
       actions: write
     steps:
-      - name: Update branch, rerun checks and enable auto-merge
+      - name: Update branch, approve pending runs and enable auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVE_TOKEN: ${{ secrets.DEPENDABOT_APPROVE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+
+          approve_pending_runs() {
+            local sha="$1" pr="$2" attempts="${3:-1}" ids="" attempt run_id
+            if [ -z "${APPROVE_TOKEN:-}" ]; then
+              echo "warn: DEPENDABOT_APPROVE_TOKEN missing; skip approving PR #${pr}"
+              return 0
+            fi
+            for attempt in $(seq 1 "$attempts"); do
+              ids="$(GH_TOKEN="$APPROVE_TOKEN" gh api \
+                "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=pull_request&status=action_required&per_page=100" \
+                --jq '.workflow_runs[].id' 2>/dev/null || true)"
+              if [ -n "$ids" ]; then break; fi
+              if [ "$attempt" -lt "$attempts" ]; then sleep 2; fi
+            done
+            if [ -z "$ids" ]; then
+              if [ "$attempts" -gt 1 ]; then
+                echo "warn: no pending pull_request runs found for PR #${pr} (${sha:0:8})"
+              fi
+              return 0
+            fi
+            for run_id in $ids; do
+              if GH_TOKEN="$APPROVE_TOKEN" gh api -X POST \
+                "repos/${GH_REPO}/actions/runs/${run_id}/approve" >/dev/null; then
+                echo "approved pending run ${run_id} for PR #${pr}"
+              else
+                echo "warn: failed to approve run ${run_id} for PR #${pr}"
+              fi
+            done
+          }
 
           gh api "repos/${GH_REPO}/pulls?state=open&per_page=100" --paginate \
             --jq '.[] | [.number, .head.sha, .head.ref, .user.login, .head.repo.full_name, .title, (.auto_merge != null)] | @tsv' |
@@ -59,12 +90,18 @@ jobs:
                 echo "skip PR #${pr}: branch not updated in time"
                 continue
               fi
-              for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
-                if ! gh workflow run "$workflow" --repo "$GH_REPO" --ref "$head_ref" >/dev/null; then
-                  echo "warn: dispatch ${workflow} failed for PR #${pr}"
-                fi
-              done
-              echo "updated PR #${pr}: ${head_sha:0:8} -> ${new_sha:0:8}, checks dispatched"
+              if [ -n "${APPROVE_TOKEN:-}" ]; then
+                approve_pending_runs "$new_sha" "$pr" 10
+              else
+                for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
+                  if ! gh workflow run "$workflow" --repo "$GH_REPO" --ref "$head_ref" >/dev/null; then
+                    echo "warn: dispatch ${workflow} failed for PR #${pr}"
+                  fi
+                done
+              fi
+              echo "updated PR #${pr}: ${head_sha:0:8} -> ${new_sha:0:8}"
+            elif [ -n "${APPROVE_TOKEN:-}" ]; then
+              approve_pending_runs "$head_sha" "$pr" 1
             fi
             if [ "$has_auto" != "true" ]; then
               if gh pr merge "$pr" --repo "$GH_REPO" --auto --squash; then

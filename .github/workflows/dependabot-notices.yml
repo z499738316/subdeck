@@ -1,8 +1,9 @@
-# Dependabot PR 自动同步仓库内派生版本引用，并重新触发完整检查。
+# Dependabot PR 自动同步仓库内派生版本引用，并重新触发/批准完整检查。
 # - npm 依赖 PR：重写 THIRD_PARTY_NOTICES.md 许可证清单块。
 # - Docker 基础镜像 PR：按 Dockerfile 同步 VM/Node 版本引用与声明。
 # 安全约束：pull_request_target 仅允许同仓 dependabot[bot] PR；校验相对 base 的改动
-# 仅限允许文件后才运行仓库脚本；npm ci 使用 --ignore-scripts；仅使用默认 GITHUB_TOKEN。
+# 仅限允许文件后才运行仓库脚本；npm ci 使用 --ignore-scripts；仅使用默认 GITHUB_TOKEN；
+# 推送同步提交后用 DEPENDABOT_APPROVE_TOKEN 批准当前 head 的待审批运行，无该 secret 时回退 dispatch。
 name: Dependabot notices
 
 on:
@@ -91,6 +92,7 @@ jobs:
         if: steps.detect.outputs.mode == 'npm' || steps.detect.outputs.mode == 'docker'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPROVE_TOKEN: ${{ secrets.DEPENDABOT_APPROVE_TOKEN }}
           HEAD_REF: ${{ github.head_ref }}
           MODE: ${{ steps.detect.outputs.mode }}
         run: |
@@ -108,12 +110,35 @@ jobs:
             message="chore(licenses): 同步第三方许可证通知"
           fi
           git commit -m "$message"
+          new_sha="$(git rev-parse HEAD)"
           git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
             push origin "HEAD:refs/heads/${HEAD_REF}"
-          for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
-            curl -fsS -X POST \
-              -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" \
-              -d "{\"ref\":\"${HEAD_REF}\"}"
-          done
+          if [ -n "${APPROVE_TOKEN:-}" ]; then
+            ids=""
+            for _ in $(seq 1 10); do
+              ids="$(GH_TOKEN="$APPROVE_TOKEN" gh api \
+                "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${new_sha}&event=pull_request&status=action_required&per_page=100" \
+                --jq '.workflow_runs[].id' 2>/dev/null || true)"
+              if [ -n "$ids" ]; then break; fi
+              sleep 2
+            done
+            if [ -z "$ids" ]; then
+              echo "warn: no pending pull_request runs found for ${new_sha:0:8}"
+            fi
+            for run_id in $ids; do
+              if GH_TOKEN="$APPROVE_TOKEN" gh api -X POST \
+                "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/approve" >/dev/null; then
+                echo "approved pending run ${run_id}"
+              else
+                echo "warn: failed to approve run ${run_id}"
+              fi
+            done
+          else
+            for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
+              curl -fsS -X POST \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" \
+                -d "{\"ref\":\"${HEAD_REF}\"}"
+            done
+          fi
