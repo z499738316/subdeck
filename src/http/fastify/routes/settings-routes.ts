@@ -8,8 +8,6 @@ import { resolveSafeTarget } from '../../../infra/outbound-http.js';
 import { clearSessionCookie } from '../auth-routes.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import {
-  AI_KEY_REVEAL_RESPONSE,
-  AI_TEST_RESPONSE,
   BACKUP_EXPORT_REQUEST,
   PASSWORD_UPDATE_REQUEST,
   PASSWORD_UPDATE_RESPONSE,
@@ -19,7 +17,7 @@ import {
   SETTINGS_UPDATE,
 } from '../contracts/settings-contracts.js';
 import { createTarGz } from '../../../modules/backup/tar.js';
-import { EmptyBodySchema, sendData } from './route-helpers.js';
+import { sendData } from './route-helpers.js';
 import { registerTwoFactorRoutes } from './two-factor-routes.js';
 import { adminUsername, writeAudit } from './audit-helper.js';
 import {
@@ -28,7 +26,6 @@ import {
 } from '../../../modules/audit-detail/core/settings-only.js';
 
 const PASSWORD_RATE_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
-const AI_TEST_RATE_LIMIT = { max: 5, windowMs: 60_000, key: 'ip' };
 const BACKUP_EXPORT_RATE_LIMIT = { max: 2, windowMs: 300_000, key: 'ip' };
 
 /** 设置状态 seam：审计只读取 apiKey 是否已设置的布尔标签。 */
@@ -51,7 +48,6 @@ interface SettingsServiceLike {
     after: SettingsStateLike;
     retentionCleanup?: RetentionCleanupView;
   };
-  revealAiKey(): unknown;
 }
 
 interface AuthServiceLike {
@@ -72,7 +68,6 @@ interface BackupExportServiceLike {
 interface RouteContext {
   services: {
     settingsService: SettingsServiceLike;
-    aiTestService: { testConnection(): Promise<unknown> };
     pricingService: { preview(body: Record<string, unknown>): unknown };
     backupExport?: BackupExportServiceLike;
   };
@@ -129,7 +124,10 @@ function apiKeyAuditValues(
 function registerGetSettings(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings',
-    { schema: { querystring: API_SCHEMAS.EmptyQuery, response: { 200: SETTINGS_RESPONSE } } },
+    {
+      schema: { querystring: API_SCHEMAS.EmptyQuery, response: { 200: SETTINGS_RESPONSE } },
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
+    },
     async (request, reply) => {
       const service = context.services.settingsService;
       sendData(reply, {
@@ -163,6 +161,7 @@ function registerPutSettings(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: SETTINGS_UPDATE,
@@ -202,30 +201,6 @@ function registerPutSettings(app: RouteApp, context: RouteContext) {
         publicBase: service.publicBase(request.raw),
         ...(retentionCleanup ? { retentionCleanup } : {}),
       });
-    },
-  );
-}
-
-function registerReveal(app: RouteApp, context: RouteContext) {
-  app.post(
-    '/api/v1/settings/secrets/ai-key/reveal',
-    {
-      schema: {
-        querystring: API_SCHEMAS.EmptyQuery,
-        body: EmptyBodySchema,
-        response: { 200: AI_KEY_REVEAL_RESPONSE },
-      },
-    },
-    async (request, reply) => {
-      const apiKey = context.services.settingsService.revealAiKey();
-      writeAudit(
-        context,
-        request,
-        'ai.key_reveal',
-        { targetType: 'settings', targetName: 'AI 助手' },
-        await adminUsername(context),
-      );
-      sendData(reply, { apiKey });
     },
   );
 }
@@ -276,7 +251,11 @@ function registerPassword(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/password',
     {
-      config: { rateLimit: PASSWORD_RATE_LIMIT },
+      config: {
+        ai: false,
+        aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+        rateLimit: PASSWORD_RATE_LIMIT,
+      },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: PASSWORD_UPDATE_REQUEST,
@@ -287,27 +266,11 @@ function registerPassword(app: RouteApp, context: RouteContext) {
   );
 }
 
-function registerAiTest(app: RouteApp, context: RouteContext) {
-  app.post(
-    '/api/v1/settings/ai/test',
-    {
-      config: { rateLimit: AI_TEST_RATE_LIMIT },
-      schema: {
-        querystring: API_SCHEMAS.EmptyQuery,
-        body: EmptyBodySchema,
-        response: { 200: AI_TEST_RESPONSE },
-      },
-    },
-    async (request, reply) => {
-      sendData(reply, await context.services.aiTestService.testConnection());
-    },
-  );
-}
-
 function registerPricing(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/ai/pricing/preview',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: API_SCHEMAS.EmptyQuery,
         body: PRICING_PREVIEW_REQUEST,
@@ -324,7 +287,11 @@ function registerBackupExport(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/backup/export',
     {
-      config: { rateLimit: BACKUP_EXPORT_RATE_LIMIT },
+      config: {
+        ai: false,
+        aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+        rateLimit: BACKUP_EXPORT_RATE_LIMIT,
+      },
       schema: { querystring: API_SCHEMAS.EmptyQuery, body: BACKUP_EXPORT_REQUEST },
     },
     async (request, reply) => {
@@ -365,9 +332,7 @@ export function registerSettingsRoutes(app: RouteApp, context: RouteContext) {
   registerGetSettings(app, context);
   registerBackupExport(app, context);
   registerPutSettings(app, context);
-  registerReveal(app, context);
   registerPassword(app, context);
   registerTwoFactorRoutes(app, context);
-  registerAiTest(app, context);
   registerPricing(app, context);
 }

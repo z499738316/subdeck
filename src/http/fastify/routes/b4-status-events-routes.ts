@@ -1,5 +1,7 @@
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
-import { ROUTES } from '../contracts/b4-status-events-contracts.js';
+import { writeDecl } from '../contracts/ai-workbench-write-decls.js';
+import type { AiCapabilityDeclaration } from '../../../modules/ai-workbench/rules.js';
+import { ROUTES, STATUS_EVENTS_AI_DECLS } from '../contracts/b4-status-events-contracts.js';
 import {
   adminUsername,
   sendCreated,
@@ -75,7 +77,7 @@ interface RouteContext {
 
 interface StatusEventOperation {
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
-  config?: { rateLimit: RateLimit };
+  config?: { rateLimit?: RateLimit; ai?: boolean | AiCapabilityDeclaration; aiReason?: string };
 }
 
 /** Fastify app seam（只声明 route 注册）。 */
@@ -179,12 +181,49 @@ async function handleDelete(context: RouteContext, request: RouteRequest, reply:
 }
 
 const STATUS_EVENT_OPERATIONS: Record<string, StatusEventOperation> = {
-  statusEventsList: { handler: handleList },
-  statusEventsCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
-  statusEventsGet: { handler: handleGet },
-  statusEventsUpdate: { handler: handleUpdate, config: { rateLimit: RATE_WRITE } },
-  statusEventsProgress: { handler: handleProgress, config: { rateLimit: RATE_WRITE } },
-  statusEventsDelete: { handler: handleDelete, config: { rateLimit: RATE_WRITE } },
+  statusEventsList: {
+    handler: handleList,
+    config: {
+      ai: STATUS_EVENTS_AI_DECLS.statusEventsList.ai,
+      aiReason: STATUS_EVENTS_AI_DECLS.statusEventsList.aiReason,
+    },
+  },
+  statusEventsCreate: {
+    handler: handleCreate,
+    config: {
+      ai: writeDecl('statusEventsCreate').ai,
+      aiReason: writeDecl('statusEventsCreate').aiReason,
+      rateLimit: RATE_WRITE,
+    },
+  },
+  statusEventsGet: {
+    handler: handleGet,
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+  },
+  statusEventsUpdate: {
+    handler: handleUpdate,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  statusEventsProgress: {
+    handler: handleProgress,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
+  statusEventsDelete: {
+    handler: handleDelete,
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_WRITE,
+    },
+  },
 };
 
 function operationsFor(context: RouteContext) {

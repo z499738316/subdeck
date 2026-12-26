@@ -30,6 +30,17 @@ export type ContractRouteSuccess = {
   contentType?: string;
 };
 
+/** AI 暴露声明：能力对象或严格布尔 false（与路由 config.ai 同形）。 */
+export type ContractRouteAi =
+  | {
+      tool: string;
+      description: string;
+      risk: string;
+      elevated?: boolean;
+      inputSchema?: Record<string, unknown>;
+    }
+  | false;
+
 export type ContractRoute = {
   method: string;
   path: string;
@@ -40,6 +51,10 @@ export type ContractRoute = {
   body?: string;
   success: ContractRouteSuccess;
   errors?: number[];
+  /** AI 暴露声明（Phase 1 批次 1 起必填；缺失由 contract:check A1 报错）。 */
+  ai?: ContractRouteAi;
+  /** 不暴露理由（ai === false 时必填，≥8 字）。 */
+  aiReason?: string;
 };
 
 export type ContractRegistry = {
@@ -68,7 +83,12 @@ function resolveTsSpecifier(specifier: string, parentURL: string): string | null
   return null;
 }
 
-function registerTypeScriptResolution() {
+/**
+ * 注册 .js → .ts 说明符解析钩子（Node 26 类型剥离）。
+ * 供 check.ts 等需要静态 import src/**.ts（其传递依赖以 .js 书写）的脚本复用；
+ * loadContractRegistry 内部也使用同一注册。
+ */
+export function registerTypeScriptResolution() {
   if (typeof registerHooks !== 'function') {
     throw new Error('当前 Node 不支持 module.registerHooks，无法加载 .ts 契约 registry');
   }

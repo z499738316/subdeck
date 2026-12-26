@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.34.0`（跟随 `package.json`）
+- 契约版本：`4.35.0`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 175 条路径、226 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 193 条路径、247 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -573,24 +573,7 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
-### ai（AI 网关与 AI 助手）
-
-#### `POST /api/v1/ai/chat` — `aiChat`
-
-- 摘要：AI 助手对话（一次性 JSON）
-- 参数：无
-- 请求体：`AiChatRequest`（`application/json`，必填）
-- 响应：
-  - `200`：`AiChatResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `404`：`ApiError`（错误响应）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-  - `502`：`ApiError`（上游服务错误（固定安全文案））
-  - `504`：`ApiError`（上游服务超时（固定安全文案））
+### ai（AI 网关）
 
 #### `POST /api/v1/ai/models/actions/fetch` — `aiModelFetch`
 
@@ -756,6 +739,337 @@ supersedes: []
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+### ai-workbench
+
+#### `GET /api/v1/ai-workbench/capabilities` — `aiWorkbenchCapabilities`
+
+- 摘要：AI 能力注册表只读列表
+- 参数：无
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchCapabilityListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PATCH /api/v1/ai-workbench/capabilities/{toolName}` — `aiWorkbenchCapabilityOverride`
+
+- 摘要：管理员能力覆盖（启停 / 描述覆盖 / 角色可见性；写能力显式启用入口）
+- 参数：`path` 参数 `toolName`（string，必填）
+- 请求体：`AiWorkbenchCapabilityOverrideRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchCapabilityOverrideResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/config` — `aiWorkbenchConfigGet`
+
+- 摘要：读取工作台模型配置（只回地址、模型、密钥布尔与掩码）
+- 参数：无
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchConfigResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PUT /api/v1/ai-workbench/config` — `aiWorkbenchConfigUpdate`
+
+- 摘要：保存工作台模型配置（改地址须重填密钥；审计不含密钥值）
+- 参数：无
+- 请求体：`AiWorkbenchConfigUpdateRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchConfigUpdateResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/config/test` — `aiWorkbenchConfigTest`
+
+- 摘要：测试已保存的工作台模型连接（空请求体，只测已存配置）
+- 参数：无
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`AiTestResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+  - `502`：`ApiError`（上游服务错误（固定安全文案））
+  - `504`：`ApiError`（上游服务超时（固定安全文案））
+
+#### `GET /api/v1/ai-workbench/conversations` — `aiWorkbenchConversationList`
+
+- 摘要：工作台会话列表（游标分页）
+- 参数：`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchConversationListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/conversations` — `aiWorkbenchConversationCreate`
+
+- 摘要：新建工作台会话
+- 参数：无
+- 请求体：`AiWorkbenchConversationCreateRequest`（`application/json`，必填）
+- 响应：
+  - `201`：`AiWorkbenchConversationResponse`（已创建）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/conversations/{id}` — `aiWorkbenchConversationGet`
+
+- 摘要：工作台会话详情（含消息时间线）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchConversationDetailResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `DELETE /api/v1/ai-workbench/conversations/{id}` — `aiWorkbenchConversationDelete`
+
+- 摘要：删除工作台会话（级联消息并中止在途运行）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `204`：无响应体（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/conversations/{id}/messages` — `aiWorkbenchMessageCreate`
+
+- 摘要：发送消息并创建运行（202 返回运行视图）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchMessageCreateRequest`（`application/json`，必填）
+- 响应：
+  - `202`：`AiWorkbenchRunResponse`（已接受）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/knowledge/search` — `aiWorkbenchKnowledgeSearch`
+
+- 摘要：知识块只读检索（工具与管理调试共用同一检索函数）
+- 参数：`query` 参数 `q`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchKnowledgeSearchResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/proposals` — `aiWorkbenchProposalList`
+
+- 摘要：提案列表（摘要投影，不含快照正文）
+- 参数：`query` 参数 `status`（string，可选）；`query` 参数 `conversationId`（integer，可选）；`query` 参数 `runId`（integer，可选）；`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchProposalListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/proposals/{id}` — `aiWorkbenchProposalGet`
+
+- 摘要：提案详情（不回传快照正文）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchProposalResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/proposals/{id}/approve` — `aiWorkbenchProposalApprove`
+
+- 摘要：批准提案并同步执行（高危提案需严格布尔 confirm）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchProposalApproveRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchProposalResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/proposals/{id}/cancel` — `aiWorkbenchProposalCancel`
+
+- 摘要：取消待确认提案
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchProposalDecideRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchProposalResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/proposals/{id}/reject` — `aiWorkbenchProposalReject`
+
+- 摘要：拒绝待审批提案
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchProposalDecideRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchProposalResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/roles` — `aiWorkbenchRoleList`
+
+- 摘要：工作台角色名单（能力开关角色可见性取自此名单）
+- 参数：无
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchRolesResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/runs` — `aiWorkbenchRunList`
+
+- 摘要：运行历史列表（按会话与状态过滤，游标分页）
+- 参数：`query` 参数 `conversationId`（integer，可选）；`query` 参数 `status`（string，可选）；`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchRunListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/runs/{id}` — `aiWorkbenchRunGet`
+
+- 摘要：运行详情（含输入原文、诊断结论与预算用量）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchRunDetailResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/runs/{id}/events` — `aiWorkbenchRunEvents`
+
+- 摘要：运行事件流（SSE，Last-Event-ID 或 after 断线续传）
+- 参数：`path` 参数 `id`（string，必填）；`query` 参数 `after`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：string（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/runs/{id}/stop` — `aiWorkbenchRunStop`
+
+- 摘要：中止运行（立即返回，不等待在途调用）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchRunStopResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/runs/{id}/tool-calls` — `aiWorkbenchToolCallList`
+
+- 摘要：工具调用分批读取（游标分页）
+- 参数：`path` 参数 `id`（string，必填）；`query` 参数 `cursor`（integer，可选）；`query` 参数 `limit`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchToolCallListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
 ### auth（认证）
@@ -1546,6 +1860,19 @@ supersedes: []
 - 请求体：无
 - 响应：
   - `200`：`AccessLogsResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/logs/access/summary` — `accessLogSummary`
+
+- 摘要：访问日志汇总（按路由形状与状态码类别）
+- 参数：`query` 参数 `range`（string，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AccessSummaryResponse`（成功）
   - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
@@ -2653,6 +2980,19 @@ supersedes: []
   - `502`：`ApiError`（上游服务错误（固定安全文案））
   - `504`：`ApiError`（上游服务超时（固定安全文案））
 
+#### `GET /api/v1/resources/rules-audit` — `resourcesRulesAudit`
+
+- 摘要：规则审计
+- 参数：`query` 参数 `resourceId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`ResourceRulesAuditResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
 #### `GET /api/v1/resources/validation` — `resourcesValidation`
 
 - 摘要：资源校验
@@ -3232,25 +3572,6 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
-#### `POST /api/v1/settings/ai/test` — `settingsTestAi`
-
-- 摘要：测试已保存的 AI 连接
-- 参数：无
-- 请求体：`EmptyBody`（`application/json`，必填）
-- 响应：
-  - `200`：`AiTestResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-  - `502`：`ApiError`（上游服务错误（固定安全文案））
-  - `504`：`ApiError`（上游服务超时（固定安全文案））
-
 #### `GET /api/v1/settings/backup/auto` — `settingsBackupAutoGet`
 
 - 摘要：读取自动备份配置（Cookie-only，凭据只返回布尔）
@@ -3341,21 +3662,6 @@ supersedes: []
   - `415`：`ApiError`（不支持的内容类型）
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `POST /api/v1/settings/secrets/ai-key/reveal` — `settingsRevealAiKey`
-
-- 摘要：读取 AI Key 明文（审计 + no-store）
-- 参数：无
-- 请求体：`EmptyBody`（`application/json`，必填）
-- 响应：
-  - `200`：`AiKeyRevealResponse`（成功）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
 ### stats（统计）
@@ -3779,12 +4085,14 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 367 个组件 schema（`*` 表示必填字段）：
+共 403 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
 - `AccessLogQuery`（object{accessKeyId, channel, errorCategory, failover, kind, model, page, pageSize, …}）：`accessKeyId`: integer；`channel`: string；`errorCategory`: enum("none" | "client_abort" | "stream_mid_error" | "upstream_rate_limited" | "upstream_auth" | "upstream_rejected" | "upstream_unavailable" | "upstream_timeout" | "upstream_network" | "upstream_blocked" | "gateway_quota" | "gateway_budget" | "gateway_invalid" | "gateway_unavailable" | "gateway_internal")；`failover`: boolean；`kind`: enum("subscription" | "rules" | "replacerule" | "tocrule" | "tvbox" | "booksource" | "raw" | "ai" | "family")；`model`: string；`page`: integer；`pageSize`: integer；`q`: string；`range`: enum("24h" | "7d" | "30d" | "90d" | "180d" | "365d")；`resourceId`: integer；`resourceSlug`: string；…共 15 个字段
 - `AccessLogsResponse`（object{data, meta, pagination}）：`data*`: array<object{accessKeyId, accessKeyMask, accessKeyName, bytes, channelName, createdAt, detail, durationMs, …}>；`meta`: object{accessKeys}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
+- `AccessSummaryQuery`（object{range}）：`range`: enum("1h" | "24h" | "7d" | "30d")
+- `AccessSummaryResponse`（object{buckets, byKind, byRoute, byStatusClass, errorFirstAt, errors, range, total, …}）：`buckets*`: array<object{at, count, errors}>；`byKind*`: array<object{count, errors, kind}>；`byRoute*`: array<object{count, errors, lastErrorAt, method, route}>；`byStatusClass*`: array<object{count, statusClass}>；`errorFirstAt*`: integer；`errors*`: integer；`range*`: object{from, label, to}；`total*`: integer；`truncated*`: boolean
 - `AggregateBudgetResponse`（object{data}）：`data*`: object{budget, usage}
 - `AggregateBudgetUpdate`（object{budget}）：`budget*`: unknown
 - `AggregateCreate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, groups, …}；`enabled`: boolean；`expiresAt`: string；`kind*`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
@@ -3834,10 +4142,7 @@ supersedes: []
 - `AggregateVersionMeta`（object{actor, contentBytes, contentHash, createdAt, id, isCurrent, restoredFromVersionNo, source, …}）：`actor`: string；`contentBytes`: integer；`contentHash`: string；`createdAt`: string；`id`: integer；`isCurrent`: boolean；`restoredFromVersionNo`: integer；`source`: string；`sourceLabel`: string；`summary`: unknown；`versionNo`: integer
 - `AggregateVersionParams`（object{id, versionId}）：`id*`: string；`versionId*`: string
 - `AggregateView`（object{cache, collection, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, …}）：`cache`: object{bytes, cachedAt, lastError}；`collection*`: string；`config*`: unknown；`contentCache`: array<object{bytes, cachedAt, formatId, lastError, lastFailedAt}>；`createdAt*`: string；`enabled*`: boolean；`enabledKeyCount*`: integer；`expiresAt*`: string；`hasAccessToken*`: boolean；`hidden*`: boolean；`id*`: integer；`keyCount*`: integer；…共 25 个字段
-- `AiChatRequest`（object{currentContent, desiredKind, messages, resourceId, task}）：`currentContent`: string；`desiredKind`: string；`messages*`: array<object{content, role}>；`resourceId`: integer；`task`: enum("chat" | "diagnose" | "generate_source")
-- `AiChatResponse`（object{actions, budget, model, newResource, proposal, reply, steps, usage}）：`actions*`: array<object{}>；`budget`: object{budgetMs, capped, declaredBudgetMs, elapsedMs, label, longTaskConfirmed, maxRounds, maxToolCalls, …}；`model*`: string；`newResource*`: object{}；`proposal*`: object{content, summary}；`reply*`: string；`steps*`: array<object{detail, durationMs, errorCode, label, name, ok, summary, truncated}>；`usage*`: object{}
 - `AiGatewayQuotaError`（object{code, retryAfter}）：`code*`: enum("ai_rpm_exceeded" | "ai_tpm_exceeded" | "ai_concurrency_exceeded")；`retryAfter*`: integer
-- `AiKeyRevealResponse`（object{data}）：`data*`: object{apiKey}
 - `AiModelFetchRequest`（object{apiKey, auth, baseUrl, resourceId}）：`apiKey`: string；`auth`: enum("auto" | "bearer" | "x-api-key" | "none")；`baseUrl*`: string；`resourceId`: integer
 - `AiModelFetchResponse`（object{data}）：`data*`: object{baseUrl, count, emptyMessage, models, ok, truncated}
 - `AiModelTestRequest`（object{ai, resourceId}）：`ai`: object{apiKey, auth, baseUrl, clearKey, endpoints, limits, model, modelType, …}；`resourceId`: integer
@@ -3852,11 +4157,46 @@ supersedes: []
 - `AiSamplingSampleResponse`（object{data}）：`data*`: object{abortStage, aggregateId, aggregateName, attempts, cacheReadTokens, cacheWriteTokens, candidateIndex, clientModel, …}
 - `AiSamplingSampleView`（object{abortStage, aggregateId, aggregateName, attempts, cacheReadTokens, cacheWriteTokens, candidateIndex, clientModel, …}）：`abortStage*`: string；`aggregateId*`: integer；`aggregateName*`: string；`attempts*`: integer；`cacheReadTokens*`: integer；`cacheWriteTokens*`: integer；`candidateIndex*`: integer；`clientModel*`: string；`clientStatus*`: integer；`createdAt*`: string；`durationMs*`: integer；`endpointType*`: string；…共 33 个字段
 - `AiTestResponse`（object{data}）：`data*`: object{latencyMs, model, ok}
-- `AiUsageExportQuery`（object{aggregateId, channel, keyId, model, period, range, scope, section, …}）：`aggregateId`: integer；`channel`: string；`keyId`: integer；`model`: string；`period`: enum("day" | "month")；`range`: enum("24h" | "7d" | "30d")；`scope`: enum("aggregate" | "model" | "key")；`section`: enum("budget" | "channels" | "keys")；`tzMinutes`: integer
+- `AiUsageExportQuery`（object{aggregateId, channel, keyId, model, period, range, scope, section, …}）：`aggregateId`: integer；`channel`: string；`keyId`: integer；`model`: string；`period`: enum("day" | "month")；`range`: enum("24h" | "7d" | "30d")；`scope`: enum("aggregate" | "model" | "key" | "workbench")；`section`: enum("budget" | "channels" | "keys")；`tzMinutes`: integer
 - `AiUsageKeysQuery`（object{aggregateId, keyId, page, pageSize, range}）：`aggregateId`: integer；`keyId`: integer；`page`: integer；`pageSize`: integer；`range`: enum("24h" | "7d" | "30d")
 - `AiUsageKeysResponse`（object{data, meta, pagination}）：`data*`: array<object{aggregateId, aggregateName, audioSeconds, billableRequests, cacheReadTokens, cacheWriteTokens, characters, cost, …}>；`meta*`: object{attributedRequests, range, since, totalRequests, unattributedRequests}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
-- `AiUsageQuery`（object{page, pageSize, period, scope}）：`page`: integer；`pageSize`: integer；`period`: enum("day" | "month")；`scope`: enum("aggregate" | "model" | "key")
-- `AiUsageResponse`（object{data, meta, pagination}）：`data*`: array<object{active, aggregateId, aggregateName, audioSeconds, billableRequests, characters, cost, costUnknown, …}>；`meta*`: object{enforcement, period, periodKey, resetAt, scope}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
+- `AiUsageQuery`（object{page, pageSize, period, scope}）：`page`: integer；`pageSize`: integer；`period`: enum("day" | "month")；`scope`: enum("aggregate" | "model" | "key" | "workbench")
+- `AiUsageResponse`（object{data, meta, pagination}）：`data*`: array<object{active, aggregateId, aggregateName, audioSeconds, billableRequests, characters, cost, costUnknown, …}>；`meta*`: object{enforcement, period, periodKey, resetAt, scope, workbenchTokens}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
+- `AiWorkbenchCapabilityListResponse`（object{data}）：`data*`: array<object{description, descriptionOverride, elevated, enabled, method, operationId, path, risk, …}>
+- `AiWorkbenchCapabilityOverrideRequest`（object{descriptionOverride, enabled, roleVisibility}）：`descriptionOverride`: string；`enabled`: boolean；`roleVisibility`: array<string>
+- `AiWorkbenchCapabilityOverrideResponse`（object{data}）：`data*`: object{enabled, roleVisibility, stale, toolName}
+- `AiWorkbenchConfigResponse`（object{data}）：`data*`: object{aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiModel}
+- `AiWorkbenchConfigUpdateRequest`（object{aiBaseUrl, aiModel, apiKey, clearKey, confirmClear}）：`aiBaseUrl`: string；`aiModel`: string；`apiKey`: string；`clearKey`: boolean；`confirmClear`: boolean
+- `AiWorkbenchConfigUpdateResponse`（object{data}）：`data*`: object{aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiModel}
+- `AiWorkbenchConversationCreateRequest`（object{title}）：`title`: string
+- `AiWorkbenchConversationDetailResponse`（object{data}）：`data*`: object{conversation, messages}
+- `AiWorkbenchConversationListQuery`（object{cursor, limit}）：`cursor`: integer；`limit`: integer
+- `AiWorkbenchConversationListResponse`（object{data, nextCursor}）：`data*`: array<`AiWorkbenchConversationView`>；`nextCursor*`: integer
+- `AiWorkbenchConversationResponse`（object{data}）：`data*`: `AiWorkbenchConversationView`
+- `AiWorkbenchConversationView`（object{createdAt, id, lastMessageAt, status, title, updatedAt}）：`createdAt*`: integer；`id*`: integer；`lastMessageAt*`: integer；`status*`: string；`title*`: string；`updatedAt*`: integer
+- `AiWorkbenchIdParams`（object{id}）：`id*`: string
+- `AiWorkbenchKnowledgeSearchQuery`（object{q}）：`q*`: string
+- `AiWorkbenchKnowledgeSearchResponse`（object{data}）：`data*`: object{hits, message, ready}
+- `AiWorkbenchMessageCreateRequest`（object{agent, content, references}）：`agent`: string；`content*`: string；`references`: array<object{id, type}>
+- `AiWorkbenchMessageView`（object{content, createdAt, id, interrupted, meta, role, runId}）：`content*`: string；`createdAt*`: integer；`id*`: integer；`interrupted*`: boolean；`meta*`: object；`role*`: string；`runId*`: integer
+- `AiWorkbenchProposalApproveRequest`（object{confirm, proposalRevision}）：`confirm`: boolean；`proposalRevision*`: integer
+- `AiWorkbenchProposalDecideRequest`（object{proposalRevision}）：`proposalRevision*`: integer
+- `AiWorkbenchProposalListQuery`（object{conversationId, cursor, limit, runId, status}）：`conversationId`: integer；`cursor`: integer；`limit`: integer；`runId`: integer；`status`: enum("pending" | "awaiting_approval" | "executing" | "completed" | "failed" | "rejected" | "cancelled")
+- `AiWorkbenchProposalListResponse`（object{data, nextCursor}）：`data*`: array<object{attempts, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, execResult, …}>；`nextCursor`: integer
+- `AiWorkbenchProposalResponse`（object{data}）：`data*`: object{attempts, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, execResult, …}
+- `AiWorkbenchRolesResponse`（object{data}）：`data*`: object{roles}
+- `AiWorkbenchRunDetail`（object{agent, budgetUsage, conversationId, createdAt, diagnosis, error, eventCursor, finishedAt, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`diagnosis*`: object；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`input*`: string；`interrupted*`: boolean；`model*`: string；…共 20 个字段
+- `AiWorkbenchRunDetailResponse`（object{data}）：`data*`: `AiWorkbenchRunDetail`
+- `AiWorkbenchRunEventsQuery`（object{after}）：`after`: integer
+- `AiWorkbenchRunListQuery`（object{conversationId, cursor, limit, status}）：`conversationId`: integer；`cursor`: integer；`limit`: integer；`status`: enum("running" | "completed" | "failed" | "aborted" | "budget_exceeded")
+- `AiWorkbenchRunListResponse`（object{data, nextCursor}）：`data*`: array<`AiWorkbenchRunView`>；`nextCursor*`: integer
+- `AiWorkbenchRunResponse`（object{data}）：`data*`: `AiWorkbenchRunView`
+- `AiWorkbenchRunStopResponse`（object{data}）：`data*`: object{status}
+- `AiWorkbenchRunView`（object{agent, budgetUsage, conversationId, createdAt, error, eventCursor, finishedAt, id, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`interrupted*`: boolean；`model*`: string；`source*`: string；`startedAt*`: integer；…共 18 个字段
+- `AiWorkbenchToolCallListQuery`（object{cursor, limit}）：`cursor`: integer；`limit`: integer
+- `AiWorkbenchToolCallListResponse`（object{data, nextCursor}）：`data*`: array<`AiWorkbenchToolCallView`>；`nextCursor*`: integer
+- `AiWorkbenchToolCallView`（object{at, call, durationMs, failure, hint, ok, seq, source, …}）：`at*`: integer；`call*`: integer；`durationMs*`: integer；`failure*`: string；`hint*`: string；`ok*`: boolean；`seq*`: integer；`source*`: string；`summary*`: object；`tool*`: string
+- `AiWorkbenchToolNameParams`（object{toolName}）：`toolName*`: string
 - `ApiError`（object{error}）：`error*`: object{code, details, fieldErrors, message, requestId}
 - `AuditExportQuery`（object{q, range}）：`q`: string；`range`: enum("7d" | "30d" | "90d" | "all")
 - `AuditLogQuery`（object{page, pageSize, q, range}）：`page`: integer；`pageSize`: integer；`q`: string；`range`: enum("7d" | "30d" | "90d" | "all")
@@ -4088,6 +4428,8 @@ supersedes: []
 - `ResourceMutationResponse`（object{data}）：`data*`: object{resource, warnings}
 - `ResourceRestoreResponse`（object{data}）：`data*`: object{resourceId, revision, updatedAt, version, warnings}
 - `ResourceRuleFormatQuery`（object{aggregateId, format, resourceId, strategy}）：`aggregateId`: integer；`format*`: enum("mihomo-text" | "mihomo-yaml" | "sing-box" | "adguard")；`resourceId`: integer；`strategy`: string
+- `ResourceRulesAuditQuery`（object{resourceId}）：`resourceId*`: integer
+- `ResourceRulesAuditResponse`（object{data}）：`data*`: object{conflicts, duplicates, found, malformedLines, policyCounts, reason, resource, stats, …}
 - `ResourceStats`（object{bookSources, bytes, categories, duplicates, endpointTypes, entries, feeds, hasKey, …}）：`bookSources`: integer；`bytes`: integer；`categories`: integer；`duplicates`: integer；`endpointTypes`: array<string>；`entries`: integer；`feeds`: integer；`hasKey`: boolean；`lines`: integer；`lives`: integer；`missingName`: integer；`model`: string；…共 18 个字段
 - `ResourceSummary`（object{ai, behavior, createdAt, description, enabled, format, id, interval, …}）：`ai`: object{auth, baseUrl, endpoints, hasKey, limits, model, modelType, models, …}；`behavior`: string；`createdAt`: string；`description`: string；`enabled`: boolean；`format`: string；`id*`: integer；`interval`: integer；`kind*`: enum("rules" | "tvbox_json" | "legado_book_source" | "opml" | "raw" | "ai_model")；`name*`: string；`revision*`: integer；`ruleType`: string；…共 22 个字段
 - `ResourceSyncResponse`（object{data}）：`data*`: object{changed, resource, warnings}
@@ -4115,8 +4457,8 @@ supersedes: []
 - `ResourcesListQuery`（object{enabled, kind, model, page, pageSize, q, ruleType}）：`enabled`: enum("all" | "on" | "off")；`kind`: enum("rules" | "tvbox_json" | "legado_book_source" | "opml" | "raw" | "ai_model")；`model`: enum("chat" | "embedding" | "rerank" | "tts" | "asr" | "image" | "video" | "moderation")；`page`: integer；`pageSize`: integer；`q`: string；`ruleType`: enum("proxy" | "replace" | "toc")
 - `RuleFormatPreviewResponse`（object{data}）：`data*`: object{content, contentType, format, lastModified, skipped, stats}
 - `SettingsResponse`（object{data}）：`data*`: object{publicBase, retentionCleanup, settings}
-- `SettingsUpdate`（object{aggregateExpiryReminderDays, aiApiKey, aiBaseUrl, aiBudgetEnforcement, aiModel, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, …}）：`aggregateExpiryReminderDays`: integer；`aiApiKey`: string；`aiBaseUrl`: string；`aiBudgetEnforcement`: boolean；`aiModel`: string；`aiThinkingMinMaxTokens`: string；`aiThinkingMode`: enum("" | "off" | "passthrough")；`aiThinkingOverride`: enum("none" | "always" | "never")；`autoEnabled`: boolean；`bookSourceCheckAutoEnabled`: boolean；`bookSourceCheckIntervalHours`: enum(24 | 72 | 168)；`expireDays`: integer；…共 23 个字段
-- `SettingsView`（object{aggregateExpiryReminderDays, aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiBudgetEnforcement, aiModel, aiThinkingMinMaxTokens, aiThinkingMode, …}）：`aggregateExpiryReminderDays*`: integer；`aiApiKeyMask*`: string；`aiApiKeySet*`: boolean；`aiBaseUrl*`: string；`aiBudgetEnforcement*`: boolean；`aiModel*`: string；`aiThinkingMinMaxTokens*`: string；`aiThinkingMode*`: enum("" | "off" | "passthrough")；`aiThinkingOverride*`: enum("none" | "always" | "never")；`autoEnabled*`: boolean；`bookSourceCheckAutoEnabled*`: boolean；`bookSourceCheckIntervalHours*`: integer；…共 24 个字段
+- `SettingsUpdate`（object{aggregateExpiryReminderDays, aiBudgetEnforcement, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, aiWorkbenchRetentionDays, autoEnabled, bookSourceCheckAutoEnabled, …}）：`aggregateExpiryReminderDays`: integer；`aiBudgetEnforcement`: boolean；`aiThinkingMinMaxTokens`: string；`aiThinkingMode`: enum("" | "off" | "passthrough")；`aiThinkingOverride`: enum("none" | "always" | "never")；`aiWorkbenchRetentionDays`: integer；`autoEnabled`: boolean；`bookSourceCheckAutoEnabled`: boolean；`bookSourceCheckIntervalHours`: enum(24 | 72 | 168)；`expireDays`: integer；`flowThreshold`: integer；`icpNumber`: string；…共 21 个字段
+- `SettingsView`（object{aggregateExpiryReminderDays, aiBudgetEnforcement, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, aiWorkbenchRetentionDays, autoEnabled, bookSourceCheckAutoEnabled, …}）：`aggregateExpiryReminderDays*`: integer；`aiBudgetEnforcement*`: boolean；`aiThinkingMinMaxTokens*`: string；`aiThinkingMode*`: enum("" | "off" | "passthrough")；`aiThinkingOverride*`: enum("none" | "always" | "never")；`aiWorkbenchRetentionDays*`: integer；`autoEnabled*`: boolean；`bookSourceCheckAutoEnabled*`: boolean；`bookSourceCheckIntervalHours*`: integer；`expireDays*`: integer；`flowThreshold*`: integer；`icpNumber*`: string；…共 21 个字段
 - `SetupRequest`（object{password, username}）：`password*`: string；`username*`: string
 - `SubscriptionCheckItem`（object{attention, checkState, configChanged, currentSignature, displayName, enabled, engineReady, expire, …}）：`attention*`: object{any, expireHit, flowHit, reasons}；`checkState*`: enum("checked" | "local" | "running" | "never" | "config_changed" | "failed" | "unknown")；`configChanged*`: boolean；`currentSignature*`: string；`displayName*`: string；`enabled*`: boolean；`engineReady*`: boolean；`expire*`: object{daysLeft, expired, known, noExpiry, sourceAt, stale, value}；`host*`: string；`lastSuccessAt*`: string；`latest*`: object{checkedAt, configSignature, contentType, displayName, download, errorCode, errorKind, errorLabel, …}；`mergeSources*`: enum("" | "localFirst" | "remoteFirst")；…共 23 个字段
 - `SubscriptionCreate`（object{accessToken, clearAccessToken, content, displayName, mergeSources, name, noCache, noFlow, …}）：`accessToken`: string；`clearAccessToken`: boolean；`content`: string；`displayName`: string；`mergeSources`: enum("" | "localFirst" | "remoteFirst")；`name*`: string；`noCache`: boolean；`noFlow`: boolean；`process`: array<unknown>；`remark`: string；`source`: enum("local" | "remote")；`subUserinfo`: string；…共 15 个字段
@@ -4387,61 +4729,31 @@ POST /api/v1/aggregates
 }
 ```
 
-### 类别示例：AI 网关与 AI 助手（`aiChat`）
+### 类别示例：AI 工作台（`aiWorkbenchConversationCreate`）
 
 请求体：
 
 ```json
 {
-  "messages": [
-    {
-      "role": "user",
-      "content": "<string>"
-    }
-  ],
-  "resourceId": 1,
-  "currentContent": "<string>",
-  "desiredKind": "<string>",
-  "task": "chat"
+  "title": "<string>"
 }
 ```
 
 ```http
-POST /api/v1/ai/chat
+POST /api/v1/ai-workbench/conversations
 ```
 
-响应（`200`，`AiChatResponse`）：
+响应（`201`，`AiWorkbenchConversationResponse`）：
 
 ```json
 {
-  "reply": "<string>",
-  "proposal": {
-    "summary": "<string>",
-    "content": "<string>"
-  },
-  "newResource": {},
-  "actions": [
-    {}
-  ],
-  "steps": [
-    {
-      "name": "<string>",
-      "label": "<string>",
-      "detail": "<string>",
-      "ok": false,
-      "summary": "<string>",
-      "durationMs": 0
-    }
-  ],
-  "model": "<string>",
-  "usage": {},
-  "budget": {
-    "task": "chat",
-    "label": "<string>",
-    "maxRounds": 1,
-    "maxToolCalls": 1,
-    "budgetMs": 1,
-    "declaredBudgetMs": 1
+  "data": {
+    "id": 1,
+    "title": "<string>",
+    "status": "<string>",
+    "createdAt": 1,
+    "updatedAt": 1,
+    "lastMessageAt": 1
   }
 }
 ```
@@ -4553,12 +4865,12 @@ GET /api/v1/settings
 {
   "data": {
     "settings": {
-      "aiBaseUrl": "<string>",
-      "aiModel": "<string>",
-      "aiApiKeySet": false,
-      "aiApiKeyMask": "<key>",
       "aiThinkingOverride": "none",
-      "aiThinkingMode": ""
+      "aiThinkingMode": "",
+      "aiThinkingMinMaxTokens": "<token>",
+      "aiBudgetEnforcement": false,
+      "logRetentionDays": "<string>",
+      "aiWorkbenchRetentionDays": 1
     },
     "publicBase": {
       "baseUrl": "<string>",

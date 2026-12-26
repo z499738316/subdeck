@@ -144,7 +144,7 @@ function buildCreateProposal(
       ruleType,
       behavior: args.behavior,
       format: args.format,
-      description: String(args.description ?? '由 AI 助手生成').slice(0, 500),
+      description: String(args.description ?? '').slice(0, 500),
       content,
       interval: 86400,
       accessToken: '',
@@ -222,7 +222,7 @@ export function toolProposeUpdateResource(args: unknown, ctx: unknown) {
   const target = resolveTargetResource(view, context, data);
   if (!target) return { ok: false, error: '找不到要修改的资源，请先确认资源 id' };
   if (target.kind === 'ai_model') {
-    return { ok: false, error: 'AI 模型资源涉及密钥，AI 助手不能修改' };
+    return { ok: false, error: 'AI 模型资源涉及密钥，不能经此工具修改' };
   }
   const content = typeof view.content === 'string' ? view.content : '';
   if (!content.trim()) return { ok: false, error: 'content 不能为空' };

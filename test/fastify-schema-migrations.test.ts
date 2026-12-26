@@ -139,7 +139,7 @@ test('重复执行：幂等，记录数与 applied_at 不变且 baseline 表不�
   const before = readAppliedRows(dbPath);
   const second = runCli(['apply', '--data-dir', dataDir]);
   assertExit(second, 0);
-  assert.match(second.stdout, /applied=0 skipped=15/);
+  assert.match(second.stdout, new RegExp(`applied=0 skipped=${MIGRATION_COUNT}`));
   assert.deepEqual(readAppliedRows(dbPath), before);
   withDb(dbPath, (db) => {
     assert.equal(

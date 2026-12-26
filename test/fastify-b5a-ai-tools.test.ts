@@ -3,12 +3,7 @@
  * 所有 URL 使用 93.184.216.34（文档示例公网 IP）与 127.0.0.1 回环 stub，0 真实外网。
  */
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import test from 'node:test';
-import type { TestContext } from 'node:test';
-import { encryptCiphertext } from '../src/platform/crypto.js';
 import {
   AI_TOOL_REGISTRY,
   AI_TOOL_SPECS,
@@ -17,7 +12,7 @@ import {
 } from '../src/modules/ai-tools/core.js';
 import { createToolIo } from '../src/modules/ai-tools/io.js';
 import { fetchStageText } from '../src/modules/ai-tools/tools/check/tvbox-site.js';
-import { createB5aToolData } from '../src/modules/b5a/ai-chat/tool-data.js';
+import { createMcpToolData } from '../src/modules/b5b/mcp/tool-data.js';
 import { closeB5a, createB5aApp, setupAdmin } from './helpers/b5a-app.ts';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
@@ -37,7 +32,6 @@ type AppWithInject = B5aContext['app'] & {
   inject: (options: InjectOptions) => Promise<InjectResult>;
 };
 type Context = Omit<B5aContext, 'app'> & { app: AppWithInject };
-type UpstreamHandler = (req: IncomingMessage, res: ServerResponse) => void;
 // 批次 10j：注入 fetch 的 signal 在使用前显式收窄（未收到即失败）。
 function requireSignal(value: AbortSignal | null | undefined, label: string): AbortSignal {
   assert.ok(value, label);
@@ -53,15 +47,6 @@ type B5aOptions = {
 
 const PUBLIC = 'https://93.184.216.34';
 const CHUNK = 256 * 1024;
-
-function startServer(handler: UpstreamHandler) {
-  const server = http.createServer(handler);
-  return new Promise<{ server: http.Server; port: number }>((resolve) =>
-    server.listen(0, '127.0.0.1', () =>
-      resolve({ server, port: (server.address() as AddressInfo).port }),
-    ),
-  );
-}
 
 /** 无限流响应：记录实际被拉取的字节，用于断言没有整包缓冲。 */
 function hugeStreamResponse(totalChunks: number = 64) {
@@ -97,121 +82,34 @@ function declaredHugeResponse() {
   });
 }
 
-async function setup(t: TestContext, upstreamHandler: UpstreamHandler) {
-  const nativeFetch = globalThis.fetch;
-  const upstream = await startServer(upstreamHandler);
-  const fileResponses = new Map([
-    [`${PUBLIC}/page`, '<html><body>tool-page-marker</body></html>'],
-    [`${PUBLIC}/doc`, 'tool-doc-marker'],
-  ]);
-  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
-    const parsed = new URL(String(url));
-    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
-      return nativeFetch(url, init);
-    }
-    if (parsed.origin === PUBLIC) {
-      const fileBody = fileResponses.get(parsed.href);
-      assert.ok(fileBody, `缺少合成响应 ${parsed.href}`);
-      return new Response(fileBody, {
+test('B5a-AC-08：poisoned global fetch 下联网工具仍走注入 fetch', async () => {
+  // 批次 5：旧对话接口随旧助手下线——安全断言改由工具执行器直调保留（用例不删）。
+  let poisonedCalls = 0;
+  const seenUrls: string[] = [];
+  const synthetic = new Map([[`${PUBLIC}/page`, '<html><body>tool-page-marker</body></html>']]);
+  const io = createToolIo({
+    fetch: async (url: string | URL | Request) => {
+      seenUrls.push(String(url));
+      const body = synthetic.get(String(url));
+      assert.ok(body, `缺少合成响应 ${String(url)}`);
+      return new Response(body, {
         status: 200,
         headers: { 'content-type': 'text/html; charset=utf-8' },
       });
-    }
-    throw new Error(`测试禁止真实外网：${parsed.hostname}`);
-  };
-  const context = await (createB5aApp as CreateB5aAppSeam)({
-    withAdmin: false,
-    fetchImpl,
-    seed: ({ db, key }) => {
-      const set = (name: string, value: string) =>
-        db.prepare('INSERT INTO settings (key,value) VALUES (?,?)').run(name, value);
-      set('ai_base_url', `http://127.0.0.1:${upstream.port}/v1`);
-      set('ai_model', 'mock-model');
-      assert.ok(key, 'secret.key 未生成');
-      set('ai_api_key', encryptCiphertext(key, 'sk-assistant'));
     },
   });
-  const { cookie } = await setupAdmin(context.app);
-  context.cookie = cookie;
-  t.after(async () => {
-    upstream.server.closeAllConnections?.();
-    await closeB5a(context);
-    await new Promise((resolve) => upstream.server.close(resolve));
-  });
-  return { context, nativeFetch };
-}
-
-function sendJsonPayload(res: ServerResponse, payload: unknown) {
-  const bytes = Buffer.from(JSON.stringify(payload));
-  res.writeHead(200, { 'content-type': 'application/json', 'content-length': bytes.length });
-  res.end(bytes);
-}
-
-function toolCallPayload() {
-  return {
-    choices: [
-      {
-        message: {
-          role: 'assistant',
-          content: '',
-          tool_calls: [
-            {
-              id: 'call_1',
-              type: 'function',
-              function: { name: 'fetch_raw', arguments: `{"url":"${PUBLIC}/page"}` },
-            },
-            {
-              id: 'call_2',
-              type: 'function',
-              function: { name: 'fetch_url', arguments: `{"url":"${PUBLIC}/doc"}` },
-            },
-          ],
-        },
-        finish_reason: 'tool_calls',
-      },
-    ],
-    usage: { prompt_tokens: 1, completion_tokens: 1 },
-  };
-}
-
-function finalPayload() {
-  return {
-    choices: [{ message: { role: 'assistant', content: '工具完成' }, finish_reason: 'stop' }],
-    usage: { prompt_tokens: 1, completion_tokens: 1 },
-  };
-}
-
-test('B5a-AC-08：poisoned global fetch 下联网工具仍走注入 fetch', async (t) => {
-  let round = 0;
-  let poisonedCalls = 0;
-  const env = await setup(t, (req, res) => {
-    let body = '';
-    req.on('data', (chunk) => (body += chunk));
-    req.on('end', () => {
-      round += 1;
-      sendJsonPayload(res, round === 1 ? toolCallPayload() : finalPayload());
-    });
-  });
-  const nativeFetch = env.nativeFetch;
+  const nativeFetch = globalThis.fetch;
   globalThis.fetch = async () => {
     poisonedCalls += 1;
     throw new Error('poisoned global fetch');
   };
   try {
-    const response = await env.context.app.inject({
-      method: 'POST',
-      url: '/api/v1/ai/chat',
-      headers: { 'content-type': 'application/json', cookie: env.context.cookie },
-      payload: JSON.stringify({ messages: [{ role: 'user', content: '抓两个页面' }] }),
-    });
-    assert.equal(response.statusCode, 200, response.payload);
-    const result = JSON.parse(response.payload);
-    assert.deepEqual(
-      result.steps.map((step: { name: string }) => step.name),
-      ['fetch_raw', 'fetch_url'],
-    );
-    assert.equal(result.steps[0].ok, true);
-    assert.equal(result.steps[1].ok, true);
+    const ctx = createAiToolContext({ io });
+    const raw = await executeAiTool('fetch_raw', { url: `${PUBLIC}/page` }, ctx);
+    assert.equal(raw.ok, true, JSON.stringify(raw));
+    const page = await executeAiTool('fetch_url', { url: `${PUBLIC}/page` }, ctx);
+    assert.equal(page.ok, true, JSON.stringify(page));
+    assert.equal(seenUrls.length, 2, '两次调用都走注入 fetch');
     assert.equal(poisonedCalls, 0, '任何工具都不得调用全局 fetch');
   } finally {
     globalThis.fetch = nativeFetch;
@@ -335,15 +233,17 @@ test('A6：AI 工具声明恰 25 个且无 web_search，帮助文案同步', asy
     { read: 12, network: 9, write: 4 },
   );
 
-  const help = await executeAiTool('get_app_help', { topic: 'AI 助手' }, createAiToolContext({}));
+  const help = await executeAiTool('get_app_help', { topic: 'AI 工作台' }, createAiToolContext({}));
   assert.equal(help.ok, true);
   const sections = help.sections as Array<{ topic: string; body: string }>;
-  const section = sections.find((item) => item.topic === 'AI 助手');
-  assert.ok(section, '缺少 AI 助手帮助主题');
+  // 批次 5（裁决 2）：帮助正文改写为工作台口径（不进 tools/list 基线的文本）。
+  const section = sections.find((item) => item.topic === 'AI 工作台');
+  assert.ok(section, '缺少 AI 工作台帮助主题');
   assert.equal(
     section.body,
-    'AI 助手支持 25 个工具：12 个本地只读、9 个联网只读、4 个写提案。可以抓取公开网页、探测采集接口、读取资源和聚合结构、体检 TVBox 站点、审计规则、实测 AI 端点、汇总访问日志。所有写操作都会先生成提案，用户在界面上确认后才会写库；模型不支持工具调用时会回退到旧版 JSON 提案模式。',
+    '本工具集面向订阅控制台的 AI 工作台与内置 MCP：12 个本地只读、9 个联网只读工具经 MCP 开放；另有 4 个写提案工具仅服务内部注册表、不经 MCP 暴露。可以读取资源和聚合结构、汇总访问日志、体检站点与审计规则。写操作不会经 MCP 直接执行；AI 工作台侧的写能力走提案审批流程。',
   );
+  assert.equal(section.body.includes('AI 助手'), false, '正文不含旧称谓');
   const serialized = JSON.stringify(help);
   assert.equal(serialized.includes('web_search'), false);
   assert.equal(serialized.includes('search_unconfigured'), false);
@@ -979,7 +879,7 @@ test('A21：get_recent_issues 排除探活与信息接口；流量/AI 统计仅�
   context.db.prepare('DELETE FROM access_logs').run();
   const rows = buildIssueRows(new Date(Date.now() - 60_000).toISOString());
   for (const row of rows) insertIssueRow(context.db, row);
-  const toolData = createB5aToolData({
+  const toolData = createMcpToolData({
     db: context.db,
     runtime: { lookupResource: () => null, firstEnabledKey: () => null },
   });
@@ -990,7 +890,7 @@ test('A21：get_recent_issues 排除探活与信息接口；流量/AI 统计仅�
 test('A21：空日志下 get_recent_issues 返回稳定零值', async (t) => {
   const context = await (createB5aApp as CreateB5aAppSeam)({ withAdmin: false });
   t.after(() => closeB5a(context));
-  const toolData = createB5aToolData({
+  const toolData = createMcpToolData({
     db: context.db,
     runtime: { lookupResource: () => null, firstEnabledKey: () => null },
   });
@@ -1057,7 +957,7 @@ function seedTvboxResourceRow(
 }
 
 function tvboxToolContext(context: B5aContext) {
-  const toolData = createB5aToolData({
+  const toolData = createMcpToolData({
     db: context.db,
     runtime: { lookupResource: () => null, firstEnabledKey: () => null },
   });

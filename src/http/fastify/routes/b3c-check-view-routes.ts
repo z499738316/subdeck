@@ -69,7 +69,9 @@ interface RouteReply {
 type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
 
 interface RouteConfig {
-  rateLimit: { max: number; windowMs: number; key: string };
+  rateLimit?: { max: number; windowMs: number; key: string };
+  ai?: boolean;
+  aiReason?: string;
 }
 
 interface CheckViewRoute {
@@ -187,6 +189,7 @@ async function handleTvboxPreview(
 
 const ROUTES: CheckViewRoute[] = [
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/subscription-checks/overview',
     schema: {
@@ -196,6 +199,7 @@ const ROUTES: CheckViewRoute[] = [
     handler: handleSubscriptionOverview,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/subscription-checks/:id',
     schema: {
@@ -206,6 +210,7 @@ const ROUTES: CheckViewRoute[] = [
     handler: handleSubscriptionDetail,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/book-source-checks',
     schema: {
@@ -215,6 +220,7 @@ const ROUTES: CheckViewRoute[] = [
     handler: handleBookSourceList,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/book-source-checks/estimate',
     schema: {
@@ -224,6 +230,7 @@ const ROUTES: CheckViewRoute[] = [
     handler: handleBookSourceEstimate,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/book-source-checks/aggregate-preview',
     schema: {
@@ -233,6 +240,7 @@ const ROUTES: CheckViewRoute[] = [
     handler: handleBookSourceAggregate,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/book-source-checks/:hash',
     schema: {
@@ -245,7 +253,11 @@ const ROUTES: CheckViewRoute[] = [
   {
     method: 'post',
     path: '/api/v1/book-source-checks/:hash/actions/check',
-    config: { rateLimit: SINGLE_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: SINGLE_LIMIT,
+    },
     schema: {
       params: API_SCHEMAS.BookSourceHashParams,
       querystring: EMPTY,
@@ -255,6 +267,7 @@ const ROUTES: CheckViewRoute[] = [
     handler: handleBookSourceSingle,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/tvbox-checks/summary',
     schema: { querystring: EMPTY, response: { 200: API_SCHEMAS.TvboxSummaryResponse } },
@@ -263,7 +276,11 @@ const ROUTES: CheckViewRoute[] = [
   {
     method: 'post',
     path: '/api/v1/tvbox/preview',
-    config: { rateLimit: PREVIEW_LIMIT },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: PREVIEW_LIMIT,
+    },
     schema: {
       querystring: EMPTY,
       body: API_SCHEMAS.TvboxPreviewRequest,

@@ -107,7 +107,7 @@ const CURRENT_DOCS = [
   'docs/architecture.md',
   'docs/coding-standards.md',
   'docs/usage.md',
-  'docs/ai-assistant-mcp.md',
+  'docs/ai-workbench-mcp.md',
   'docs/plugins.md',
 ];
 const CURRENT_ROLE_FILES = INTERNAL_ROOT
@@ -396,6 +396,8 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/resources/intervals.js',
   'src/modules/b3b/resources/key-change.js',
   'src/modules/b3b/resources/kind-info.js',
+  'src/modules/b3b/resources/context.ts',
+  'src/modules/b3b/resources/kind-info.ts',
   'src/modules/b3b/resources/live-parse.js',
   'src/modules/b3b/resources/normalize.js',
   'src/modules/b3b/resources/operations.js',
@@ -880,7 +882,7 @@ function assertB6aMigratedDirs() {
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
     dirTs('src/modules/b6a'),
-    'b6a 递归 .ts 必须恰为 25 个（顶层 18 + public 7）',
+    'b6a 递归 .ts 必须恰为 26 个（顶层 19 + public 7）',
   );
 }
 
@@ -1217,10 +1219,4 @@ test('src/server.js/scripts 无 createRequire / require(...) 旧懒加载', () =
     }
   }
   assert.deepEqual(hits, [], hits.join('\n'));
-});
-
-test('ai-assistant/result.js 不再包含旧 slug 懒加载兜底', () => {
-  const source = fs.readFileSync(path.join(root, 'src/modules/ai-assistant/result.ts'), 'utf8');
-  assert.doesNotMatch(source, /createRequire|legacySlugAccess|legacySlug\b/);
-  assert.match(source, /AI 结果数据未注入/);
 });

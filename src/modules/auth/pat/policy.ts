@@ -32,8 +32,9 @@ const ALL_METHODS: null = null;
  * 路由模板 → 受限方法集合；`ALL_METHODS` 表示该路由所有方法都仅 Cookie。
  * 模板按“路径形状”归一：参数名与 Fastify 正则约束（如 `:id(^[1-9]...$)`）
  * 都折叠为 `:param`，避免注册端参数名/约束差异导致漏判。
+ * 导出供 AI 暴露门禁/启动校验复用（形状归一只此一份，禁止另抄）。
  */
-function routeShape(url: unknown): string {
+export function routeShape(url: unknown): string {
   if (typeof url !== 'string') return '';
   return url.replace(/:[A-Za-z0-9_]+(?:\([^)]*\))?/g, ':param');
 }
@@ -61,8 +62,7 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/settings/backup/auto', ALL_METHODS],
       ['/api/v1/settings/backup/auto/status', ALL_METHODS],
       ['/api/v1/settings/backup/auto/run', ALL_METHODS],
-      // 所有 secrets reveal
-      ['/api/v1/settings/secrets/ai-key/reveal', ALL_METHODS],
+      // 所有 secrets reveal（批次 5：设置级全局揭示随旧助手下线删除；资源级保留）
       ['/api/v1/resources/:id/secrets/ai-key/reveal', ALL_METHODS],
       ['/api/v1/hosts/:id/secrets/token/reveal', ALL_METHODS],
       ['/api/v1/monitors/:id/secrets/target/reveal', ALL_METHODS],
@@ -87,8 +87,8 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       // 受保护链接：响应含现有访问密钥/订阅令牌（与 keys/:keyId/link 同口径）
       ['/api/v1/aggregates/:id/links', ALL_METHODS],
       ['/api/v1/subscriptions/:id/actions/create-link', ALL_METHODS],
-      // 会携带已存凭据出站的测试/体检端点（S-05：改上游地址 + 测试的外发通道）
-      ['/api/v1/settings/ai/test', ALL_METHODS],
+      // 会携带已存凭据出站的测试/体检端点（S-05：改上游地址 + 测试的外发通道；
+      // 批次 5：设置级 ai/test 随旧助手下线删除，工作台 config/test 在 Cookie-only 清单）
       ['/api/v1/ai/models/actions/test', ALL_METHODS],
       ['/api/v1/resources/:id/ai-upstream-keys/:keyId/actions/test', ALL_METHODS],
       ['/api/v1/notification-channels/actions/test', ALL_METHODS],
@@ -147,6 +147,33 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/extensions/plugins/:id/logs', ALL_METHODS],
       ['/api/v1/extensions/plugins/:id/logs/download', ALL_METHODS],
       ['/api/v1/extensions/plugins/:id/ui-token', ALL_METHODS],
+      // AI 工作台（Phase 1 批次 1）：本前缀只对管理员登录会话开放，所有 PAT（含
+      // readwrite）一律 403；子路径不继承，日后每条新路由在此逐条登记。
+      ['/api/v1/ai-workbench/capabilities', ALL_METHODS],
+      ['/api/v1/ai-workbench/knowledge/search', ALL_METHODS],
+      // AI 工作台（Phase 1 批次 2）：会话/消息（可创建运行）/运行/事件流/工具调用/
+      // 中止（可推进运行状态），全部逐条登记，子路径不继承。
+      ['/api/v1/ai-workbench/conversations', ALL_METHODS],
+      ['/api/v1/ai-workbench/conversations/:id', ALL_METHODS],
+      ['/api/v1/ai-workbench/conversations/:id/messages', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs/:id', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs/:id/events', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs/:id/tool-calls', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs/:id/stop', ALL_METHODS],
+      // AI 工作台（Phase 1 批次 3）：提案（可推进提案状态并触发写执行）/能力覆盖（可重新启用能力）
+      // 全部逐条登记，子路径不继承。
+      ['/api/v1/ai-workbench/proposals', ALL_METHODS],
+      ['/api/v1/ai-workbench/proposals/:id', ALL_METHODS],
+      ['/api/v1/ai-workbench/proposals/:id/approve', ALL_METHODS],
+      ['/api/v1/ai-workbench/proposals/:id/reject', ALL_METHODS],
+      ['/api/v1/ai-workbench/proposals/:id/cancel', ALL_METHODS],
+      ['/api/v1/ai-workbench/capabilities/:toolName', ALL_METHODS],
+      // AI 工作台（Phase 1 批次 4）：配置读写与连通测试（可改上游地址并携带已存密钥
+      // 出站，T23-01/02）与角色名单（工作台自身管理面，T23-03），逐条登记，子路径不继承。
+      ['/api/v1/ai-workbench/config', ALL_METHODS],
+      ['/api/v1/ai-workbench/config/test', ALL_METHODS],
+      ['/api/v1/ai-workbench/roles', ALL_METHODS],
     ] as Array<[string, Set<string> | null]>
   ).map(([url, methods]) => [routeShape(url), methods]),
 );

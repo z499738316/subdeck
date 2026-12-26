@@ -1,7 +1,36 @@
 /*
  * 3.0-B4 维护窗口管理契约（纯常量）。
  * 范围只含类型、监控 id 数组与分组名；备注仅管理端可见。
+ * 首批 AI 能力声明常量在本文件导出，契约条目与路由 config 共用同一份。
  */
+import { writeDecl } from './ai-workbench-write-decls.js';
+
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+} from '../../../modules/ai-workbench/tools/schemas.js';
+
+const READ_ONLY_REASON = '只读业务查询：不含凭据与出站地址，出参经白名单投影后开放';
+
+type AiCapability = {
+  tool: string;
+  description: string;
+  risk: 'read';
+  inputSchema: Record<string, unknown>;
+};
+type AiDeclEntry = { ai: AiCapability; aiReason: string };
+export const MAINTENANCE_AI_DECLS: Record<'maintenanceList', AiDeclEntry> = {
+  maintenanceList: {
+    ai: {
+      tool: 'list_maintenance_windows',
+      description: TOOL_DESCRIPTIONS.list_maintenance_windows,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.list_maintenance_windows,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+};
+
 const ID_PARAMS = {
   type: 'object',
   additionalProperties: false,
@@ -122,6 +151,13 @@ export const B4_MAINTENANCE_END_BODY = {
 const COMMON_ERRORS = [401, 403, 405, 413, 415, 422, 500];
 const BASE = '/api/v1/monitor-maintenance-windows';
 
+type RouteContractAi = {
+  tool: string;
+  description: string;
+  risk: string;
+  inputSchema?: Record<string, unknown>;
+};
+
 type RouteContract = {
   method: string;
   path: string;
@@ -132,6 +168,8 @@ type RouteContract = {
   body?: string;
   success: { status: number; schema?: string | null; contentType?: string };
   errors: number[];
+  ai?: boolean | RouteContractAi;
+  aiReason?: string;
 };
 
 export const SCHEMAS = {
@@ -150,6 +188,8 @@ export const ROUTES: RouteContract[] = [
     method: 'GET',
     path: BASE,
     operationId: 'maintenanceList',
+    ai: MAINTENANCE_AI_DECLS.maintenanceList.ai,
+    aiReason: MAINTENANCE_AI_DECLS.maintenanceList.aiReason,
     summary: '维护窗口列表',
     query: 'EmptyQuery',
     success: { status: 200, schema: 'B4MaintenanceListResponse' },
@@ -159,6 +199,8 @@ export const ROUTES: RouteContract[] = [
     method: 'POST',
     path: BASE,
     operationId: 'maintenanceCreate',
+    ai: writeDecl('maintenanceCreate').ai,
+    aiReason: writeDecl('maintenanceCreate').aiReason,
     summary: '创建维护窗口',
     query: 'EmptyQuery',
     body: 'B4MaintenanceCreate',
@@ -169,6 +211,8 @@ export const ROUTES: RouteContract[] = [
     method: 'PUT',
     path: `${BASE}/:id`,
     operationId: 'maintenanceUpdate',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '编辑维护窗口',
     query: 'EmptyQuery',
     params: 'B4MaintenanceIdParams',
@@ -180,6 +224,8 @@ export const ROUTES: RouteContract[] = [
     method: 'POST',
     path: `${BASE}/:id/actions/end`,
     operationId: 'maintenanceEnd',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '提前结束维护窗口（confirmTitle）',
     query: 'EmptyQuery',
     params: 'B4MaintenanceIdParams',
@@ -191,6 +237,8 @@ export const ROUTES: RouteContract[] = [
     method: 'DELETE',
     path: `${BASE}/:id`,
     operationId: 'maintenanceDelete',
+    ai: false,
+    aiReason: '业务接口：是否开放给 AI 工作台另行评估',
     summary: '删除维护窗口（confirmTitle）',
     query: 'B4MaintenanceDeleteQuery',
     params: 'B4MaintenanceIdParams',

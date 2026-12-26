@@ -7,7 +7,7 @@ import { RULE_TYPES } from '../../legado/rules/index.js';
 import { BEHAVIORS, FORMATS } from '../../b3b/resources/constants.js';
 import { LIVE_PROPERTIES, SITE_PROPERTIES } from './shared.js';
 
-/** 新建资源白名单（工具与 Legacy 回退统一）；ai_model 由 AI 助手固定拒绝。 */
+/** 新建资源白名单（工具统一口径）；ai_model 由工具固定拒绝。 */
 export const NEW_RESOURCE_KINDS: readonly string[] = [
   'rules',
   'tvbox_json',
@@ -15,7 +15,7 @@ export const NEW_RESOURCE_KINDS: readonly string[] = [
   'opml',
   'raw',
 ];
-export const AI_MODEL_CREATE_DENIED = 'AI 助手不能创建 AI 模型资源';
+export const AI_MODEL_CREATE_DENIED = 'AI 模型资源不能经此工具创建';
 export const NEW_RESOURCE_KIND_ERROR =
   'kind 必须是 rules、tvbox_json、legado_book_source、opml 或 raw';
 

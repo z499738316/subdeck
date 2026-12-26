@@ -1,7 +1,9 @@
 /* B3b resources 路由（列表/CRUD/导入/规则预览/同步/TVBox）；注册表在顶层。 */
 import { assertIfMatch } from '../../../modules/b3b/etag.js';
+import { writeDecl } from '../contracts/ai-workbench-write-decls.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/resources-contracts.js';
+import { RESOURCES_AI_DECLS } from '../contracts/resources-routes-contracts.js';
 import { RUNTIME_ID_PARAMS } from '../contracts/runtime-params.js';
 import {
   adminUsername,
@@ -105,6 +107,7 @@ interface ResourceServiceLike {
     pagination: unknown;
     summary: unknown;
   };
+  rulesAudit(id: unknown): unknown;
   previewRuleFormat(query: Record<string, unknown>): unknown;
   availability(id: number, query: Record<string, unknown>): unknown;
   listVersions(
@@ -371,6 +374,14 @@ function handleValidation(context: RouteContext, request: RouteRequest, reply: R
   });
 }
 
+// 批次 6（01 §4.1 #1）：规则审计（analyze_mihomo_rules 只读能力的源端点）。
+function handleRulesAudit(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
+  return reply.send({
+    data: context.b3b.resources.rulesAudit(request.query?.resourceId),
+  });
+}
+
 function handleRuleFormat(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b3b.resources.previewRuleFormat(request.query || {}));
 }
@@ -390,12 +401,21 @@ function handleAvailability(context: RouteContext, request: RouteRequest, reply:
 
 const RESOURCE_ROUTES: ResourceRoute[] = [
   {
+    config: {
+      ai: RESOURCES_AI_DECLS.resourcesList.ai,
+      aiReason: RESOURCES_AI_DECLS.resourcesList.aiReason,
+    },
     method: 'get',
     path: '/api/v1/resources',
     schema: { querystring: S.ResourcesListQuery, response: { 200: S.ResourceListResponse } },
     handler: handleList,
   },
   {
+    // 批次 5（AC-01 / 裁决 5）：登记为只读能力 validate_resource——声明与工具表同源。
+    config: {
+      ai: RESOURCES_AI_DECLS.resourcesValidation.ai,
+      aiReason: RESOURCES_AI_DECLS.resourcesValidation.aiReason,
+    },
     method: 'get',
     path: '/api/v1/resources/validation',
     schema: {
@@ -405,6 +425,24 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
     handler: handleValidation,
   },
   {
+    // 批次 6（01 §4.1 #1）：登记为只读能力 analyze_mihomo_rules——声明与工具表同源。
+    config: {
+      ai: RESOURCES_AI_DECLS.resourcesRulesAudit.ai,
+      aiReason: RESOURCES_AI_DECLS.resourcesRulesAudit.aiReason,
+    },
+    method: 'get',
+    path: '/api/v1/resources/rules-audit',
+    schema: {
+      querystring: S.ResourceRulesAuditQuery,
+      response: { 200: S.ResourceRulesAuditResponse },
+    },
+    handler: handleRulesAudit,
+  },
+  {
+    config: {
+      ai: writeDecl('resourcesCreate').ai,
+      aiReason: writeDecl('resourcesCreate').aiReason,
+    },
     method: 'post',
     path: '/api/v1/resources',
     schema: {
@@ -417,7 +455,11 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
   {
     method: 'post',
     path: '/api/v1/resources/import',
-    config: { rateLimit: RATE_IMPORT },
+    config: {
+      ai: false,
+      aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+      rateLimit: RATE_IMPORT,
+    },
     schema: {
       querystring: EMPTY,
       body: S.ResourceImportRequest,
@@ -426,6 +468,7 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
     handler: handleImport,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'get',
     path: '/api/v1/rule-formats/preview',
     schema: {
@@ -435,6 +478,10 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
     handler: handleRuleFormat,
   },
   {
+    config: {
+      ai: RESOURCES_AI_DECLS.resourcesGet.ai,
+      aiReason: RESOURCES_AI_DECLS.resourcesGet.aiReason,
+    },
     method: 'get',
     path: '/api/v1/resources/:id',
     schema: {
@@ -445,6 +492,10 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
     handler: handleGet,
   },
   {
+    config: {
+      ai: writeDecl('resourcesUpdate').ai,
+      aiReason: writeDecl('resourcesUpdate').aiReason,
+    },
     method: 'put',
     path: '/api/v1/resources/:id',
     schema: {
@@ -456,12 +507,17 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
     handler: handleUpdate,
   },
   {
+    config: {
+      ai: writeDecl('resourcesDelete').ai,
+      aiReason: writeDecl('resourcesDelete').aiReason,
+    },
     method: 'delete',
     path: '/api/v1/resources/:id',
     schema: { querystring: EMPTY, params: RUNTIME_ID_PARAMS },
     handler: handleDelete,
   },
   {
+    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
     method: 'post',
     path: '/api/v1/resources/:id/duplicate',
     schema: {
@@ -473,6 +529,7 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
     handler: handleDuplicate,
   },
   {
+    config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
     method: 'get',
     path: '/api/v1/resources/:id/availability',
     schema: {
@@ -485,7 +542,11 @@ const RESOURCE_ROUTES: ResourceRoute[] = [
   {
     method: 'post',
     path: '/api/v1/resources/:id/actions/sync',
-    config: { rateLimit: RATE_SYNC },
+    config: {
+      ai: false,
+      aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+      rateLimit: RATE_SYNC,
+    },
     schema: {
       querystring: EMPTY,
       params: RUNTIME_ID_PARAMS,

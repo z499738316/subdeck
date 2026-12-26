@@ -10,15 +10,12 @@ const THINKING_MODES = ['', 'off', 'passthrough'];
 export const SETTINGS_VIEW = {
   type: 'object',
   required: [
-    'aiBaseUrl',
-    'aiModel',
-    'aiApiKeySet',
-    'aiApiKeyMask',
     'aiThinkingOverride',
     'aiThinkingMode',
     'aiThinkingMinMaxTokens',
     'aiBudgetEnforcement',
     'logRetentionDays',
+    'aiWorkbenchRetentionDays',
     'publicBaseUrl',
     'icpNumber',
     'policeNumber',
@@ -37,15 +34,12 @@ export const SETTINGS_VIEW = {
   ],
   additionalProperties: false,
   properties: {
-    aiBaseUrl: { type: 'string' },
-    aiModel: { type: 'string' },
-    aiApiKeySet: { type: 'boolean' },
-    aiApiKeyMask: { type: 'string' },
     aiThinkingOverride: { type: 'string', enum: THINKING_OVERRIDES },
     aiThinkingMode: { type: 'string', enum: THINKING_MODES },
     aiThinkingMinMaxTokens: { type: 'string' },
     aiBudgetEnforcement: { type: 'boolean' },
     logRetentionDays: { type: 'string' },
+    aiWorkbenchRetentionDays: { type: 'integer' },
     publicBaseUrl: { type: 'string' },
     icpNumber: { type: 'string' },
     policeNumber: { type: 'string' },
@@ -97,8 +91,6 @@ export const SETTINGS_UPDATE = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    aiBaseUrl: { type: 'string', maxLength: 500 },
-    aiModel: { type: 'string', maxLength: 200 },
     publicBaseUrl: { type: 'string', maxLength: 500 },
     icpNumber: { type: 'string', maxLength: 64 },
     policeNumber: { type: 'string', maxLength: 64 },
@@ -106,6 +98,7 @@ export const SETTINGS_UPDATE = {
     aiThinkingMode: { type: 'string', enum: THINKING_MODES },
     aiThinkingMinMaxTokens: { type: 'string', maxLength: 16, pattern: '^$|^\\d+$' },
     logRetentionDays: { type: 'string', maxLength: 3, pattern: '^$|^\\d+$' },
+    aiWorkbenchRetentionDays: { type: 'integer' },
     autoEnabled: { type: 'boolean' },
     intervalHours: { type: 'integer', enum: [6, 12, 24] },
     flowThreshold: { type: 'integer', minimum: 50, maximum: 95 },
@@ -116,24 +109,9 @@ export const SETTINGS_UPDATE = {
     bookSourceCheckAutoEnabled: { type: 'boolean' },
     aiBudgetEnforcement: { type: 'boolean' },
     bookSourceCheckIntervalHours: { type: 'integer', enum: [24, 72, 168] },
-    aiApiKey: { type: 'string', maxLength: 4096 },
     versionRetentionCount: { type: 'integer', minimum: 10, maximum: 200 },
     versionRetentionDays: { type: 'integer', minimum: 30, maximum: 365 },
     speedtestTarget: { type: 'string', maxLength: 2000 },
-  },
-};
-
-export const AI_KEY_REVEAL_RESPONSE = {
-  type: 'object',
-  required: ['data'],
-  additionalProperties: false,
-  properties: {
-    data: {
-      type: 'object',
-      required: ['apiKey'],
-      additionalProperties: false,
-      properties: { apiKey: { type: 'string' } },
-    },
   },
 };
 
@@ -160,24 +138,6 @@ export const PASSWORD_UPDATE_RESPONSE = {
       properties: {
         username: { type: 'string' },
         passwordChanged: { type: 'boolean' },
-      },
-    },
-  },
-};
-
-export const AI_TEST_RESPONSE = {
-  type: 'object',
-  required: ['data'],
-  additionalProperties: false,
-  properties: {
-    data: {
-      type: 'object',
-      required: ['ok', 'model', 'latencyMs'],
-      additionalProperties: false,
-      properties: {
-        ok: { const: true },
-        model: { type: 'string', maxLength: 120 },
-        latencyMs: { type: 'number', minimum: 0 },
       },
     },
   },

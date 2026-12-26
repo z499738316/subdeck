@@ -248,7 +248,7 @@ describe('AppShell 菜单内容', () => {
     const sidebar = screen.getByTestId('shell-sidebar');
     expect(screen.getByTestId('sidebar-resources')).toHaveTextContent('资源');
     expect(screen.getByTestId('sidebar-aggregates')).toHaveTextContent('聚合');
-    for (const label of ['资源与聚合', 'AI', '助手', '运行', '扩展', '系统', '设置']) {
+    for (const label of ['资源与聚合', 'AI', '工作台', '运行', '扩展', '系统', '设置']) {
       expect(sidebar).toHaveTextContent(label);
     }
     // 2026-11-30 界面批：每项只留名称，说明小字全部去掉。

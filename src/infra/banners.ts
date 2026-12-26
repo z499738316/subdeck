@@ -22,7 +22,7 @@ export function logBanner(port: unknown, ai: AiStatus, isSubStoreConfigured: () 
   console.log(`  Sub-Deck v${VERSION} 已启动`);
   console.log(`  访问地址: http://localhost:${port}`);
   console.log(`  数据目录: ${DATA_DIR}`);
-  console.log(`  AI 助手: ${ai.apiKey ? `已配置（${ai.model || '未设置模型'}）` : '未配置'}`);
+  console.log(`  AI 工作台: ${ai.apiKey ? `已配置（${ai.model || '未设置模型'}）` : '未配置'}`);
   if (isSubStoreConfigured()) {
     console.log(`  订阅引擎: ${getEmbeddedSubStoreStatus().running ? '容器内运行' : '外部连接'}`);
   } else {

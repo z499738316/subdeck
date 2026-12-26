@@ -23,8 +23,8 @@ interface SettingsFieldError {
 }
 
 export const WRITABLE_FIELDS = Object.freeze([
-  'aiBaseUrl',
-  'aiModel',
+  // 批次 5：模型三键（aiBaseUrl/aiModel/aiApiKey）从通用更新白名单移除——
+  // 唯一写入口是工作台配置端点的专用内部方法（T24-03，带旧键 → 「不支持的字段」）。
   'publicBaseUrl',
   'icpNumber',
   'policeNumber',
@@ -42,38 +42,13 @@ export const WRITABLE_FIELDS = Object.freeze([
   'bookSourceCheckAutoEnabled',
   'aiBudgetEnforcement',
   'bookSourceCheckIntervalHours',
-  'aiApiKey',
   'speedtestTarget',
   'versionRetentionCount',
   'versionRetentionDays',
+  'aiWorkbenchRetentionDays',
 ]);
 
 const RETENTION_FIELDS = new Set(['versionRetentionCount', 'versionRetentionDays']);
-const AI_BASE_URL_MAX = 500;
-
-/**
- * AI 上游地址：只允许 http(s)、禁止 userinfo/空白/非法端口；空串表示回落默认值。
- * 回环/私网目标按产品设计保留（本机 Ollama 等内网 AI 上游），残余在 03 登记。
- */
-function isValidAiBaseUrl(value: string): boolean {
-  if (value === '') return true;
-  if (value.length > AI_BASE_URL_MAX || /\s/.test(value)) return false;
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-  if (url.username || url.password) return false;
-  if (!url.hostname) return false;
-  if (url.port) {
-    const port = Number(url.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
-  }
-  return true;
-}
-
 function fieldError(path: string, message: string): SettingsFieldError {
   return { path: `body.${path}`, message };
 }
@@ -96,21 +71,6 @@ function validateStringFields(
   fail: (error: SettingsFieldError) => void,
   has: (key: string) => boolean,
 ) {
-  if (has('aiBaseUrl')) {
-    if (typeof body.aiBaseUrl !== 'string') {
-      fail(typeError('aiBaseUrl', '字符串'));
-    } else if (!isValidAiBaseUrl(body.aiBaseUrl)) {
-      fail(
-        fieldError('aiBaseUrl', 'AI 接口地址必须是 http(s) 地址，不能包含账号密码、空白或非法端口'),
-      );
-    } else {
-      mapped.aiBaseUrl = body.aiBaseUrl;
-    }
-  }
-  if (has('aiModel')) {
-    if (typeof body.aiModel !== 'string') fail(typeError('aiModel', '字符串'));
-    else mapped.aiModel = body.aiModel;
-  }
   if (has('speedtestTarget')) {
     const value = String(body.speedtestTarget ?? '').trim();
     if (value && !/^https:\/\//i.test(value)) {
@@ -228,10 +188,6 @@ function validateSecretAndRetention(
   fail: (error: SettingsFieldError) => void,
   has: (key: string) => boolean,
 ) {
-  if (has('aiApiKey')) {
-    if (typeof body.aiApiKey !== 'string') fail(typeError('aiApiKey', '字符串'));
-    else mapped.aiApiKey = body.aiApiKey;
-  }
   if (has('versionRetentionCount')) {
     const value = parseRetentionValue(
       body.versionRetentionCount,
@@ -259,6 +215,11 @@ function validateSecretAndRetention(
         rangeError('versionRetentionDays', VERSION_RETENTION_DAYS_MIN, VERSION_RETENTION_DAYS_MAX),
       );
     } else mapped.versionRetentionDays = value;
+  }
+  if (has('aiWorkbenchRetentionDays')) {
+    // 批次 4：AI 工作台保留期。此处只透传原值（白名单防「不支持的字段」误报），
+    // 越界/非法由写入层静默忽略不改库（T21-01：读取侧回落默认，绝不解释为 0）。
+    mapped.aiWorkbenchRetentionDays = body.aiWorkbenchRetentionDays;
   }
 }
 

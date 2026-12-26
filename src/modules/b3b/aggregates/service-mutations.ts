@@ -125,9 +125,25 @@ function validateBudget(input: BudgetInput) {
  * A14 只改 config.budget：读当前 revision 后做字段级条件 UPDATE（JSON 原子更新），
  * 不再整份 config 读-改-写，也不在 CAS 失败后用旧快照重试覆盖其他配置。
  */
-function writeBudget(ctx: MutationContext, id: unknown, budgetValue: unknown): boolean {
+function writeBudget(
+  ctx: MutationContext,
+  id: unknown,
+  budgetValue: unknown,
+  expectedRevision?: unknown,
+): boolean {
   const now = new Date(ctx.clock()).toISOString();
   const hasBudget = budgetHasConfig(budgetValue);
+  // 调用方传入 expectedRevision（提案执行链）时：直接以该 revision 做 CAS、冲突不重试（T13-04）。
+  if (expectedRevision !== undefined && expectedRevision !== null) {
+    const result = ctx.repository.updateBudgetCas(
+      id,
+      expectedRevision,
+      budgetValue,
+      hasBudget,
+      now,
+    );
+    return Number(result.changes || 0) === 1;
+  }
   let current = ctx.repository.findRowById(id);
   if (!current) return false;
   let result = ctx.repository.updateBudgetCas(id, current.revision, budgetValue, hasBudget, now);
@@ -140,11 +156,16 @@ function writeBudget(ctx: MutationContext, id: unknown, budgetValue: unknown): b
   return Number(result.changes || 0) === 1;
 }
 
-function aiBudgetUpdate(ctx: MutationContext, id: unknown, input: BudgetInput = {}) {
+function aiBudgetUpdate(
+  ctx: MutationContext,
+  id: unknown,
+  input: BudgetInput = {},
+  expectedRevision?: unknown,
+) {
   const aggregate = ctx.requireInternal(id);
   requireAi(aggregate);
   const value = validateBudget(input);
-  if (!writeBudget(ctx, id, value)) {
+  if (!writeBudget(ctx, id, value, expectedRevision)) {
     return {
       conflict: true,
       currentRevision: Number(ctx.repository.findRowById(id)?.revision || 0),
@@ -211,7 +232,8 @@ export function createAggregateMutationService({
   const ctx: MutationContext = { db, repository, views, clock, requireInternal };
   return {
     aiBudgetGet: (...args: [id: unknown]) => aiBudgetGet(ctx, ...args),
-    aiBudgetUpdate: (...args: [id: unknown, input?: BudgetInput]) => aiBudgetUpdate(ctx, ...args),
+    aiBudgetUpdate: (...args: [id: unknown, input?: BudgetInput, expectedRevision?: unknown]) =>
+      aiBudgetUpdate(ctx, ...args),
     setEnabled: (...args: [id: unknown, enabled: unknown, expectedRevision: unknown]) =>
       setEnabled(ctx, ...args),
     clearContentCache: (...args: [id: unknown]) => clearContentCache(ctx, ...args),

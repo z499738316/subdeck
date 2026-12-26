@@ -27,7 +27,7 @@ const MODULE_LABELS: Record<string, string> = {
   resources: '资源',
   aggregates: '聚合',
   subscriptions: '订阅',
-  ai: 'AI 网关与 AI 助手',
+  ai: 'AI 网关',
   mcp: 'MCP',
   hosts: '主机监控',
   monitors: '服务监控',

@@ -180,7 +180,7 @@ function syncExistingOf(row: ResourceRow): NormalizeExistingLike {
   };
 }
 
-function defaultNormalizeDeps(db: PlatformDatabase): NormalizeDeps {
+export function defaultNormalizeDeps(db: PlatformDatabase): NormalizeDeps {
   return buildNormalizeDeps({
     db,
     normalizeAiModelConfig,

@@ -16,7 +16,10 @@
       "012",
       "013",
       "014",
-      "015"
+      "015",
+      "016",
+      "017",
+      "018"
     ],
     "files": [
       "001_baseline_3_0.sql",
@@ -33,13 +36,16 @@
       "012_drop_l1_plugins.sql",
       "013_plugin_display_name.sql",
       "014_ai_target_mappings.sql",
-      "015_subscription_speedtest.sql"
+      "015_subscription_speedtest.sql",
+      "016_ai_workbench_capabilities.sql",
+      "017_ai_workbench_runtime.sql",
+      "018_ai_workbench_proposals_knowledge.sql"
     ],
-    "count": 15,
-    "latest": "015"
+    "count": 18,
+    "latest": "018"
   },
   "tables": {
-    "fullChainCount": 60,
+    "fullChainCount": 68,
     "fullChain": [
       "access_logs",
       "aggregate_access_keys",
@@ -50,6 +56,14 @@
       "ai_request_samples",
       "ai_upstream_keys",
       "ai_usage_counters",
+      "ai_workbench_agents",
+      "ai_workbench_capabilities",
+      "ai_workbench_conversations",
+      "ai_workbench_knowledge_chunks",
+      "ai_workbench_messages",
+      "ai_workbench_proposals",
+      "ai_workbench_run_events",
+      "ai_workbench_runs",
       "app_meta",
       "audit_logs",
       "auth_sessions",
@@ -117,7 +131,10 @@
       "012": 59,
       "013": 59,
       "014": 59,
-      "015": 60
+      "015": 60,
+      "016": 61,
+      "017": 66,
+      "018": 68
     },
     "columns": {
       "access_logs": 23,
@@ -129,6 +146,14 @@
       "ai_request_samples": 33,
       "ai_upstream_keys": 13,
       "ai_usage_counters": 18,
+      "ai_workbench_agents": 11,
+      "ai_workbench_capabilities": 17,
+      "ai_workbench_conversations": 7,
+      "ai_workbench_knowledge_chunks": 9,
+      "ai_workbench_messages": 9,
+      "ai_workbench_proposals": 36,
+      "ai_workbench_run_events": 6,
+      "ai_workbench_runs": 25,
       "app_meta": 3,
       "audit_logs": 11,
       "auth_sessions": 6,
@@ -183,13 +208,13 @@
     }
   },
   "routes": {
-    "apiRoutes": 226,
-    "openapiOperations": 226,
-    "openapiPaths": 175,
+    "apiRoutes": 247,
+    "openapiOperations": 247,
+    "openapiPaths": 193,
     "subsets": {
       "b3b": {
-        "operations": 69,
-        "paths": 52
+        "operations": 70,
+        "paths": 53
       },
       "b3c": {
         "operations": 19,
@@ -208,7 +233,42 @@
         "paths": 17
       }
     },
-    "hostApiPermissions": 11
+    "hostApiPermissions": 11,
+    "aiCapabilityOperations": [
+      "DELETE /api/v1/aggregates/{id}",
+      "DELETE /api/v1/resources/{id}",
+      "DELETE /api/v1/subscriptions/{id}",
+      "GET /api/v1/aggregates",
+      "GET /api/v1/aggregates/{id}",
+      "GET /api/v1/ai-workbench/knowledge/search",
+      "GET /api/v1/ai/usage",
+      "GET /api/v1/check-runs",
+      "GET /api/v1/hosts",
+      "GET /api/v1/logs/access/summary",
+      "GET /api/v1/logs/access/{id}/attribution",
+      "GET /api/v1/logs/audit",
+      "GET /api/v1/monitor-maintenance-windows",
+      "GET /api/v1/monitors",
+      "GET /api/v1/resources",
+      "GET /api/v1/resources/rules-audit",
+      "GET /api/v1/resources/validation",
+      "GET /api/v1/resources/{id}",
+      "GET /api/v1/stats/traffic",
+      "GET /api/v1/status-page-events",
+      "GET /api/v1/subscriptions/overview",
+      "GET /api/v1/subscriptions/{id}",
+      "POST /api/v1/monitor-maintenance-windows",
+      "POST /api/v1/monitors",
+      "POST /api/v1/resources",
+      "POST /api/v1/status-page-events",
+      "PUT /api/v1/aggregates/{id}/ai-budget",
+      "PUT /api/v1/aggregates/{id}/enabled",
+      "PUT /api/v1/monitors/{id}",
+      "PUT /api/v1/monitors/{id}/enabled",
+      "PUT /api/v1/resources/{id}",
+      "PUT /api/v1/subscriptions/{id}",
+      "PUT /api/v1/subscriptions/{id}/enabled"
+    ]
   },
   "dirs": {
     "e2e": {
@@ -312,13 +372,13 @@
       "js": 0
     },
     "src": {
-      "ts": 896,
+      "ts": 966,
       "topTs": 0,
       "js": 0
     },
     "src/composition": {
-      "ts": 9,
-      "topTs": 9,
+      "ts": 13,
+      "topTs": 13,
       "js": 0
     },
     "src/entry": {
@@ -327,23 +387,23 @@
       "js": 0
     },
     "src/http": {
-      "ts": 122,
+      "ts": 129,
       "topTs": 0,
       "js": 0
     },
     "src/http/fastify": {
-      "ts": 122,
+      "ts": 129,
       "topTs": 22,
       "js": 0
     },
     "src/http/fastify/contracts": {
-      "ts": 54,
-      "topTs": 54,
+      "ts": 57,
+      "topTs": 57,
       "js": 0
     },
     "src/http/fastify/routes": {
-      "ts": 46,
-      "topTs": 46,
+      "ts": 50,
+      "topTs": 50,
       "js": 0
     },
     "src/infra": {
@@ -352,17 +412,12 @@
       "js": 0
     },
     "src/modules": {
-      "ts": 652,
+      "ts": 710,
       "topTs": 0,
       "js": 0
     },
-    "src/modules/ai-assistant": {
-      "ts": 8,
-      "topTs": 8,
-      "js": 0
-    },
     "src/modules/ai-gateway": {
-      "ts": 65,
+      "ts": 66,
       "topTs": 13,
       "js": 0
     },
@@ -422,8 +477,8 @@
       "js": 0
     },
     "src/modules/ai-gateway/usage": {
-      "ts": 4,
-      "topTs": 4,
+      "ts": 5,
+      "topTs": 5,
       "js": 0
     },
     "src/modules/ai-tools": {
@@ -444,6 +499,36 @@
     "src/modules/ai-tools/tools/check": {
       "ts": 7,
       "topTs": 7,
+      "js": 0
+    },
+    "src/modules/ai-workbench": {
+      "ts": 66,
+      "topTs": 8,
+      "js": 0
+    },
+    "src/modules/ai-workbench/config": {
+      "ts": 1,
+      "topTs": 1,
+      "js": 0
+    },
+    "src/modules/ai-workbench/knowledge": {
+      "ts": 2,
+      "topTs": 2,
+      "js": 0
+    },
+    "src/modules/ai-workbench/proposals": {
+      "ts": 18,
+      "topTs": 18,
+      "js": 0
+    },
+    "src/modules/ai-workbench/runtime": {
+      "ts": 21,
+      "topTs": 21,
+      "js": 0
+    },
+    "src/modules/ai-workbench/tools": {
+      "ts": 16,
+      "topTs": 16,
       "js": 0
     },
     "src/modules/audit-detail": {
@@ -472,7 +557,7 @@
       "js": 0
     },
     "src/modules/b3b": {
-      "ts": 152,
+      "ts": 151,
       "topTs": 8,
       "js": 0
     },
@@ -532,8 +617,8 @@
       "js": 0
     },
     "src/modules/b3b/resources": {
-      "ts": 49,
-      "topTs": 26,
+      "ts": 48,
+      "topTs": 25,
       "js": 0
     },
     "src/modules/b3b/resources/ai-config": {
@@ -642,13 +727,8 @@
       "js": 0
     },
     "src/modules/b5a": {
-      "ts": 10,
+      "ts": 8,
       "topTs": 0,
-      "js": 0
-    },
-    "src/modules/b5a/ai-chat": {
-      "ts": 2,
-      "topTs": 2,
       "js": 0
     },
     "src/modules/b5a/gateway": {
@@ -657,13 +737,13 @@
       "js": 0
     },
     "src/modules/b5b": {
-      "ts": 52,
+      "ts": 53,
       "topTs": 0,
       "js": 0
     },
     "src/modules/b5b/mcp": {
-      "ts": 52,
-      "topTs": 26,
+      "ts": 53,
+      "topTs": 27,
       "js": 0
     },
     "src/modules/b5b/mcp/gateway": {
@@ -677,8 +757,8 @@
       "js": 0
     },
     "src/modules/b6a": {
-      "ts": 25,
-      "topTs": 18,
+      "ts": 26,
+      "topTs": 19,
       "js": 0
     },
     "src/modules/b6a/public": {
@@ -892,13 +972,13 @@
       "js": 0
     },
     "src/shared": {
-      "ts": 75,
+      "ts": 76,
       "topTs": 35,
       "js": 0
     },
     "src/shared/ai": {
-      "ts": 40,
-      "topTs": 9,
+      "ts": 41,
+      "topTs": 10,
       "js": 0
     },
     "src/shared/ai/holidays": {
@@ -922,8 +1002,8 @@
       "js": 0
     },
     "test": {
-      "ts": 554,
-      "topTs": 498,
+      "ts": 571,
+      "topTs": 515,
       "js": 0
     },
     "test/fixtures": {
@@ -952,8 +1032,8 @@
       "js": 0
     },
     "web/src": {
-      "ts": 434,
-      "topTs": 1,
+      "ts": 441,
+      "topTs": 2,
       "js": 0
     },
     "web/src/app": {
@@ -982,13 +1062,13 @@
       "js": 0
     },
     "web/src/lib": {
-      "ts": 61,
+      "ts": 63,
       "topTs": 44,
       "js": 0
     },
     "web/src/lib/api": {
-      "ts": 16,
-      "topTs": 16,
+      "ts": 18,
+      "topTs": 18,
       "js": 0
     },
     "web/src/lib/contracts": {
@@ -997,7 +1077,7 @@
       "js": 0
     },
     "web/src/pages": {
-      "ts": 329,
+      "ts": 333,
       "topTs": 0,
       "js": 0
     },
@@ -1011,9 +1091,9 @@
       "topTs": 5,
       "js": 0
     },
-    "web/src/pages/ai": {
-      "ts": 10,
-      "topTs": 10,
+    "web/src/pages/ai-workbench": {
+      "ts": 13,
+      "topTs": 13,
       "js": 0
     },
     "web/src/pages/login": {
@@ -1127,7 +1207,7 @@
       "js": 0
     },
     "web/src/pages/settings": {
-      "ts": 32,
+      "ts": 33,
       "topTs": 4,
       "js": 0
     },
@@ -1139,6 +1219,11 @@
     "web/src/pages/settings/ai-billing": {
       "ts": 5,
       "topTs": 5,
+      "js": 0
+    },
+    "web/src/pages/settings/ai-workbench": {
+      "ts": 1,
+      "topTs": 1,
       "js": 0
     },
     "web/src/pages/settings/appearance": {
@@ -1174,21 +1259,21 @@
   },
   "counts": {
     "gateDevSteps": 15,
-    "testTestFiles": 498,
-    "testTopTsFiles": 498,
+    "testTestFiles": 515,
+    "testTopTsFiles": 515,
     "testHelpersTs": 52,
     "testFixturesTs": 4
   },
   "tests": {
     "groups": {
-      "c": 9,
+      "c": 11,
       "d": 10,
       "e": 3,
-      "f": 133,
+      "f": 132,
       "g": 3,
       "h": 2,
       "l": 11,
-      "m": 35,
+      "m": 38,
       "n": 15,
       "o": 9,
       "p": 69,
@@ -1199,7 +1284,7 @@
       "v": 13,
       "w": 14
     },
-    "migrated": 495,
-    "bPrefix": 47
+    "migrated": 512,
+    "bPrefix": 46
   }
 }
