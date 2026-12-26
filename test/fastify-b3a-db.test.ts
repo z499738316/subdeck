@@ -1,53 +1,16 @@
 /*
- * B3a-AC-08：3.0 临时库（空 baseline + 2.10.2 夹具迁移）数据适配验证。
+ * B3a-AC-08：3.0 临时库（空 baseline）数据适配验证（2.10.2 夹具迁移用例随迁移 CLI 移除）。
  * 不读写仓库 data/ 与生产库/key；迁移源 SHA 不变；临时目录全部清理。
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
-import { decryptCiphertext } from '../src/platform/crypto.js';
-import { buildApp } from '../src/composition/fastify-app.js';
 import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MIGRATE_CLI = path.join(REPO_ROOT, 'dist/scripts/migrate-2.10.2-to-3.0.js');
 const LEGACY_TABLES = ['family_services', 'family_service_checks'];
 
 type Db = ReturnType<typeof initDb>['db'];
-type InjectOptions = {
-  method: string;
-  url: string;
-  headers?: Record<string, string>;
-  payload?: string;
-};
-type InjectResponse = {
-  statusCode: number;
-  payload: string;
-  headers: Record<string, string | string[] | undefined>;
-};
-type InjectedApp = Awaited<ReturnType<typeof buildApp>> & {
-  inject: (options: InjectOptions) => Promise<InjectResponse>;
-};
-
-function countOf(db: Db, table: string) {
-  const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
-  if (row === undefined) throw new Error(`统计 ${table} 行数失败`);
-  return row.n;
-}
-
-function settingValue(db: Db, key: string) {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-  if (row === undefined) throw new Error(`设置 ${key} 缺失`);
-  return row.value;
-}
-
 function tableNames(db: Db) {
   return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -120,63 +83,4 @@ test('空 baseline：三域主路径落在 3.0 库，auth_sessions 0 行，审�
   const sessionCount = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
   assert.ok(sessionCount);
   assert.equal(sessionCount.n, 0);
-});
-
-test('2.10.2 夹具迁移：表 46、无 legacy 列、密文可解、audit 可读、派生表为空', async (t) => {
-  const fixture = createFixture();
-  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b3a-migrate-'));
-  t.after(() => {
-    fs.rmSync(fixture.dir, { recursive: true, force: true });
-    fs.rmSync(target, { recursive: true, force: true });
-  });
-
-  const sourceShaBefore = sha256File(fixture.dbPath);
-  const migrated = spawnSync(
-    process.execPath,
-    [
-      MIGRATE_CLI,
-      '--source-db',
-      fixture.dbPath,
-      '--key-file',
-      fixture.keyPath,
-      '--data-dir',
-      target,
-    ],
-    { encoding: 'utf8' },
-  );
-  assert.equal(migrated.status, 0, migrated.stderr);
-  assert.equal(sha256File(fixture.dbPath), sourceShaBefore, '迁移源库 SHA 不应变化');
-
-  fs.copyFileSync(fixture.keyPath, path.join(target, 'secret.key'));
-  fs.chmodSync(path.join(target, 'secret.key'), 0o600);
-  const { db, dataDir } = initDb({ dataDir: target });
-  try {
-    assertBaselineShape(db);
-    const cipher = settingValue(db, 'ai_api_key') as string;
-    assert.equal(decryptCiphertext(fixture.key, cipher), 'fixture-ai-api-key-sentinel');
-
-    const auditRows = db.prepare('SELECT action, username FROM audit_logs ORDER BY id').all();
-    assert.ok(auditRows.length >= 2);
-    assert.equal(
-      auditRows.some((row) => row.action === 'auth.login'),
-      true,
-    );
-
-    assert.equal(countOf(db, 'access_logs'), 0);
-    assert.equal(countOf(db, 'holiday_cache'), 0);
-    assert.equal(countOf(db, 'holiday_fetch_state'), 0);
-
-    const app = (await buildApp({ db, dataDir })) as InjectedApp;
-    try {
-      const holidays = await app.inject({ method: 'GET', url: '/api/v1/settings/ai-holidays' });
-      assert.equal(holidays.statusCode, 401, '迁移夹具没有可登录 password_hash，读接口需登录');
-      const me = await app.inject({ method: 'GET', url: '/api/v1/auth/me' });
-      assert.equal(me.statusCode, 200);
-      assert.equal(JSON.parse(me.payload).data.initialized, false);
-    } finally {
-      if (app.close) await app.close();
-    }
-  } finally {
-    db.close();
-  }
 });

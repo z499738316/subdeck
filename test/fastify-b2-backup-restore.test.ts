@@ -5,23 +5,18 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
 import { encryptCiphertext, generateSecretKey, sha256File } from '../src/platform/crypto.js';
-import {
-  createFixture,
-  removeDir,
-  sha256File as sha256FixtureFile,
-} from './fixtures/2.10.2/seed.ts';
+import { removeDir } from './fixtures/2.10.2/seed.ts';
 
 /*
  * B2-AC-05：VACUUM INTO 备份、manifest 脱敏与权限、WAL 快照、缺 key 拒绝、
- * 篡改检测、非空目标/--force/pre-restore、恢复后一致性与回滚演练。
+ * 篡改检测、非空目标/--force/pre-restore、恢复后一致性。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BACKUP_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-backup.js');
 const RESTORE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-restore.js');
-const MIGRATE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.js');
 const NOW = '2026-01-02T03:04:05.000Z';
 
 function makeTempDir(prefix = 'subdeck-b2-backup-') {
@@ -38,15 +33,6 @@ function runCli(cli: string, args: string[]) {
 
 function withDb<T>(dbPath: string, fn: (db: Database) => T): T {
   const db = new Database(dbPath, { readOnly: true });
-  try {
-    return fn(db);
-  } finally {
-    db.close();
-  }
-}
-
-function withImmutableDb<T>(dbPath: string, fn: (db: Database) => T): T {
-  const db = new Database(`${pathToFileURL(dbPath).href}?immutable=1`, { readOnly: true });
   try {
     return fn(db);
   } finally {
@@ -293,59 +279,6 @@ test('恢复拒绝 manifest 外键冲突标记：退出 1、目标逐字节不�
     .sort()
     .map((name) => [name, sha256File(path.join(target, name))]);
   assert.deepEqual(after, before);
-});
-
-test('回滚演练：备份 2.10.2 → 迁移成功 → 恢复旧备份', (t) => {
-  const fixture = createFixture();
-  const backupRoot = makeTempDir();
-  const target = makeTempDir();
-  const out = path.join(backupRoot, 'legacy');
-  const backup = runCli(BACKUP_CLI, ['--data-dir', fixture.dir, '--out', out]);
-  assert.equal(backup.status, 0, backup.stderr);
-  const manifest = readManifest(out);
-  assert.equal(manifest.row_counts.family_services, 1);
-  // W1-1：备份源连接统一 WAL+FULL，旧 DELETE 夹具在此切到 WAL；数据须保持一致。
-  const fixtureAfterBackup = sha256FixtureFile(fixture.dbPath);
-  withImmutableDb(fixture.dbPath, (db) => {
-    const integrity = db.prepare('PRAGMA integrity_check').get();
-    if (integrity === undefined) throw new Error('integrity_check 无结果行');
-    assert.equal(integrity.integrity_check, 'ok');
-    assert.equal(countRows(db, 'family_services'), 1);
-    assert.equal(countRows(db, 'resources'), manifest.row_counts.resources);
-  });
-  const migrated = runCli(MIGRATE_CLI, [
-    '--source-db',
-    fixture.dbPath,
-    '--key-file',
-    fixture.keyPath,
-    '--data-dir',
-    target,
-  ]);
-  assert.equal(migrated.status, 0, migrated.stderr);
-  assert.equal(
-    withDb(path.join(target, 'subdeck.db'), (db) =>
-      Boolean(
-        db
-          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='family_services'")
-          .get(),
-      ),
-    ),
-    false,
-  );
-  fs.copyFileSync(fixture.keyPath, path.join(target, 'secret.key'));
-  fs.chmodSync(path.join(target, 'secret.key'), 0o600);
-  const rollback = runCli(RESTORE_CLI, ['--backup', out, '--data-dir', target, '--force']);
-  assert.equal(rollback.status, 0, rollback.stderr);
-  assert.equal(sha256FixtureFile(fixture.dbPath), fixtureAfterBackup);
-  withDb(path.join(target, 'subdeck.db'), (db) => {
-    const integrity = db.prepare('PRAGMA integrity_check').get();
-    assert.ok(integrity);
-    assert.equal(integrity.integrity_check, 'ok');
-    assert.equal(countRows(db, 'family_services'), manifest.row_counts.family_services);
-    assert.equal(db.prepare('PRAGMA table_info(resources)').all().length, 51);
-  });
-  fs.rmSync(fixture.dir, { recursive: true, force: true });
-  t.after(() => cleanup(backupRoot, target));
 });
 
 test('--out 父目录已存在时保持权限；仅新建备份目录 0700；manifest 无绝对源路径', (t) => {
