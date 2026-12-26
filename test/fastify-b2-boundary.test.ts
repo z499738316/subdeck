@@ -269,12 +269,10 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/availability.ts',
   'src/modules/b3b/resources/constants.ts',
   'src/modules/b3b/resources/content.ts',
-  'src/modules/b3b/resources/context.ts',
   'src/modules/b3b/resources/import-preview.ts',
   'src/modules/b3b/resources/import.ts',
   'src/modules/b3b/resources/intervals.ts',
   'src/modules/b3b/resources/key-change.ts',
-  'src/modules/b3b/resources/kind-info.ts',
   'src/modules/b3b/resources/live-parse.ts',
   'src/modules/b3b/resources/normalize.ts',
   'src/modules/b3b/resources/operations.ts',
@@ -372,8 +370,7 @@ const MIGRATED_B3C_TS = [
 ];
 // 批次 6a：b5a 递归 10/10 全部 .ts 必须仍在本测试的扫描集合内（b5a 收口）。
 const MIGRATED_B5A_TS = [
-  'src/modules/b5a/ai-chat/service.ts',
-  'src/modules/b5a/ai-chat/tool-data.ts',
+  'src/modules/b5b/mcp/tool-data.ts',
   'src/modules/b5a/gateway/access-log.ts',
   'src/modules/b5a/gateway/body.ts',
   'src/modules/b5a/gateway/dispatch-errors.ts',
@@ -530,14 +527,6 @@ const MIGRATED_AI_GATEWAY_TS = [
 ];
 // 批次 10d/10e：ai-assistant 8 + ai-tools 42 个 .js 全部同路径迁 .ts（两目录收口）。
 const MIGRATED_AI_TOOLS_TS = [
-  'src/modules/ai-assistant/budgets.ts',
-  'src/modules/ai-assistant/chat-client.ts',
-  'src/modules/ai-assistant/chat.ts',
-  'src/modules/ai-assistant/core.ts',
-  'src/modules/ai-assistant/legacy.ts',
-  'src/modules/ai-assistant/prompt.ts',
-  'src/modules/ai-assistant/result.ts',
-  'src/modules/ai-assistant/test-service.ts',
   'src/modules/ai-tools/aggregate-format.ts',
   'src/modules/ai-tools/constants.ts',
   'src/modules/ai-tools/core.ts',
@@ -706,8 +695,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    533,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增、4.30 体检批 1 新增的 533 个 modules .ts 必须全部被扫描（mcp-server 兜底常量已于 2026-12-22 删除）',
+    522,
+    '批次 4a–10h 与 B 批 2/3、C2 新增、4.30 体检批 1 新增、批次 5 迁移/删除后的 522 个 modules .ts 必须全部被扫描（批次 5：ai-assistant 8 + b5a/ai-chat 2 删除、context/kind-info 删除，新增 upstream-client / connectivity / b5b tool-data）',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

@@ -72,6 +72,8 @@ const SETTINGS_FIELDS = [
   ['aiBudgetEnforcement', 'AI 预算执行', 'bool'],
   ['versionRetentionCount', '版本保留数量', 'number'],
   ['versionRetentionDays', '版本保留天数', 'number'],
+  // 批次 4 返工 M-7：AI 工作台对话保留天数（会触发不可恢复删除，变更须进审计明细，T21-05）。
+  ['aiWorkbenchRetentionDays', 'AI 工作台对话保留天数', 'number'],
 ];
 
 const SETTINGS_REQUEST_FIELDS = new Set([...SETTINGS_FIELDS.map(([field]) => field), 'aiApiKey']);

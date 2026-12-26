@@ -71,15 +71,34 @@ type GeneratorRun = {
   apiReferenceText: string;
 };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；L2 插件宿主新增 17 路径 / 20 操作（4.26.3 后显示名 +1 路径/+1 操作）；4.26.0 移除 L1 7 路径 / 10 操作；批 2 PAT purge 新增 1 路径 / 1 操作；批 2 PAT purge 新增 1 路径 / 1 操作；订阅节点测速（迁移 015）新增 3 路径 / 4 操作；共 175 路径 / 226 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；L2 插件宿主新增 17 路径 / 20 操作（4.26.3 后显示名 +1 路径/+1 操作）；4.26.0 移除 L1 7 路径 / 10 操作；批 2 PAT purge 新增 1 路径 / 1 操作；批 2 PAT purge 新增 1 路径 / 1 操作；订阅节点测速（迁移 015）新增 3 路径 / 4 操作；订阅节点测速（迁移 015）新增 3 路径 / 4 操作；AI 工作台批次 1 新增 1 路径 / 1 操作；AI 工作台批次 2 新增 1 路径 / 1 操作（访问日志汇总）；工作台运行时端点（conversations/runs 等 8 路径 / 10 操作）为并行批次的当前树增量；AI 工作台批次 4 新增配置读写（1 路径 / 2 操作）、连通测试与角色名单（各 1 路径 / 1 操作）；计数以 .quality/structure-baseline.json 为准（baseline:sync）。
 const B3_PATHS = [
-  '/api/v1/ai/chat',
+  // 批次 5：旧对话路径随旧助手下线删除；批次 6 新增规则审计（预期 193 路径 / 247 操作，基线 structure-baseline）。
   '/api/v1/ai/usage/keys',
   '/api/v1/ai/usage/export',
   '/api/v1/ai/sampling/config',
   '/api/v1/ai/sampling/samples',
   '/api/v1/ai/sampling/samples/{id}',
   '/api/v1/ai/sampling/clear',
+  '/api/v1/ai-workbench/capabilities',
+  '/api/v1/ai-workbench/conversations',
+  '/api/v1/ai-workbench/conversations/{id}',
+  '/api/v1/ai-workbench/conversations/{id}/messages',
+  '/api/v1/ai-workbench/runs',
+  '/api/v1/ai-workbench/runs/{id}',
+  '/api/v1/ai-workbench/runs/{id}/events',
+  '/api/v1/ai-workbench/runs/{id}/stop',
+  '/api/v1/ai-workbench/runs/{id}/tool-calls',
+  '/api/v1/ai-workbench/proposals',
+  '/api/v1/ai-workbench/proposals/{id}',
+  '/api/v1/ai-workbench/proposals/{id}/approve',
+  '/api/v1/ai-workbench/proposals/{id}/reject',
+  '/api/v1/ai-workbench/proposals/{id}/cancel',
+  '/api/v1/ai-workbench/capabilities/{toolName}',
+  '/api/v1/ai-workbench/config',
+  '/api/v1/ai-workbench/config/test',
+  '/api/v1/ai-workbench/roles',
+  '/api/v1/ai-workbench/knowledge/search',
   '/api/v1/settings/access-tokens',
   '/api/v1/settings/access-tokens/{id}',
   '/api/v1/settings/access-tokens/{id}/actions/purge',
@@ -155,6 +174,7 @@ const B3_PATHS = [
   '/api/v1/tvbox-checks/summary',
   '/api/v1/tvbox/preview',
   '/api/v1/logs/access',
+  '/api/v1/logs/access/summary',
   '/api/v1/logs/access/{id}/attribution',
   '/api/v1/logs/audit',
   '/api/v1/logs/audit/export',
@@ -167,6 +187,8 @@ const B3_PATHS = [
   '/api/v1/resources',
   '/api/v1/resources/import',
   '/api/v1/resources/validation',
+  // 批次 6（01 §4.1 #1）：规则审计只读端点（+1 路径 / +1 操作，193/247）。
+  '/api/v1/resources/rules-audit',
   '/api/v1/resources/{id}',
   '/api/v1/resources/{id}/actions/sync',
   '/api/v1/resources/{id}/ai-upstream-keys',
@@ -193,9 +215,8 @@ const B3_PATHS = [
   '/api/v1/settings/ai-holidays/refresh',
   '/api/v1/settings/ai-holidays/reset',
   '/api/v1/settings/ai-holidays/source',
-  '/api/v1/settings/ai/test',
+  // 批次 5：settings/ai/test 与 settings/secrets/ai-key/reveal 随旧助手下线删除
   '/api/v1/settings/password',
-  '/api/v1/settings/secrets/ai-key/reveal',
   '/api/v1/stats/traffic',
   '/api/v1/subscriptions',
   '/api/v1/subscriptions/overview',
@@ -232,6 +253,7 @@ const B3_PATHS = [
   '/api/v1/mcp/tokens/{id}/tools',
   '/api/v1/mcp/tools',
   '/api/v1/mcp/tools/actions/reset',
+  // AI 工作台运行时端点（8 路径 / 10 操作，并行批次）
   // 插件系统 L1（7 路径 / 10 操作）
   // 插件系统 L2（17 路径 / 20 操作）
   '/api/v1/extensions/plugins',
@@ -321,7 +343,7 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
   assert.equal(
     operationCount,
     OPENAPI_OPERATIONS,
-    'B3a+B3b+B3c+B4+B5a+B5b+L2 必须恰有 226 条操作（175 条路径）',
+    `B3a+B3b+B3c+B4+B5a+B5b+L2 必须恰有 ${OPENAPI_OPERATIONS} 条操作（${B3_PATHS.length} 条路径）`,
   );
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
@@ -427,7 +449,7 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   assertQuotaSchema(doc);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+L2 226 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+L2 全部路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

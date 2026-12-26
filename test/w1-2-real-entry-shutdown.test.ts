@@ -23,7 +23,6 @@ const ACCESS_TOKEN = `${RUN}-access-token`;
 const UPSTREAM_KEY = `${RUN}-upstream-key`;
 const SLUG = `${RUN}-ai`;
 const MESSAGES_PATH = `/ai/${SLUG}/v1/messages`;
-const CHAT_PATH = '/api/v1/ai/chat';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-w12-term-'));
 // 3.0 空库不生成 secret.key；AI 资源写 API Key 需要配对 key。
@@ -252,25 +251,25 @@ test('SIGTERM 关停：队列日志行全部落库且进程 exit 0', { timeout: 
     body: { model: 'client-model', max_tokens: 32, messages: [{ role: 'user', content: 'hi' }] },
   });
   assert.equal(gateway.response.status, 200, gateway.text);
-  // 通用 sink：accessLog===true 的管理端路由（校验失败响应也经 sink 记日志）。
-  const chat = await api(CHAT_PATH, {
+  const gateway2 = await api(MESSAGES_PATH, {
     method: 'POST',
-    body: { messages: [] },
+    headers: { 'x-api-key': ACCESS_TOKEN, 'anthropic-version': '2023-06-01' },
+    body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi2' }] },
   });
-  assert.equal(chat.response.status, 422, chat.text);
+  assert.equal(gateway2.response.status, 200, gateway2.text);
 
   await shutdownAndAssertExit();
 
   const { db } = initDb({ dataDir });
   try {
+    // 批次 5：accessLog:true 的旧对话路由随旧助手下线；通用 sink 队列（同一队列）
+    // 以网关两行验证关停 flush 全部落库。
     const aiRows = accessRows(db, MESSAGES_PATH);
-    assert.ok(aiRows.length >= 1, 'AI 网关日志行应在关停 flush 后落库');
-    assert.equal(aiRows[0].kind, 'ai');
-    assert.equal(aiRows[0].status, 200);
-    const chatRows = accessRows(db, CHAT_PATH);
-    assert.ok(chatRows.length >= 1, '通用 sink 日志行应在关停 flush 后落库');
-    assert.equal(chatRows[0].kind, 'http');
-    assert.equal(chatRows[0].status, 422);
+    assert.ok(aiRows.length >= 2, 'AI 网关日志行应在关停 flush 后全部落库');
+    for (const row of aiRows) {
+      assert.equal(row.kind, 'ai');
+      assert.equal(row.status, 200);
+    }
   } finally {
     db.close();
   }

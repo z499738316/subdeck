@@ -1,5 +1,7 @@
 /* B3b aggregates 路由注册：HTTP 编排在 aggregates-handlers。 */
 import { SCHEMAS } from '../contracts/aggregates-contracts.js';
+import { writeDecl } from '../contracts/ai-workbench-write-decls.js';
+import { AGGREGATES_AI_DECLS } from '../contracts/aggregates-routes-contracts.js';
 import {
   handleBudgetGet,
   handleBudgetUpdate,
@@ -60,12 +62,19 @@ interface AggregatesCtx {
 function registerListRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates',
-    { schema: { querystring: S.AggregateListQuery, response: { 200: S.AggregateListResponse } } },
+    {
+      schema: { querystring: S.AggregateListQuery, response: { 200: S.AggregateListResponse } },
+      config: {
+        ai: AGGREGATES_AI_DECLS.aggregatesList.ai,
+        aiReason: AGGREGATES_AI_DECLS.aggregatesList.aiReason,
+      },
+    },
     (request, reply) => handleList(ctx, request, reply),
   );
   app.post(
     '/api/v1/aggregates',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         body: S.AggregateCreate,
@@ -77,7 +86,11 @@ function registerListRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.post(
     '/api/v1/aggregates/preview',
     {
-      config: { rateLimit: RATE_PREVIEW },
+      config: {
+        ai: false,
+        aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+        rateLimit: RATE_PREVIEW,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         body: S.AggregateCreate,
@@ -92,6 +105,10 @@ function registerCrudRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id',
     {
+      config: {
+        ai: AGGREGATES_AI_DECLS.aggregateGet.ai,
+        aiReason: AGGREGATES_AI_DECLS.aggregateGet.aiReason,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -103,6 +120,7 @@ function registerCrudRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.put(
     '/api/v1/aggregates/:id',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -114,7 +132,13 @@ function registerCrudRoutes(app: RouteApp, ctx: AggregatesCtx) {
   );
   app.delete(
     '/api/v1/aggregates/:id',
-    { schema: { querystring: EMPTY_QUERY, params: S.AggregateIdParams } },
+    {
+      schema: { querystring: EMPTY_QUERY, params: S.AggregateIdParams },
+      config: {
+        ai: writeDecl('aggregateDelete').ai,
+        aiReason: writeDecl('aggregateDelete').aiReason,
+      },
+    },
     (request, reply) => handleRemove(ctx, request, reply),
   );
 }
@@ -123,6 +147,7 @@ function registerProfileRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/profile/preview',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -134,6 +159,7 @@ function registerProfileRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/profile/download',
     {
+      config: { ai: false, aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -145,7 +171,11 @@ function registerProfileRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.post(
     '/api/v1/aggregates/:id/actions/prepare-links',
     {
-      config: { rateLimit: RATE_PREPARE },
+      config: {
+        ai: false,
+        aiReason: '业务接口：是否开放给 AI 工作台另行评估',
+        rateLimit: RATE_PREPARE,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -161,6 +191,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/versions',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: S.AggregatePageQuery,
         params: S.AggregateIdParams,
@@ -172,6 +203,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/versions/diff',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: S.AggregateDiffQuery,
         params: S.AggregateIdParams,
@@ -183,6 +215,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/versions/:versionId',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateVersionParams,
@@ -194,6 +227,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.post(
     '/api/v1/aggregates/:id/versions/:versionId/actions/restore',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateVersionParams,
@@ -209,6 +243,7 @@ function registerBudgetRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/ai-budget',
     {
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -220,6 +255,10 @@ function registerBudgetRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.put(
     '/api/v1/aggregates/:id/ai-budget',
     {
+      config: {
+        ai: writeDecl('aggregateAiBudgetUpdate').ai,
+        aiReason: writeDecl('aggregateAiBudgetUpdate').aiReason,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -232,6 +271,10 @@ function registerBudgetRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.put(
     '/api/v1/aggregates/:id/enabled',
     {
+      config: {
+        ai: writeDecl('aggregateSetEnabled').ai,
+        aiReason: writeDecl('aggregateSetEnabled').aiReason,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,
@@ -243,7 +286,10 @@ function registerBudgetRoutes(app: RouteApp, ctx: AggregatesCtx) {
   );
   app.delete(
     '/api/v1/aggregates/:id/content-cache',
-    { schema: { querystring: EMPTY_QUERY, params: S.AggregateIdParams } },
+    {
+      schema: { querystring: EMPTY_QUERY, params: S.AggregateIdParams },
+      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+    },
     (request, reply) => handleClearCache(ctx, request, reply),
   );
 }
@@ -252,7 +298,11 @@ function registerLinkRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.post(
     '/api/v1/aggregates/:id/links',
     {
-      config: { rateLimit: RATE_LINK },
+      config: {
+        ai: false,
+        aiReason: '敏感：凭据、外发通道或系统配置面，默认不暴露',
+        rateLimit: RATE_LINK,
+      },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateIdParams,

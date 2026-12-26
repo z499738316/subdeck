@@ -19,6 +19,7 @@ import {
   serviceOf,
 } from './plugin-host-route-helpers.js';
 import type { RouteApp, RouteContext } from './plugin-host-route-helpers.js';
+import { AI_SENSITIVE_DECL } from '../security.js';
 import {
   checkUpdatesHandler,
   installHandler,
@@ -30,7 +31,10 @@ import {
 function registerFixedRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     BASE,
-    { schema: { querystring: EMPTY_QUERY, response: { 200: schemaOf('PluginHostListResponse') } } },
+    {
+      config: { ...AI_SENSITIVE_DECL },
+      schema: { querystring: EMPTY_QUERY, response: { 200: schemaOf('PluginHostListResponse') } },
+    },
     async (request, reply) => {
       await denyPatRequest(context, request);
       return sendData(reply, serviceOf(context).list());
@@ -39,7 +43,7 @@ function registerFixedRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     BASE,
     {
-      config: { rateLimit: RATE_HEAVY, multipart: true },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_HEAVY, multipart: true },
       bodyLimit: 22 * 1024 * 1024,
       schema: { querystring: EMPTY_QUERY, response: { 201: schemaOf('PluginHostDetailResponse') } },
     },
@@ -48,7 +52,7 @@ function registerFixedRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     `${BASE}/preview`,
     {
-      config: { rateLimit: RATE_HEAVY, multipart: true },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_HEAVY, multipart: true },
       bodyLimit: 22 * 1024 * 1024,
       schema: {
         querystring: EMPTY_QUERY,
@@ -60,7 +64,7 @@ function registerFixedRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     `${BASE}/check-updates`,
     {
-      config: { rateLimit: RATE_HEAVY },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_HEAVY },
       schema: {
         querystring: EMPTY_QUERY,
         body: schemaOf('PluginHostCheckUpdatesRequest'),
@@ -75,7 +79,10 @@ function registerDetailCoreRoutes(app: RouteApp, context: RouteContext) {
   const idSchema = { params: ID_PARAMS, querystring: EMPTY_QUERY };
   app.get(
     `${BASE}/:id`,
-    { schema: { ...idSchema, response: { 200: schemaOf('PluginHostDetailResponse') } } },
+    {
+      config: { ...AI_SENSITIVE_DECL },
+      schema: { ...idSchema, response: { 200: schemaOf('PluginHostDetailResponse') } },
+    },
     async (request, reply) => {
       await denyPatRequest(context, request);
       return sendData(reply, serviceOf(context).get(request.params.id));
@@ -84,7 +91,7 @@ function registerDetailCoreRoutes(app: RouteApp, context: RouteContext) {
   app.delete(
     `${BASE}/:id`,
     {
-      config: { rateLimit: RATE_WRITE },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
       schema: {
         ...idSchema,
         body: schemaOf('PluginHostUninstallRequest'),
@@ -102,16 +109,24 @@ function registerDetailCoreRoutes(app: RouteApp, context: RouteContext) {
   );
   app.get(
     `${BASE}/:id/config`,
-    { schema: { ...idSchema, response: { 200: schemaOf('PluginHostConfigResponse') } } },
+    {
+      config: { ...AI_SENSITIVE_DECL },
+      schema: { ...idSchema, response: { 200: schemaOf('PluginHostConfigResponse') } },
+    },
     async (request, reply) => {
       await denyPatRequest(context, request);
       return sendData(reply, serviceOf(context).getConfig(request.params.id));
     },
   );
+  registerConfigSaveRoute(app, context);
+}
+
+function registerConfigSaveRoute(app: RouteApp, context: RouteContext) {
+  const idSchema = { params: ID_PARAMS, querystring: EMPTY_QUERY };
   app.put(
     `${BASE}/:id/config`,
     {
-      config: { rateLimit: RATE_WRITE },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
       schema: {
         ...idSchema,
         body: schemaOf('PluginHostConfigRequest'),
@@ -137,6 +152,7 @@ function registerDetailLogTokenRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     `${BASE}/:id/logs`,
     {
+      config: { ...AI_SENSITIVE_DECL },
       schema: {
         ...idSchema,
         querystring: schemaOf('PluginHostLogsQuery'),
@@ -153,7 +169,10 @@ function registerDetailLogTokenRoutes(app: RouteApp, context: RouteContext) {
   );
   app.get(
     `${BASE}/:id/logs/download`,
-    { config: { rateLimit: RATE_WRITE }, schema: idSchema },
+    {
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
+      schema: idSchema,
+    },
     async (request, reply) => {
       await denyPatRequest(context, request);
       const result = serviceOf(context).downloadLogs(request.params.id);
@@ -165,7 +184,7 @@ function registerDetailLogTokenRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     `${BASE}/:id/ui-token`,
     {
-      config: { rateLimit: RATE_TOKEN },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_TOKEN },
       schema: { ...idSchema, response: { 200: schemaOf('PluginHostTokenResponse') } },
     },
     async (request, reply) => {
@@ -183,7 +202,7 @@ function registerActionRoutes(app: RouteApp, context: RouteContext) {
     app.post(
       `${BASE}/:id/actions/${action}`,
       {
-        config: { rateLimit: RATE_WRITE },
+        config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
         schema: {
           params: ID_PARAMS,
           querystring: EMPTY_QUERY,
@@ -200,7 +219,7 @@ function registerRollbackRoute(app: RouteApp, context: RouteContext) {
   app.post(
     `${BASE}/:id/rollback`,
     {
-      config: { rateLimit: RATE_WRITE },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
       schema: {
         params: ID_PARAMS,
         querystring: EMPTY_QUERY,
@@ -226,7 +245,7 @@ function registerConfigAndUpgradeRoutes(app: RouteApp, context: RouteContext) {
   app.post(
     `${BASE}/:id/upgrade`,
     {
-      config: { rateLimit: RATE_HEAVY, multipart: true },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_HEAVY, multipart: true },
       bodyLimit: 22 * 1024 * 1024,
       schema: {
         params: ID_PARAMS,
@@ -239,7 +258,7 @@ function registerConfigAndUpgradeRoutes(app: RouteApp, context: RouteContext) {
   app.put(
     `${BASE}/:id/settings`,
     {
-      config: { rateLimit: RATE_WRITE },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
       schema: {
         params: ID_PARAMS,
         querystring: EMPTY_QUERY,
@@ -266,7 +285,7 @@ function registerDisplayNameRoute(app: RouteApp, context: RouteContext) {
   app.put(
     `${BASE}/:id/display-name`,
     {
-      config: { rateLimit: RATE_WRITE },
+      config: { ...AI_SENSITIVE_DECL, rateLimit: RATE_WRITE },
       schema: {
         params: ID_PARAMS,
         querystring: EMPTY_QUERY,

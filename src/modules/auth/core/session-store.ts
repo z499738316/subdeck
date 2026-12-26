@@ -106,3 +106,38 @@ export function createDbSessions({
     },
   };
 }
+
+/*
+ * 只读会话复核（批次 4 T19-01/T19-02）：SSE 事件流心跳重校验专用。
+ * 放在本文件：auth_sessions 表引用按 B2 边界仅允许会话存储文件（fastify-b2-boundary）。
+ * 与上方解析/续期路径不同：只读存在性与有效期，不滑动续期、不删除、不写库——
+ * 已建立的 SSE 流不得成为会话不过期的旁路；失败关闭（读取抛错按无效并告警，不记内容）；
+ * 同步实现：心跳与复核同段执行、校验计数=心跳数。不含任何令牌明文：入参即哈希。
+ */
+
+/** 与本文件内部 hashing 同一口径（SHA-256 hex）；供路由层把 Cookie 令牌换算为哈希。 */
+export const hashSessionToken = hashToken;
+
+/** 令牌哈希是否对应一条仍有效的会话行（expires_at > now）。只读：不续期、不清理、不写库。 */
+export function sessionTokenHashActive(
+  db: PlatformDatabase,
+  tokenHash: string,
+  now: number,
+  onStorageError?: (err: unknown) => void,
+): boolean {
+  try {
+    const row = db
+      .prepare('SELECT expires_at FROM auth_sessions WHERE token_hash = ?')
+      .get(tokenHash) as { expires_at: string } | undefined;
+    if (!row) return false;
+    const expires = Date.parse(row.expires_at);
+    return Number.isFinite(expires) && expires > now;
+  } catch (err) {
+    try {
+      onStorageError?.(err);
+    } catch {
+      /* 告警回调异常不影响失败关闭结论 */
+    }
+    return false;
+  }
+}

@@ -11,6 +11,8 @@ import { validateUpdate } from './validate-update.js';
 import {
   AI_THINKING_MODES,
   AI_THINKING_OVERRIDES,
+  AI_WORKBENCH_RETENTION_DAYS_MAX,
+  AI_WORKBENCH_RETENTION_DAYS_MIN,
   BOOK_SOURCE_CHECK_INTERVAL_HOURS,
   CHECK_INTERVAL_HOURS,
   DEFAULT_AI_BASE_URL,
@@ -26,7 +28,7 @@ import {
   parseRetentionValue,
   parseThinkingThreshold,
 } from './parse.js';
-import { updateSettingsWithDeps } from './shared-deps.js';
+import { updateAiConfigWithDeps, updateSettingsWithDeps } from './shared-deps.js';
 import type { SettingsWriteDeps } from './shared-deps.js';
 
 export { validateUpdate };
@@ -88,6 +90,8 @@ function buildWriterDeps(
   return Object.freeze({
     AI_THINKING_MODES,
     AI_THINKING_OVERRIDES,
+    AI_WORKBENCH_RETENTION_DAYS_MAX,
+    AI_WORKBENCH_RETENTION_DAYS_MIN,
     BOOK_SOURCE_CHECK_INTERVAL_HOURS,
     CHECK_INTERVAL_HOURS,
     DEFAULT_AI_BASE_URL,
@@ -164,13 +168,7 @@ function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
     });
   }
   const before = ctx.reader.getSettingsForClient();
-  /*
-   * 先完成密钥加密探测：secret.key 缺失/无效时在任何 setSetting 之前失败，
-   * 不会出现“其他字段已写 + 500”的半写；随后的写入再由事务兜底。
-   */
-  if (typeof validation.mapped.aiApiKey === 'string' && validation.mapped.aiApiKey.trim()) {
-    ctx.encryptSecret(validation.mapped.aiApiKey);
-  }
+  // 批次 5：三键不再经通用更新（白名单已移除）；加密探测移入专用方法 updateAiWorkbenchConfig。
   const write = () => updateSettingsWithDeps(ctx.writerDeps, validation.mapped);
   const after = ctx.transaction ? ctx.transaction(write) : write();
   const retentionCleanup = validation.retentionChanged ? performRetentionCleanup(ctx) : null;
@@ -189,6 +187,45 @@ function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
     after,
     ...(retentionCleanup ? { retentionCleanup } : {}),
   };
+}
+
+/** 三键写入的宽松形状校验：非字符串即 422（配置端点已做封闭请求体与语义校验）。 */
+function assertAiConfigStrings(input: {
+  aiBaseUrl?: unknown;
+  aiModel?: unknown;
+  aiApiKey?: unknown;
+}) {
+  for (const field of ['aiBaseUrl', 'aiModel', 'aiApiKey'] as const) {
+    const value = input[field];
+    if (value !== undefined && typeof value !== 'string') {
+      throw new HttpError(422, '请求参数校验未通过', {
+        code: 'validation_failed',
+        fieldErrors: [{ path: `body.${field}`, message: '类型不正确（需要 字符串）' }],
+      });
+    }
+  }
+}
+
+/**
+ * 模型三键专用更新（批次 5，T24-03）：通用更新路径对三键回「不支持的字段」；
+ * 本方法先做密钥加密探测（secret.key 缺失/无效在任何 setSetting 之前失败），
+ * 再事务写入，行为与原通用路径三键分支等价。
+ */
+function applyAiConfigUpdate(
+  ctx: SettingsServiceContext,
+  input: { aiBaseUrl?: unknown; aiModel?: unknown; aiApiKey?: unknown },
+) {
+  assertAiConfigStrings(input);
+  const before = ctx.reader.readAiWorkbenchConfigView();
+  if (typeof input.aiApiKey === 'string' && input.aiApiKey.trim()) {
+    // 先完成密钥加密探测：不出现“其他键已写 + 500”的半写；随后事务兜底。
+    ctx.encryptSecret(input.aiApiKey);
+  }
+  const write = () => updateAiConfigWithDeps(ctx.writerDeps, input);
+  if (ctx.transaction) ctx.transaction(write);
+  else write();
+  const after = ctx.reader.readAiWorkbenchConfigView();
+  return { before, after };
 }
 
 export function createSettingsService(deps: SettingsServiceDeps) {
@@ -221,9 +258,16 @@ export function createSettingsService(deps: SettingsServiceDeps) {
     publicBase: (rawRequest: PublicRequest) => publicBaseOf(reader, rawRequest),
     update: (input: unknown) => applyUpdate(ctx, input),
     validateUpdate,
-    revealAiKey: () => reader.readAiConfig().apiKey,
+    // 批次 5（T24-03/T25-05）：模型三键唯一写入口与专用读取投影（通用视图不再含三键）。
+    updateAiWorkbenchConfig: (input: {
+      aiBaseUrl?: unknown;
+      aiModel?: unknown;
+      aiApiKey?: unknown;
+    }) => applyAiConfigUpdate(ctx, input),
+    aiConfigView: () => reader.readAiWorkbenchConfigView(),
     readAiConfig: reader.readAiConfig,
     readLogRetentionDays: reader.readLogRetentionDays,
+    readAiWorkbenchRetentionDays: reader.readAiWorkbenchRetentionDays,
     readAggregateExpiryReminderDays: reader.readAggregateExpiryReminderDays,
     getIcpNumber: reader.getIcpNumber,
     getPoliceNumber: reader.getPoliceNumber,

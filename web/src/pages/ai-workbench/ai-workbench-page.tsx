@@ -1,0 +1,65 @@
+/**
+ * AI 工作台单页（批次 4 主页面，02-ui §4）：状态编排（地址参数、查询、发送、
+ * 事件流、抽屉开关），布局组合在 workbench-page-view（§4.3）。页面文件只做组合。
+ */
+import * as React from 'react';
+import { useWorkbenchUrl } from './use-workbench-url';
+import { useConversationData } from './use-conversation';
+import { usePendingApprovals } from './use-pending-approvals';
+import { useProposalActions } from './use-proposal-actions';
+import { useComposerDraft } from './use-composer-draft';
+import { useAnnouncer } from './connection-status';
+import { useWorkbenchDrawers } from './use-workbench-drawers';
+import { useWorkbenchSendMessage } from './use-send-message';
+import { useWorkbenchStream } from './use-workbench-stream';
+import { WorkbenchPageView } from './workbench-page-view';
+
+export default function AiWorkbenchPage(): React.ReactElement {
+  const url = useWorkbenchUrl();
+  const announcer = useAnnouncer();
+  const pending = usePendingApprovals(announcer.announce);
+  const data = useConversationData(url.conversationId);
+  const composer = useComposerDraft(url.conversationId);
+  const actions = useProposalActions(announcer.announce);
+  const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const drawers = useWorkbenchDrawers();
+  const [highlightRunId, setHighlightRunId] = React.useState<number | null>(null);
+  const message = useWorkbenchSendMessage({
+    conversationId: url.conversationId,
+    composer,
+    reload: data.reload,
+    selectConversation: url.selectConversation,
+  });
+  const isRunning = data.runs.some((run) => run.status === 'running');
+  const activeRun = data.runs.find((run) => run.status === 'running') ?? null;
+  const stream = useWorkbenchStream({
+    activeRun,
+    reload: data.reload,
+    // 复验轮 ②：提案事件驱动待审批计数即时刷新（60s 轮询兜底保留）。
+    onProposalCreated: pending.refresh,
+    announce: announcer.announce,
+  });
+  return (
+    <WorkbenchPageView
+      announcer={announcer}
+      pending={pending}
+      data={data}
+      composer={composer}
+      actions={actions}
+      drawers={drawers}
+      inputRef={inputRef}
+      stream={stream}
+      conversationId={url.conversationId}
+      urlRunId={url.runId}
+      focusRun={url.focusRun}
+      isRunning={isRunning}
+      sending={message.sending}
+      submitError={message.submitError}
+      forbidden={message.forbidden}
+      highlightRunId={highlightRunId}
+      setHighlightRunId={setHighlightRunId}
+      onSend={() => void message.send()}
+      openConversation={message.openConversation}
+    />
+  );
+}

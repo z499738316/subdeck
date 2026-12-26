@@ -8,6 +8,10 @@ import {
   ATTRIBUTION_RESULTS,
   ATTRIBUTION_SKIP_REASONS,
 } from '../../../shared/ai/attribution.js';
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+} from '../../../modules/ai-workbench/tools/schemas.js';
 
 export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d', '180d', '365d'];
 export const ACCESS_LOG_KINDS = [
@@ -441,5 +445,152 @@ export const ACCESS_LOG_ATTRIBUTION_RESPONSE = {
         attemptsTotal: { type: 'integer', minimum: 0 },
       },
     },
+  },
+};
+
+/** 访问日志汇总（本批新增只读接口）：时间范围枚举与工具入参 schema 同域。 */
+export const ACCESS_SUMMARY_RANGES = ['1h', '24h', '7d', '30d'];
+
+export const ACCESS_SUMMARY_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    range: { type: 'string', enum: [...ACCESS_SUMMARY_RANGES] },
+  },
+};
+
+const SUMMARY_COUNT = { type: 'integer', minimum: 0 };
+const NULLABLE_TIMESTAMP = { type: ['integer', 'null'] };
+
+/** 汇总响应：字段与 `summarizeAccessLogs` 返回形状逐字段对应，每一层封闭。 */
+export const ACCESS_SUMMARY_RESPONSE = {
+  type: 'object',
+  required: [
+    'range',
+    'total',
+    'errors',
+    'byStatusClass',
+    'byKind',
+    'byRoute',
+    'errorFirstAt',
+    'buckets',
+    'truncated',
+  ],
+  additionalProperties: false,
+  properties: {
+    range: {
+      type: 'object',
+      required: ['label', 'from', 'to'],
+      additionalProperties: false,
+      properties: {
+        label: { type: 'string', enum: [...ACCESS_SUMMARY_RANGES] },
+        from: { type: 'integer' },
+        to: { type: 'integer' },
+      },
+    },
+    total: SUMMARY_COUNT,
+    errors: SUMMARY_COUNT,
+    byStatusClass: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['statusClass', 'count'],
+        additionalProperties: false,
+        properties: {
+          statusClass: { type: 'string', enum: ['2xx', '4xx', '5xx', 'other'] },
+          count: SUMMARY_COUNT,
+        },
+      },
+    },
+    byKind: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['kind', 'count', 'errors'],
+        additionalProperties: false,
+        properties: { kind: { type: 'string' }, count: SUMMARY_COUNT, errors: SUMMARY_COUNT },
+      },
+    },
+    byRoute: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['route', 'method', 'count', 'errors', 'lastErrorAt'],
+        additionalProperties: false,
+        properties: {
+          route: { type: 'string' },
+          method: { type: 'string' },
+          count: SUMMARY_COUNT,
+          errors: SUMMARY_COUNT,
+          lastErrorAt: NULLABLE_TIMESTAMP,
+        },
+      },
+    },
+    errorFirstAt: NULLABLE_TIMESTAMP,
+    buckets: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['at', 'count', 'errors'],
+        additionalProperties: false,
+        properties: { at: { type: 'integer' }, count: SUMMARY_COUNT, errors: SUMMARY_COUNT },
+      },
+    },
+    truncated: { type: 'boolean' },
+  },
+};
+
+/*
+ * 首批 AI 能力声明（logs/stats 域）：契约 registry 条目与路由 config 共用同一份
+ * 常量（本文件导出，两侧 import），深度相等由等价性测试与启动期校验锁定。
+ */
+const READ_ONLY_REASON = '只读业务查询：不含凭据与出站地址，出参经白名单投影后开放';
+
+type AiCapability = {
+  tool: string;
+  description: string;
+  risk: 'read';
+  inputSchema: Record<string, unknown>;
+};
+type AiDeclEntry = { ai: AiCapability; aiReason: string };
+export const LOGS_AI_DECLS: Record<
+  'accessLogAttribution' | 'logsAudit' | 'statsTraffic' | 'accessLogSummary',
+  AiDeclEntry
+> = {
+  accessLogAttribution: {
+    ai: {
+      tool: 'get_access_attribution',
+      description: TOOL_DESCRIPTIONS.get_access_attribution,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.get_access_attribution,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  logsAudit: {
+    ai: {
+      tool: 'query_audit_logs',
+      description: TOOL_DESCRIPTIONS.query_audit_logs,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.query_audit_logs,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  statsTraffic: {
+    ai: {
+      tool: 'get_traffic_stats',
+      description: TOOL_DESCRIPTIONS.get_traffic_stats,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.get_traffic_stats,
+    },
+    aiReason: READ_ONLY_REASON,
+  },
+  accessLogSummary: {
+    ai: {
+      tool: 'get_access_summary',
+      description: TOOL_DESCRIPTIONS.get_access_summary,
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS.get_access_summary,
+    },
+    aiReason: READ_ONLY_REASON,
   },
 };

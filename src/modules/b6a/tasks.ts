@@ -5,6 +5,11 @@
  */
 import { moduleLogger, errText } from '../../infra/logger.js';
 import { classifySyncFailure as syncFailInfo } from '../b3b/resources/sync-reason.js';
+import type { WorkbenchRetentionCounts } from '../ai-workbench/runtime/retention-rows.js';
+import {
+  startAiSamplingRetention,
+  startAiWorkbenchRetention,
+} from './tasks-ai-workbench-retention.js';
 import {
   buildSourceSyncFailurePayload,
   clearSourceSyncEventState,
@@ -55,6 +60,7 @@ export {
 export { runLogRetention, runHostRetentionCycle, runMonitorRetentionCycle };
 export { runMcpPatrolCycle };
 export { resourceSyncDueRows } from './tasks-support.js';
+export { runAiWorkbenchRetentionCycle } from './tasks-ai-workbench-retention.js';
 
 const LOG = 'b6a-tasks';
 export const BACKGROUND_TASK_NAMES = Object.freeze([
@@ -78,6 +84,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startLogRetention',
   'startBackupAuto',
   'startAiSamplingRetention',
+  'startAiWorkbenchRetention',
 ]);
 interface CheckService {
   activeRun?: () => unknown;
@@ -96,7 +103,8 @@ interface McpChecks {
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>;
 }
-interface BackgroundServices {
+/** 后台任务可注入的服务面（tasks-ai-workbench-retention.ts 等子模块经 import type 复用）。 */
+export interface BackgroundServices {
   b3b: {
     resources: {
       sync: (
@@ -122,7 +130,10 @@ interface BackgroundServices {
   };
   b4?: { monitors?: { store?: { decryptMonitorTarget?: (row: unknown) => unknown } } };
   auditWriter?: { write?: (entry: Record<string, unknown>) => unknown };
-  settingsService?: { readAggregateExpiryReminderDays?: () => unknown };
+  settingsService?: {
+    readAggregateExpiryReminderDays?: () => unknown;
+    readAiWorkbenchRetentionDays?: () => unknown;
+  };
   holidayFetch?: {
     readHolidayRemoteConfig?: () => unknown;
     autoRefreshTick?: (now?: number, logger?: unknown, signal?: AbortSignal) => unknown;
@@ -132,10 +143,18 @@ interface BackgroundServices {
     autoRefreshTick?: (now?: number, logger?: unknown, signal?: AbortSignal) => unknown;
   };
   b5a?: { pruneAiUsageCounters?: () => unknown; sampling?: { runRetention: () => unknown } };
+  aiWorkbench?: {
+    /** 保留清理统一入口（批次 4 T21-04；实现在 ai-workbench 服务端口）。 */
+    cleanRetention?: (input: {
+      retentionDays: number;
+      batchLimit: number;
+    }) => WorkbenchRetentionCounts;
+  };
   backupAuto?: { recover: () => unknown; tick: (clock: unknown) => unknown };
   notificationDelivery?: DispatchSeam | null;
 }
-interface TaskContext {
+/** 任务运行上下文（子模块经 import type 复用；运行时依赖只经 tasks-support 缝隙）。 */
+export interface TaskContext {
   db: PlatformDatabase;
   services: BackgroundServices;
   env: { SUB_DECK_MCP_SCHEDULER?: string; SUB_DECK_HOLIDAY_SCHEDULER?: string };
@@ -440,20 +459,6 @@ function startLogRetention(ctx: TaskContext): void {
   );
 }
 
-function startAiSamplingRetention(ctx: TaskContext): void {
-  if (ctx.stopped.has('ai-sampling-retention')) return;
-  const service = ctx.services?.b5a?.sampling;
-  if (!service || typeof service.runRetention !== 'function') return;
-  const run = () => service.runRetention();
-  // 启动即清理一次；之后每小时（失败只 warn，不影响其他保留任务与请求路径）。
-  guarded(ctx, 'AI 采样保留清理', run);
-  setTimer(
-    ctx,
-    'ai-sampling-retention',
-    setInterval(() => guarded(ctx, 'AI 采样保留清理', run), HOUR),
-  );
-}
-
 function startBackupAuto(ctx: TaskContext): void {
   if (ctx.stopped.has('backup-auto')) return;
   const service = ctx.services?.backupAuto;
@@ -492,6 +497,7 @@ const STOP_KEYS = [
   'log-retention',
   'backup-auto',
   'ai-sampling-retention',
+  'ai-workbench-retention',
   'trust-proxy',
 ];
 
@@ -583,6 +589,8 @@ export function createBackgroundTasks(options: CreateTasksOptions) {
     stopBackupAuto: () => stopTask(ctx, 'backup-auto'),
     startAiSamplingRetention: () => startAiSamplingRetention(ctx),
     stopAiSamplingRetention: () => stopTask(ctx, 'ai-sampling-retention'),
+    startAiWorkbenchRetention: () => startAiWorkbenchRetention(ctx),
+    stopAiWorkbenchRetention: () => stopTask(ctx, 'ai-workbench-retention'),
     trackTimer: (name: string, timer: NodeJS.Timeout) => trackTimer(ctx, name, timer),
     stopAll: () => stopAllTasks(ctx),
     drain: (options?: { budgetMs?: number } | number) => drainTasks(ctx, options),

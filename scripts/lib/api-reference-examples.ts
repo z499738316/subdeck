@@ -192,7 +192,8 @@ function renderCategoryExamples(doc: OpenApiDocument): string[] {
   const targets: Array<[string, string, string]> = [
     ['资源', '/api/v1/resources', 'get'],
     ['聚合', '/api/v1/aggregates', 'post'],
-    ['AI 网关与 AI 助手', '/api/v1/ai/chat', 'post'],
+    // 批次 5：旧 ai/chat 随旧助手下线；类别示例改用工作台运行（仍覆盖会话认证 + JSON 请求体）。
+    ['AI 工作台', '/api/v1/ai-workbench/conversations', 'post'],
     ['MCP', '/api/v1/mcp/servers', 'get'],
     ['监控', '/api/v1/hosts', 'get'],
     ['设置', '/api/v1/settings', 'get'],

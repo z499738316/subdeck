@@ -39,6 +39,15 @@ export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
 
+/**
+ * 受控的登录失效触发入口（T19-03）：无参数、不携带跳转目标，只对真实的 401 响应调用，
+ * 与统一出口内部处理共用同一处理器。事件流客户端在重连/轮询遇到 401 时经此入口
+ * 触发全局登录失效，替代原生事件源拿不到状态码的缺口。
+ */
+export function triggerUnauthorizedHandler(): void {
+  unauthorizedHandler?.();
+}
+
 /** 管理 API 基址：`BASE_URL` 去尾斜杠 + 版本前缀（站点根路径）。不嗅探 pathname。 */
 export function apiBase(): string {
   return `${import.meta.env.BASE_URL.replace(/\/+$/, '')}/api/v1`;

@@ -148,6 +148,7 @@ function assertUsageShape(body: UsageBody) {
     'periodKey',
     'resetAt',
     'scope',
+    'workbenchTokens',
   ]);
   assert.equal(body.data.length, 1);
   assert.equal(body.data[0].scope, 'aggregate');

@@ -12,7 +12,7 @@ import { createLoginAttempts } from './attempts.js';
 import type { LoginAttempts } from './attempts.js';
 import { createSessions, SESSION_COOKIE, SESSION_MAX_AGE } from './sessions.js';
 import type { SessionRecord, SessionStore } from './sessions.js';
-import { createDbSessions } from './session-store.js';
+import { createDbSessions, hashSessionToken, sessionTokenHashActive } from './session-store.js';
 import { createTwoFactor } from './two-factor.js';
 import type { TwoFactorCrypto } from './two-factor.js';
 
@@ -102,6 +102,15 @@ interface AuthService {
   prune(): PruneResult;
   SESSION_COOKIE: string;
   SESSION_MAX_AGE: number;
+  /** 只读会话复核（批次 4 T19-01）：令牌哈希是否对应有效会话；不续期、失败关闭。 */
+  sessionTokenHashActive(
+    db: unknown,
+    tokenHash: string,
+    now: number,
+    onStorageError?: (err: unknown) => void,
+  ): boolean;
+  /** Cookie 令牌 → SHA-256 哈希（与会话存储同口径；路由层经 context 注入取用，不 import auth）。 */
+  hashSessionToken(token: unknown): string;
   dispose?: () => void;
 }
 
@@ -229,6 +238,25 @@ function pruneAuthState({ sessions, attempts, twoFactorAttempts }: PruneInput): 
   return { sessions: sessions.prune(), attempts: attempts.prune() };
 }
 
+/**
+ * 批次 4 T19-01：SSE 心跳重校验用的只读复核 + Cookie 令牌哈希（经服务公开面暴露；
+ * core 私有目录不跨层 import，路由层经 context 注入取用，不 import auth）。
+ */
+function buildSessionRecheckApi(): Pick<
+  AuthService,
+  'sessionTokenHashActive' | 'hashSessionToken'
+> {
+  return {
+    sessionTokenHashActive: (
+      targetDb: unknown,
+      tokenHash: string,
+      now: number,
+      onStorageError?: (err: unknown) => void,
+    ) => sessionTokenHashActive(targetDb as PlatformDatabase, tokenHash, now, onStorageError),
+    hashSessionToken: (token: unknown) => hashSessionToken(token),
+  };
+}
+
 export function createAuthService({
   settings,
   db = null,
@@ -268,6 +296,7 @@ export function createAuthService({
     prune: () => pruneAuthState({ sessions, attempts, twoFactorAttempts }),
     SESSION_COOKIE,
     SESSION_MAX_AGE,
+    ...buildSessionRecheckApi(),
   };
   Object.assign(service, buildTwoFactorApi({ settings, crypto, now, twoFactorAttempts }));
   /*

@@ -150,10 +150,10 @@ test('Dialog 遮罩覆盖视口、弹窗在视口内且关闭可达；Toast 不�
 test('390 弹窗全屏可关闭；AI 输入条吸底且长页可滚到底', async ({ page }) => {
   await openApp(page, '#/ai', { width: 390, height: 844 });
   await expect(page.getByTestId('page-ai')).toBeVisible();
-  await expect(page.locator('#ai-compose-hint')).toBeVisible();
+  await expect(page.getByTestId('composer-input')).toBeVisible();
   await scrollShellTo(page, 'bottom');
   const frame = await readContentFrame(page);
-  const hint = await page.locator('#ai-compose-hint').boundingBox();
+  const hint = await page.getByTestId('composer').boundingBox();
   expect(frame.scrollerScrollTop ?? 0).toBeGreaterThanOrEqual(0);
   expect(hint?.y ?? -1).toBeGreaterThanOrEqual(0);
   expect((hint?.y ?? 0) + (hint?.height ?? 0), 'AI 输入条在框内').toBeLessThanOrEqual(

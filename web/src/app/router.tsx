@@ -5,7 +5,7 @@ import { ErrorBoundaryPage } from './error-boundary';
 import { RouteFallback } from './route-fallback';
 import {
   AggregatesPage,
-  AiAssistantPage,
+  AiWorkbenchPage,
   LoginPage,
   LogsPage,
   McpAggregationDetailPage,
@@ -50,7 +50,7 @@ export const router = createHashRouter([
       { path: 'aggregates', element: page(<AggregatesPage />) },
       { path: 'aggregates/mcp/:id', element: page(<McpAggregationDetailPage />) },
       { path: 'profile/:id', element: page(<ProfileEditorPage />) },
-      { path: 'ai', element: page(<AiAssistantPage />) },
+      { path: 'ai', element: page(<AiWorkbenchPage />) },
       { path: 'monitor', element: page(<MonitorPage />) },
       { path: 'monitor/hosts', element: page(<MonitorPage />) },
       { path: 'monitor/services', element: page(<MonitorPage />) },

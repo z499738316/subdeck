@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-24
+updated: 2026-12-26
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,48 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.35.0（2026-12-26）
+
+AI 工作台 Phase 1 收官（批次 1–6 合流）：旧 AI 助手全量下线，管理端「AI 工作台」单页（`#/ai`）承接对话、运行、提案审批与模型配置；能力注册表 33 项（只读 19 + 写/删除提案 14），由路由 AI 声明扫描落库、管理员可启停/改角色可见性；写/删除只出待审批提案（二次确认 + 版本乐观锁 + 快照脱敏 + 失败回滚）；运行受每轮次/工具次数/时间三维预算约束；事件流心跳与会话吊销断流；运行事件、提案、知识块 90 天保留清理随版上线。
+
+- **能力与工具**：只读能力直调本地数据面（不出站、白名单投影、兜底复扫），含资源概要/体检/规则审计、聚合、订阅登记、主机、监控、访问汇总与归因、审计查询、AI 用量、流量统计、体检记录、状态事件、维护窗口与文档知识检索；`analyze_mihomo_rules`（批次 6）按资源编号审计已保存的代理规则集，出参只含统计、分布与问题位置。
+- **旧助手删除（批次 5）**：三个旧接口删除、`ai-assistant` 前后端模块删除；模型连通测试与上游客户端迁移为工作台运行时复用件；设置三键收口（见不兼容变更 5）。
+- **安全终审（批次 6）**：能力侧关键词推断面收窄（`list_resources` 带关键词先排除 AI 模型行；`list_hosts` 能力侧不匹配最近采样 IP；`query_audit_logs` 能力侧只匹配出参字段）；澄清候选名称剥全 Unicode Cc+Cf 不可见字符（含语言标签字符）；帮助工具描述旧称谓改「AI 工作台」；提案契约 `payload`/`diff`/`body` 的封闭性豁免收窄到提案契约自身。
+
+不兼容变更（旧 → 新，Phase 1 全量汇总 23 条）：
+
+1. 页面「AI 助手」→「AI 工作台」（同一地址）；旧助手会话历史不迁移，升级后不可见。
+2. `POST /api/v1/ai/chat` → 标准 404 `not_found`；由工作台会话/运行接口承接。
+3. `POST /api/v1/settings/ai/test` → 标准 404 `not_found`；由 `POST /api/v1/ai-workbench/config/test` 承接。
+4. `POST /api/v1/settings/secrets/ai-key/reveal` → 标准 404 `not_found`；不再提供设置级上游密钥明文查看（资源级揭示 `POST /api/v1/resources/:id/secrets/ai-key/reveal` 不受影响）。
+5. `GET/PUT /api/v1/settings` 契约移除模型三键（aiBaseUrl/aiModel/aiApiKey）→ 带旧字段的更新 422；模型配置唯一读写入口收口为 `GET/PUT /api/v1/ai-workbench/config`（改地址须重填密钥不再有绕过入口）。
+6. 旧助手设置弹窗（推理模式与阈值）→ 移除；网关推理全局覆盖回到设置页推理分区，模型三键在「AI 工作台」分区配置。
+7. 模型不支持工具调用时退回单次 JSON 协议 → 不再退回，明确报错。
+8. 审计动作 `ai.chat` 停写 → 新运行为 `ai.run.*` 等新动作；旧记录保留可查，显示为「旧版 AI 对话」。
+9. 审计动作 `ai.key_reveal` → 仅由资源级揭示产生（设置级揭示端点已删除）；历史记录保留。
+10. 用量报表与导出 scope 枚举 `{aggregate,model,key}` → 新增 `workbench` 维度；未知取值 422（原导出对未知值静默回落 aggregate 的行为删除）。
+11. 设置读写契约新增 `aiWorkbenchRetentionDays`（附加字段，向后兼容）。
+12. 提案列表 query 新增 `runId`/`conversationId` 筛选；能力列表行新增 `descriptionOverride`/`roleVisibility` 字段。
+13. 新增端点（向后兼容）：`GET /api/v1/logs/access/summary`、`GET /api/v1/resources/validation`、`GET /api/v1/resources/rules-audit`、`GET /api/v1/ai-workbench/knowledge/search`、工作台会话/运行/提案/能力/角色/配置端点、`GET /api/v1/ai-workbench/roles`。
+14. 事件流心跳：会话吊销/过期在下一跳关闭流（原心跳只写注释行不校验会话）。
+15. 环境变量「代理超时确认」失效（仅旧助手任务预算在用）。
+16. 文档 `docs/ai-assistant-mcp.md` 归档，`docs/ai-workbench-mcp.md` 承接。
+17. 开发规范「默认暴露给 AI 助手与内置 MCP」→ 新增/修改 `/api/v1` 操作必须显式携带 `config.ai` 声明或 `false`+理由（`gate:dev` 硬门禁）；文本完整改写见 `docs/coding-standards.md` §26（v3.6）。
+18. 数据库新增表（迁移 016/017/018，首次上线必跑，随启动应用）；016 起新表使旧镜像无法回退——回滚必须成对恢复备份（DB + `secret.key`），禁止只退镜像。
+19. 前端测试与 e2e：旧助手三个前端测试文件与 `e2e/flows/ai-assistant.spec.ts` 删除；工作台新 spec（主流程/审批全链/多视口/XSS/吊销断流等）承接。
+20. 内置 MCP 帮助工具 `get_app_help` 描述「AI 助手的能力边界」→「AI 工作台的能力边界」（有意变更；工具清单快照随之重取，工具名/入参/数量不变）。
+21. `list_resources` 能力带关键词筛选 → 先排除 AI 模型行再匹配与计数（上游地址等隐藏列不再进入关键词命中面；不带关键词的列表行为不变）。
+22. `list_hosts` 能力关键词筛选 → 不再匹配最近采样 IP（地址不在能力出参；管理页按 IP 搜索行为零改动）。
+23. `query_audit_logs` 能力关键词筛选 → 只匹配出参字段 action/target_name（username/detail 不再进入能力匹配面；管理页搜索行为零改动）。
+
+已知限制（Phase 1 范围裁决）：
+
+- 工作台暂不具备旧助手的 12 项联网/粘贴文本/出站实测能力（抓取网页、实测站点、粘贴文本校验、测试 AI 模型等）与 2 项提案合并能力——按批次 6 裁决「下版补/不开放」；需要时先用资源/聚合提案与既有体检界面完成。
+- 工作台不能自己发起体检/同步/测速，只能读取既有记录与登记状态。
+- 「测试 AI 模型」（携带上游密钥出站、产生真实费用）经用户裁决不对工作台开放；网关侧测试界面与资源级「测试连接」不受影响。
+
+- **版本**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`AGENT_VERSION`（`src/shared/agent-version.ts`）统一为 4.35.0；`/health` 返回 `{"status":"ok","version":"4.35.0"}`，MCP `serverInfo.version` 同步。
 
 ### 4.34.0（2026-12-24）
 

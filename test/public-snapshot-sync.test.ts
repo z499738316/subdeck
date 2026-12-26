@@ -38,7 +38,7 @@ const FILES: Record<string, string> = {
   'docs/architecture.md': fm('architecture'),
   'docs/coding-standards.md': fm('coding'),
   'docs/usage.md': fm('usage'),
-  'docs/ai-assistant-mcp.md': fm('ai-mcp'),
+  'docs/ai-workbench-mcp.md': fm('ai-mcp'),
   'docs/ai-model-types.md': fm('ai-model'),
   'docs/test-data-fixture.md': fm('fixture'),
   'docs/pipeline-artifacts.md': '# 任务产物\n',

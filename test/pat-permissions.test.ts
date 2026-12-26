@@ -142,7 +142,7 @@ const COOKIE_ONLY_CASES = [
   ['PUT', '/api/v1/settings/backup/auto'],
   ['GET', '/api/v1/settings/backup/auto/status'],
   ['POST', '/api/v1/settings/backup/auto/run'],
-  ['POST', '/api/v1/settings/secrets/ai-key/reveal'],
+  // 批次 5：设置级全局揭示随旧助手下线（路由已删，404 矩阵另行断言）；资源级揭示保留。
   ['POST', '/api/v1/resources/1/secrets/ai-key/reveal'],
   ['POST', '/api/v1/hosts/1/secrets/token/reveal'],
   ['POST', '/api/v1/monitors/1/secrets/target/reveal'],
@@ -165,8 +165,21 @@ const COOKIE_ONLY_CASES = [
   ['GET', '/api/v1/aggregates/1/profile/download'],
   ['POST', '/api/v1/aggregates/1/links'],
   ['POST', '/api/v1/subscriptions/1/actions/create-link'],
-  // 安全返工 S-05：会携带已存凭据出站的测试/体检端点
-  ['POST', '/api/v1/settings/ai/test'],
+  // 安全返工 S-05：会携带已存凭据出站的测试/体检端点（批次 5：设置级 ai/test 随旧助手下线；
+  // 工作台连通测试 POST /api/v1/ai-workbench/config/test 在下方 ai-workbench 清单中）
+  // AI 工作台（Phase 1 批次 1）：本前缀只对管理员登录会话开放，所有 PAT 403
+  ['GET', '/api/v1/ai-workbench/capabilities'],
+  // AI 工作台（Phase 1 批次 2）：会话/消息（可创建运行）/运行/事件流/工具调用/中止
+  ['POST', '/api/v1/ai-workbench/conversations'],
+  ['GET', '/api/v1/ai-workbench/conversations'],
+  ['GET', '/api/v1/ai-workbench/conversations/1'],
+  ['DELETE', '/api/v1/ai-workbench/conversations/1'],
+  ['POST', '/api/v1/ai-workbench/conversations/1/messages'],
+  ['GET', '/api/v1/ai-workbench/runs'],
+  ['GET', '/api/v1/ai-workbench/runs/1'],
+  ['GET', '/api/v1/ai-workbench/runs/1/events'],
+  ['GET', '/api/v1/ai-workbench/runs/1/tool-calls'],
+  ['POST', '/api/v1/ai-workbench/runs/1/stop'],
   ['POST', '/api/v1/ai/models/actions/test'],
   ['POST', '/api/v1/resources/1/ai-upstream-keys/1/actions/test'],
   ['POST', '/api/v1/notification-channels/actions/test'],
@@ -1474,4 +1487,43 @@ test('MCP 聚合版本恢复 Cookie-only：PAT 403/匿名 401 不写入，Cookie
   });
   assert.equal(cookie.statusCode, 200, cookie.body);
   assert.equal(revisionOf(), mcpRevision + 1);
+});
+
+test('批次 5 下线矩阵：三旧端点对只读/读写 PAT 均标准 404 且不写拒绝审计（T24-01 强断言）', async (t) => {
+  const ctx = await createPatContext(t);
+  const readonlyToken = await ctx.createToken({ name: 'RO-legacy', permission: 'readonly' });
+  const readwriteToken = await ctx.createToken({ name: 'RW-legacy', permission: 'readwrite' });
+  const cases: Array<[string, string]> = [
+    ['POST', '/api/v1/ai/chat'],
+    ['POST', '/api/v1/settings/ai/test'],
+    ['POST', '/api/v1/settings/secrets/ai-key/reveal'],
+  ];
+  const before = auditRows(ctx.db, 'pat.write_denied').length;
+  for (const [permission, token] of [
+    ['readonly', readonlyToken.token],
+    ['readwrite', readwriteToken.token],
+  ] as Array<[string, string]>) {
+    for (const [method, url] of cases) {
+      // 合法旧请求体 + 空体两种请求体变体
+      for (const body of [{ messages: [{ role: 'user', content: 'x' }] }, {}]) {
+        const response = await ctx.inject(method, url, {
+          headers: patAuth(token),
+          body,
+        });
+        assert.equal(
+          response.statusCode,
+          404,
+          `${permission} ${method} ${url} → ${response.statusCode}`,
+        );
+        const parsed = JSON.parse(response.body ?? '{}') as { error?: { code?: string } };
+        assert.equal(parsed.error?.code, 'not_found', `${permission} ${method} ${url} 错误体`);
+      }
+      // GET 方法变体同样 404（路由未注册，无 400/422/401/403 假象）
+      const get = await ctx.inject('GET', url, { headers: patAuth(token) });
+      assert.equal(get.statusCode, 404, `GET ${url}`);
+    }
+  }
+  // 零副作用：未注册路径不进鉴权守卫/处理器，不产生 pat.write_denied 拒绝审计。
+  const after = auditRows(ctx.db, 'pat.write_denied').length;
+  assert.equal(after, before, '404 不得写 pat.write_denied 审计');
 });

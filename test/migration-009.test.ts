@@ -249,7 +249,7 @@ test('AC-16 旧迁移集（001–008）面对 009 库 fail-fast 且不改库', (
   try {
     assert.equal(
       (check.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n,
-      15,
+      MIGRATION_COUNT,
     );
   } finally {
     check.close();
@@ -395,7 +395,7 @@ test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA
     'key_budgets_mcp_versions',
     '010_plugins.sql',
     '012_drop_l1_plugins.sql',
-    '001–015',
+    '001–018',
     '### mcp_aggregation_versions',
     '### host_plugins',
     'budget_json',
