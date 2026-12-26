@@ -1,6 +1,6 @@
 /*
- * B4-AC-08 数据与隔离：3.0 baseline、2.10.2 夹具资产保留/派生表重置、
- * 双 DATA_DIR（数据/限流/缓存/短链）隔离、poison DATA_DIR、B4 import 图。
+ * B4-AC-08 数据与隔离：3.0 baseline、
+ * 双 DATA_DIR（数据/限流/缓存/短链）隔离、poison DATA_DIR、B4 import 图（2.10.2 迁移用例随迁移 CLI 移除）。
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,27 +11,16 @@ import type { Database } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
-import { decryptCiphertext } from '../src/platform/crypto.js';
-import { buildApp } from '../src/composition/fastify-app.js';
 import { defaultAgentAssetRoots } from '../src/composition/b4-services.js';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 import {
   assertLockfileDependencies,
   assertRuntimeDependencyGovernance,
   runtimeDependencyKeys,
 } from './helpers/runtime-deps.ts';
-import {
-  closeB4,
-  createB4App,
-  json,
-  requestWith,
-  setupAdmin,
-  tableCount,
-} from './helpers/b4-app.ts';
+import { closeB4, createB4App, json } from './helpers/b4-app.ts';
 import { FULL_CHAIN_TABLE_COUNT, tableColumnCount } from './helpers/structure-baseline.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-type Fixture = ReturnType<typeof createFixture>;
 type HttpResult = {
   statusCode: number;
   payload: string;
@@ -148,53 +137,6 @@ function assertBaseline(db: Database) {
   assert.equal(Object.values(integrity)[0], 'ok');
 }
 
-function migrateFixture(fixture: Fixture, target: string) {
-  const result = run(process.execPath, [
-    'dist/scripts/migrate-2.10.2-to-3.0.js',
-    '--source-db',
-    fixture.dbPath,
-    '--key-file',
-    fixture.keyPath,
-    '--data-dir',
-    target,
-  ]);
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  fs.copyFileSync(fixture.keyPath, path.join(target, 'secret.key'));
-  fs.chmodSync(path.join(target, 'secret.key'), 0o600);
-}
-
-function assertMigratedRows(db: Database, fixture: Fixture) {
-  const host = requireRow(db, 'SELECT * FROM hosts WHERE id = 1');
-  assert.equal(host.name, 'Fixture Host');
-  assert.equal(host.auto_update, 1);
-  assert.equal(
-    decryptCiphertext(fixture.key, host.token_cipher as string),
-    'fixture-host-token-sentinel',
-  );
-  const monitor = requireRow(db, 'SELECT * FROM service_monitors WHERE id = 1');
-  assert.equal(monitor.status, 'up');
-  assert.equal(
-    decryptCiphertext(fixture.key, monitor.target_cipher as string),
-    'https://status.example.test/health',
-  );
-  assert.equal(
-    decryptCiphertext(fixture.key, monitor.target_summary_cipher as string),
-    'status.example.test',
-  );
-  assert.equal(
-    decryptCiphertext(
-      fixture.key,
-      requireRow(db, "SELECT value FROM settings WHERE key = 'monitor_status_page_token_cipher'")
-        .value as string,
-    ),
-    'fixture-status-page-token',
-  );
-  for (const table of ['host_samples', 'host_install_links', 'service_heartbeats']) {
-    assert.equal(tableCount(db, table), 0, `${table} 必须按 B2 reset`);
-  }
-  assert.ok(tableCount(db, 'audit_logs') > 0, '审计历史保留');
-}
-
 test('空 3.0 baseline：49 表、无新增表/列、integrity ok', () => {
   const dir = makeTempDir();
   try {
@@ -206,67 +148,6 @@ test('空 3.0 baseline：49 表、无新增表/列、integrity ok', () => {
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('2.10.2 夹具迁移：资产保留、派生表重置、B4 API 可读且可删级联', async () => {
-  const fixture = createFixture();
-  const target = makeTempDir();
-  const sourceSha = sha256File(fixture.dbPath);
-  let app = null;
-  let db = null;
-  try {
-    migrateFixture(fixture, target);
-    ({ db } = initDb({ dataDir: target }));
-    assertBaseline(db);
-    assertMigratedRows(db, fixture);
-
-    app = await buildApp({ db, dataDir: target });
-    const { cookie } = await setupAdmin(app);
-    const request = requestWith(app, cookie);
-
-    const hosts = json(await request('GET', '/api/v1/hosts'));
-    assert.equal(hosts.data.length, 1);
-    const host = hosts.data[0];
-    assert.equal(host.name, 'Fixture Host');
-    assert.equal(host.autoUpdate, true);
-    assert.equal(host.lastUpgrade.result, 'success');
-    assert.equal(host.lastUpgrade.from, '2.9.2');
-    assert.equal(host.tokenHint, 'hk_••••inel');
-    assert.equal(Object.hasOwn(host, 'token'), false);
-    assert.deepEqual(host.series.down.length, 60);
-
-    const revealed = json(await request('POST', '/api/v1/hosts/1/secrets/token/reveal'));
-    assert.equal(revealed.data.token, 'fixture-host-token-sentinel');
-
-    const monitors = json(await request('GET', '/api/v1/monitors'));
-    assert.equal(monitors.data.length, 1);
-    assert.equal(monitors.data[0].name, 'Fixture Monitor');
-    assert.equal(monitors.data[0].availability24h, null, '心跳重置后可用率为空');
-    assert.deepEqual(monitors.data[0].heartbeats, []);
-    const targetReveal = json(await request('POST', '/api/v1/monitors/1/secrets/target/reveal'));
-    assert.equal(targetReveal.data.target, 'https://status.example.test/health');
-
-    const deletedHost = await request('DELETE', '/api/v1/hosts/1?confirmName=Fixture%20Host');
-    assert.equal(deletedHost.statusCode, 204, deletedHost.payload);
-    assert.equal(tableCount(db, 'host_samples'), 0);
-    assert.equal(tableCount(db, 'host_install_links'), 0);
-    const deletedMonitor = await request(
-      'DELETE',
-      '/api/v1/monitors/1?confirmName=Fixture%20Monitor',
-    );
-    assert.equal(deletedMonitor.statusCode, 204, deletedMonitor.payload);
-    assert.equal(tableCount(db, 'service_heartbeats'), 0);
-    assert.equal(sha256File(fixture.dbPath), sourceSha, '迁移源库 SHA 不得变化');
-  } finally {
-    if (app) await app.close?.();
-    try {
-      db?.close();
-    } catch {
-      /* 已关闭 */
-    }
-    fs.rmSync(target, { recursive: true, force: true });
-    fs.rmSync(fixture.dir, { recursive: true, force: true });
   }
 });
 

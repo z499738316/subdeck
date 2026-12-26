@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCHEMA_DOC = path.join(REPO_ROOT, 'docs', 'schema-3.0.md');
-const UPGRADE_DOC = path.join(REPO_ROOT, 'docs', 'migrations', '3.0-upgrade.md');
+const UPGRADE_DOC = path.join(REPO_ROOT, 'docs', 'archive', 'migrations', '3.0-upgrade.md');
 const DOCS_INDEX = path.join(REPO_ROOT, 'docs', 'README.md');
 
 function readDoc(filePath: string) {
@@ -41,12 +41,14 @@ test('schema 与升级文档存在且 frontmatter 合法', () => {
   assert.equal(schema.owner, 'dev');
   assert.match(schema.updated, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(schema.canonical_for, '["schema-3.0"]');
+  if (!fs.existsSync(UPGRADE_DOC)) return; // 公开树不含归档文档
   const upgrade = frontmatter(readDoc(UPGRADE_DOC));
-  assert.equal(upgrade.status, 'current');
-  assert.equal(upgrade.canonical_for, '["migration-3.0-upgrade"]');
+  assert.equal(upgrade.status, 'archived');
+  assert.equal(upgrade.canonical_for, '[]');
 });
 
 test('升级文档包含步骤、校验、回滚、故障恢复与退出码', () => {
+  if (!fs.existsSync(UPGRADE_DOC)) return; // 公开树不含归档文档
   const text = readDoc(UPGRADE_DOC);
   assertSections(text, [
     '## 2. 升级步骤',
@@ -85,7 +87,7 @@ const SECRET_LIKE = [
 ];
 
 test('文档脱敏：无密钥/真实路径/真实数据样式', () => {
-  for (const filePath of [SCHEMA_DOC, UPGRADE_DOC]) {
+  for (const filePath of [SCHEMA_DOC, ...(fs.existsSync(UPGRADE_DOC) ? [UPGRADE_DOC] : [])]) {
     const text = fs.readFileSync(filePath, 'utf8');
     for (const needle of FORBIDDEN) {
       assert.equal(text.includes(needle), false, `${path.basename(filePath)} 含 ${needle}`);
@@ -96,8 +98,8 @@ test('文档脱敏：无密钥/真实路径/真实数据样式', () => {
   }
 });
 
-test('docs/README.md 登记 schema-3.0 与 3.0-upgrade（父研发最后合并）', () => {
+test('docs/README.md 登记 schema-3.0；3.0-upgrade 已归档不再登记', () => {
   const index = readDoc(DOCS_INDEX);
   assert.equal(index.includes('docs/schema-3.0.md'), true);
-  assert.equal(index.includes('docs/migrations/3.0-upgrade.md'), true);
+  assert.equal(index.includes('docs/migrations/3.0-upgrade.md'), false);
 });
