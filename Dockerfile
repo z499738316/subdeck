@@ -125,7 +125,7 @@ RUN --mount=type=secret,id=agent_signing_key,required=true \
 # 版本升级需同时更新本行、docker-vm-start.sh 的 VM_VERSION 与
 # THIRD_PARTY_NOTICES.md，并由 test/dockerfile-vm-bundle.test.ts 校验一致性。
 # ---------------------------------------------------------------------------
-FROM victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af AS vm
+FROM victoriametrics/victoria-metrics:v1.159.0@sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14 AS vm
 
 # ---------------------------------------------------------------------------
 # 生产依赖（运行镜像只复制本阶段 node_modules；不安装 devDependencies）
