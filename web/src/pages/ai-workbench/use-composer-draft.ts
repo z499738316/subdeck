@@ -18,6 +18,8 @@ const REFERENCE_TYPES = new Set([
   'monitor',
   'maintenance_window',
   'status_event',
+  // 触发器（批次 3）：启停 / 在对话中修改预填引用（服务端白名单同步加 trigger）。
+  'trigger',
 ]);
 
 export interface PrefillRequest {
@@ -25,12 +27,30 @@ export interface PrefillRequest {
   reference: Reference | null;
 }
 
-/** 预填规则：同前缀不重复、另一种提案前缀替换、否则前置追加。 */
+/**
+ * 预填前缀族（批次 3 扩展，02-ui §4.8）：同前缀不重复、任一已知前缀替换、否则前置追加。
+ * 前缀族：修改提案 / 重新生成提案（既有两条）+ 新建触发器 / 停用触发器「名」 / 启用触发
+ * 器「名」 / 修改触发器「名」（批次 3 四条）。
+ */
+const PREFILL_PREFIX_PATTERNS: readonly RegExp[] = [
+  /^修改提案 PB-\d{6}：/,
+  /^重新生成提案 PB-\d{6}：/,
+  /^新建触发器：/,
+  /^停用触发器「[^」]*」：/,
+  /^启用触发器「[^」]*」：/,
+  /^修改触发器「[^」]*」：/,
+];
+
+/** 预填规则：同前缀不重复、任一已知前缀替换、否则前置追加。 */
 export function applyPrefill(current: string, prefix: string): string {
   if (current.startsWith(prefix)) return current;
-  const replaced = current
-    .replace(/^修改提案 PB-\d{6}：/, '')
-    .replace(/^重新生成提案 PB-\d{6}：/, '');
+  let replaced = current;
+  for (const pattern of PREFILL_PREFIX_PATTERNS) {
+    if (pattern.test(replaced)) {
+      replaced = replaced.replace(pattern, '');
+      break;
+    }
+  }
   return `${prefix}${replaced}`;
 }
 

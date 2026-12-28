@@ -16,6 +16,11 @@ import type { PendingApprovals } from './use-pending-approvals';
 import type { ConversationBundle } from './use-conversation';
 import type { useComposerDraft } from './use-composer-draft';
 import type { useProposalActions } from './use-proposal-actions';
+import {
+  WorkbenchTriggerDrawers,
+  prefillToComposer,
+  useSchedulerEnabledState,
+} from './workbench-trigger-drawers';
 
 type ComposerApi = ReturnType<typeof useComposerDraft>;
 type ProposalActionsApi = ReturnType<typeof useProposalActions>;
@@ -42,6 +47,20 @@ export interface WorkbenchPageViewProps {
   setHighlightRunId(id: number | null): void;
   onSend(): void;
   openConversation(id: number | null): void;
+  /** 批次 3：触发器详情 / 运行视图编排（ai-workbench-page useTriggerViews）。 */
+  triggers: {
+    detailId: number | null;
+    openDetail(trigger: unknown, entry?: HTMLElement | null): void;
+    closeDetail(): void;
+    runViewId: number | null;
+    openRun(runId: number): void;
+    closeRun(): void;
+    detailEntryRef: React.RefObject<HTMLElement | null>;
+  };
+  /** M-7（N1 闭环）：待审批抽屉定位 trigger 来源运行 → 运行视图抽屉。 */
+  onLocateTriggerRun(runId: number): void;
+  /** M-7：判定运行行是否 trigger 来源（页面层查详情缓存）。 */
+  isTriggerRun(runId: number): boolean;
 }
 
 /** 无权访问视图（01 §4.5：固定文案）。 */
@@ -74,24 +93,45 @@ function startNewConversation(
   inputRef.current?.focus();
 }
 
-export function WorkbenchPageView(props: WorkbenchPageViewProps): React.ReactElement {
-  if (props.forbidden) return <WorkbenchForbidden />;
-  const isEmpty =
-    props.conversationId === null ||
-    (props.data.messages.length === 0 && props.data.runs.length === 0);
+/** 页头组合（批次 3 拆出守 60 行）：待审批 / 历史 / 工作台抽屉入口与新建对话。 */
+function WorkbenchHeaderBar({
+  view,
+  isEmpty,
+  onNewConversation,
+}: {
+  view: WorkbenchPageViewProps;
+  isEmpty: boolean;
+  onNewConversation(): void;
+}): React.ReactElement {
   return (
-    <div className="flex h-full min-h-0 flex-col" data-testid="page-ai">
-      <AnnouncementRegions polite={props.announcer.polite} urgent={props.announcer.urgent} />
-      <WorkbenchHeader
-        pendingCount={props.pending.count}
-        pendingFailed={props.pending.loadFailed}
-        isNewConversation={isEmpty}
-        onOpenApprovals={props.drawers.openApprovals}
-        approvalsButtonRef={props.drawers.approvalsButtonRef}
-        onOpenHistory={props.drawers.openHistory}
-        historyButtonRef={props.drawers.historyButtonRef}
-        onOpenRail={props.drawers.openRail}
-        railButtonRef={props.drawers.railButtonRef}
+    <WorkbenchHeader
+      pendingCount={view.pending.count}
+      pendingFailed={view.pending.loadFailed}
+      isNewConversation={isEmpty}
+      onOpenApprovals={view.drawers.openApprovals}
+      approvalsButtonRef={view.drawers.approvalsButtonRef}
+      onOpenHistory={view.drawers.openHistory}
+      historyButtonRef={view.drawers.historyButtonRef}
+      onOpenRail={view.drawers.openRail}
+      railButtonRef={view.drawers.railButtonRef}
+      onNewConversation={onNewConversation}
+    />
+  );
+}
+
+/** 主体区（规模拆分）：header + 时间线 + 右栏。 */
+function WorkbenchMain({
+  props,
+  isEmpty,
+}: {
+  props: WorkbenchPageViewProps;
+  isEmpty: boolean;
+}): React.ReactElement {
+  return (
+    <>
+      <WorkbenchHeaderBar
+        view={props}
+        isEmpty={isEmpty}
         onNewConversation={() =>
           startNewConversation(isEmpty, props.openConversation, props.inputRef)
         }
@@ -111,8 +151,26 @@ export function WorkbenchPageView(props: WorkbenchPageViewProps): React.ReactEle
           actions={props.actions}
           onSend={props.onSend}
         />
-        <WorkbenchRail variant="rail" />
+        <WorkbenchRail
+          variant="rail"
+          onOpenDetail={props.triggers.openDetail}
+          onPrefill={prefillToComposer}
+        />
       </div>
+    </>
+  );
+}
+
+/** 抽屉区（规模拆分）：待审批 / 历史 / 触发器详情与运行视图。 */
+function WorkbenchDrawerArea({
+  props,
+  schedulerState,
+}: {
+  props: WorkbenchPageViewProps;
+  schedulerState: boolean | null;
+}): React.ReactElement {
+  return (
+    <>
       <WorkbenchDrawers
         drawers={props.drawers}
         pending={props.pending}
@@ -122,7 +180,34 @@ export function WorkbenchPageView(props: WorkbenchPageViewProps): React.ReactEle
         announce={props.announcer.announce}
         inputRef={props.inputRef}
         setHighlightRunId={props.setHighlightRunId}
+        onOpenDetail={props.triggers.openDetail}
+        onPrefill={prefillToComposer}
+        onLocateTriggerRun={props.onLocateTriggerRun}
+        isTriggerRun={props.isTriggerRun}
       />
+      <WorkbenchTriggerDrawers
+        triggers={props.triggers}
+        schedulerState={schedulerState}
+        actions={props.actions}
+        composer={props.composer}
+        announcer={props.announcer}
+        inputRef={props.inputRef}
+      />
+    </>
+  );
+}
+
+export function WorkbenchPageView(props: WorkbenchPageViewProps): React.ReactElement {
+  const schedulerState = useSchedulerEnabledState();
+  if (props.forbidden) return <WorkbenchForbidden />;
+  const isEmpty =
+    props.conversationId === null ||
+    (props.data.messages.length === 0 && props.data.runs.length === 0);
+  return (
+    <div className="flex h-full min-h-0 flex-col" data-testid="page-ai">
+      <AnnouncementRegions polite={props.announcer.polite} urgent={props.announcer.urgent} />
+      {<WorkbenchMain props={props} isEmpty={isEmpty} />}
+      <WorkbenchDrawerArea props={props} schedulerState={schedulerState} />
     </div>
   );
 }

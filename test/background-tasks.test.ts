@@ -56,6 +56,7 @@ const EXPECTED_ORDER = [
   'startBackupAuto',
   'startAiSamplingRetention',
   'startAiWorkbenchRetention',
+  'startAiTriggerScheduler',
 ];
 
 type BackgroundTasks = ReturnType<typeof createBackgroundTasks>;
@@ -114,10 +115,10 @@ function fakeApp(events: string[]) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test('任务清单：21 个 start 名固定且顺序固定', () => {
-  assert.equal(BACKGROUND_TASK_NAMES.length, 21);
+test('任务清单：22 个 start 名固定且顺序固定（批 2 追加触发器调度一项在末尾）', () => {
+  assert.equal(BACKGROUND_TASK_NAMES.length, 22);
   assert.deepEqual([...BACKGROUND_TASK_NAMES], EXPECTED_ORDER);
-  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 21);
+  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 22);
 });
 
 test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行不会饿死', () => {

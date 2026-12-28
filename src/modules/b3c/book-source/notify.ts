@@ -4,6 +4,7 @@
  * 大面积失效阈值时派发（默认 24h 去重），派发异常不影响体检结果。
  */
 import { clampText } from './constants.js';
+import { publishTriggerEvent } from '../../ai-workbench/triggers/event-publisher.js';
 
 const SUSPECT_MIN_RESOLVED = 5;
 const SUSPECT_RATIO = 0.3;
@@ -62,6 +63,15 @@ export function notifyBookSourceRun(
 ): unknown {
   try {
     if (typeof dispatch !== 'function' || !shouldNotifyBookSourceRun(state)) return null;
+    publishTriggerEvent({
+      eventKey: 'book_source_check_failed',
+      objectKey: 'book-source-check',
+      objectName: '书源体检',
+      fields: {
+        checkedCount: Number(state.passed ?? 0) + Number(state.suspect ?? 0),
+        suspectCount: Number(state.suspect ?? 0),
+      },
+    });
     return dispatch(
       buildBookSourceNotification({
         ...state,

@@ -28,6 +28,7 @@ export const AI_WORKBENCH_REASONS = {
   stop: '敏感：可推进运行状态并中止在途运行，不暴露给模型上下文',
   proposalStatus: '敏感：可推进提案状态并触发业务写执行，不暴露给模型上下文',
   knowledge: '只读文档检索：仅返回当前版本公开文档片段，不含凭据与地址',
+  trigger: '敏感：触发器正文含提示词模板与投递 / 去重 / 过滤配置，不暴露给模型上下文',
   proposalRead: '敏感：提案内容与快照属管理面数据，不暴露给模型上下文',
   capabilityOverride: '敏感：可重新启用或停用模型能力并改变可见性，不暴露给模型上下文',
 };
@@ -90,14 +91,39 @@ const PROPOSAL_RECORD_JSON = {
   type: ['object', 'null'],
   properties: {
     id: { type: ['integer', 'string'] },
-    /** 请求体载体：键集合随资源类型变化；值为嵌套值层（如 budget 对象、monitor_ids 数组）。 */
+    /** 请求体载体：键集合随资源类型变化；值为嵌套值层（与顶层附加键同形——
+     * Phase 2 批 1 触发器的 delivery / dedupe 携带标量数组值，body 值层由
+     * NESTED_VALUE 扩为 RECORD_VALUE，T8-02 登记；封闭与敏感性仍由
+     * 服务层校验 + sanitizeForStore 失败关闭兜底）。 */
     body: {
       type: 'object',
       maxProperties: 64,
-      additionalProperties: PROPOSAL_NESTED_VALUE,
+      additionalProperties: PROPOSAL_RECORD_VALUE,
     },
     enabled: { type: 'boolean' },
     expectedRevision: { type: ['integer', 'null'] },
+  },
+  maxProperties: 8,
+  additionalProperties: PROPOSAL_RECORD_VALUE,
+};
+
+/**
+ * 测试返工 B-1：diff 三字段（before / after / willCreate / willDelete）值层与 payload.body
+ * 同形（RECORD_VALUE）——触发器 update 的 `before.delivery = {channelIds:[…]}` 是
+ * 「值为标量数组的对象」，NESTED_VALUE 第三分支放不下（真实 HTTP 500 根因）。
+ * 顶层附加键（diff 自身的 additionalProperties）同步扩展；二级嵌套约束同款
+ * （值为「标量 / 标量数组 / 标量值对象」，不放开再向下自由嵌套）；敏感性仍由
+ * sanitizeForStore 失败关闭兜底，深度由 ai-workbench-declarations P1-2 锁定。
+ */
+const PROPOSAL_DIFF_RECORD_JSON = {
+  type: ['object', 'null'],
+  properties: {
+    before: { type: 'object', maxProperties: 64, additionalProperties: PROPOSAL_RECORD_VALUE },
+    after: { type: 'object', maxProperties: 64, additionalProperties: PROPOSAL_RECORD_VALUE },
+    willCreate: { type: 'object', maxProperties: 64, additionalProperties: PROPOSAL_RECORD_VALUE },
+    willDelete: { type: 'object', maxProperties: 64, additionalProperties: PROPOSAL_RECORD_VALUE },
+    // 注意：Phase 1 的 `fields`（订阅类改动字段清单）是**数组**，不声明为对象载体，
+    // 由顶层 additionalProperties（RECORD_VALUE，支持「嵌套值数组」）承载。
   },
   maxProperties: 8,
   additionalProperties: PROPOSAL_RECORD_VALUE,
@@ -124,6 +150,8 @@ const PROPOSAL_VIEW = obj(
     id: int(),
     number: str(),
     runId: { type: ['integer', 'null'] },
+    /** 会话归属（批次 3 进契约：可空；触发器运行产出恒 null——02-ui §7.8 定位分流）。 */
+    conversationId: { type: ['integer', 'null'] },
     toolName: str(),
     kind: {
       type: 'string',
@@ -133,7 +161,7 @@ const PROPOSAL_VIEW = obj(
     targetId: { type: ['string', 'null'] },
     title: str(),
     payload: PROPOSAL_RECORD_JSON,
-    diff: PROPOSAL_RECORD_JSON,
+    diff: PROPOSAL_DIFF_RECORD_JSON,
     summary: str(),
     origin: {
       type: 'array',

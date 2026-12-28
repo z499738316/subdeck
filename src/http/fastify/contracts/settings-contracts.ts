@@ -31,6 +31,8 @@ export const SETTINGS_VIEW = {
     'versionRetentionCount',
     'versionRetentionDays',
     'speedtestTarget',
+    'aiTriggerSchedulerEnabled',
+    'aiTriggerDailyRunLimit',
   ],
   additionalProperties: false,
   properties: {
@@ -55,6 +57,8 @@ export const SETTINGS_VIEW = {
     versionRetentionCount: { type: 'integer' },
     versionRetentionDays: { type: 'integer' },
     speedtestTarget: { type: 'string' },
+    aiTriggerSchedulerEnabled: { type: 'boolean' },
+    aiTriggerDailyRunLimit: { type: 'integer', minimum: 1, maximum: 200 },
   },
 };
 
@@ -86,6 +90,21 @@ export const SETTINGS_RESPONSE = {
     },
   },
 };
+
+/**
+ * 自动运行面板专用更新契约（批次 3，00 裁决补充：Cookie-only 独立端点——无人值守
+ * 高危控制不对读写 PAT 开放，与启用能力 / 建触发器 / 审批同口径）。body 封闭：
+ * additionalProperties:false → 白名单外字段被 schema 校验拒绝（422），不静默忽略。
+ */
+export const AUTOMATION_UPDATE = {
+  type: 'object',
+  required: [],
+  additionalProperties: false,
+  properties: {
+    aiTriggerSchedulerEnabled: { type: 'boolean' },
+    aiTriggerDailyRunLimit: { type: 'integer', minimum: 1, maximum: 200 },
+  },
+} as const;
 
 export const SETTINGS_UPDATE = {
   type: 'object',

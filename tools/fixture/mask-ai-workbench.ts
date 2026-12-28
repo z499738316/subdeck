@@ -85,6 +85,39 @@ export function maskAiWorkbenchRun(row: Row, ctx: WorkbenchContext): MaskOutput 
   return out;
 }
 
+export function maskAiWorkbenchTrigger(row: Row, ctx: WorkbenchContext): MaskOutput {
+  const out = newOutput();
+  mapNameColumn(row, out, 'name', `wb-trigger:${row.id}`, ctx);
+  // schedule / event_key / prompt_template：模型或口述派生文本 → 名称映射。
+  mapNameColumn(row, out, 'schedule', `wb-trigger-sched:${row.id}`, ctx);
+  mapNameColumn(row, out, 'event_key', `wb-trigger-event:${row.id}`, ctx);
+  mapNameColumn(row, out, 'prompt_template', `wb-trigger-prompt:${row.id}`, ctx);
+  // created_by 是用户名/提案标记，与 proposals 同口径映射为 'admin'。
+  if (row.created_by) setColumn(row, out, 'created_by', 'admin', 'M');
+  // 三个 JSON 配置：结构化载体（键集合受声明约束），键值脱敏。
+  minimizeJson(row, out, ctx, 'filter', 'ai_workbench_triggers');
+  minimizeJson(row, out, ctx, 'delivery', 'ai_workbench_triggers');
+  minimizeJson(row, out, ctx, 'dedupe', 'ai_workbench_triggers');
+  // webhook_token 本批恒空：出现即清空并登记（防御性，正常夹具不会写入）。
+  if (row.webhook_token) {
+    setColumn(row, out, 'webhook_token', null, 'C');
+    ctx.allowedClear('ai_workbench_triggers.webhook_token');
+  }
+  return out;
+}
+
+/** 投递记录：错误类别固定短语保留、缺值补空串（无标题/正文/提示词列）。 */
+export function maskAiTriggerDeliveryRecord(row: Row, ctx: WorkbenchContext): MaskOutput {
+  const out = newOutput();
+  // error_kind 是固定错误类别短语（非自由文本），缺值补空串保留列语义。
+  if (row.error_kind === undefined || row.error_kind === null) {
+    setColumn(row, out, 'error_kind', '', 'P');
+  }
+  // 全标量表（P 列全部保留）：登记一次便于产物核对（无脱敏动作）。
+  ctx.note('ai_trigger_delivery_records', '投递记录全标量保留（无标题/正文/提示词列）');
+  return out;
+}
+
 export function maskAiWorkbenchMessage(row: Row, ctx: WorkbenchContext): MaskOutput {
   const out = newOutput();
   mapNameColumn(row, out, 'content', `wb-message:${row.id}`, ctx);

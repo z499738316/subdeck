@@ -12,6 +12,10 @@ import type { McpCryptoService } from './crypto.js';
 import type { McpUpstreamPort, McpUpstreamResult } from './config.js';
 import type { McpAggregationServerRow, McpRepository } from './repository.js';
 import { serializeMember, serializeServerView } from './serialize.js';
+import {
+  clearTriggerBeat,
+  publishTriggerEvent,
+} from '../../ai-workbench/triggers/event-publisher.js';
 import { sanitizeUpstreamMessage } from './text.js';
 
 const CHECK_ERROR_MAX = 200;
@@ -188,10 +192,19 @@ function applyResult(
     return { discarded: true, diff: null };
   }
   if (!isComplete(result)) {
+    publishTriggerEvent({
+      eventKey: 'mcp_check_failed',
+      objectKey: `${serverKind}:${Number(ids.id)}`,
+      objectName: String(name ?? ''),
+      fields: { serverId: Number(ids.id) },
+    });
     ctx.notify({ eventType: 'mcp_check_failed', eventKey, name, result });
     return { discarded: false, diff: null };
   }
   clearRecoveredEventState(ctx, eventKey);
+  // AC-09-1（批次 3）：巡检成功（恢复）路径清除 mcp_check_failed 窗口节拍——
+  // 恢复后短期内再次失败不被窗口吞掉（漏报防护；失败发布不在此分支）。
+  clearTriggerBeat('mcp_check_failed', `${serverKind}:${Number(ids.id)}`);
   const previous = ctx.cache.getToolCache(serverKind, Number(ids.id));
   const diff = computeToolDiff(previous?.tools || [], result.tools);
   ctx.cache.saveToolCache(serverKind, Number(ids.id), { tools: result.tools });

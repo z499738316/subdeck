@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { MIGRATION_COUNT } from './helpers/structure-baseline.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -200,9 +201,9 @@ test('dist/scripts DB CLI 闭包完整：临时空库连续 apply 幂等', (t) =
     );
   const first = run();
   assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
-  assert.match(`${first.stdout}${first.stderr}`, /applied=18/);
+  assert.match(`${first.stdout}${first.stderr}`, new RegExp(`applied=${MIGRATION_COUNT}`));
   const second = run();
   assert.equal(second.status, 0, `${second.stdout}${second.stderr}`);
-  assert.match(`${second.stdout}${second.stderr}`, /skipped=18/);
+  assert.match(`${second.stdout}${second.stderr}`, new RegExp(`skipped=${MIGRATION_COUNT}`));
   assert.ok(fs.existsSync(path.join(dbDir, 'subdeck.db')));
 });

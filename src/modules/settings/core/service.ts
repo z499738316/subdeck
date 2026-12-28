@@ -7,7 +7,7 @@ import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger } from '../../../infra/logger.js';
 import { resolvePublicUrl } from '../../../infra/public-url.js';
 import { createSettingsReadService } from './read-service.js';
-import { validateUpdate } from './validate-update.js';
+import { validateUpdate, validateUpdateAutomation } from './validate-update.js';
 import {
   AI_THINKING_MODES,
   AI_THINKING_OVERRIDES,
@@ -28,7 +28,11 @@ import {
   parseRetentionValue,
   parseThinkingThreshold,
 } from './parse.js';
-import { updateAiConfigWithDeps, updateSettingsWithDeps } from './shared-deps.js';
+import {
+  updateAiConfigWithDeps,
+  updateAutomationWithDeps,
+  updateSettingsWithDeps,
+} from './shared-deps.js';
 import type { SettingsWriteDeps } from './shared-deps.js';
 
 export { validateUpdate };
@@ -228,6 +232,33 @@ function applyAiConfigUpdate(
   return { before, after };
 }
 
+/**
+ * 自动运行两键专用更新（B-1 终审修复）：`PUT /api/v1/settings/automation` 的唯一
+ * 写入口。通用更新路径（applyUpdate / validateUpdate 白名单）不再接受两键——读写
+ * PAT 经通用 `PUT /api/v1/settings` 提交两键回 422「不支持的字段」且库值不变
+ * （T-S-01 不再成立）。行为与原通用分支等价：422 语义校验 → 事务写入 → 返回改前
+ * 改后视图；审计仍由路由层以 settings.detail 白名单登记。
+ */
+function applyAutomationUpdate(
+  ctx: SettingsServiceContext,
+  input: unknown,
+): { before: Record<string, unknown>; after: Record<string, unknown> } {
+  const validation = validateUpdateAutomation(input);
+  if (validation.ok === false) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: validation.fieldErrors,
+    });
+  }
+  const before = ctx.reader.getSettingsForClient();
+  const write = (): Record<string, unknown> => {
+    updateAutomationWithDeps(ctx.writerDeps, validation.mapped);
+    return ctx.reader.getSettingsForClient();
+  };
+  const after = ctx.transaction ? ctx.transaction(write) : write();
+  return { before, after };
+}
+
 export function createSettingsService(deps: SettingsServiceDeps) {
   const {
     getSetting,
@@ -257,6 +288,8 @@ export function createSettingsService(deps: SettingsServiceDeps) {
     view: reader.getSettingsForClient,
     publicBase: (rawRequest: PublicRequest) => publicBaseOf(reader, rawRequest),
     update: (input: unknown) => applyUpdate(ctx, input),
+    // B-1 终审修复：自动运行两键唯一写入口（专用 Cookie-only 端点消费）。
+    updateAutomation: (input: unknown) => applyAutomationUpdate(ctx, input),
     validateUpdate,
     // 批次 5（T24-03/T25-05）：模型三键唯一写入口与专用读取投影（通用视图不再含三键）。
     updateAiWorkbenchConfig: (input: {

@@ -95,6 +95,12 @@ export function agentView(row: SqlRow, toolPolicy: string[], budget: BudgetSnaps
 export interface RunView {
   id: number;
   conversationId: number | null;
+  /** 触发器编号（来源为触发器时非空；向后兼容的契约扩展，Phase 2 批 2）。 */
+  triggerId?: number | null;
+  /** 触发器类型冗余列（批次 3 进契约；触发器被删后仍在）。 */
+  triggerType?: string | null;
+  /** 投递汇总（批次 3；按运行聚合投递记录，无记录 null）。 */
+  delivery?: { total: number; failed: number; skipped: number } | null;
   source: string;
   agent: { id: number | null; name: string; reason: string };
   status: string;
@@ -138,7 +144,11 @@ export function runView(row: RunRow & { agent_name?: unknown }): RunView {
   return {
     id: row.id,
     conversationId: row.conversation_id,
-    source: 'conversation',
+    triggerId: row.trigger_id ?? null,
+    triggerType: row.trigger_type ?? null,
+    // 投递汇总默认 null（无投递记录）；列表 / 详情查询批量聚合后覆盖（批次 3）。
+    delivery: null,
+    source: row.source === 'trigger' ? 'trigger' : 'conversation',
     agent: { id: row.agent_id, name: String(row.agent_name ?? ''), reason: row.agent_reason },
     status: row.status,
     statusLabel: RUN_STATUS_LABELS[row.status] ?? row.status,

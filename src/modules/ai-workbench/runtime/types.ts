@@ -176,4 +176,9 @@ export interface AiWorkbenchRuntime {
   /** 关闭链（preClose，预算 RUNTIME_CLOSE_BUDGET_MS）：收敛在途运行、关闭全部事件流。 */
   close(): Promise<void>;
   liveCount(): number;
+  /** m2：启动收敛状态（true = 收敛未完成，后台发起失败关闭）。 */
+  isConvergenceDirty(): boolean;
+  /** M-1：触发器来源 LiveRun 同一登记表（abortRun / converge / close 真实生效）。 */
+  registerTriggerLive(live: LiveRun): void;
+  unregisterTriggerLive(runId: number): void;
 }

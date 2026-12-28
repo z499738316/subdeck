@@ -9,6 +9,7 @@ import {
   validateProgress,
 } from '../../monitor-services/status-events.js';
 import type { EventUpdate, StatusEvent } from './store.js';
+import { publishTriggerEvent } from '../../ai-workbench/triggers/event-publisher.js';
 import {
   deleteEventRow,
   findEventRow,
@@ -269,6 +270,14 @@ function progressEvent(state: StatusEventState, id: unknown, input: ProgressInpu
   );
   if (!inserted.ok) {
     throw validationFailed('事件更新已达 50 条上限', 'body.status', '更新已达上限');
+  }
+  if (result.status === 'resolved') {
+    publishTriggerEvent({
+      eventKey: 'status_event_resolved',
+      objectKey: `status-event:${Number(id)}`,
+      objectName: String(event.title ?? ''),
+      fields: { statusEventId: Number(id) },
+    });
   }
   return { view: viewOf(state, requireEventRow(findEventRow(state.db, id))) };
 }

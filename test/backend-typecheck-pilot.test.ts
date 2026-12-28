@@ -1088,7 +1088,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assertScriptsTypecheckProgram(scriptsList.stdout, scriptsConfig);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 76 shared TS + 21 platform TS + 710 modules TS + 129 http TS + 26 infra/composition/entry TS + 本地声明 + src/types 骨架 = 969', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 各域 .ts 之和 + 本地声明 + src/types 骨架（数量从目录派生）', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1114,8 +1114,8 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    969,
-    'include 必须恰为 969 = 963 受检 TS（根入口 server.ts + 76 shared + 21 platform + 710 modules + 129 http = 57 contracts + 50 routes + 22 fastify 顶层 + 26 infra/composition/entry = 12 + 13 + 1）+ 4 src/types + 2 本地声明（node-sqlite + vendor-deps）；批次 6 增 b3b/resources/rules-audit.ts',
+    CHECKED_FILES.length + TYPE_SKELETON_FILES.length + 2,
+    'include 必须恰为受检 TS（根入口 + 各域 .ts 之和，assertCheckedFileTotals 同源派生）+ src/types 骨架 + 2 本地声明（node-sqlite + vendor-deps）；数量不写死，随目录派生',
   );
 });
 
@@ -1393,7 +1393,7 @@ function assertIncluded(repoFiles: string[], files: string[]): void {
   }
 }
 
-test('受检范围冻结：--listFiles = 963 受检 TS（根入口 server.ts + 76 shared + 21 platform + 710 modules + 129 http + 26 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 969 项', () => {
+test('受检范围冻结：--listFiles = 受检 TS（根入口 server.ts + 各域 .ts 之和）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS（数量从目录派生）', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = listRepoFilesFromTsc(result.stdout);
@@ -1409,8 +1409,8 @@ test('受检范围冻结：--listFiles = 963 受检 TS（根入口 server.ts + 7
   );
   assert.equal(
     repoFiles.length,
-    969,
-    '受检范围必须恰为 969 项（963 受检 TS + 4 types + 2 声明 + 0 个传递加载 JS）',
+    CHECKED_FILES.length + TYPE_SKELETON_FILES.length + 2 + TRANSITIVE_JS.length,
+    '受检范围必须恰为受检 TS + types + 声明 + 传递 JS（数量从目录与 program 派生，不写死）',
   );
   // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
   assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
@@ -1470,7 +1470,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  // test/**/*.ts 当前总数：570 = 514 用例 + 52 helpers + 4 fixtures（2026-12-26 全库排查复核）。
+  // test/**/*.ts 当前总数：577 = 521 用例 + 52 helpers + 4 fixtures（Phase 2 批 1 新增 4 个测试文件后实测）。
   // 旧「逐批累计链」（…=552）已删除：新增用例后直接更新本注释的三段式总数，不再维护逐批加法链。
   if (!PUBLIC_TREE) assert.equal(diskTs.length, dirTs('test'));
   const listedTestTs = [...listed].filter(

@@ -28,4 +28,21 @@ describe('return-hash 敏感参数清理', () => {
     expect(takeReturnHash()).toBe('#/stats');
     expect(takeReturnHash()).toBeNull();
   });
+
+  // 批次 3（R1 修订 / T-F-05）：仅 /ai 四键白名单保留并重新序列化；其余 query 继续剥离。
+  it('工作台深链：四键白名单保留、非法值剔除、其余 query 剥离', () => {
+    saveReturnHash('#/ai?trigger=5&run=7&token=abc#/x');
+    // 重新序列化（键序按白名单固定：conversation/run/trigger/proposal）。
+    expect(readReturnHash()).toBe('#/ai?run=7&trigger=5');
+    expect(sessionStorage.getItem('subdeck:return-hash')).not.toContain('token');
+    saveReturnHash('#/ai?trigger=1e3&proposal=12&conversation=3&evil=1');
+    expect(readReturnHash()).toBe('#/ai?conversation=3&proposal=12');
+    saveReturnHash('#/ai');
+    expect(readReturnHash()).toBe('#/ai');
+  });
+
+  it('非 /ai 页面行为不变：query 全部剥离', () => {
+    saveReturnHash('#/aggregates/1?token=abc');
+    expect(readReturnHash()).toBe('#/aggregates/1');
+  });
 });

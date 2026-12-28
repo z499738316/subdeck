@@ -1,4 +1,5 @@
 /* 设置读取 helper（3.0-B3a 从 read-service.js 抽出，体积门禁用）。 */
+import { parseTriggerDailyRunLimit } from '../../../shared/number.js';
 import {
   AGGREGATE_EXPIRY_REMINDER_DAYS_DEFAULT,
   AGGREGATE_EXPIRY_REMINDER_DAYS_MAX,
@@ -237,5 +238,23 @@ export function getSettingsForClient(ctx: SettingsClientContext) {
     versionRetentionCount: readVersionRetention(getSetting).count,
     versionRetentionDays: readVersionRetention(getSetting).days,
     speedtestTarget: getSetting('speedtest_target', ''),
+    // 自动运行（批次 3，N1）：总开关缺省关（只认 '1'/'true'）；日上限缺省 10、
+    // 非法值回落 10（读取端唯一解析在触发器 limits.triggerDailyRunLimitOf——
+    // 设置视图独立解析口径一致：clamp 1..200、绝不解释为无上限）。
+    aiTriggerSchedulerEnabled: readTriggerSchedulerEnabled(getSetting),
+    aiTriggerDailyRunLimit: readTriggerDailyRunLimit(getSetting),
   };
+}
+
+/** 总开关读取（与 isSchedulerEnabled 同一口径：'1'/'true' 视为开，其余关）。 */
+function readTriggerSchedulerEnabled(
+  getSetting: (key: string, fallback?: string) => string,
+): boolean {
+  const raw = getSetting('ai_trigger_scheduler_enabled', '0');
+  return raw === '1' || raw === 'true';
+}
+
+/** 日上限读取（1–200；非法回落 10；m4：与调度消费点同一严格解析 shared/number.ts）。 */
+function readTriggerDailyRunLimit(getSetting: (key: string, fallback?: string) => string): number {
+  return parseTriggerDailyRunLimit(getSetting('ai_trigger_daily_run_limit', ''), 10, 200);
 }

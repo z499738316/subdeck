@@ -185,6 +185,7 @@ function launchBackgroundTasks(tasks: BackgroundTasks): void {
   tasks.startBackupAuto();
   tasks.startAiSamplingRetention();
   tasks.startAiWorkbenchRetention();
+  tasks.startAiTriggerScheduler();
 }
 
 function safeUnlinkSocket(proxySocket: string | null | undefined): void {

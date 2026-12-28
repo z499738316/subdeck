@@ -174,6 +174,13 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/ai-workbench/config', ALL_METHODS],
       ['/api/v1/ai-workbench/config/test', ALL_METHODS],
       ['/api/v1/ai-workbench/roles', ALL_METHODS],
+      // AI 工作台（Phase 2 批次 1）：触发器只读列表 / 详情（正文含提示词模板与投递配置，
+      // 管理面数据），逐条登记，子路径不继承；触发器无独立写端点，写操作一律经提案。
+      ['/api/v1/ai-workbench/triggers', ALL_METHODS],
+      ['/api/v1/ai-workbench/triggers/:id', ALL_METHODS],
+      // 自动运行面板（批次 3，N1 / T-S-01）：无人值守高危控制只对 Cookie 会话开放
+      // （读写 PAT 不可开关自动运行 / 调日上限，与启用能力、建触发器、审批同口径）。
+      ['/api/v1/settings/automation', new Set(['PUT'])],
     ] as Array<[string, Set<string> | null]>
   ).map(([url, methods]) => [routeShape(url), methods]),
 );

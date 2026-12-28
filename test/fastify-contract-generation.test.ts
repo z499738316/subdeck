@@ -89,6 +89,9 @@ const B3_PATHS = [
   '/api/v1/ai-workbench/runs/{id}/events',
   '/api/v1/ai-workbench/runs/{id}/stop',
   '/api/v1/ai-workbench/runs/{id}/tool-calls',
+  // Phase 2 批 1（端点 17/18）：触发器只读列表 / 详情；触发器无独立写端点。
+  '/api/v1/ai-workbench/triggers',
+  '/api/v1/ai-workbench/triggers/{id}',
   '/api/v1/ai-workbench/proposals',
   '/api/v1/ai-workbench/proposals/{id}',
   '/api/v1/ai-workbench/proposals/{id}/approve',
@@ -99,6 +102,8 @@ const B3_PATHS = [
   '/api/v1/ai-workbench/config/test',
   '/api/v1/ai-workbench/roles',
   '/api/v1/ai-workbench/knowledge/search',
+  // 批次 3（N1）：自动运行面板 Cookie-only 独立端点。
+  '/api/v1/settings/automation',
   '/api/v1/settings/access-tokens',
   '/api/v1/settings/access-tokens/{id}',
   '/api/v1/settings/access-tokens/{id}/actions/purge',

@@ -13,6 +13,7 @@ import { referencesOf, sendMessageError } from './ai-workbench-message-helpers.j
 import { handleRunEvents } from './ai-workbench-run-events.js';
 import { adminUsername, sendCreated, sendData, sendNoContent } from './b3b-helpers.js';
 import { AI_WORKBENCH_ROUTES } from '../contracts/ai-workbench-contracts.js';
+import { AI_WORKBENCH_TRIGGER_ROUTES } from '../contracts/ai-workbench-triggers-contracts.js';
 import {
   AI_WORKBENCH_PROPOSAL_ROUTES,
   AI_WORKBENCH_REASONS,
@@ -120,6 +121,24 @@ async function handleCapabilities(context: RouteContext, request: RouteRequest, 
   return sendData(reply, serviceOf(context).listCapabilities());
 }
 
+/** 触发器列表（端点 17，Phase 2 批 1）：全部行、编号倒序、不含正文；只读。 */
+async function handleTriggerList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  void request;
+  // sendData 内部已包 { data }（b3b-helpers）——直接传视图数组。
+  return sendData(reply, serviceOf(context).listTriggers());
+}
+
+/** 触发器详情（端点 18）：带模板与配置正文；不存在返回 404 标准错误体；非法编号 422。 */
+async function handleTriggerGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const id = idOf(request);
+  if (!Number.isInteger(id) || id < 1 || String(id) !== request.params?.id) {
+    throw createApiError(422, 'validation_failed', '触发器编号必须是正整数');
+  }
+  const detail = serviceOf(context).getTrigger(id);
+  if (!detail) throw createApiError(404, 'not_found', '触发器不存在');
+  return sendData(reply, detail);
+}
+
 async function handleConversationCreate(
   context: RouteContext,
   request: RouteRequest,
@@ -190,10 +209,12 @@ async function handleRunList(context: RouteContext, request: RouteRequest, reply
   const cursor = optionalNumber(query, 'cursor');
   const status = query.status;
   const conversationId = optionalNumber(query, 'conversationId');
+  const triggerId = optionalNumber(query, 'triggerId');
   const page = serviceOf(context).listRuns({
     limit: optionalNumber(query, 'limit') ?? 20,
     ...(cursor === undefined ? {} : { cursor }),
     ...(conversationId === undefined ? {} : { conversationId }),
+    ...(triggerId === undefined ? {} : { triggerId }),
     ...(typeof status === 'string' && status !== '' ? { status } : {}),
   });
   return sendPage(reply, page);
@@ -231,9 +252,16 @@ const surface = (handler: OperationLike['handler']): OperationLike => ({
   handler,
   config: { ai: false, aiReason: AI_WORKBENCH_REASONS.surface },
 });
+/** 触发器只读端点（MIN-7）：专属不暴露理由（正文含提示词模板与投递配置），与契约 registry 同值。 */
+const triggerSurface = (handler: OperationLike['handler']): OperationLike => ({
+  handler,
+  config: { ai: false, aiReason: AI_WORKBENCH_REASONS.trigger },
+});
 
 const AI_WORKBENCH_OPERATIONS: Record<string, OperationLike> = {
   aiWorkbenchCapabilities: surface(handleCapabilities),
+  aiWorkbenchTriggerList: triggerSurface(handleTriggerList),
+  aiWorkbenchTriggerGet: triggerSurface(handleTriggerGet),
   aiWorkbenchConversationCreate: surface(handleConversationCreate),
   aiWorkbenchConversationList: surface(handleConversationList),
   aiWorkbenchConversationGet: surface(handleConversationGet),
@@ -278,7 +306,7 @@ function operationsFor(context: RouteContext) {
 export function registerAiWorkbenchRoutes(app: RouteApp, context: RouteContext) {
   registerContractRoutes(
     app,
-    [...AI_WORKBENCH_ROUTES, ...AI_WORKBENCH_PROPOSAL_ROUTES],
+    [...AI_WORKBENCH_ROUTES, ...AI_WORKBENCH_PROPOSAL_ROUTES, ...AI_WORKBENCH_TRIGGER_ROUTES],
     operationsFor(context),
   );
   // 配置读写 / 连通测试 / 角色名单（批次 4；同一 routeContext，服务 seam 见

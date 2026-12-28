@@ -11,7 +11,7 @@ export const MASKING_RULES_VERSION = '2026-12-27.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
 // 与迁移全链（001..018 重放）的业务表一一对应（排除 sqlite_*；schema_migrations
-// 也在本清单内，全部 68 表都参与 precheck/脱敏）。
+// 也在本清单内，全部 70 表都参与 precheck/脱敏）。
 export const TABLE_NAMES = [
   'settings',
   'app_meta',
@@ -81,6 +81,8 @@ export const TABLE_NAMES = [
   'ai_workbench_run_events',
   'ai_workbench_proposals',
   'ai_workbench_knowledge_chunks',
+  'ai_workbench_triggers',
+  'ai_trigger_delivery_records',
 ];
 
 // 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
@@ -491,6 +493,23 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     doc_version: 'M',
     content_hash: 'R',
   },
+  // 触发器（Phase 2 批 1）：提示词模板 / 时间表达式 / 事件键 / 名称与创建者为模型或
+  // 口述派生文本 → M；三个 JSON 配置为结构化载体 → S（结构化解析 + 键值脱敏）；
+  // webhook_token 本批恒空（保留空值，永不注入）；枚举 / 布尔 / 计数 / 外键 / 时间戳保留。
+  ai_workbench_triggers: {
+    name: 'M',
+    schedule: 'M',
+    event_key: 'M',
+    // 本批恒空列：出现即清空（C，掩码器登记 allowedClear），防止任何写入路径带入值。
+    webhook_token: 'C',
+    filter: 'S',
+    prompt_template: 'M',
+    delivery: 'S',
+    dedupe: 'S',
+    created_by: 'M',
+  },
+  // 投递记录（Phase 2 批 2）：全标量（外键/枚举/计数/时间戳/固定错误类别短语），无敏感列。
+  ai_trigger_delivery_records: {},
 };
 
 // 已知 JSON/OPML/结构化文本列：只有这些列（或值本身以 { / [ / <opml 开头）
@@ -540,6 +559,9 @@ export const STRUCTURED_COLUMNS = new Set([
   'ai_workbench_run_events.payload',
   'ai_workbench_proposals.payload',
   'ai_workbench_proposals.diff_json',
+  'ai_workbench_triggers.filter',
+  'ai_workbench_triggers.delivery',
+  'ai_workbench_triggers.dedupe',
   'ai_workbench_proposals.origin',
   'ai_workbench_proposals.snapshot_json',
 ]);

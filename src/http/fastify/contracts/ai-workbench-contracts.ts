@@ -22,6 +22,7 @@ const obj = (properties: Schema, required: string[] = []): Schema => ({
 /** 解析后的 JSON 投影字段（summary/budgetUsage/diagnosis/meta）：对象或 null，键不封闭。 */
 const OPEN_VALUE: Schema = { type: ['object', 'null'], additionalProperties: true };
 const NULLABLE_INT: Schema = { type: ['integer', 'null'] };
+const NULLABLE_STR: Schema = { type: ['string', 'null'] };
 const RUN_STATUS_ENUM = ['running', 'completed', 'failed', 'aborted', 'budget_exceeded'];
 const LIMIT = int({ minimum: 1, maximum: 100 });
 const CURSOR = int({ minimum: 0 });
@@ -48,7 +49,7 @@ export const AI_WORKBENCH_CAPABILITY_ITEM = obj(
     elevated: { type: 'boolean' },
     enabled: { type: 'boolean' },
     stale: { type: 'boolean' },
-    source: { type: 'string', enum: ['route'] },
+    source: { type: 'string', enum: ['route', 'tool'] },
     roleVisibility: { type: 'array', items: str({ minLength: 1, maxLength: 64 }) },
     updatedAt: int(),
   },
@@ -106,6 +107,17 @@ const RUN_VIEW = {
   id: int(),
   conversationId: NULLABLE_INT,
   source: str(),
+  /** 触发器编号（触发器来源运行非空；触发器被删后置空——迁移 019 SET NULL）。 */
+  triggerId: NULLABLE_INT,
+  /** 触发器类型冗余列（追溯保留；触发器被删后仍在）。 */
+  triggerType: NULLABLE_STR,
+  /** 投递汇总（按运行聚合投递记录；无记录 null——明细端点留 P1）。 */
+  delivery: {
+    type: ['object', 'null'],
+    additionalProperties: false,
+    required: ['total', 'failed', 'skipped'],
+    properties: { total: int(), failed: int(), skipped: int() },
+  },
   agent: obj(
     { id: NULLABLE_INT, name: str(), reason: { type: 'string', enum: ['auto', 'specified'] } },
     ['id', 'name', 'reason'],
@@ -205,6 +217,8 @@ export const AI_WORKBENCH_CONVERSATION_LIST_QUERY = obj({ limit: LIMIT, cursor: 
 export const AI_WORKBENCH_RUN_LIST_QUERY = obj({
   conversationId: int({ minimum: 1 }),
   status: { type: 'string', enum: RUN_STATUS_ENUM },
+  /** 按触发器编号筛选（批次 3；可选，不传行为不变）。 */
+  triggerId: int({ minimum: 1 }),
   limit: LIMIT,
   cursor: CURSOR,
 });

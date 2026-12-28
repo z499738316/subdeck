@@ -35,6 +35,7 @@ import { findWindowRow } from '../../b4/maintenance/store.js';
 import type { SendRateLimiter } from './rate-limiter.js';
 import type { BudgetSnapshot, ToolRiskMix } from './constants.js';
 import type {
+  FinalAnswer,
   Finalize,
   RuntimeContext,
   StartRunError,
@@ -69,6 +70,8 @@ const REFERENCE_TYPES = [
   'monitor',
   'maintenance_window',
   'status_event',
+  // 触发器（批次 3，R4 / AC-02-4）：「在对话中修改」预填引用；按数字查存在性。
+  'trigger',
 ] as const;
 
 interface ReferenceLookupDeps {
@@ -99,6 +102,12 @@ function referenceExists(
         return Boolean(
           numeric !== null &&
           db.prepare('SELECT 1 FROM status_page_events WHERE id = ?').get(numeric),
+        );
+      case 'trigger':
+        // R4（批次 3）：按数字查触发器行（已删即 invalid_reference——AC-02-4）。
+        return Boolean(
+          numeric !== null &&
+          db.prepare('SELECT 1 FROM ai_workbench_triggers WHERE id = ?').get(numeric),
         );
       default:
         return false;
@@ -233,13 +242,17 @@ function userContentOf(input: StartRunInput): string {
   return `${input.input}\n\n【用户显式引用的对象】${JSON.stringify(refs)}`;
 }
 
-/** 主循环入口：时长定时器 → 轮次循环 → 统一收尾；任何异常都归入 outcomeOfError。 */
-async function executeRun(
+/**
+ * 主循环入口：时长定时器 → 轮次循环 → 统一收尾；返回最终回答（触发器来源运行复用本入口，
+ * Phase 2 批 2 返工：会话链与触发器链共用同一轮次 / 预算 / 收尾实现）。任何异常都向上抛
+ * （发起方 catch-all 归入 outcomeOfError 收尾——会话链 launchRun / 触发器链 runner 同口径）。
+ */
+export async function executeRun(
   ctx: RuntimeContext,
   live: LiveRun,
   prep: RunPreparation,
   finalize: Finalize,
-): Promise<void> {
+): Promise<FinalAnswer> {
   const run = { id: live.runId } as RunRow;
   live.timer = setTimeout(() => {
     try {
@@ -259,6 +272,7 @@ async function executeRun(
     reason: final.kind === 'clarification' ? 'clarification' : 'completed',
     final,
   });
+  return final;
 }
 
 function startedEvent(

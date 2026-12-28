@@ -57,9 +57,44 @@ function toolCallView(frame: EventFrame): ToolCallView {
     source: String(data.source ?? ''),
   };
 }
+/** 运行投递汇总（批次 3，02-ui §16.2-3）：按 run_id 聚合投递记录三态计数。 */
+function deliverySummariesOf(
+  db: PlatformDatabase,
+  runIds: number[],
+): Map<number, { total: number; failed: number; skipped: number }> {
+  const summaries = new Map<number, { total: number; failed: number; skipped: number }>();
+  if (runIds.length === 0) return summaries;
+  const placeholders = runIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT run_id,
+              COUNT(*) AS total,
+              SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed,
+              SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped
+         FROM ai_trigger_delivery_records
+        WHERE run_id IN (${placeholders})
+        GROUP BY run_id`,
+    )
+    .all(...runIds) as Array<{ run_id: number; total: number; failed: number; skipped: number }>;
+  for (const row of rows) {
+    summaries.set(Number(row.run_id), {
+      total: Number(row.total ?? 0),
+      failed: Number(row.failed ?? 0),
+      skipped: Number(row.skipped ?? 0),
+    });
+  }
+  return summaries;
+}
+
 function listRunViews(
   db: PlatformDatabase,
-  input: { conversationId?: number; status?: string; limit: number; cursor?: number },
+  input: {
+    conversationId?: number;
+    status?: string;
+    triggerId?: number;
+    limit: number;
+    cursor?: number;
+  },
 ): Page<RunView> {
   const where: string[] = [];
   const params: Array<string | number> = [];
@@ -71,6 +106,11 @@ function listRunViews(
     where.push('r.status = ?');
     params.push(input.status);
   }
+  // 批次 3（R3 / Q8）：按触发器编号筛选（可选，不传行为不变）；参数化 SQL。
+  if (input.triggerId !== undefined) {
+    where.push('r.trigger_id = ?');
+    params.push(input.triggerId);
+  }
   if (input.cursor !== undefined) {
     where.push('r.id < ?');
     params.push(input.cursor);
@@ -80,8 +120,13 @@ function listRunViews(
       `SELECT ${RUN_LIST_COLUMNS} WHERE ${where.join(' AND ') || '1 = 1'} ORDER BY r.id DESC LIMIT ?`,
     )
     .all(...params, input.limit + 1) as unknown as RunJoin[];
+  const ids = rows.slice(0, input.limit).map((row) => row.id);
+  const deliveries = deliverySummariesOf(db, ids);
   return {
-    data: rows.slice(0, input.limit).map(runView),
+    data: rows.slice(0, input.limit).map((row) => ({
+      ...runView(row),
+      delivery: deliveries.get(row.id) ?? null,
+    })),
     nextCursor: rows.length > input.limit ? rows[input.limit - 1].id : null,
   };
 }
@@ -172,7 +217,9 @@ function buildRunQueries(db: PlatformDatabase) {
     getRun(id: number): RunDetail | undefined {
       const row = db.prepare(`SELECT ${RUN_LIST_COLUMNS} WHERE r.id = ?`).get(id) as unknown as
         RunJoin | undefined;
-      return row ? runDetailView(row) : undefined;
+      if (!row) return undefined;
+      const deliveries = deliverySummariesOf(db, [row.id]);
+      return { ...runDetailView(row), delivery: deliveries.get(row.id) ?? null };
     },
     listRunEvents(id: number, afterSeq: number) {
       const run = getRun(db, id);

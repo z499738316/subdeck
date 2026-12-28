@@ -115,6 +115,8 @@ export default defineConfig({
       PROXY_SECRET: proxySecret,
       SUBSTORE_EMBEDDED: 'false',
       SUB_DECK_HOLIDAY_SCHEDULER: '0',
+      // 测试返工登记项（T-R-05 双层保险）：e2e 夹具实例不自动触发调度与事件外发。
+      SUB_DECK_TRIGGER_SCHEDULER: '0',
       PROXY_SOCKET: '',
       TRUST_PROXY: '',
       // 默认禁用 VM 集成：历史对话框显示未启用态；真实 VM 用例显式覆盖。

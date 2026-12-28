@@ -17,11 +17,12 @@
 import crypto from 'node:crypto';
 import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 import type { AiCapabilityDeclaration, AiCapabilityRisk } from './rules.js';
+import { CAPABILITY_SOURCES } from './declaration-constants.js';
 
 /** 能力表名（迁移 016）。 */
 export const CAPABILITY_TABLE = 'ai_workbench_capabilities';
 
-/** 待落库的一条声明派生记录（由 composition 从路由声明 + 契约反查构造）。 */
+/** 待落库的一条声明派生记录（由 composition 从路由声明 + 契约反查 / 非路由常量构造）。 */
 export interface DeclaredCapability {
   toolName: string;
   operationId: string;
@@ -33,6 +34,8 @@ export interface DeclaredCapability {
   risk: AiCapabilityRisk;
   elevated: boolean;
   schemaHash: string;
+  /** 声明来源（结构位置推导）：'route' 路由承载 / 'tool' 非路由写提案工具（Phase 2 批 1）。 */
+  source: string;
 }
 
 /** 扫描写入结果（只输出计数摘要，不回显声明内容）。 */
@@ -113,23 +116,32 @@ function upsertDeclared(
   counters: { inserted: number; updated: number; unchanged: number },
 ): void {
   const selectByOperation = db.prepare(
-    `SELECT id, schema_hash FROM ${CAPABILITY_TABLE} WHERE operation_id = ?`,
+    `SELECT id, schema_hash, source FROM ${CAPABILITY_TABLE} WHERE operation_id = ?`,
   );
   const existing = selectByOperation.get(item.operationId) as
-    { id: number; schema_hash: string } | undefined;
+    { id: number; schema_hash: string; source: string } | undefined;
   if (existing) {
+    // 身份与来源绑定（T1-02 防护 2）：operation_id 命中已有行但来源不同 → 拒绝，
+    // 不得跨源改写（防止覆盖路由能力行并继承其管理员启用态）。
+    if (String(existing.source) !== item.source) {
+      throw new Error(
+        `能力声明跨源冲突：operationId「${item.operationId}」已有来源「${String(existing.source)}」的行，拒绝以来源「${item.source}」改写`,
+      );
+    }
     updateExistingCapability(db, item, existing, now, counters);
     return;
   }
   // 写 / 删除能力首次落库默认停用（fail-closed）：仅由能力覆盖入口显式开启，
   // 开启时指定可达角色（role_visibility，默认空 = 无角色可达）；只读能力维持启用。
-  const initialEnabled = item.risk === 'read' ? 1 : 0;
+  // 批次 3 特例（T-L-01）：只读工具 list_triggers 亦默认停用——暴露面不得在管理员
+  // 未授权下自动扩大（01 §7.1「默认停用」、§9.5「启用…并指定可用角色」）。
+  const initialEnabled = item.risk === 'read' && item.toolName !== 'list_triggers' ? 1 : 0;
   db.prepare(
     `INSERT INTO ${CAPABILITY_TABLE}
       (tool_name, operation_id, method, path, description, input_schema, risk, elevated,
        enabled, description_override, role_visibility, source, schema_hash, stale,
        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', 'route', ?, 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', ?, ?, 0, ?, ?)`,
   ).run(
     item.toolName,
     item.operationId,
@@ -140,6 +152,7 @@ function upsertDeclared(
     item.risk,
     item.elevated ? 1 : 0,
     initialEnabled,
+    item.source,
     item.schemaHash,
     now,
     now,
@@ -147,29 +160,41 @@ function upsertDeclared(
   counters.inserted += 1;
 }
 
-/** 声明移除：行保留、置 stale，不物理删除（覆盖列不动）。 */
+/**
+ * 声明移除：行保留、置 stale，不物理删除（覆盖列不动）。
+ * 逾期按来源分别计算（T1-04 防护 1）：每个来源取该来源的声明集合，
+ * 该来源中不在集合内的行置 stale=1；来源清单为空时整源置 stale（分支都覆盖）。
+ */
 function markRemovedStale(
   db: PlatformDatabase,
   declared: readonly DeclaredCapability[],
   now: number,
 ): number {
-  if (declared.length === 0) {
-    const staleAll = db.prepare(
+  // 每个允许来源都参与逾期计算（来源清单为空的分支同样覆盖，T1-04）。
+  const sources = [...CAPABILITY_SOURCES].sort();
+  let staled = 0;
+  for (const source of sources) {
+    const scoped = declared.filter((item) => item.source === source);
+    if (scoped.length === 0) {
+      const staleAll = db.prepare(
+        `UPDATE ${CAPABILITY_TABLE} SET stale = 1, updated_at = ?
+         WHERE source = ? AND stale = 0`,
+      );
+      staled += rowChanges(staleAll.run(now, source) as { changes?: number | bigint });
+      continue;
+    }
+    const placeholders = scoped.map(() => '?').join(', ');
+    const staleMissing = db.prepare(
       `UPDATE ${CAPABILITY_TABLE} SET stale = 1, updated_at = ?
-       WHERE source = 'route' AND stale = 0`,
+       WHERE source = ? AND stale = 0 AND operation_id NOT IN (${placeholders})`,
     );
-    return rowChanges(staleAll.run(now) as { changes?: number | bigint });
+    staled += rowChanges(
+      staleMissing.run(now, source, ...scoped.map((item) => item.operationId)) as {
+        changes?: number | bigint;
+      },
+    );
   }
-  const placeholders = declared.map(() => '?').join(', ');
-  const staleMissing = db.prepare(
-    `UPDATE ${CAPABILITY_TABLE} SET stale = 1, updated_at = ?
-     WHERE source = 'route' AND stale = 0 AND operation_id NOT IN (${placeholders})`,
-  );
-  return rowChanges(
-    staleMissing.run(now, ...declared.map((item) => item.operationId)) as {
-      changes?: number | bigint;
-    },
-  );
+  return staled;
 }
 
 /**

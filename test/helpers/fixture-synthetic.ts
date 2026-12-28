@@ -1,5 +1,5 @@
 // 合成 68 表源库：只使用固定假哨兵，不包含任何真实数据。
-// 表集合为迁移 001..018 重放结果；schema_migrations 由 runner 写入真实簿记，不造数。
+// 表集合为迁移 001..021 全链重放结果（initDb 无上限）；schema_migrations 由 runner 写入真实簿记，不造数。
 import crypto from 'node:crypto';
 import { Database } from 'node:sqlite';
 import { encryptWithKey, sha256Hex, stableStringify } from '../../tools/fixture/crypto.ts';

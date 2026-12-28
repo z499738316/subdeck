@@ -190,6 +190,12 @@ function strictObjectExceptions(propertyName: string | undefined, trail: string[
   if (['payload', 'diff', 'body'].includes(name)) {
     return String(trail[0]).startsWith('/api/v1/ai-workbench/proposals');
   }
+  // 测试返工 B-1：diff 三字段（before/after/willCreate/willDelete/fields）值层与 payload.body
+  // 同形扩展（触发器 delivery 嵌套数组）——同为提案路由响应的内容载体字段，豁免同款收窄
+  //（只限提案契约路由；值为 RECORD_VALUE，深度/嵌套由 ai-workbench-declarations P1-2 锁定）。
+  if (['before', 'after', 'willCreate', 'willDelete'].includes(name)) {
+    return String(trail[0]).startsWith('/api/v1/ai-workbench/proposals');
+  }
   return false;
 }
 

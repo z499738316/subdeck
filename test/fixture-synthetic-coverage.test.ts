@@ -52,6 +52,7 @@ const NEW_TABLES = [
   'ai_workbench_run_events',
   'ai_workbench_proposals',
   'ai_workbench_knowledge_chunks',
+  'ai_workbench_triggers',
 ];
 // 最小动作表（01 §3.2）：敏感映射显式空、脱敏器不改动列；断言保留列而非脱敏统计。
 const MINIMAL_TABLES = new Set([

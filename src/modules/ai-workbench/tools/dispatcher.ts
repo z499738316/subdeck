@@ -1,8 +1,9 @@
 /*
  * 只读工具分发入口（Phase 1 批次 2）——唯一分发函数（T7-04 / §7 红线 1）。
  * 分发顺序（固定）：
- *   1. 能力行严格相等匹配（enabled=1 / stale=0 / risk='read' / method='GET' / source='route'），
- *      再查角色工具策略交集；身份字段（method/path/operationId）只取能力行；
+ *   1. 能力行严格相等匹配（enabled=1 / stale=0 / risk 合法 / source ∈ 允许集合 / 只读链另限
+ *      risk=read + method=GET + source='route'），再查角色工具策略交集；身份字段（method/path/
+ *      operationId）只取能力行；
  *   2. 参数按能力行 input_schema 与标量强类型校验（未知键拒绝、不做类型强转）；
  *   3. 参数填充路径后做形状复核（shape_mismatch 即路径注入拒绝）；
  *   4. 进程内服务层只读调用（不注入 HTTP、不出站；signal 贯穿并在 await 后复查）；
@@ -10,7 +11,36 @@
  * 脱敏 / 结构化复扫 / 截断 / 信封由运行时在拿到本结果之后完成。
  */
 import type { PlatformDatabase } from '../../../types/db.js';
-import { isToolName, type ToolName } from './schemas.js';
+import { CAPABILITY_SOURCES } from '../declaration-constants.js';
+import { TRIGGER_WRITE_TOOL_NAMES } from './trigger-write-schemas.js';
+
+/**
+ * T6-01（威胁 6 要素①）：来源判定唯一函数——特权上下文须正面证明
+ * 「会话来源且会话非空」，其余一律按无人值守（触发器）处理。
+ * 来源只取运行表行（按 context.runId 回查），不取 allowedTools / 上下文标志。
+ */
+function isPrivilegedRunSource(db: PlatformDatabase, context: { runId?: number }): boolean {
+  const runId = context?.runId;
+  if (!Number.isInteger(runId) || (runId as number) <= 0) return false;
+  const row = db
+    .prepare('SELECT source, conversation_id FROM ai_workbench_runs WHERE id = ?')
+    .get(runId as number) as { source: string; conversation_id: number | null } | undefined;
+  return row?.source === 'conversation' && row.conversation_id !== null;
+}
+
+/**
+ * T6-01/02 三条判据（并存）：删除类（risk=delete）、非路由写工具（source≠route）、
+ * 触发器管理四件与删除类常量（含 delete_resource 等，由名字判定覆盖注册表行）。
+ * 失败类别沿用 not_in_policy（不扩事件契约枚举），照常计一次失败。
+ */
+function isExcludedForTriggerRun(toolName: string, capability: DispatchableRow): boolean {
+  if (capability.risk === 'delete') return true;
+  if (capability.source !== 'route') return true;
+  if ((TRIGGER_WRITE_TOOL_NAMES as readonly string[]).includes(toolName)) return true;
+  const lower = toolName.toLowerCase();
+  return lower.startsWith('delete') || lower.includes('_delete');
+}
+import { isReadonlyListTool, isToolName, type ToolName } from './schemas.js';
 import { ToolDispatchError, type ToolDispatchInput, type ToolDispatcher } from './types.js';
 import {
   assertPathShape,
@@ -35,6 +65,7 @@ import {
   LIST_RESOURCES,
   VALIDATE_RESOURCE,
   RULES_AUDIT,
+  LIST_TRIGGERS,
 } from './views-config.js';
 import {
   GET_ACCESS_ATTRIBUTION,
@@ -73,6 +104,7 @@ export const TOOL_TEMPLATES: Readonly<Record<ToolName, TemplateFields>> = Object
   list_status_events: LIST_STATUS_EVENTS,
   list_maintenance_windows: LIST_MAINTENANCE_WINDOWS,
   search_knowledge: SEARCH_KNOWLEDGE,
+  list_triggers: LIST_TRIGGERS,
 });
 
 interface CapabilityRow {
@@ -113,10 +145,12 @@ function loadCapabilityRow(db: PlatformDatabase, toolName: string): CapabilityRo
   if (!row || row.tool_name !== toolName) {
     throw new ToolDispatchError('unknown_tool', '工具未注册');
   }
+  // source 维度（N1）：按允许集合判定（Phase 2 批 1 起 'tool' 为第二允许值）；
+  // enabled / stale / risk 校验照旧（T1-03：只放宽 source 一项）。
   if (
     Number(row.enabled) !== 1 ||
     Number(row.stale) !== 0 ||
-    String(row.source) !== 'route' ||
+    !CAPABILITY_SOURCES.includes(String(row.source)) ||
     !(row.risk === 'read' || row.risk === 'write' || row.risk === 'delete')
   ) {
     throw new ToolDispatchError('not_dispatchable', '工具停用或声明逾期');
@@ -124,9 +158,15 @@ function loadCapabilityRow(db: PlatformDatabase, toolName: string): CapabilityRo
   return row;
 }
 
-/** 只读能力守卫：risk=read 且 method=GET（批次 2 单链路的分发前提保持不变）。 */
+/** 只读能力守卫：risk=read 且 method=GET 且 source=route（非路由只读行不可进只读链，T1-03-3）。 */
 function assertReadable(row: CapabilityRow): void {
-  if (String(row.risk) !== 'read' || String(row.method) !== 'GET') {
+  // 批次 3（T-L-02）：只读链接受 route 与 tool 两来源（list_triggers 为非路由只读
+  // 特例；PUT 伪方法身份同样放行）——其余来源 / 方法组合照旧拒绝。特例判定单一
+  // 事实来源在 schemas.ts:isReadonlyListTool（M-6：与 conversations.ts 两处共用）。
+  if (
+    !isReadonlyListTool(row.tool_name, row.risk, row.source) &&
+    (String(row.risk) !== 'read' || String(row.method) !== 'GET' || String(row.source) !== 'route')
+  ) {
     throw new ToolDispatchError('not_dispatchable', '工具停用或声明逾期');
   }
 }
@@ -205,6 +245,13 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
   const writePort: WriteToolPort | null = deps.writeTools ?? null;
   return async (input: ToolDispatchInput) => {
     const row = loadCapabilityRow(deps.db, input.toolName);
+    // T6-01：强制点先于 assertInPolicy 与读 / 写分发——触发器（无人值守）来源按三条判据拒绝。
+    if (!isPrivilegedRunSource(deps.db, input.context)) {
+      const candidate = asDispatchable(row);
+      if (isExcludedForTriggerRun(input.toolName, candidate)) {
+        throw new ToolDispatchError('not_in_policy', '无人值守运行不可调用该工具');
+      }
+    }
     assertInPolicy(input.toolName, input.allowedTools);
     const capability = asDispatchable(row);
     // 写 / 删除能力只走提案路径（T11-01-2）：执行器拿不到任何执行入口；未接提案端口即失败关闭。

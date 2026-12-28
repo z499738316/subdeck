@@ -8,7 +8,7 @@ supersedes: []
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`018` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/archive/migrations/3.0-upgrade.md`（迁移 CLI 已随大版本清理移除，仅存档）。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`019` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/archive/migrations/3.0-upgrade.md`（迁移 CLI 已随大版本清理移除，仅存档）。
 
 ## 1. 约定
 
@@ -38,6 +38,8 @@ supersedes: []
 | `ai_workbench_run_events` | runtime | — | AI 工作台运行事件（写入侧脱敏的单行 JSON；SSE 回放与工具调用分批同源；017 新增，重置） |
 | `ai_workbench_proposals` | runtime | — | AI 工作台提案（状态机 7 值、请求体/对比/快照列脱敏后存储、执行结果与编号 PB- 6 位；018 新增，重置） |
 | `ai_workbench_knowledge_chunks` | runtime | — | AI 工作台知识块（随版本构建的文档片段、内容哈希判重、三列唯一；018 新增，重置） |
+| `ai_workbench_triggers` | runtime | — | AI 工作台触发器（定时 / 事件两类，名称唯一；批 2 起接调度执行，`webhook_token` 列恒空；019 新增，重置） |
+| `ai_trigger_delivery_records` | runtime | — | 触发器通知投递记录（运行 / 触发器 / 渠道 / 结果 / 尝试次数 / 错误类别；不含标题正文与提示词；020 新增，运行行删除级联清除） |
 | `ai_usage_counters` | config | copy | AI 用量计数 |
 | `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据；含订阅待清理键与插件宿主订阅本地元数据键（哈希键，不含名称明文/内容） |
 | `audit_logs` | history | copy | 审计历史（默认复制） |
@@ -343,9 +345,66 @@ supersedes: []
 | started_at | INTEGER | 否 | — | epoch 毫秒 |
 | finished_at | INTEGER | 否 | — | epoch 毫秒 |
 | created_at | INTEGER | 是 | 0 | — |
+| trigger_id | INTEGER | 否 | — | FK → ai_workbench_triggers(id) ON DELETE SET NULL（可空默认 NULL；触发器被删后置空；019 补齐，ADD COLUMN 追加在表尾） |
+| trigger_type | TEXT | 否 | — | 可空默认 NULL；触发器来源类型 CHECK (cron/event/webhook)；冗余列用于追溯，触发器删除后保留（019 补齐） |
 
-索引：`uq_ai_workbench_runs_conversation_running`（部分唯一：conversation_id WHERE status='running'，会话内串行兜底）、`idx_ai_workbench_runs_conversation`、`idx_ai_workbench_runs_status`、`idx_ai_workbench_runs_agent`
-外键：`conversation_id` → `ai_workbench_conversations`(id) ON DELETE SET NULL；`agent_id` → `ai_workbench_agents`(id) ON DELETE SET NULL。不建触发器两列（K5）。
+索引：`uq_ai_workbench_runs_conversation_running`（部分唯一：conversation_id WHERE status='running'，会话内串行兜底）、`idx_ai_workbench_runs_conversation`、`idx_ai_workbench_runs_status`、`idx_ai_workbench_runs_agent`、`idx_ai_workbench_runs_trigger`（019）
+外键：`conversation_id` → `ai_workbench_conversations`(id) ON DELETE SET NULL；`agent_id` → `ai_workbench_agents`(id) ON DELETE SET NULL；`trigger_id` → `ai_workbench_triggers`(id) ON DELETE SET NULL（017 预埋承诺的两列已随 019 补齐，替代原「不建触发器两列」注记）。
+
+### ai_workbench_triggers
+
+> 领域：runtime；2.10.2 迁移：—（019 新增，重置）
+> 批次 1 建存储与只读投影，批次 2（Phase 2）接入调度执行：后台任务 `startAiTriggerScheduler`
+> 周期评估 + 七类事件接入，启用行按调度 / 事件产生无人值守运行（`source='trigger'`）；
+> 存量启用触发器在调度器首次启动时一次性停用（汇总审计 `ai.trigger.bootstrap_disabled`）。
+> `webhook_token` 列恒空（Webhook 类型不开放创建，届时令牌由服务端生成、只存哈希或以
+> secret.key 加密、任何接口不回显）；写操作无独立 REST 端点，一律经 AI 提案框架
+> （`create_trigger` / `update_trigger` / `delete_trigger` / `toggle_trigger`，能力来源 `tool`）。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| name | TEXT | 是 | — | UNIQUE；1–64 字 |
+| type | TEXT | 是 | 'cron' | CHECK (cron/event)——Webhook 本批不开放创建 |
+| schedule | TEXT | 否 | — | 可空默认 NULL；cron 表达式（type=cron 必填；1–512 字符；语法清单见 docs/ai-workbench-mcp.md） |
+| event_key | TEXT | 否 | — | 可空默认 NULL；事件键（type=event 必填；≤64 字符；存在性校验随事件目录批次） |
+| webhook_token | TEXT | 否 | — | 可空默认 NULL；Webhook 入口令牌（**本批恒空**；任何写路径与投影都不写入、不回传） |
+| filter | TEXT | 是 | '{}' | 过滤条件 JSON（≤8192 字符；本批只做形状校验，不校验引用有效性） |
+| agent_id | INTEGER | 否 | — | 可空默认 NULL；FK → ai_workbench_agents(id) ON DELETE SET NULL（指定角色被删回落「自动」） |
+| prompt_template | TEXT | 是 | — | 提示词模板（1–8000 字；存储期不渲染） |
+| delivery | TEXT | 是 | '{}' | 投递配置 JSON（≤8192 字符；本批只存不消费） |
+| enabled | INTEGER | 是 | 1 | CHECK (0/1)；创建即启用（本批启用不执行） |
+| last_fired_at | INTEGER | 否 | — | 可空默认 NULL；最近触发时间（**本批恒空**） |
+| dedupe | TEXT | 是 | '{}' | 去重 / 冷却参数 JSON（≤8192 字符；本批只存不消费） |
+| created_by | TEXT | 是 | 'proposal' | 恒为提案创建（触发器没有手工路径） |
+| created_at | INTEGER | 是 | 0 | epoch 毫秒 |
+| updated_at | INTEGER | 是 | 0 | epoch 毫秒 |
+| preset_key | TEXT | 否 | — | 可空默认 NULL；值班总结预设键（`daily` / `weekly`；021 ADD COLUMN 追加；只由服务端常量写入、创建后不可变；普通触发器恒 NULL） |
+
+索引：`UNIQUE(name)`（表内）、`idx_ai_workbench_triggers_enabled`、`idx_ai_workbench_triggers_type`、`idx_ai_workbench_triggers_agent`（外键列）、`uq_ai_workbench_triggers_preset`（迁移 021 部分唯一索引 `ON ai_workbench_triggers(preset_key) WHERE preset_key IS NOT NULL`——同周期值班总结至多一行，无论启停）
+外键：`agent_id` → `ai_workbench_agents`(id) ON DELETE SET NULL。
+注：批次 2 起 `last_fired_at` 由调度仲裁写入（到点占位；闸门拒绝回滚）；批次 3 起 `preset_key` 标记值班总结预设（`create_digest_trigger` 提案创建，内置模板不可修改）。
+
+### ai_trigger_delivery_records
+
+> 领域：runtime；2.10.2 迁移：—（020 新增，重置）
+> 触发器通知投递记录（Phase 2 批 2）：独立于既有 `notification_deliveries` 200 行窗口，
+> 按运行编号可追溯；隐私口径：不保存通知标题 / 正文 / 诊断摘要 / 提示词，只存错误类别固定短语；
+> 运行行删除级联清除（ON DELETE CASCADE）；本批不自动裁剪。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| run_id | INTEGER | 是 | — | FK → ai_workbench_runs(id) ON DELETE CASCADE |
+| trigger_id | INTEGER | 是 | — | 触发器编号（冗余列；触发器删除保留记录） |
+| channel_id | INTEGER | 是 | — | 渠道编号（冗余列；渠道删除保留记录） |
+| status | TEXT | 是 | 'success' | CHECK success/failed/skipped |
+| attempts | INTEGER | 是 | 1 | CHECK 1–3 |
+| error_kind | TEXT | 是 | '' | 固定错误类别短语（非自由文本） |
+| created_at | INTEGER | 是 | 0 | epoch 毫秒 |
+
+索引：`idx_ai_trigger_delivery_records_run` (run_id)、`idx_ai_trigger_delivery_records_trigger` (trigger_id)
+外键：`run_id` → `ai_workbench_runs`(id) ON DELETE CASCADE
 
 ### ai_workbench_messages
 
@@ -1600,7 +1659,7 @@ supersedes: []
 | enabled | INTEGER | 是 | 1 | 0/1 CHECK；管理员启停（覆盖列） |
 | description_override | TEXT | 否 | — | 管理员描述覆盖（覆盖列） |
 | role_visibility | TEXT | 是 | '[]' | 角色可见性 JSON（覆盖列） |
-| source | TEXT | 是 | 'route' | CHECK 只取 `route`（代码声明） |
+| source | TEXT | 是 | 'route' | CHECK (`route`/`tool`；019 扩枚举——路由声明 + 非路由写提案工具声明，见 `declaration-non-route.ts`) |
 | schema_hash | TEXT | 是 | '' | 声明派生字段 SHA-256（写入层恒 64 位；无长度 CHECK，默认空串供迁移器探针跳过） |
 | stale | INTEGER | 是 | 0 | 0/1 CHECK；声明已变更/删除置 1（清除路径属端点 22 批次） |
 | created_at | INTEGER | 是 | — | epoch 毫秒 |
@@ -1708,7 +1767,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–018）
+### 迁移清单（001–021）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1728,5 +1787,8 @@ supersedes: []
 | 014 | `ai_target_mappings`（`014_ai_target_mappings.sql`） | AI 聚合目标按对外名展开（方案 B）：`kind='ai'` 聚合 `config.targets` 中无 `mapping` 的目标按其唯一定位模型行的 `mappings` 逐个展开（每对外名一条、按 mappings 顺序连续占原位置、priority/weight 复制；行缺 mappings 回退 `[model]`；定位不到行或多行匹配的原样保留为失效）；已有 `mapping` 的目标原样保留；不改表结构、不动 mode/budget/访问密钥/slug/旧键/updated_at/revision；幂等（全部已有 mapping 时零变化）、失败整体回滚；迁移为升级必跑项，跳过时无 `mapping` 的目标一律判失效（网关 404/503），回滚禁止只退镜像（须成对恢复发布前备份，旧代码会把 `mapping` 当未知字段拒绝、把同行两目标当重复） |
 | 015 | `subscription_speedtest`（`015_subscription_speedtest.sql`） | 订阅节点测速结果表：新表 `subscription_speedtest_results`（`aggregate_id` 外键 `ON DELETE CASCADE`、节点显示名/协议/层级/延迟/成败/失败类别固定枚举/时间，全部 NOT NULL 或显式可空 + CHECK）与两个索引（每节点最近记录、聚合时间线）；只增不改，不动任何既有表列；每节点每层级保留最近 20 条由写入路径滚动删除；隐私口径：不保存服务器地址、端口、认证信息、路径、SNI 及其哈希；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast） |
 | 016 | `ai_workbench_capabilities`（`016_ai_workbench_capabilities.sql`） | AI 工作台能力注册表：新表 `ai_workbench_capabilities`（工具名唯一、`operation_id`/`method`/`path`/`description`/`input_schema`/`risk`/`elevated`/`source`/`schema_hash` 派生列 + `enabled`/`description_override`/`role_visibility` 覆盖列 + `stale`，全部 NOT NULL 或显式可空 + CHECK 兜底，`elevated` 仅 `risk='write'` 可为 1）与两个索引（`operation_id` 唯一索引 `uq_ai_workbench_capabilities_operation`——批次 2 MIN-6 就地修改、`method` 枚举 CHECK——批次 2 MIN-11 就地修改、`stale`）；只增不改，不动任何既有表列，无外键指向既有表；隐私口径：只保存路由 AI 声明元数据，不存凭据/密钥/设置值/环境值；启动扫描只更新派生列、覆盖列不动，声明移除置 `stale=1` 不物理删除；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast），手工 drop 仅限演练并按表名字面量 |
-| 017 | `ai_workbench_runtime`（`017_ai_workbench_runtime.sql`） | AI 工作台运行时五表：`ai_workbench_agents`（name UNIQUE；六内置角色幂等预置，工具策略显式列出、空即无工具；预算预置诊断类 10 轮/20 次/240 秒）、`ai_workbench_conversations`、`ai_workbench_runs`（状态 5 值 CHECK、`event_cursor` 事件游标、会话内串行部分唯一索引 `uq_ai_workbench_runs_conversation_running`）、`ai_workbench_messages`（角色 4 值 CHECK，随会话级联删除）、`ai_workbench_run_events`（9 值事件类型 CHECK、UNIQUE(run_id, seq)）；枚举列全部带 DEFAULT，外键只在新表之间，不建触发器两列；只增不改，不动任何既有表列；这些表保存对话正文与工具结果（写入侧脱敏），备份产物随之敏感；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast），手工 drop 仅限演练并按表名字面量（外键逆序） |
+| 017 | `ai_workbench_runtime`（`017_ai_workbench_runtime.sql`） | AI 工作台运行时五表：`ai_workbench_agents`（name UNIQUE；六内置角色幂等预置，工具策略显式列出、空即无工具；预算预置诊断类 10 轮/20 次/240 秒）、`ai_workbench_conversations`、`ai_workbench_runs`（状态 5 值 CHECK、`event_cursor` 事件游标、会话内串行部分唯一索引 `uq_ai_workbench_runs_conversation_running`）、`ai_workbench_messages`（角色 4 值 CHECK，随会话级联删除）、`ai_workbench_run_events`（9 值事件类型 CHECK、UNIQUE(run_id, seq)）；枚举列全部带 DEFAULT，外键只在新表之间（触发器两列预埋承诺随 019 补齐）；只增不改，不动任何既有表列；这些表保存对话正文与工具结果（写入侧脱敏），备份产物随之敏感；回滚到旧镜像必须成对恢复发布前备份（旧代码遇未知迁移 fail-fast），手工 drop 仅限演练并按表名字面量（外键逆序） |
 | 018 | `ai_workbench_proposals_knowledge`（`018_ai_workbench_proposals_knowledge.sql`） | AI 工作台提案与知识块：新表 `ai_workbench_proposals`（状态机 7 值 CHECK、kind/risk 枚举、elevated 仅 write 可为 1、risk=delete ⇔ kind∈(delete,batch)、payload/snapshot ≤256KB、外键 run_id→ai_workbench_runs RESTRICT / conversation_id→ai_workbench_conversations SET NULL，4 索引 + number_text 唯一）与 `ai_workbench_knowledge_chunks`（UNIQUE(doc_path, doc_version, chunk_index)、版本索引）；只增不改，不动既有表列；隐私口径：payload/diff/snapshot 均为脱敏后内容，不含凭据，备份产物随之敏感；回滚口径同上（成对恢复发布前备份，禁止只退镜像，手工 drop 按表名字面量） |
+| 019 | `ai_workbench_triggers`（`019_ai_workbench_triggers.sql`） | AI 工作台触发器数据模型：新建 `ai_workbench_triggers`（type 只放行 cron/event、`UNIQUE(name)`、`webhook_token` 恒空、filter/delivery/dedupe 带体积 CHECK）、`ai_workbench_runs` ADD COLUMN `trigger_id`（FK ON DELETE SET NULL）与 `trigger_type`（枚举 CHECK）及 `idx_ai_workbench_runs_trigger`、能力注册表 `source` CHECK 扩为 `route`/`tool`（建新表 → 显式列清单复制 → 删旧表 → 改名 → 重建两个具名索引，覆盖列逐行保真）；外键列各建索引；回滚口径为成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像（本批有加列），手工回退仅限演练并按表 / 索引名字面量、外键逆序 |
+| 020 | `ai_trigger_delivery_records`（`020_ai_trigger_delivery_records.sql`） | 触发器通知投递记录：新表 `ai_trigger_delivery_records`（`run_id` FK `ai_workbench_runs` ON DELETE CASCADE、`trigger_id`/`channel_id` NOT NULL、status CHECK（success/failed/skipped）、attempts CHECK 1–3、`error_kind` 固定短语；run 与 trigger 两索引）；隐私口径：不保存通知标题/正文/诊断摘要/提示词，只存错误类别固定短语；保留期独立于既有 `notification_deliveries` 200 行窗口（本批不自动裁剪）；回滚口径：成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像，手工 drop 仅限演练并按表/索引名字面量 |
+| 021 | `ai_trigger_digest_preset`（`021_ai_trigger_digest_preset.sql`） | 值班总结预设标记（Phase 2 批 3）：`ai_workbench_triggers` ADD COLUMN `preset_key`（可空默认 NULL；CHECK 限长 1–32；升级后全部行 NULL，不预置值班总结）与部分唯一索引 `uq_ai_workbench_triggers_preset`（`ON ai_workbench_triggers(preset_key) WHERE preset_key IS NOT NULL`——同周期至多一行，数据库最终仲裁）；只加列不改既有列；回滚口径：成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像（本批有加列），手工回退仅限演练并按列 / 索引名字面量 |

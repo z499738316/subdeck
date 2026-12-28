@@ -29,6 +29,9 @@ export interface RunCardProps {
   cardRef?: React.Ref<HTMLElement>;
   onRetryRun(input: string): void;
   onOpenSettings(panel: 'model' | 'capabilities'): void;
+  /** 触发器来源变体（批次 3，02-ui §7.3）：无「重试」、带「下次触发」。 */
+  triggerSource?: boolean;
+  nextFire?: string | null;
 }
 
 export function RunCard({
@@ -39,6 +42,8 @@ export function RunCard({
   cardRef,
   onRetryRun,
   onOpenSettings,
+  triggerSource = false,
+  nextFire = null,
 }: RunCardProps): React.ReactElement {
   const [expanded, setExpanded] = React.useState(false);
   const [detailOpen, setDetailOpen] = React.useState(false);
@@ -82,6 +87,8 @@ export function RunCard({
         hasCapabilityDisabled={false}
         onRetry={() => onRetryRun('')}
         onOpenDetail={() => setDetailOpen(true)}
+        triggerSource={triggerSource}
+        nextFire={nextFire}
       />
       <RunDetailDialog run={run} open={detailOpen} onOpenChange={setDetailOpen} />
     </article>

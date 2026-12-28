@@ -1,12 +1,23 @@
 /*
- * 首批写能力声明契约（Phase 1 批次 3）：14 条写 / 删除工具的身份与入参 schema。
+ * 写能力声明契约（Phase 1 批次 3 首批 14 条 + Phase 2 批次 1 触发器 4 条非路由工具）：
  * - 身份（method/path/operationId）只用于声明与机器锁定（MIN-2 扩展）；运行时取能力表行；
  * - risk=elevated 按批次 1 门禁语义：risk=write 且 elevated=true 表示高危（删除类 risk=delete 天然高危）；
  * - 入参 schema 封闭；请求体字段收窄到无害子集（T12-04）；确认形参（confirmName 等）不入（T13-06）；
  * - create_monitor / toggle_monitor / create_maintenance_window / create_status_event / toggle_aggregate /
- *   update_aggregate_budget 标 elevated（助理裁决 3）；update_resource 标 elevated（01 §4.3）。
+ *   update_aggregate_budget 标 elevated（助理裁决 3）；update_resource 标 elevated（01 §4.3）；
+ * - source 由声明的结构位置推导：路由承载的 14 条为 'route'，触发器四条（无独立写端点、
+ *   只经提案执行链调用服务层）为 'tool'（N1 裁决；声明对象不含 source 键，T1-03）。
+ *   既有 14 条的身份与派生字段（tool/description/risk/elevated/inputSchema/method/path/
+ *   operationId）本批零变化（T1-07 存量声明零漂移）。
  */
-export const WRITE_TOOL_NAMES = [
+import {
+  TRIGGER_WRITE_TOOL_INPUT_SCHEMAS,
+  TRIGGER_WRITE_TOOL_NAMES,
+  TRIGGER_WRITE_TOOL_OPERATIONS,
+  TRIGGER_WRITE_TOOL_DESCRIPTIONS,
+} from './trigger-write-schemas.js';
+
+const ROUTING_WRITE_TOOL_NAMES = [
   'create_resource',
   'update_resource',
   'delete_resource',
@@ -22,6 +33,15 @@ export const WRITE_TOOL_NAMES = [
   'create_maintenance_window',
   'create_status_event',
 ] as const;
+/**
+ * 写 / 删除能力全量清单：路由承载 14 条 + 非路由（触发器）5 条（批次 3 加
+ * create_digest_trigger）= 19（机器锁定口径）。list_triggers 为只读特例，不在本清单
+ * （在 TOOL_NAMES 只读清单，落库默认停用由 registry 特例决定）。
+ */
+export const WRITE_TOOL_NAMES = Object.freeze([
+  ...ROUTING_WRITE_TOOL_NAMES,
+  ...TRIGGER_WRITE_TOOL_NAMES,
+] as const);
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
 
 export interface WriteToolOperation {
@@ -30,109 +50,129 @@ export interface WriteToolOperation {
   operationId: string;
   risk: 'write' | 'delete';
   elevated: boolean;
+  /** 声明来源（结构位置推导）：路由承载 'route'；非路由写提案工具 'tool'。 */
+  source: 'route' | 'tool';
 }
 
+const ROUTING_WRITE_TOOL_OPERATIONS: Readonly<
+  Record<(typeof ROUTING_WRITE_TOOL_NAMES)[number], WriteToolOperation>
+> = Object.freeze({
+  create_resource: {
+    method: 'POST',
+    path: '/api/v1/resources',
+    operationId: 'resourcesCreate',
+    risk: 'write',
+    elevated: false,
+    source: 'route',
+  },
+  update_resource: {
+    method: 'PUT',
+    path: '/api/v1/resources/:id',
+    operationId: 'resourcesUpdate',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  delete_resource: {
+    method: 'DELETE',
+    path: '/api/v1/resources/:id',
+    operationId: 'resourcesDelete',
+    risk: 'delete',
+    elevated: false,
+    source: 'route',
+  },
+  toggle_aggregate: {
+    method: 'PUT',
+    path: '/api/v1/aggregates/:id/enabled',
+    operationId: 'aggregateSetEnabled',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  delete_aggregate: {
+    method: 'DELETE',
+    path: '/api/v1/aggregates/:id',
+    operationId: 'aggregateDelete',
+    risk: 'delete',
+    elevated: false,
+    source: 'route',
+  },
+  update_aggregate_budget: {
+    method: 'PUT',
+    path: '/api/v1/aggregates/:id/ai-budget',
+    operationId: 'aggregateAiBudgetUpdate',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  update_subscription: {
+    method: 'PUT',
+    path: '/api/v1/subscriptions/:id',
+    operationId: 'subscriptionsUpdate',
+    risk: 'write',
+    elevated: false,
+    source: 'route',
+  },
+  toggle_subscription: {
+    method: 'PUT',
+    path: '/api/v1/subscriptions/:id/enabled',
+    operationId: 'subscriptionsSetEnabled',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  delete_subscription: {
+    method: 'DELETE',
+    path: '/api/v1/subscriptions/:id',
+    operationId: 'subscriptionsDelete',
+    risk: 'delete',
+    elevated: false,
+    source: 'route',
+  },
+  create_monitor: {
+    method: 'POST',
+    path: '/api/v1/monitors',
+    operationId: 'monitorsCreate',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  update_monitor: {
+    method: 'PUT',
+    path: '/api/v1/monitors/:id',
+    operationId: 'monitorsUpdate',
+    risk: 'write',
+    elevated: false,
+    source: 'route',
+  },
+  toggle_monitor: {
+    method: 'PUT',
+    path: '/api/v1/monitors/:id/enabled',
+    operationId: 'monitorsEnabled',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  create_maintenance_window: {
+    method: 'POST',
+    path: '/api/v1/monitor-maintenance-windows',
+    operationId: 'maintenanceCreate',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+  create_status_event: {
+    method: 'POST',
+    path: '/api/v1/status-page-events',
+    operationId: 'statusEventsCreate',
+    risk: 'write',
+    elevated: true,
+    source: 'route',
+  },
+});
+
 export const WRITE_TOOL_OPERATIONS: Readonly<Record<WriteToolName, WriteToolOperation>> =
-  Object.freeze({
-    create_resource: {
-      method: 'POST',
-      path: '/api/v1/resources',
-      operationId: 'resourcesCreate',
-      risk: 'write',
-      elevated: false,
-    },
-    update_resource: {
-      method: 'PUT',
-      path: '/api/v1/resources/:id',
-      operationId: 'resourcesUpdate',
-      risk: 'write',
-      elevated: true,
-    },
-    delete_resource: {
-      method: 'DELETE',
-      path: '/api/v1/resources/:id',
-      operationId: 'resourcesDelete',
-      risk: 'delete',
-      elevated: false,
-    },
-    toggle_aggregate: {
-      method: 'PUT',
-      path: '/api/v1/aggregates/:id/enabled',
-      operationId: 'aggregateSetEnabled',
-      risk: 'write',
-      elevated: true,
-    },
-    delete_aggregate: {
-      method: 'DELETE',
-      path: '/api/v1/aggregates/:id',
-      operationId: 'aggregateDelete',
-      risk: 'delete',
-      elevated: false,
-    },
-    update_aggregate_budget: {
-      method: 'PUT',
-      path: '/api/v1/aggregates/:id/ai-budget',
-      operationId: 'aggregateAiBudgetUpdate',
-      risk: 'write',
-      elevated: true,
-    },
-    update_subscription: {
-      method: 'PUT',
-      path: '/api/v1/subscriptions/:id',
-      operationId: 'subscriptionsUpdate',
-      risk: 'write',
-      elevated: false,
-    },
-    toggle_subscription: {
-      method: 'PUT',
-      path: '/api/v1/subscriptions/:id/enabled',
-      operationId: 'subscriptionsSetEnabled',
-      risk: 'write',
-      elevated: true,
-    },
-    delete_subscription: {
-      method: 'DELETE',
-      path: '/api/v1/subscriptions/:id',
-      operationId: 'subscriptionsDelete',
-      risk: 'delete',
-      elevated: false,
-    },
-    create_monitor: {
-      method: 'POST',
-      path: '/api/v1/monitors',
-      operationId: 'monitorsCreate',
-      risk: 'write',
-      elevated: true,
-    },
-    update_monitor: {
-      method: 'PUT',
-      path: '/api/v1/monitors/:id',
-      operationId: 'monitorsUpdate',
-      risk: 'write',
-      elevated: false,
-    },
-    toggle_monitor: {
-      method: 'PUT',
-      path: '/api/v1/monitors/:id/enabled',
-      operationId: 'monitorsEnabled',
-      risk: 'write',
-      elevated: true,
-    },
-    create_maintenance_window: {
-      method: 'POST',
-      path: '/api/v1/monitor-maintenance-windows',
-      operationId: 'maintenanceCreate',
-      risk: 'write',
-      elevated: true,
-    },
-    create_status_event: {
-      method: 'POST',
-      path: '/api/v1/status-page-events',
-      operationId: 'statusEventsCreate',
-      risk: 'write',
-      elevated: true,
-    },
-  });
+  Object.freeze({ ...ROUTING_WRITE_TOOL_OPERATIONS, ...TRIGGER_WRITE_TOOL_OPERATIONS });
 
 type Schema = Record<string, unknown>;
 const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
@@ -151,7 +191,7 @@ const obj = (properties: Schema, required: string[] = []): Schema => ({
 });
 
 /** 请求体 schema（body 键）；字段集合 = 01 §4.3 的无害子集。 */
-export const WRITE_TOOL_INPUT_SCHEMAS: Readonly<Record<WriteToolName, Schema>> = Object.freeze({
+const ROUTING_WRITE_TOOL_INPUT_SCHEMAS: Record<string, Schema> = Object.freeze({
   create_resource: obj({
     // P1-2：ruleType 与路由契约 RESOURCE_CREATE 同命名（归一层 rule_type 兼容读取不作为
     // 能力入参口径）；字段集为契约的无害子集（name/description/interval 上限收窄）。
@@ -286,6 +326,11 @@ export const WRITE_TOOL_INPUT_SCHEMAS: Readonly<Record<WriteToolName, Schema>> =
   }),
 });
 
+export const WRITE_TOOL_INPUT_SCHEMAS: Readonly<Record<WriteToolName, Schema>> = Object.freeze({
+  ...ROUTING_WRITE_TOOL_INPUT_SCHEMAS,
+  ...TRIGGER_WRITE_TOOL_INPUT_SCHEMAS,
+}) as Readonly<Record<WriteToolName, Schema>>;
+
 /** 工具描述（进入模型上下文；不含路径与敏感词）。 */
 export const WRITE_TOOL_DESCRIPTIONS: Readonly<Record<WriteToolName, string>> = Object.freeze({
   create_resource:
@@ -305,8 +350,32 @@ export const WRITE_TOOL_DESCRIPTIONS: Readonly<Record<WriteToolName, string>> = 
   create_maintenance_window:
     '生成创建维护窗口的提案（高危：窗口内抑制告警，最长 30 天；需二次确认）',
   create_status_event: '生成创建状态页事件的提案（高危：创建后对外公开；需二次确认）',
-});
+  ...TRIGGER_WRITE_TOOL_DESCRIPTIONS,
+}) as Readonly<Record<WriteToolName, string>>;
 
 export function isWriteToolName(value: unknown): value is WriteToolName {
   return typeof value === 'string' && (WRITE_TOOL_NAMES as readonly string[]).includes(value);
 }
+
+/** 编译期完整性：路由承载清单逐键齐全（漏键即类型错误），且合并清单含全部来源。 */
+const ROUTING_KEYS_COMPLETE: Record<(typeof ROUTING_WRITE_TOOL_NAMES)[number], true> = {
+  create_resource: true,
+  update_resource: true,
+  delete_resource: true,
+  toggle_aggregate: true,
+  delete_aggregate: true,
+  update_aggregate_budget: true,
+  update_subscription: true,
+  toggle_subscription: true,
+  delete_subscription: true,
+  create_monitor: true,
+  update_monitor: true,
+  toggle_monitor: true,
+  create_maintenance_window: true,
+  create_status_event: true,
+};
+void ROUTING_KEYS_COMPLETE;
+void (ROUTING_WRITE_TOOL_INPUT_SCHEMAS as Record<
+  (typeof ROUTING_WRITE_TOOL_NAMES)[number],
+  Schema
+>);

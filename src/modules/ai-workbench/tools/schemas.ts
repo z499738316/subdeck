@@ -28,11 +28,13 @@ export const TOOL_NAMES = [
   'list_status_events',
   'list_maintenance_windows',
   'search_knowledge',
+  'list_triggers',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
 export interface ToolOperation {
-  method: 'GET';
+  /** 路由承载恒 GET；非路由工具（list_triggers）用动作对应伪方法（PUT）。 */
+  method: 'GET' | 'PUT';
   path: string;
   operationId: string;
 }
@@ -94,6 +96,13 @@ export const TOOL_OPERATIONS: Readonly<Record<ToolName, ToolOperation>> = Object
     path: '/api/v1/ai-workbench/knowledge/search',
     operationId: 'aiWorkbenchKnowledgeSearch',
   },
+  // 非路由只读工具（批次 3，N2）：身份与 declaration-non-route.ts 的
+  // LIST_TRIGGERS_NON_ROUTE_INPUT 逐字一致（operationId / method / path）。
+  list_triggers: {
+    method: 'PUT',
+    path: 'tool:trigger/list',
+    operationId: 'aiWorkbenchToolTriggerList',
+  },
 });
 
 /** 能力描述（进入模型上下文的工具说明；不含路径与敏感词）。 */
@@ -129,6 +138,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = Object.free
     '列出监控维护窗口：名称、关联范围、起止时间与是否启用，用于判断当前是否处于维护期',
   search_knowledge:
     '检索当前版本使用文档的片段，用于回答配置方法、口径与功能位置问题；不编造文档中不存在的内容',
+  list_triggers:
+    '列出触发器清单（编号、名称、类型、时间表达式或事件键、启停状态与最近触发时间）；按名称定位触发器用，不含提示词模板与投递配置',
 });
 
 type Schema = Record<string, unknown>;
@@ -241,9 +252,21 @@ export const TOOL_INPUT_SCHEMAS: Readonly<Record<ToolName, Schema>> = Object.fre
     { q: d(str({ minLength: 2, maxLength: 200 }), '检索关键词，最多 200 字符') },
     ['q'],
   ),
+  list_triggers: obj({}),
 });
 
 /** 展开全部工具定义里的属性名（含描述），供 MIN-2 / 卫生测试与分发器校验复用。 */
 export function isToolName(value: unknown): value is ToolName {
   return typeof value === 'string' && (TOOL_NAMES as readonly string[]).includes(value);
+}
+
+/**
+ * 非路由只读特例（M-6 终审修复，单一事实来源）：`list_triggers` 为进程内只读投影
+ * 能力——声明为非路由（method='PUT' 伪方法、source='tool'），但语义为只读。可读性 /
+ * 可见性 / 可分发判定对它放行（默认停用 + 指定角色 + 无人值守排除由其余维度约束）。
+ * dispatcher.assertReadable / conversations.selectAgentCapabilities /
+ * getDispatchableCapability 三处共用本判定，不得各自复制字面量。
+ */
+export function isReadonlyListTool(toolName: unknown, risk: unknown, source: unknown): boolean {
+  return toolName === 'list_triggers' && risk === 'read' && source === 'tool';
 }

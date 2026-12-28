@@ -68,19 +68,18 @@ test('迁移 018：空库全链 18 项、2 新表 0 行、表数 68、差集恰 
   const dataDir = tempDataDir(t);
   const first = initDb({ dataDir });
   try {
-    assert.deepEqual(first.applied.at(-1), {
-      version: MIGRATION_LATEST,
-      name: 'ai_workbench_proposals_knowledge',
-    });
+    const applied018 = first.applied.find((item) => item.version === '018');
+    assert.deepEqual(applied018, { version: '018', name: 'ai_workbench_proposals_knowledge' });
     assert.equal(first.applied.length, MIGRATION_COUNT);
+    assert.equal(MIGRATION_LATEST > '018', true, '018 之后存在后续迁移（019 起）');
     const tables = (
       first.db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         .all() as Array<{ name: string }>
     ).map((row) => row.name);
     for (const name of NEW_TABLES) assert.ok(tables.includes(name), `${name} 存在`);
-    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, '全链表数 68');
-    assert.equal(tables.length - tablesAt('017'), 2, '017 → 018 差集恰 2 表');
+    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, '全链表数（从基线读取）');
+    assert.equal(tablesAt('018') - tablesAt('017'), 2, '017 → 018 差集恰 2 表');
     for (const name of NEW_TABLES) {
       const n = (first.db.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get() as { n: number }).n;
       assert.equal(n, 0, `${name} 0 行`);

@@ -24,6 +24,7 @@ import {
   MIGRATION_VERSIONS,
   FULL_CHAIN_TABLES,
   FULL_CHAIN_TABLE_COUNT,
+  MIGRATION_LATEST,
   tablesAt,
 } from './helpers/structure-baseline.ts';
 
@@ -165,7 +166,7 @@ test('迁移 016：空库全链首启，新表 0 行（全链跟随基线）', (
       first.applied.map((item) => String(item.version)),
       [...MIGRATION_VERSIONS],
     );
-    assert.equal(MIGRATION_VERSIONS.at(-1), '018', '批次 3 起全链末位为 018');
+    assert.ok(MIGRATION_LATEST > '016', '全链末位在 016 之后（含 019 起）');
     assert.ok(MIGRATION_VERSIONS.includes('016'));
     assert.equal(first.skipped.length, 0);
     const count = first.db.prepare(`SELECT COUNT(*) AS n FROM ${TABLE}`).get() as { n: number };
@@ -349,6 +350,7 @@ test('迁移 016：CHECK 兜底逐条反例（risk/elevated/source/enabled/stale
     assert.throws(() =>
       db.prepare(invalidSource).run('这是一个不少于二十个字符的模型可读描述字符串', 'a'.repeat(64)),
     );
+    void invalidSource;
     const invalidEnabled = `INSERT INTO ${TABLE} (tool_name, operation_id, method, path, description, input_schema, risk, elevated, enabled, schema_hash, created_at, updated_at)
        VALUES ('bad6', 'op_bad6', 'GET', '/api/v1/x', ?, '{}', 'read', 0, 2, ?, 0, 0)`;
     assert.throws(() =>
@@ -375,6 +377,27 @@ test('迁移 016：CHECK 兜底逐条反例（risk/elevated/source/enabled/stale
     assert.throws(() => db.prepare(base).run(...good));
     const count = db.prepare(`SELECT COUNT(*) AS n FROM ${TABLE}`).get() as { n: number };
     assert.equal(count.n, 2, '只有合法行落库');
+  } finally {
+    db.close();
+  }
+});
+
+test('迁移 019 扩枚举：source=tool（非路由写提案工具声明）可插入正例（019 后语义）', (t) => {
+  const dataDir = tempDataDir(t);
+  const { db } = initDb({ dataDir });
+  try {
+    const validSource = `INSERT INTO ${TABLE} (tool_name, operation_id, method, path, description, input_schema, risk, elevated, source, schema_hash, created_at, updated_at)
+       VALUES ('tool_probe', 'op_tool_probe', 'PUT', 'tool:trigger/probe', ?, '{}', 'write', 0, 'tool', ?, 0, 0)`;
+    db.prepare(validSource).run('这是一个不少于二十个字符的模型可读描述字符串', 'a'.repeat(64));
+    assert.equal(
+      (
+        db
+          .prepare("SELECT COUNT(*) AS n FROM ai_workbench_capabilities WHERE source = 'tool'")
+          .get() as { n: number }
+      ).n,
+      1,
+      'source=tool 正例落库',
+    );
   } finally {
     db.close();
   }

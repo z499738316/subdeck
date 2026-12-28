@@ -33,6 +33,8 @@ import {
   NOT_FOUND_RESULT,
   throwIfAborted,
 } from './support.js';
+import { describeCronSchedule } from '../../ai-workbench/triggers/cron-describe.js';
+import { eventDefOf } from '../../ai-workbench/triggers/events.js';
 import type { AggregatesToolPort, HostsToolPort, MonitorsToolPort } from './ports.js';
 import type { ToolName } from './schemas.js';
 import type { ToolRunContext } from './types.js';
@@ -352,6 +354,7 @@ export function createDataExecutors(
     get_resource: createGetResource(db),
     validate_resource: createValidateResource(db),
     analyze_mihomo_rules: createRulesAudit(db),
+    list_triggers: createListTriggers(db),
     ...createSubscriptionExecutors(db),
   };
   if (ports.aggregates) {
@@ -361,4 +364,47 @@ export function createDataExecutors(
   if (ports.hosts) executors.list_hosts = createListHosts(ports.hosts);
   if (ports.monitors) executors.list_monitors = createListMonitors(ports.monitors);
   return executors;
+}
+
+/** 事件显示名（目录单一事实来源；未知键回退 null）。 */
+function eventDisplayNameOf(key: string): string | null {
+  return eventDefOf(key)?.displayName ?? null;
+}
+
+/**
+ * list_triggers 执行器（批次 3，N2 / T-L-02）：进程内只读投影——编号 / 名称 / 类型 /
+ * 时间表达式或事件键 / 启停 / 最近触发 / 可读描述；不含 promptTemplate / filter /
+ * delivery / dedupe / agentName（01 §4 裁决 3）。readable 缺失时回退原表达式 / 事件键。
+ */
+function createListTriggers(db: PlatformDatabase): ToolExecutor {
+  return (_args, signal) => {
+    const rows = db
+      .prepare(
+        'SELECT id, name, type, schedule, event_key, enabled, last_fired_at FROM ai_workbench_triggers ORDER BY id DESC LIMIT 200',
+      )
+      .all() as Array<{
+      id: number;
+      name: string;
+      type: string;
+      schedule: string | null;
+      event_key: string | null;
+      enabled: number;
+      last_fired_at: number | null;
+    }>;
+    throwIfAborted(signal);
+    const items = rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.name ?? ''),
+      type: String(row.type ?? ''),
+      schedule: row.schedule ?? '',
+      eventKey: row.event_key ?? '',
+      enabled: Number(row.enabled) === 1,
+      lastFiredAt: row.last_fired_at ?? 0,
+      readable:
+        row.type === 'cron' && row.schedule
+          ? (describeCronSchedule(row.schedule) ?? row.schedule)
+          : (eventDisplayNameOf(row.event_key ?? '') ?? row.event_key ?? ''),
+    }));
+    return { items, truncated: rows.length >= 200 };
+  };
 }

@@ -6,6 +6,9 @@
 import { moduleLogger, errText } from '../../infra/logger.js';
 import { classifySyncFailure as syncFailInfo } from '../b3b/resources/sync-reason.js';
 import type { WorkbenchRetentionCounts } from '../ai-workbench/runtime/retention-rows.js';
+import { stopAiTriggerSchedulerTask, triggerSchedulerTasksOf } from './tasks-trigger-scheduler.js';
+import { clearTriggerBeat } from '../ai-workbench/triggers/event-publisher.js';
+import { stopAllTasks, stopTask, trackTimer } from './tasks-runtime.js';
 import {
   startAiSamplingRetention,
   startAiWorkbenchRetention,
@@ -29,7 +32,6 @@ import { startStatusEventRetention as startStatusEventRetentionImpl } from './ta
 import {
   HOUR,
   MINUTE,
-  clearTimer,
   drainTasks,
   guarded,
   markInterrupted,
@@ -85,6 +87,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startBackupAuto',
   'startAiSamplingRetention',
   'startAiWorkbenchRetention',
+  'startAiTriggerScheduler',
 ]);
 interface CheckService {
   activeRun?: () => unknown;
@@ -149,6 +152,21 @@ export interface BackgroundServices {
       retentionDays: number;
       batchLimit: number;
     }) => WorkbenchRetentionCounts;
+    /** m2 终审返工：启动收敛状态（触发器发起失败关闭闸门读取）。 */
+    isConvergenceDirty?: () => boolean;
+    /** 触发器多轮执行缝（返工四-1 / B-1）：服务端口 runTriggerDiagnostic。 */
+    runTriggerDiagnostic?: (input: {
+      runId: number;
+      agentId: number;
+      model: string;
+      renderedPrompt: string;
+      release: () => void;
+    }) => Promise<{
+      status: 'completed' | 'failed' | 'budget_exceeded' | 'aborted';
+      summary: string;
+      rounds: number;
+      toolCalls: number;
+    }>;
   };
   backupAuto?: { recover: () => unknown; tick: (clock: unknown) => unknown };
   notificationDelivery?: DispatchSeam | null;
@@ -157,7 +175,11 @@ export interface BackgroundServices {
 export interface TaskContext {
   db: PlatformDatabase;
   services: BackgroundServices;
-  env: { SUB_DECK_MCP_SCHEDULER?: string; SUB_DECK_HOLIDAY_SCHEDULER?: string };
+  env: {
+    SUB_DECK_MCP_SCHEDULER?: string;
+    SUB_DECK_HOLIDAY_SCHEDULER?: string;
+    SUB_DECK_TRIGGER_SCHEDULER?: string;
+  };
   monitorProbeDeps: ProbeDeps | null;
   clock: () => number;
   dispatch: DispatchFn | null;
@@ -191,6 +213,9 @@ export function notifySourceSyncFailure(ctx: TaskContext, row: SourceSyncRow, er
 }
 export function clearSourceSyncFailureState(ctx: TaskContext, id: unknown): void {
   clearSourceSyncEventState(ctx.services?.notificationDelivery, id);
+  // AC-09-1（批次 3）：同步成功路径清除 source_sync_failed 窗口节拍——恢复后短期内
+  // 再次失败不被 24h 窗口吞掉（漏报防护；失败发布不在此分支）。
+  clearTriggerBeat('source_sync_failed', `resource:${Number(id)}`);
 }
 
 /** 一轮资源自动同步（导出供测试注入；不依赖定时器/sleep）。 */
@@ -477,50 +502,6 @@ function startBackupAuto(ctx: TaskContext): void {
   );
 }
 
-const STOP_KEYS = [
-  'resource-sync',
-  'version-retention',
-  'aggregate-version-retention',
-  'subscription-checks',
-  'subscription-reconcile',
-  'book-source-checks',
-  'tvbox-checks',
-  'host-retention',
-  'host-alerts',
-  'monitor-scheduler',
-  'monitor-retention',
-  'status-event-retention',
-  'cert-notices',
-  'mcp-patrol',
-  'aggregate-expiry',
-  'holiday-refresh',
-  'log-retention',
-  'backup-auto',
-  'ai-sampling-retention',
-  'ai-workbench-retention',
-  'trust-proxy',
-];
-
-function stopTask(ctx: TaskContext, name: string): void {
-  ctx.stopped.add(name);
-  clearTimer(ctx, name);
-}
-
-function trackTimer(ctx: TaskContext, name: string, timer: NodeJS.Timeout): void {
-  if (ctx.stopped.has(name)) {
-    clearInterval(timer);
-    clearTimeout(timer);
-    return;
-  }
-  setTimer(ctx, name, timer);
-}
-
-function stopAllTasks(ctx: TaskContext): void {
-  for (const name of STOP_KEYS) stopTask(ctx, name);
-  for (const key of [...ctx.timers.keys()]) clearTimer(ctx, key);
-  if (!ctx.abort.signal.aborted) ctx.abort.abort();
-}
-
 function createTaskContext({
   db,
   services,
@@ -547,8 +528,8 @@ function createTaskContext({
   return ctx;
 }
 
-export function createBackgroundTasks(options: CreateTasksOptions) {
-  const ctx = createTaskContext(options);
+/** 订阅 / 资源 / 书源 / 主机 / 监控 / 证书 / MCP 任务段装配（守 tasks.ts 600 行上限）。 */
+function subscriptionAndHostPort(ctx: TaskContext) {
   return {
     startResourceSync: () => startResourceSync(ctx),
     stopResourceSync: () => stopTask(ctx, 'resource-sync'),
@@ -578,6 +559,12 @@ export function createBackgroundTasks(options: CreateTasksOptions) {
     stopCertNotices: () => stopTask(ctx, 'cert-notices'),
     startMcpBackgroundRefresh: () => startMcpBackgroundRefresh(ctx),
     stopMcpBackgroundRefresh: () => stopTask(ctx, 'mcp-patrol'),
+  };
+}
+
+/** 聚合过期 / 假期 / 日志 / 备份 / AI 保留 / 触发器调度任务段装配（守 tasks.ts 600 行上限）。 */
+function aiAndOpsPort(ctx: TaskContext) {
+  return {
     startAggregateExpirySweeper: () => startAggregateExpirySweeper(ctx),
     stopAggregateExpirySweeper: () => stopTask(ctx, 'aggregate-expiry'),
     readHolidayRemoteConfig: () => readHolidayRemoteConfig(ctx),
@@ -591,6 +578,20 @@ export function createBackgroundTasks(options: CreateTasksOptions) {
     stopAiSamplingRetention: () => stopTask(ctx, 'ai-sampling-retention'),
     startAiWorkbenchRetention: () => startAiWorkbenchRetention(ctx),
     stopAiWorkbenchRetention: () => stopTask(ctx, 'ai-workbench-retention'),
+    // B-1 终审返工：装配工厂 triggerSchedulerTasksOf（审计写入器必注）。
+    ...triggerSchedulerTasksOf({
+      ...ctx,
+      trackTimer: (name, timer) => trackTimer(ctx, name, timer),
+    }),
+    stopAiTriggerScheduler: () => stopAiTriggerSchedulerTask(),
+  };
+}
+
+export function createBackgroundTasks(options: CreateTasksOptions) {
+  const ctx = createTaskContext(options);
+  return {
+    ...subscriptionAndHostPort(ctx),
+    ...aiAndOpsPort(ctx),
     trackTimer: (name: string, timer: NodeJS.Timeout) => trackTimer(ctx, name, timer),
     stopAll: () => stopAllTasks(ctx),
     drain: (options?: { budgetMs?: number } | number) => drainTasks(ctx, options),

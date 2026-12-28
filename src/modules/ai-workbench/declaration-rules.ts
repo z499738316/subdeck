@@ -6,7 +6,8 @@
  */
 import { AI_TOOL_NAME_PATTERN, AI_CAPABILITY_RISKS } from './declaration-constants.js';
 import { isCookieOnlyRoute, isReadonlyDeniedRoute } from '../auth/pat/policy.js';
-import { validateInputSchema } from './schema-rules.js';
+import { isReadonlyListTool as isReadonlyListToolIdentity } from './tools/schemas.js';
+import { validateAiReason, validateInputSchema } from './schema-rules.js';
 
 /** 敏感首段（A8-b）：整面不宜暴露给模型的前缀。 */
 export const SENSITIVE_FIRST_SEGMENTS: readonly string[] = Object.freeze([
@@ -171,6 +172,68 @@ export function unknownDeclarationKeys(ai: Record<string, unknown>): string[] {
   return Object.keys(ai).filter((key) => !DECLARATION_KEYS.has(key));
 }
 
+/**
+ * 非路由能力声明条目（Phase 2 批次 1，N1）：无路由承载、只经提案执行链调用服务层的
+ * 写提案工具声明。operationId 用 aiWorkbenchTrigger* 固定前缀；path 用固定非 URL 语法
+ * （不以 `/` 开头，不可能是 HTTP 路由）。
+ */
+export interface NonRouteCapabilityInput {
+  operationId: string;
+  method: string;
+  path: string;
+  ai: unknown;
+  aiReason?: unknown;
+}
+
+/**
+ * 单条非路由声明校验（T1-01 / T1-03）：与路由声明共用同一 validateCapabilityDeclaration
+ * （不得为非路由另写一套规则），叠加非路由专属规则——
+ * 只接受 write / delete（只读链保持只认路由声明）；伪方法不得为 GET / HEAD；
+ * path 不得以 `/` 开头；声明对象出现 source 键由 unknownDeclarationKeys 拒绝
+ * （source 由结构位置推导，不由声明自填）。
+ */
+export function validateNonRouteCapabilityEntry(entry: NonRouteCapabilityInput): string[] {
+  const errors: string[] = [];
+  const push = (message: string): void => {
+    errors.push(violationOf(entry.method, entry.path, message));
+  };
+  if (!isPlainObjectOf(entry.ai)) {
+    push('非路由能力声明必须是对象');
+    return errors;
+  }
+  validateCapabilityDeclaration(
+    entry.ai as Record<string, unknown>,
+    entry.method,
+    entry.path,
+    push,
+  );
+  const risk = (entry.ai as Record<string, unknown>).risk;
+  // 批次 3（N2 / T-L-01）：只读工具 list_triggers 为非路由声明特例（进程内只读投影，
+  // 无人值守排除 + 默认停用 + 指定角色；registry.ts 首落库特例）——其余只读仍拒。
+  // 特例判定单一事实来源在 schemas.ts:isReadonlyListTool（M-6：声明层 tool 键、来源恒 'tool'）。
+  const isReadonlyListTool = isReadonlyListToolIdentity(
+    (entry.ai as Record<string, unknown>).tool,
+    risk,
+    'tool',
+  );
+  if (risk === 'read' && !isReadonlyListTool) {
+    push('非路由声明只接受 write 或 delete（只读链保持只认路由声明；list_triggers 特例除外）');
+  }
+  if (entry.method === 'GET' || entry.method === 'HEAD') {
+    if (!isReadonlyListTool) {
+      push(
+        '非路由声明的伪方法不得为 GET 或 HEAD（取值与动作对应：创建 POST、修改与启停 PUT、删除 DELETE）',
+      );
+    }
+  }
+  if (typeof entry.path === 'string' && entry.path.startsWith('/')) {
+    push('非路由声明的 path 不得以 / 开头（非路由条目不是 HTTP 路由）');
+  }
+  for (const message of validateAiReason(entry.aiReason))
+    push(`config.aiReason ${message.replace('config.aiReason ', '')}`);
+  return errors;
+}
+
 export function methodRiskMismatch(method: string, risk: string): boolean {
   if (method === 'GET' || method === 'HEAD') return risk !== 'read';
   if (method === 'DELETE') return risk !== 'delete';
@@ -190,6 +253,22 @@ export function trimLengthOf(value: unknown): number {
 /** 普通对象判定（rules.ts 的 isPlainObject）。 */
 export function isPlainObjectOf(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** inputSchema 描述文本约束（MIN-1：内部路径与敏感词；批次 3 补地址样式 URL/IP/绝对路径）。 */
+function inputSchemaViolations(schema: unknown): string[] {
+  const checkDescription = (text: string): string[] => {
+    const normalized = typeof text === 'string' ? text : '';
+    const violations: string[] = [];
+    if (/\/api\/v1|cookie|secret|token/i.test(normalized)) {
+      violations.push('config.ai.inputSchema.description 含内部路径或敏感词');
+    }
+    if (descriptionAddressPattern(normalized)) {
+      violations.push('config.ai.inputSchema.description 含地址样式（URL/IP/绝对路径）');
+    }
+    return violations;
+  };
+  return validateInputSchema(schema, checkDescription);
 }
 
 /** 能力声明对象字段检查（T1-01/T1-02/A3–A10，供单操作规则调用）。 */
@@ -212,9 +291,12 @@ export function validateCapabilityDeclaration(
   }
   const risk = declaration.risk;
   const riskValid = typeof risk === 'string' && AI_CAPABILITY_RISKS.includes(risk);
+  // 批次 3 特例（T-L-01）：list_triggers 为非路由只读工具，伪方法 PUT + read 放行
+  //（分发层只读链单独放行该来源组合；无人值守排除不变）。
+  const isReadonlyListTool = risk === 'read' && declaration.tool === 'list_triggers';
   if (!riskValid) {
     push('config.ai.risk 非法，只能取 read/write/delete');
-  } else if (methodRiskMismatch(method, risk)) {
+  } else if (!isReadonlyListTool && methodRiskMismatch(method, risk)) {
     push(
       `risk「${risk}」与 ${method} 方法不一致（GET/HEAD 只能 read，DELETE 只能 delete，其余方法不得 read）`,
     );
@@ -228,20 +310,7 @@ export function validateCapabilityDeclaration(
     }
   }
   if (Object.hasOwn(declaration, 'inputSchema')) {
-    // MIN-1：嵌套 description 同受 A10 约束（内部路径与敏感词）；批次 3 补地址样式（URL/IP/绝对路径）。
-    const checkDescription = (text: string): string[] => {
-      const normalized = typeof text === 'string' ? text : '';
-      const violations: string[] = [];
-      if (/\/api\/v1|cookie|secret|token/i.test(normalized)) {
-        violations.push('config.ai.inputSchema.description 含内部路径或敏感词');
-      }
-      if (descriptionAddressPattern(normalized)) {
-        violations.push('config.ai.inputSchema.description 含地址样式（URL/IP/绝对路径）');
-      }
-      return violations;
-    };
-    const schemaErrors = validateInputSchema(declaration.inputSchema, checkDescription);
-    for (const message of schemaErrors) push(message);
+    for (const message of inputSchemaViolations(declaration.inputSchema)) push(message);
   }
   const description = typeof declaration.description === 'string' ? declaration.description : '';
   if (

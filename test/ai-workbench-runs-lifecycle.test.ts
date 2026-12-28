@@ -98,6 +98,7 @@ function seedCapabilities(db: PlatformDatabase): void {
       risk: 'read' as const,
       elevated: false,
       schemaHash: 'x'.repeat(64),
+      source: 'route',
     })),
     1_700_000_000_000,
   );
@@ -866,11 +867,12 @@ test('AC-08/AC-13 静态负面断言：出站恰一处、无 allowPrivate / 子�
     '无子进程（db.exec 不计）',
   );
   assert.equal(countHits(module, /ai_api_key|decryptSecret|encryptSecret|getSetting\(/g), 0);
-  // 批次 5：连通测试迁入工作台配置侧（+1）、客户端迁移件自带读取（+1）——恰四处。
+  // 批次 5：连通测试迁入工作台配置侧（+1）、客户端迁移件自带读取（+1）；
+  // 批 2 返工四-1：触发器发起闸门读配置判空（+2，launch.ts resolveRunModel + ai_not_configured 闸门）——恰六处。
   assert.equal(
     countHits(module, /readAiConfig\(\)/g),
-    4,
-    '配置读取点恰四处（运行时发起前校验 + 上游调用取 key + 连通测试 + 迁移客户端内部）',
+    6,
+    '配置读取点恰六处（运行时发起前校验 + 上游调用取 key + 连通测试 + 迁移客户端内部 + 触发器闸门与模型解析）',
   );
   assert.equal(countHits(runtime, /overview\(\)/g), 0);
   const sources = sourceFiles('src');

@@ -47,6 +47,7 @@ export const ALLOWED_SCHEMA_PROPERTIES: ReadonlySet<string> = new Set([
   'keyword', // 搜索关键词
   'keywords',
   'hostid', // 已登记主机的 id（引用，不是地址）
+  'eventkey', // 触发器事件键（Phase 2 批 1；批 2 事件目录冻结后做存在性校验；评审登记 §26.5）
 ]);
 
 const REASON_FORBIDDEN_PATTERNS: readonly RegExp[] = Object.freeze([

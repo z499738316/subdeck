@@ -34,6 +34,11 @@ export interface LiveRun {
   failures: Map<string, number>;
   relatedObjects: Set<string>;
   checksOk: number;
+  /**
+   * 角色来源（批次 3，澄清记录 c）：事件与审计如实写入——会话链恒 specified；
+   * 触发器链按是否配置固定角色（launch 解析）传入。
+   */
+  agentReason: 'specified' | 'auto';
 }
 
 /** 事件发射单点：序号 +1 → 脱敏落库（失败抛错 = 复扫失败关闭）→ 实时推送。 */

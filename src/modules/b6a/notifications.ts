@@ -10,7 +10,9 @@ import { clampText } from '../b3b/text.js';
 import { buildChannelRequestWithDeps } from '../notifications/delivery/request.js';
 import { deliverOnceWithDeps } from '../notifications/delivery/deliver.js';
 import { isRetryableFailure } from '../notifications/delivery/errors.js';
+import { deliverTriggerOnceWithDeps } from './trigger-notify-seam.js';
 import { timing } from '../notifications/delivery/timing.js';
+
 import {
   NOTIFY_CONCURRENCY,
   NOTIFY_MAX_ATTEMPTS,
@@ -20,6 +22,7 @@ import {
 import type { DispatchOutcome, QueueRecord } from './notify-delivery-queue.js';
 import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 import type { NotifyPayload } from './monitor-notify.js';
+import { alertName, publishAiGatewayBurstEvent } from './ai-burst-event.js';
 
 export { NOTIFY_CONCURRENCY, NOTIFY_MAX_ATTEMPTS, NOTIFY_QUEUE_LIMIT };
 
@@ -41,15 +44,11 @@ const CATEGORY_LABELS: Record<string, string> = {
   gateway_error: '网关内部/配置错误',
 };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const NAME_MAX = 60;
 const TITLE_MAX = 160;
-const URL_PATTERN = /https?:\/\/\S+/gi;
-const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- reason 脱敏
-const CHANNEL_KEY_RE = /^ch\d+\|/;
-
-interface CryptoSeam {
-  decryptSecret?: (payload: SqlValue) => string | null;
-}
+const URL_PATTERN = /https?:\/\/\S+/gi,
+  CHANNEL_KEY_RE = /^ch\d+\|/;
+// eslint-disable-next-line no-control-regex -- reason 脱敏
+const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
 
 interface NotifierLog {
   warn: (message: string, fields?: Record<string, unknown>) => void;
@@ -77,7 +76,7 @@ interface EventStateRow extends SqlRow {
   last_dispatched_at: string;
 }
 
-interface FailureEntry {
+export interface FailureEntry {
   at: number;
   category: string;
   clientStatus: number;
@@ -86,7 +85,7 @@ interface FailureEntry {
   requestId: string;
 }
 
-interface AiFailureInput {
+export interface AiFailureInput {
   aggregateId?: unknown;
   aggregateName?: unknown;
   model?: unknown;
@@ -109,6 +108,9 @@ interface SelectedChannel {
   channelKey: string;
   claimed: boolean;
 }
+interface CryptoSeam {
+  decryptSecret?: (payload: SqlValue) => string | null;
+}
 
 interface NotifierContext extends AiContext {
   crypto?: CryptoSeam | null;
@@ -117,10 +119,7 @@ interface NotifierContext extends AiContext {
 }
 
 /** catch 变量（unknown）的异常对象边界视图：只读取既有 name/message。 */
-function errLike(err: unknown) {
-  return err as { name?: unknown; message?: unknown } | null | undefined;
-}
-
+const errLike = (err: unknown) => err as { name?: unknown; message?: unknown } | null | undefined;
 function sanitizeReason(value: unknown, max = 200): string {
   return redactPatTokens(String(value ?? ''))
     .replace(URL_PATTERN, '[url]')
@@ -244,11 +243,10 @@ function clearEventState(ctx: NotifierContext, eventType: unknown, eventKey: unk
     );
     for (const row of rows) {
       const stored = String(row.event_key);
-      if (stored === base) {
-        remove.run(type, stored);
-        continue;
-      }
-      if (CHANNEL_KEY_RE.test(stored) && stored.slice(stored.indexOf('|') + 1) === encoded) {
+      if (
+        stored === base ||
+        (CHANNEL_KEY_RE.test(stored) && stored.slice(stored.indexOf('|') + 1) === encoded)
+      ) {
         remove.run(type, stored);
       }
     }
@@ -432,15 +430,6 @@ function categorize({
   return '';
 }
 
-function alertName(value: unknown): string {
-  const text = String(value ?? '')
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!text) return '';
-  return text.length > NAME_MAX ? `${text.slice(0, NAME_MAX - 1)}…` : text;
-}
-
 function formatRecentStatus(last: FailureEntry | null | undefined): string {
   if (!last) return '最近状态：未知';
   if (last.streamError) return '最近状态：HTTP 200（流式中途错误）';
@@ -518,6 +507,7 @@ function handleAiFailure(
   ctx.failures.set(key, list.slice(-AI_FAILURE_MAX_ENTRIES));
   evictFailureKeys(ctx, AI_FAILURE_MAX_KEYS);
   if (list.length < AI_FAILURE_THRESHOLD) return;
+  publishAiGatewayBurstEvent(failure, list);
   dispatchFn(buildAlertPayload(failure, list));
 }
 
@@ -532,6 +522,25 @@ function handle(
   }
   handleAiFailure(ctx, (payload) => dispatch(ctx, payload), input);
   return undefined;
+}
+
+/** 投递队列构造（自 createNotificationDispatcher 迁出守 60 行函数上限）。 */
+function buildDeliveryQueue(
+  ctx: NotifierContext,
+  deliveryDeps: NotifierContext['deliveryDeps'],
+  log: NotifierLog,
+): ReturnType<typeof createDeliveryQueue> {
+  return createDeliveryQueue({
+    log,
+    deliver: (channel, body, signal) =>
+      deliverOnceWithDeps(deliveryDeps, { channel, payload: body, signal }),
+    isRetryable: isRetryableFailure,
+    delayList: () => timing.retryDelaysMs,
+    errorText: (err) => errText(errLike(err)),
+    sanitize: (value) => sanitizeReason(value),
+    onRecord: (record) => recordDelivery(ctx, record),
+    onRelease: (type, key) => deleteChannelState(ctx, type, key),
+  });
 }
 
 export function createNotificationDispatcher({
@@ -550,17 +559,6 @@ export function createNotificationDispatcher({
     fetchImpl: outboundFetch,
     now,
   });
-  const queue = createDeliveryQueue({
-    log,
-    deliver: (channel, body, signal) =>
-      deliverOnceWithDeps(deliveryDeps, { channel, payload: body, signal }),
-    isRetryable: isRetryableFailure,
-    delayList: () => timing.retryDelaysMs,
-    errorText: (err) => errText(errLike(err)),
-    sanitize: (value) => sanitizeReason(value),
-    onRecord: (record) => recordDelivery(ctx, record),
-    onRelease: (type, key) => deleteChannelState(ctx, type, key),
-  });
   const ctx: NotifierContext = {
     db,
     crypto,
@@ -568,8 +566,9 @@ export function createNotificationDispatcher({
     now,
     deliveryDeps,
     failures: new Map<string, FailureEntry[]>(),
-    queue,
+    queue: null as unknown as ReturnType<typeof createDeliveryQueue>,
   };
+  ctx.queue = buildDeliveryQueue(ctx, deliveryDeps, log);
   return {
     handle: (input: NotifyPayload & AiFailureInput) => handle(ctx, input),
     dispatch: (payload: NotifyPayload) => dispatch(ctx, payload),
@@ -578,16 +577,24 @@ export function createNotificationDispatcher({
     /** 测试渠道投递 seam：单次尝试、不写通知记录（由管理服务层记录）。 */
     deliverOnce: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
       deliverOnceWithDeps(deliveryDeps, { channel, payload: payload as never }),
-    flush: (timeoutMs?: number) => queue.flush(timeoutMs),
-    close: (timeoutMs?: number) => queue.close(timeoutMs),
+    /** 触发器通知定向投递缝（AC-10）：实现迁 trigger-notify-seam.ts（守 600 行）。 */
+    deliverTriggerOnce: (input: {
+      channelId: number;
+      title: string;
+      body: string;
+      eventType: string;
+      dedupeKey: string;
+    }) => deliverTriggerOnceWithDeps(deliveryDeps, ctx, input),
+    flush: (timeoutMs?: number) => ctx.queue.flush(timeoutMs),
+    close: (timeoutMs?: number) => ctx.queue.close(timeoutMs),
     __test: {
       buildChannelRequest: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
         buildChannelRequestWithDeps(deliveryDeps, channel, payload as never),
       failureKeyCount: () => ctx.failures.size,
       failureKeys: () => [...ctx.failures.keys()],
       eventChannelKey,
-      queueDepth: () => queue.queueDepth(),
-      activeCount: () => queue.activeCount(),
+      queueDepth: () => ctx.queue.queueDepth(),
+      activeCount: () => ctx.queue.activeCount(),
     },
   };
 }

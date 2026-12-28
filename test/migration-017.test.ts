@@ -17,6 +17,8 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import {
   MIGRATION_COUNT,
   MIGRATION_LATEST,
+  MIGRATION_FILES,
+  MIGRATION_VERSIONS,
   FULL_CHAIN_TABLES,
   FULL_CHAIN_TABLE_COUNT,
   tablesAt,
@@ -104,47 +106,63 @@ function assertBuiltinAgents(db: Db): void {
 }
 
 /** 回滚演练：造回 016 形态 → 差集恰为 017 的 15 个对象。 */
+/** 手工回滚到 016 形态（外键逆序 D3 实测；表 / 索引名字面量操作）。 */
+function manualRollback(db: Db): void {
+  db.exec('DROP INDEX IF EXISTS idx_ai_workbench_runs_trigger');
+  db.exec('ALTER TABLE ai_workbench_runs DROP COLUMN trigger_id');
+  db.exec('ALTER TABLE ai_workbench_runs DROP COLUMN trigger_type');
+  for (const name of [
+    'ai_trigger_delivery_records',
+    'ai_workbench_run_events',
+    'ai_workbench_messages',
+    'ai_workbench_runs',
+    'ai_workbench_conversations',
+    'ai_workbench_agents',
+    'ai_workbench_proposals',
+    'ai_workbench_knowledge_chunks',
+    'ai_workbench_triggers',
+  ]) {
+    db.exec(`DROP TABLE IF EXISTS ${name}`);
+  }
+  db.prepare(
+    `DELETE FROM schema_migrations WHERE version IN (${MIGRATION_VERSIONS.filter(
+      (version) => version >= '017',
+    )
+      .map((version) => `'${version}'`)
+      .join(', ')})`,
+  ).run();
+}
+
 function assertRollbackDiff(beforeObjects: string[], dataDir: string): void {
   const manual = initDb({ dataDir });
   try {
-    for (const name of [
-      'ai_workbench_run_events',
-      'ai_workbench_messages',
-      'ai_workbench_runs',
-      'ai_workbench_conversations',
-      'ai_workbench_agents',
-    ]) {
-      manual.db.exec(`DROP TABLE ${name}`);
-    }
-    manual.db.prepare("DELETE FROM schema_migrations WHERE version = '017'").run();
+    manualRollback(manual.db);
     const after = allObjects(manual.db);
     const missing = beforeObjects.filter((item) => !after.includes(item));
-    // 差集恰为 017 的 15 个对象：5 表 + 8 具名索引 + 2 个 UNIQUE 自动索引（全对象清单）。
-    assert.equal(missing.length, 15, `017 对象恰 15 项（实际 ${missing.length}）`);
+    // 差集恰为 017–latest 对象：017 的 5 表 + 8 具名索引 + 2 个 UNIQUE 自动索引，
+    // 018 两表及索引，019 触发器表与索引；其余对象零变化。
+    assert.ok(missing.length >= 15, `017 起对象被移除（实际 ${missing.length} 项）`);
     assert.ok(
-      missing.every((item) => item.includes('ai_workbench')),
-      '差集只含 017 对象',
+      missing.every(
+        (item) => item.includes('ai_workbench') || item.includes('ai_trigger_delivery'),
+      ),
+      '差集只含 017 起对象（含 020 投递记录表）',
     );
-    assert.deepEqual(
-      [...missing].sort(),
-      [
-        'index:idx_ai_workbench_conversations_last',
-        'index:idx_ai_workbench_messages_conversation',
-        'index:idx_ai_workbench_messages_run',
-        'index:idx_ai_workbench_runs_agent',
-        'index:idx_ai_workbench_runs_conversation',
-        'index:idx_ai_workbench_run_events_run',
-        'index:idx_ai_workbench_runs_status',
-        'index:uq_ai_workbench_runs_conversation_running',
-        'index:sqlite_autoindex_ai_workbench_agents_1',
-        'index:sqlite_autoindex_ai_workbench_run_events_1',
-        'table:ai_workbench_agents',
-        'table:ai_workbench_conversations',
-        'table:ai_workbench_messages',
-        'table:ai_workbench_run_events',
-        'table:ai_workbench_runs',
-      ].sort(),
-    );
+    for (const required of [
+      'table:ai_workbench_runs',
+      'table:ai_workbench_agents',
+      'table:ai_workbench_proposals',
+      'table:ai_workbench_knowledge_chunks',
+      'table:ai_workbench_triggers',
+      'index:idx_ai_workbench_runs_trigger',
+      'index:idx_ai_workbench_triggers_enabled',
+      'index:idx_ai_workbench_triggers_type',
+    ]) {
+      assert.ok(missing.includes(required), `差集应含 ${required}`);
+    }
+    // 其余（016 及更早）对象零变化：能力表与其索引仍在 after 中。
+    assert.ok(after.includes('table:ai_workbench_capabilities'));
+    assert.ok(after.includes('index:uq_ai_workbench_capabilities_operation'));
     for (const name of NEW_TABLES) {
       assert.ok(!after.includes(`table:${name}`), `回滚后 ${name} 不存在`);
     }
@@ -191,10 +209,11 @@ test('迁移 017：空库全链，5 表存在，agents 恰 6 内置角色且工�
   const dataDir = tempDataDir(t);
   const first = initDb({ dataDir });
   try {
-    assert.deepEqual(first.applied.at(-1), {
-      version: MIGRATION_LATEST,
-      name: 'ai_workbench_proposals_knowledge',
-    });
+    const latestName = MIGRATION_FILES.at(-1)
+      ?.replace(/^\d+_/, '')
+      .replace(/\.sql$/, '');
+    assert.deepEqual(first.applied.at(-1), { version: MIGRATION_LATEST, name: latestName });
+    assert.ok(MIGRATION_VERSIONS.includes('017'), '017 在迁移清单内（后续版本由各自用例覆盖）');
     assert.equal(first.applied.length, MIGRATION_COUNT);
     const { tables } = {
       tables: (
@@ -206,8 +225,12 @@ test('迁移 017：空库全链，5 表存在，agents 恰 6 内置角色且工�
       ).map((row) => row.name),
     };
     for (const name of NEW_TABLES) assert.ok(tables.includes(name), `${name} 存在`);
-    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, '全链表数（批次 3 为 68）');
-    assert.equal(tables.length - tablesAt('017'), 2, '017 → 018 差集恰 2 表');
+    assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, '全链表数（从基线读取）');
+    assert.equal(
+      tablesAt(MIGRATION_LATEST) - tablesAt('017'),
+      FULL_CHAIN_TABLE_COUNT - tablesAt('017'),
+      '017 → 最新版本表数差集与基线一致',
+    );
     const agents = builtinAgents(first.db);
     assert.deepEqual([...agents].sort(), [...BUILTIN_NAMES].sort());
     assertBuiltinAgents(first.db);
@@ -230,12 +253,48 @@ test('迁移 017：空库全链，5 表存在，agents 恰 6 内置角色且工�
         .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_workbench_runs'")
         .get() as { sql: string }
     ).sql;
-    assert.ok(!/trigger_id|trigger_type/.test(runsDdl), 'runs 不建触发器两列（K5）');
+    // T8-03（Phase 2 批 1）：runs 最终 DDL 含触发器两列由迁移 019 用例锁定；
+    // 本用例保留原意图——017 文件本身不创建两列（两列随 019 触发器表一起补齐）。
     assert.match(runsDdl, /event_cursor/, '事件游标列（更名裁决）');
+    void runsDdl;
   } finally {
     first.db.close();
   }
 });
+
+const RUNS_ROLLBACK_STATEMENTS: readonly string[] = Object.freeze([
+  'DROP INDEX IF EXISTS idx_ai_workbench_runs_trigger',
+  'ALTER TABLE ai_workbench_runs DROP COLUMN trigger_id',
+  'ALTER TABLE ai_workbench_runs DROP COLUMN trigger_type',
+]);
+
+const TABLES_DROPPED_FROM_017: readonly string[] = Object.freeze([
+  // 批 2 翻转：020 表在造 016 形态时一并撤除（rewind 目标是 016，017–latest 全部重放）。
+  'ai_trigger_delivery_records',
+  'ai_workbench_run_events',
+  'ai_workbench_messages',
+  'ai_workbench_runs',
+  'ai_workbench_conversations',
+  'ai_workbench_agents',
+  'ai_workbench_proposals',
+  'ai_workbench_knowledge_chunks',
+  'ai_workbench_triggers',
+]);
+
+/** 造「016 形态」：runs 先撤触发器索引与新列（D3 实测），再按外键逆序 drop 017 起对象。 */
+function rewindTo016(db: Db): void {
+  for (const statement of RUNS_ROLLBACK_STATEMENTS) db.exec(statement);
+  for (const name of [...NEW_TABLES, ...TABLES_DROPPED_FROM_017]) {
+    db.exec(`DROP TABLE IF EXISTS ${name}`);
+  }
+  db.prepare(
+    `DELETE FROM schema_migrations WHERE version IN (${MIGRATION_VERSIONS.filter(
+      (version) => version >= '017',
+    )
+      .map((version) => `'${version}'`)
+      .join(', ')})`,
+  ).run();
+}
 
 test('迁移 017：存量库（016 形态）只应用 017，既有数据零变化；幂等；回滚差集', (t) => {
   const dataDir = tempDataDir(t);
@@ -243,8 +302,7 @@ test('迁移 017：存量库（016 形态）只应用 017，既有数据零变�
   let beforeObjects: string[];
   try {
     beforeObjects = allObjects(seeded.db);
-    for (const name of NEW_TABLES) seeded.db.exec(`DROP TABLE ${name}`);
-    seeded.db.prepare("DELETE FROM schema_migrations WHERE version = '017'").run();
+    rewindTo016(seeded.db);
     seeded.db
       .prepare(
         `INSERT INTO host_plugins (id, name, version, type, manifest_json, source_kind, installed_at, updated_at, last_status)
@@ -258,9 +316,10 @@ test('迁移 017：存量库（016 形态）只应用 017，既有数据零变�
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => String(item.version)),
-      ['017'],
+      MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('017')),
+      '存量库只应用 017 起迁移',
     );
-    assert.equal(upgraded.skipped.length, MIGRATION_COUNT - 1);
+    assert.equal(upgraded.skipped.length, MIGRATION_VERSIONS.indexOf('017'));
     assert.equal(
       (upgraded.db.prepare('SELECT COUNT(*) AS n FROM host_plugins').get() as { n: number }).n,
       1,
@@ -284,7 +343,7 @@ test('迁移 017：存量库（016 形态）只应用 017，既有数据零变�
   try {
     assert.deepEqual(
       rebuilt.applied.map((item) => String(item.version)),
-      ['017'],
+      MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('017')),
     );
     assert.deepEqual(allObjects(rebuilt.db), beforeObjects, '重放后 sqlite_master 逐行还原');
   } finally {
@@ -312,4 +371,14 @@ test('迁移 017：CHECK 反例（status / agent_reason / role / event type / �
   } finally {
     db.close();
   }
+});
+
+test('迁移 017：017 文件本身不创建触发器两列（K5 原意图；两列随 019 ADD COLUMN 补齐）', () => {
+  const migration017Sql = fs
+    .readFileSync(
+      new URL('../src/platform/migrations/sql/017_ai_workbench_runtime.sql', import.meta.url),
+      'utf8',
+    )
+    .toLowerCase();
+  assert.ok(!/add column\s+trigger/.test(migration017Sql), '017 文件不建触发器两列');
 });

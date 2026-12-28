@@ -693,3 +693,59 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
     .get();
   assert.equal(after?.c, 1, '30 分钟内不重试');
 });
+
+// ---- 第五轮安全终审返工 M-5：host_offline 重试路径不重复发布触发器事件 ----
+import { runOfflineTick } from '../src/modules/b6a/host-offline-alerts.js';
+import { setTriggerEventSink } from '../src/modules/ai-workbench/triggers/event-publisher.js';
+
+test('M-5 重试路径：投递失败后 30 分钟重试不再重复发布 host_offline 触发器事件', async () => {
+  const { initDb: initDbM5 } = await import('../src/platform/db.js');
+  const { generateSecretKey: genKeyM5 } = await import('../src/platform/crypto.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'm5-host-'));
+  fs.chmodSync(dir, 0o700);
+  genKeyM5(path.join(dir, 'secret.key'));
+  const { db } = initDbM5({ dataDir: dir }) as { db: World['db'] };
+  const { seedHost } = await import('./helpers/b4-fixtures.ts');
+  const key = Buffer.alloc(32, 7);
+  const hostId = seedHost(db as never, key, {
+    name: 'm5 主机',
+    lastSeenMs: BASE - 20 * MINUTE,
+  }).id;
+  const events: Array<{ eventKey: string }> = [];
+  setTriggerEventSink((item) => events.push({ eventKey: item.eventKey }));
+  try {
+    const host = db
+      .prepare(
+        'SELECT id, name, group_name, last_seen_ms, offline_notified, offline_suppressed, offline_notice_at_ms, offline_attempt_at_ms FROM hosts WHERE id = ?',
+      )
+      .get(hostId) as never;
+    const ctx = {
+      db,
+      dispatch: () => false,
+      notify: () => undefined,
+      log: { warn: () => undefined, info: () => undefined },
+      now: () => BASE,
+    } as never;
+    runOfflineTick(ctx, host, BASE);
+    assert.equal(
+      events.filter((e) => e.eventKey === 'host_offline').length,
+      1,
+      '首次判定发布恰一次',
+    );
+    const retriedHost = {
+      ...(host as Record<string, unknown>),
+      offline_attempt_at_ms: BASE,
+      offline_notified: 0,
+    } as never;
+    runOfflineTick(ctx, retriedHost, BASE + 31 * MINUTE);
+    assert.equal(
+      events.filter((e) => e.eventKey === 'host_offline').length,
+      1,
+      '重试路径不重复发布（M-5）',
+    );
+  } finally {
+    setTriggerEventSink(null);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

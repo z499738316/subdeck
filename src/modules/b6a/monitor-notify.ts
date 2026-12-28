@@ -8,6 +8,7 @@
  * URL、IP、端口、header、token。
  */
 import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
+import { clearTriggerBeat, publishTriggerEvent } from '../ai-workbench/triggers/event-publisher.js';
 import type { DispatchResult } from './host-alert-dispatch.js';
 
 export const NOTIFY_COOLDOWN_MS = 60_000;
@@ -280,6 +281,30 @@ function skipNotify(db: PlatformDatabase, monitorId: unknown, detail: string) {
   return { result: 'skipped', detail };
 }
 
+/** 服务离线事件接入（AC-04）：只 down 边沿、白名单字段；恢复不发布（无 service_recovered 目录键）。 */
+function publishServiceDownEvent({
+  monitor,
+  targetStatus,
+  result,
+}: {
+  monitor: MonitorLike;
+  targetStatus: string;
+  result?: NotifyResult | null;
+}): void {
+  if (targetStatus !== 'down') return;
+  publishTriggerEvent({
+    eventKey: 'service_down',
+    objectKey: `monitor:${Number(monitor.id)}`,
+    objectName: safeNotifyName(monitor.name, `监控 ${monitor.id}`),
+    fields: {
+      monitorId: Number(monitor.id),
+      group: safeNotifyName(monitor.group_name, ''),
+      monitorType: safeNotifyName(monitor.type, 'http'),
+      errorKind: safeNotifyName(result?.errorType, 'unknown'),
+    },
+  });
+}
+
 function dispatchStatusChange({
   db,
   notify,
@@ -299,6 +324,10 @@ function dispatchStatusChange({
 }) {
   const dispatch = dispatchOf(notify);
   if (!dispatch) return skipNotify(db, monitor.id, NO_CHANNEL_DETAIL);
+  publishServiceDownEvent({ monitor, targetStatus, result });
+  // AC-09-1（批次 3）：恢复（up）路径清除 service_down 的窗口节拍——恢复后短期内再次
+  // 离线不被 down 事件窗口吞掉（漏报防护）。down 边沿不触达本分支，窗口型行为不变。
+  if (targetStatus !== 'down') clearTriggerBeat('service_down', `monitor:${Number(monitor.id)}`);
   const payload: NotifyPayload = {
     ...serviceNotificationPayload({ monitor, targetStatus, result, nowMs, maintenanceEnded }),
     onSettled: (outcome: NotifyOutcome) => {
@@ -506,13 +535,28 @@ interface EventStateCleaner {
   clearEventState?: (eventType: string, eventKey: string) => unknown;
 }
 
-/** 来源同步失败通知：只含稳定错误类别与 host，不透传含 token 的原始 URL。 */
+/**
+ * 来源同步失败通知：只含稳定错误类别与 host，不透传含 token 的原始 URL。
+ * 缺-A 修复：同址发布触发器事件 `source_sync_failed`（目录字段 resourceId/
+ * resourceType/errorKind，renderKeys 声明可渲染；窗口 24h 节拍由馈线保证）——
+ * 与既有渠道通知旁路（不增不吞）。
+ */
 export function buildSourceSyncFailurePayload(
   row: SourceRow | null | undefined,
   err: { message?: unknown } | null | undefined,
 ) {
   const name = safeNotifyName(row?.name, `资源 ${row?.id}`);
   const kind = syncErrorKind(err as SyncErrorView | null | undefined);
+  publishTriggerEvent({
+    eventKey: 'source_sync_failed',
+    objectKey: `resource:${Number(row?.id) || 0}`,
+    objectName: name,
+    fields: {
+      resourceId: Number(row?.id) || 0,
+      resourceType: safeNotifyName(row?.kind, '未知'),
+      errorKind: kind,
+    },
+  });
   return {
     eventType: 'source_sync_failed',
     eventKey: String(row?.id),

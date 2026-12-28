@@ -1,4 +1,5 @@
-// 测试用合成源库：临时 DATA_DIR + initDb 重放迁移 001..018（全链 68 表、
+// 测试用合成源库：临时 DATA_DIR + initDb 重放全链迁移（initDb 无上限参数，实际重放
+// 001..021 全部；注释中的 001..018 为历史残留——全链 70 表、
 // schema_migrations 为 runner 实建的 4 列）后拷出 db 文件，再写入固定假哨兵。
 // 不 import 2.10.2 冻结夹具（test/fixtures/2.10.2/** 保持不动，仅服务 legacy 用例）。
 import crypto from 'node:crypto';

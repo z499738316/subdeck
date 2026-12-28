@@ -8,6 +8,7 @@ import { resolveSafeTarget } from '../../../infra/outbound-http.js';
 import { clearSessionCookie } from '../auth-routes.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import {
+  AUTOMATION_UPDATE,
   BACKUP_EXPORT_REQUEST,
   PASSWORD_UPDATE_REQUEST,
   PASSWORD_UPDATE_RESPONSE,
@@ -47,6 +48,11 @@ interface SettingsServiceLike {
     before: SettingsStateLike;
     after: SettingsStateLike;
     retentionCleanup?: RetentionCleanupView;
+  };
+  /** B-1：自动运行两键唯一写入口（专用 Cookie-only 端点消费）。 */
+  updateAutomation(body: Record<string, unknown>): {
+    before: SettingsStateLike;
+    after: SettingsStateLike;
   };
 }
 
@@ -328,10 +334,56 @@ function registerBackupExport(app: RouteApp, context: RouteContext) {
   );
 }
 
+/**
+ * 自动运行面板（批次 3，N1 / T-S-01）：独立 Cookie-only 端点 `PUT /api/v1/settings/automation`
+ * ——无人值守高危控制不对读写 PAT 开放（与启用能力 / 建触发器 / 审批同口径）；
+ * body 封闭（白名单外字段 422）；变更写审计（settings.update，明细经 SETTINGS_FIELDS
+ * 白名单只记改了哪项与改前改后值）。
+ */
+function registerAutomationRoutes(app: RouteApp, context: RouteContext) {
+  app.put(
+    '/api/v1/settings/automation',
+    {
+      config: { ai: false, aiReason: '敏感：无人值守自动运行控制面，默认不暴露' },
+      schema: {
+        querystring: API_SCHEMAS.EmptyQuery,
+        body: AUTOMATION_UPDATE,
+        response: { 200: SETTINGS_RESPONSE },
+      },
+    },
+    async (request, reply) => {
+      const service = context.services.settingsService;
+      const body = (request.body || {}) as Record<string, unknown>;
+      // B-1 终审修复：走专用写入口 updateAutomation（validateUpdateAutomation 校验 +
+      // updateAutomationWithDeps 写入）；通用 service.update 白名单已不含两键。
+      const { before, after } = service.updateAutomation(body);
+      const username = await adminUsername(context);
+      const detail = settingsUpdateAudit(before, after, {
+        input: body,
+        acceptShortFieldNames: true,
+      });
+      writeAudit(
+        context,
+        request,
+        'settings.update',
+        { targetType: 'settings', targetName: '自动运行', detail },
+        username,
+      );
+      sendData(reply, {
+        settings: after,
+        publicBase: service.publicBase(request.raw),
+      });
+      // m11 终审修复：sendData 已统一设 no-store（route-helpers.ts），不再重复设头。
+      return reply;
+    },
+  );
+}
+
 export function registerSettingsRoutes(app: RouteApp, context: RouteContext) {
   registerGetSettings(app, context);
   registerBackupExport(app, context);
   registerPutSettings(app, context);
+  registerAutomationRoutes(app, context);
   registerPassword(app, context);
   registerTwoFactorRoutes(app, context);
   registerPricing(app, context);

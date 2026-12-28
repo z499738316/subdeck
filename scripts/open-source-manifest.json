@@ -269,6 +269,10 @@
       {
         "pattern": "buymeacoffee.com",
         "reason": "npm 依赖 funding 元数据"
+      },
+      {
+        "pattern": "paypal.me",
+        "reason": "依赖 funding 元数据中的赞助链接 host（随 croner 引入，非业务域名）"
       }
     ],
     "ips": [

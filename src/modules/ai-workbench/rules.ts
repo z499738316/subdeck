@@ -42,6 +42,7 @@ export {
   sensitiveSubstringOf,
   isCredentialWritingOperation,
   unknownDeclarationKeys,
+  validateNonRouteCapabilityEntry,
 } from './declaration-rules.js';
 import { validateAiReason } from './schema-rules.js';
 import { AI_TOOL_NAME_PATTERN } from './declaration-constants.js';
@@ -53,6 +54,7 @@ import {
   sensitiveSubstringOf,
   isCredentialWritingOperation,
   validateCapabilityDeclaration,
+  validateNonRouteCapabilityEntry,
   stripRouteConstraints,
   trimLengthOf as trimLength,
   violationOf as violation,
@@ -61,6 +63,7 @@ import {
   type AiCapabilityRisk,
   type AiExposureOperation,
   type AiManifestEntry,
+  type NonRouteCapabilityInput,
   type OperationIdResolver,
 } from './declaration-rules.js';
 void _openApiPathShape;
@@ -69,6 +72,7 @@ export type {
   AiCapabilityRisk,
   AiExposureOperation,
   AiManifestEntry,
+  NonRouteCapabilityInput,
   OperationIdResolver,
 } from './declaration-rules.js';
 
@@ -166,6 +170,69 @@ export function collectAiExposureViolations(operations: readonly AiExposureOpera
 
 function configOf(entry: AiManifestEntry): Record<string, unknown> {
   return isPlainObject(entry.config) ? entry.config : {};
+}
+
+/**
+ * 非路由能力声明的集合级校验（Phase 2 批次 1，N1；T1-01/T1-02）。
+ * 门禁（check.ts 对 openapi 文档级扩展）、启动校验与 npm test 的等价断言共用同一函数：
+ * - 逐条经 validateNonRouteCapabilityEntry（内部复用路由声明的同一规则函数）；
+ * - 集合内 operationId 与 tool 各自无重复；
+ * - 跨源不相交：非路由 operationId / tool 与全部路由能力（契约 registry 全部 operationId
+ *   与全部路由声明 tool）两两不相交，且 tool 全局唯一（T1-02 防护 1）。
+ */
+export function collectNonRouteCapabilityViolations(
+  entries: readonly NonRouteCapabilityInput[],
+  routeCapabilities: readonly { operationId: string; tool: string }[],
+): string[] {
+  const errors: string[] = [];
+  const seenOperations = new Map<string, string>();
+  const seenTools = new Map<string, string>();
+  const routeOperations = new Set(routeCapabilities.map((item) => item.operationId));
+  // tool 对照只收带能力声明的条目（对照集合的 operationId 已覆盖 registry 全量）。
+  const routeTools = new Set(
+    routeCapabilities.filter((item) => item.tool !== '').map((item) => item.tool),
+  );
+  for (const entry of entries) {
+    errors.push(...validateNonRouteCapabilityEntry(entry));
+    const ai = entry.ai;
+    const operationId = String(entry.operationId ?? '');
+    if (seenOperations.has(operationId)) {
+      errors.push(
+        violation(
+          entry.method,
+          entry.path,
+          `operationId「${operationId}」与非路由集合内其他条目重复`,
+        ),
+      );
+    } else {
+      seenOperations.set(operationId, entry.path);
+    }
+    if (routeOperations.has(operationId)) {
+      errors.push(
+        violation(
+          entry.method,
+          entry.path,
+          `operationId「${operationId}」与路由能力冲突（跨源不相交）`,
+        ),
+      );
+    }
+    if (isPlainObject(ai) && typeof ai.tool === 'string' && AI_TOOL_NAME_PATTERN.test(ai.tool)) {
+      const tool = ai.tool;
+      if (seenTools.has(tool)) {
+        errors.push(
+          violation(entry.method, entry.path, `tool「${tool}」与非路由集合内其他条目重复`),
+        );
+      } else {
+        seenTools.set(tool, entry.path);
+      }
+      if (routeTools.has(tool)) {
+        errors.push(
+          violation(entry.method, entry.path, `tool「${tool}」与路由能力重名（跨源不相交）`),
+        );
+      }
+    }
+  }
+  return errors;
 }
 
 function methodsOf(entry: AiManifestEntry): string[] {

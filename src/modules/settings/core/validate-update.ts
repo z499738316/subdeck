@@ -46,6 +46,10 @@ export const WRITABLE_FIELDS = Object.freeze([
   'versionRetentionCount',
   'versionRetentionDays',
   'aiWorkbenchRetentionDays',
+  // B-1 终审修复：自动化两键（aiTriggerSchedulerEnabled / aiTriggerDailyRunLimit）不再
+  // 进通用更新白名单——无人值守高危控制只走专用 Cookie-only 端点
+  // `PUT /api/v1/settings/automation`（唯一写入口 service.updateAutomation）；通用 PUT
+  // 提交两键按白名单外字段回 422「不支持的字段」，库值不变。
 ]);
 
 const RETENTION_FIELDS = new Set(['versionRetentionCount', 'versionRetentionDays']);
@@ -221,6 +225,8 @@ function validateSecretAndRetention(
     // 越界/非法由写入层静默忽略不改库（T21-01：读取侧回落默认，绝不解释为 0）。
     mapped.aiWorkbenchRetentionDays = body.aiWorkbenchRetentionDays;
   }
+  // B-1 终审修复：自动化两键不再映射（白名单已移除，has() 恒 false）；
+  // 专用方法 updateAutomationWithDeps 的入参校验见 validateUpdateAutomation（本文件）。
 }
 
 /** 严格校验 SettingsUpdate；返回 { ok:true, mapped, retentionChanged } 或 fieldErrors。 */
@@ -252,4 +258,38 @@ export function validateUpdate(input: unknown): UpdateValidation {
     mapped,
     retentionChanged: Object.keys(body).some((key) => RETENTION_FIELDS.has(key)),
   };
+}
+
+/**
+ * 自动运行两键专用校验（B-1 终审修复）：`PUT /api/v1/settings/automation` 专用写入口
+ * （service.updateAutomation）的入参校验。口径与通用路径原两键分支等价：
+ * - 总开关：布尔（T-S-03(b)）；
+ * - 日上限：1–200 整数，越界 422（T-S-03(a)：安全设置不静默忽略）。
+ * 未提供的键保持现值；未知键在此层不拒（封闭契约 AUTOMATION_UPDATE
+ * additionalProperties:false 已在 schema 层拒绝）。
+ */
+export function validateUpdateAutomation(input: unknown): {
+  ok: boolean;
+  fieldErrors: SettingsFieldError[];
+  mapped: { aiTriggerSchedulerEnabled?: boolean; aiTriggerDailyRunLimit?: number };
+} {
+  const body: Record<string, unknown> =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : {};
+  const errors: SettingsFieldError[] = [];
+  const mapped: { aiTriggerSchedulerEnabled?: boolean; aiTriggerDailyRunLimit?: number } = {};
+  const enabled = body.aiTriggerSchedulerEnabled;
+  if (enabled !== undefined) {
+    if (typeof enabled !== 'boolean') {
+      errors.push(fieldError('aiTriggerSchedulerEnabled', '类型不正确（需要 布尔）'));
+    } else mapped.aiTriggerSchedulerEnabled = enabled;
+  }
+  const limit = body.aiTriggerDailyRunLimit;
+  if (limit !== undefined) {
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) {
+      errors.push(fieldError('aiTriggerDailyRunLimit', '必须在 1–200 之间（整数）'));
+    } else mapped.aiTriggerDailyRunLimit = limit;
+  }
+  return { ok: errors.length === 0, fieldErrors: errors, mapped };
 }

@@ -148,7 +148,7 @@ if (!fixtureExists()) {
 ## 5. 哪些测试用真实分布、哪些用合成
 
 - **必须用真实分布夹具（`.testdata`）**：AC-06 隔离实例只读矩阵（资源/聚合/设置/MCP/主机与服务监控/通知/日志接口）、公开链接状态、通知渠道与密钥掩码、真实数据下的 UNIQUE/复合主键与跨表映射回归、发布后回归；这些用例依赖真实行数、不同值基数和空值比例。
-- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.ts`、`test/fixture-snapshot-cli.test.ts`、`test/fixture-precheck-paths.test.ts`、`test/fixture-synthetic-coverage.test.ts`），以及只需全链 schema 的单元测试。合成源库由 `test/helpers/fixture-source.ts` 在临时 `DATA_DIR` 下用 `initDb` 重放迁移 001–018（与生产同一 runner，`schema_migrations` 为真实 4 列）建库，只插入固定假哨兵；3.0 schema 以 `src/platform/migrations` 与 `docs/schema-3.0.md` 为准。表/列清单与迁移链的一致性由 `test/fixture-schema-derived.test.ts` 派生断言守卫。
+- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.ts`、`test/fixture-snapshot-cli.test.ts`、`test/fixture-precheck-paths.test.ts`、`test/fixture-synthetic-coverage.test.ts`），以及只需全链 schema 的单元测试。合成源库由 `test/helpers/fixture-source.ts` 在临时 `DATA_DIR` 下用 `initDb` 重放迁移 001–021（与生产同一 runner，`schema_migrations` 为真实 4 列）建库，只插入固定假哨兵；3.0 schema 以 `src/platform/migrations` 与 `docs/schema-3.0.md` 为准。表/列清单与迁移链的一致性由 `test/fixture-schema-derived.test.ts` 派生断言守卫。
 - 任何测试都不得连接生产、不得真实外联；夹具 host 全在允许清单内，helper 关闭后台调度器。
 
 ## 6. 刷新、失效与删除
@@ -216,9 +216,9 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 
 | 旧行为 | 新行为 |
 |---|---|
-| `TOOL_VERSION=1.6.0`、规则版本 `2026-12-03.1`；源库只接受 2.10.2 的 41 表 | `TOOL_VERSION=1.7.0`、规则版本 `2026-12-27.1`；表清单/列清单/脱敏矩阵对齐迁移全链 68 表（001–018 重放），2.10.2 旧库与中间版本库一律拒绝；旧夹具必须重新生成 |
+| `TOOL_VERSION=1.6.0`、规则版本 `2026-12-03.1`；源库只接受 2.10.2 的 41 表 | `TOOL_VERSION=1.7.0`、规则版本 `2026-12-27.1`；表清单/列清单/脱敏矩阵对齐迁移全链 70 表（001–021 重放），2.10.2 旧库与中间版本库一律拒绝；旧夹具必须重新生成 |
 | `family_services`/`family_service_checks`/`tvbox_cache` 属矩阵 | 三表已随 3.0 删除，从表清单/矩阵/保留清单/列清单/脱敏器注册表/结构化列清单移除 |
-| 夹具工具测试用 `test/fixtures/2.10.2/schema.sql` 建合成源库 | 用 `initDb` 重放迁移 001–018 建合成源库；`test/fixtures/2.10.2/**` 冻结夹具保留，仅服务 3 个 legacy 用例与「41 表库拒绝」负向用例 |
+| 夹具工具测试用 `test/fixtures/2.10.2/schema.sql` 建合成源库 | 用 `initDb` 重放迁移 001–021 建合成源库；`test/fixtures/2.10.2/**` 冻结夹具保留，仅服务 3 个 legacy 用例与「41 表库拒绝」负向用例 |
 | 无派生一致性断言 | 新增 `test/fixture-schema-derived.test.ts`：表/列/注册表与迁移重放 + 结构基线四方比对，漂移即红 |
 | precheck 表集合拒绝路径无测试 | 新增 `test/fixture-precheck-paths.test.ts`：通过路径 + 7 条拒绝路径（旧库/缺表/多表/换名/缺列/损坏/非空 sidecar）逐条断言退出码与输出目录不存在 |
 | 30 张 3.x 新增表不在矩阵（4.x 快照必然被拒） | 逐表显式动作：`app_meta`/`auth_sessions`/`aggregate_access_keys`/`pat_tokens`/插件三表/AI 工作台八表/统计测速三表/维护窗口与状态页三表/AI 采样/去重状态六表/迁移簿记 |

@@ -250,3 +250,20 @@ export const LIST_MONITORS: TemplateFields = {
   items: arr(MONITOR_ITEM),
   total: num(),
 };
+
+// 批次 3（N2 / T-L-02）：list_triggers 出参白名单模板——只含编号、名称、类型、
+// 时间表达式或事件键、启停、最近触发与可读描述；不含 promptTemplate / filter /
+// delivery / dedupe / agent（01 §4 「投影不含提示词与投递配置」）。
+export const LIST_TRIGGERS: TemplateFields = {
+  items: arr({
+    id: num(),
+    name: shortText(),
+    type: str({ max: 20 }),
+    schedule: str({ max: 520 }),
+    eventKey: str({ max: 70 }),
+    enabled: bool(),
+    lastFiredAt: num(),
+    readable: str({ max: 200 }),
+  }),
+  truncated: bool(),
+};

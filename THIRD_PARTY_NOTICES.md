@@ -201,6 +201,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `cookie` | `1.1.1` | `MIT` |
 | `cookie` | `2.0.2` | `MIT` |
 | `crelt` | `1.0.7` | `MIT` |
+| `croner` | `11.2.1` | `MIT` |
 | `csv-stringify` | `6.9.0` | `MIT` |
 | `d3-array` | `3.2.5` | `ISC` |
 | `d3-color` | `3.1.1` | `ISC` |

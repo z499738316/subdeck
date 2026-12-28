@@ -16,6 +16,9 @@ import { API_REFERENCE_REL, renderApiReference } from '../lib/api-reference.ts';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // 契约 registry 可能是 index.js（当前）或 index.ts（批次 7 改名后）；无法处理时明确失败。
 const { API_ROUTES, API_SCHEMAS } = await loadContractRegistry(REPO_ROOT);
+// 非路由能力声明（N1）：在 .js→.ts 解析钩子注册之后动态加载（静态 import 会先于钩子解析）。
+const { nonRouteCapabilityInputs } =
+  await import('../../src/modules/ai-workbench/declaration-non-route.js');
 const OPENAPI_REL_PATH = 'contracts/openapi.json';
 const TYPES_REL_PATH = 'web/src/lib/contracts/generated.ts';
 const API_TITLE = 'Subdeck API (v1)';
@@ -191,6 +194,16 @@ function buildOpenApiDocument() {
       description:
         '管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。',
     },
+    // 非路由能力声明扩展（Phase 2 批 1，N1 甲方案）：无路由承载、只经提案执行链的写
+    // 提案工具声明随契约进入公开树——门禁数据源仍是已提交契约（compareCommitted 逐字节
+    // 比对 + scanGenerated 密钥扫描 + scanAiExposure 同一规则校验）。
+    'x-ai-non-route-capabilities': nonRouteCapabilityInputs().map((entry) => ({
+      operationId: entry.operationId,
+      method: entry.method,
+      path: entry.path,
+      ai: entry.ai,
+      'ai-reason': entry.aiReason,
+    })),
     paths: buildPaths(),
     components: {
       schemas: API_SCHEMAS,

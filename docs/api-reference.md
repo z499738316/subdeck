@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.36.0`（跟随 `package.json`）
+- 契约版本：`4.37.0`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 193 条路径、247 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 196 条路径、250 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -1000,7 +1000,7 @@ supersedes: []
 #### `GET /api/v1/ai-workbench/runs` — `aiWorkbenchRunList`
 
 - 摘要：运行历史列表（按会话与状态过滤，游标分页）
-- 参数：`query` 参数 `conversationId`（integer，可选）；`query` 参数 `status`（string，可选）；`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
+- 参数：`query` 参数 `conversationId`（integer，可选）；`query` 参数 `status`（string，可选）；`query` 参数 `triggerId`（integer，可选）；`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
 - 请求体：无
 - 响应：
   - `200`：`AiWorkbenchRunListResponse`（成功）
@@ -1065,6 +1065,33 @@ supersedes: []
 - 请求体：无
 - 响应：
   - `200`：`AiWorkbenchToolCallListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/triggers` — `aiWorkbenchTriggerList`
+
+- 摘要：触发器列表（全部行，编号倒序；不含模板与配置正文）
+- 参数：无
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchTriggerListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/triggers/{id}` — `aiWorkbenchTriggerGet`
+
+- 摘要：触发器详情（含提示词模板与投递 / 去重 / 过滤配置；修改一律经提案）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchTriggerDetailResponse`（成功）
   - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
   - `404`：`ApiError`（错误响应）
@@ -3572,6 +3599,22 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
+#### `PUT /api/v1/settings/automation` — `settingsAutomationUpdate`
+
+- 摘要：更新自动运行总开关与单触发器日上限（Cookie-only）
+- 参数：无
+- 请求体：`AutomationUpdate`（`application/json`，必填）
+- 响应：
+  - `200`：`SettingsResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
 #### `GET /api/v1/settings/backup/auto` — `settingsBackupAutoGet`
 
 - 摘要：读取自动备份配置（Cookie-only，凭据只返回布尔）
@@ -4085,7 +4128,7 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 403 个组件 schema（`*` 表示必填字段）：
+共 408 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
@@ -4182,27 +4225,32 @@ supersedes: []
 - `AiWorkbenchProposalApproveRequest`（object{confirm, proposalRevision}）：`confirm`: boolean；`proposalRevision*`: integer
 - `AiWorkbenchProposalDecideRequest`（object{proposalRevision}）：`proposalRevision*`: integer
 - `AiWorkbenchProposalListQuery`（object{conversationId, cursor, limit, runId, status}）：`conversationId`: integer；`cursor`: integer；`limit`: integer；`runId`: integer；`status`: enum("pending" | "awaiting_approval" | "executing" | "completed" | "failed" | "rejected" | "cancelled")
-- `AiWorkbenchProposalListResponse`（object{data, nextCursor}）：`data*`: array<object{attempts, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, execResult, …}>；`nextCursor`: integer
-- `AiWorkbenchProposalResponse`（object{data}）：`data*`: object{attempts, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, execResult, …}
+- `AiWorkbenchProposalListResponse`（object{data, nextCursor}）：`data*`: array<object{attempts, conversationId, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, …}>；`nextCursor`: integer
+- `AiWorkbenchProposalResponse`（object{data}）：`data*`: object{attempts, conversationId, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, …}
 - `AiWorkbenchRolesResponse`（object{data}）：`data*`: object{roles}
-- `AiWorkbenchRunDetail`（object{agent, budgetUsage, conversationId, createdAt, diagnosis, error, eventCursor, finishedAt, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`diagnosis*`: object；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`input*`: string；`interrupted*`: boolean；`model*`: string；…共 20 个字段
+- `AiWorkbenchRunDetail`（object{agent, budgetUsage, conversationId, createdAt, delivery, diagnosis, error, eventCursor, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`delivery*`: object{failed, skipped, total}；`diagnosis*`: object；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`input*`: string；`interrupted*`: boolean；…共 23 个字段
 - `AiWorkbenchRunDetailResponse`（object{data}）：`data*`: `AiWorkbenchRunDetail`
 - `AiWorkbenchRunEventsQuery`（object{after}）：`after`: integer
-- `AiWorkbenchRunListQuery`（object{conversationId, cursor, limit, status}）：`conversationId`: integer；`cursor`: integer；`limit`: integer；`status`: enum("running" | "completed" | "failed" | "aborted" | "budget_exceeded")
+- `AiWorkbenchRunListQuery`（object{conversationId, cursor, limit, status, triggerId}）：`conversationId`: integer；`cursor`: integer；`limit`: integer；`status`: enum("running" | "completed" | "failed" | "aborted" | "budget_exceeded")；`triggerId`: integer
 - `AiWorkbenchRunListResponse`（object{data, nextCursor}）：`data*`: array<`AiWorkbenchRunView`>；`nextCursor*`: integer
 - `AiWorkbenchRunResponse`（object{data}）：`data*`: `AiWorkbenchRunView`
 - `AiWorkbenchRunStopResponse`（object{data}）：`data*`: object{status}
-- `AiWorkbenchRunView`（object{agent, budgetUsage, conversationId, createdAt, error, eventCursor, finishedAt, id, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`interrupted*`: boolean；`model*`: string；`source*`: string；`startedAt*`: integer；…共 18 个字段
+- `AiWorkbenchRunView`（object{agent, budgetUsage, conversationId, createdAt, delivery, error, eventCursor, finishedAt, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`delivery*`: object{failed, skipped, total}；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`interrupted*`: boolean；`model*`: string；`source*`: string；…共 21 个字段
 - `AiWorkbenchToolCallListQuery`（object{cursor, limit}）：`cursor`: integer；`limit`: integer
 - `AiWorkbenchToolCallListResponse`（object{data, nextCursor}）：`data*`: array<`AiWorkbenchToolCallView`>；`nextCursor*`: integer
 - `AiWorkbenchToolCallView`（object{at, call, durationMs, failure, hint, ok, seq, source, …}）：`at*`: integer；`call*`: integer；`durationMs*`: integer；`failure*`: string；`hint*`: string；`ok*`: boolean；`seq*`: integer；`source*`: string；`summary*`: object；`tool*`: string
 - `AiWorkbenchToolNameParams`（object{toolName}）：`toolName*`: string
+- `AiWorkbenchTriggerDetail`（object{agentName, channelNames, createdAt, dedupe, delivery, enabled, eventKey, filter, …}）：`agentName*`: string；`channelNames*`: array<string>；`createdAt*`: integer；`dedupe*`: object{cooldownSeconds, suppressDuplicate}；`delivery*`: object{channelIds, deepLink}；`enabled*`: boolean；`eventKey*`: string；`filter*`: object{field, op, value}；`id*`: integer；`lastFiredAt*`: integer；`name*`: string；`nextFireAt*`: integer；…共 18 个字段
+- `AiWorkbenchTriggerDetailResponse`（object{data}）：`data*`: `AiWorkbenchTriggerDetail`
+- `AiWorkbenchTriggerListItem`（object{agentName, createdAt, enabled, eventKey, id, lastFiredAt, name, nextFireAt, …}）：`agentName*`: string；`createdAt*`: integer；`enabled*`: boolean；`eventKey*`: string；`id*`: integer；`lastFiredAt*`: integer；`name*`: string；`nextFireAt*`: integer；`presetKey*`: string；`schedule*`: string；`scheduleDescription*`: string；`type*`: enum("cron" | "event")；…共 13 个字段
+- `AiWorkbenchTriggerListResponse`（object{data}）：`data*`: array<`AiWorkbenchTriggerListItem`>
 - `ApiError`（object{error}）：`error*`: object{code, details, fieldErrors, message, requestId}
 - `AuditExportQuery`（object{q, range}）：`q`: string；`range`: enum("7d" | "30d" | "90d" | "all")
 - `AuditLogQuery`（object{page, pageSize, q, range}）：`page`: integer；`pageSize`: integer；`q`: string；`range`: enum("7d" | "30d" | "90d" | "all")
 - `AuditLogsResponse`（object{data, pagination}）：`data*`: array<object{action, createdAt, detail, id, ip, requestId, targetId, targetName, …}>；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `AuthLoginResponse`（object{data}）：`data`: object{challenge, mfaRequired, user}
 - `AuthUserResponse`（object{data}）：`data*`: object{user}
+- `AutomationUpdate`（object{aiTriggerDailyRunLimit, aiTriggerSchedulerEnabled}）：`aiTriggerDailyRunLimit`: integer；`aiTriggerSchedulerEnabled`: boolean
 - `B4HostCreate`（object{expiresAt, group, name, tags}）：`expiresAt`: string；`group`: string；`name*`: string；`tags`: array<string>
 - `B4HostDeleteQuery`（object{confirmName}）：`confirmName*`: string
 - `B4HostInstallCommandRequest`（object{base}）：`base*`: string
@@ -4458,7 +4506,7 @@ supersedes: []
 - `RuleFormatPreviewResponse`（object{data}）：`data*`: object{content, contentType, format, lastModified, skipped, stats}
 - `SettingsResponse`（object{data}）：`data*`: object{publicBase, retentionCleanup, settings}
 - `SettingsUpdate`（object{aggregateExpiryReminderDays, aiBudgetEnforcement, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, aiWorkbenchRetentionDays, autoEnabled, bookSourceCheckAutoEnabled, …}）：`aggregateExpiryReminderDays`: integer；`aiBudgetEnforcement`: boolean；`aiThinkingMinMaxTokens`: string；`aiThinkingMode`: enum("" | "off" | "passthrough")；`aiThinkingOverride`: enum("none" | "always" | "never")；`aiWorkbenchRetentionDays`: integer；`autoEnabled`: boolean；`bookSourceCheckAutoEnabled`: boolean；`bookSourceCheckIntervalHours`: enum(24 | 72 | 168)；`expireDays`: integer；`flowThreshold`: integer；`icpNumber`: string；…共 21 个字段
-- `SettingsView`（object{aggregateExpiryReminderDays, aiBudgetEnforcement, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, aiWorkbenchRetentionDays, autoEnabled, bookSourceCheckAutoEnabled, …}）：`aggregateExpiryReminderDays*`: integer；`aiBudgetEnforcement*`: boolean；`aiThinkingMinMaxTokens*`: string；`aiThinkingMode*`: enum("" | "off" | "passthrough")；`aiThinkingOverride*`: enum("none" | "always" | "never")；`aiWorkbenchRetentionDays*`: integer；`autoEnabled*`: boolean；`bookSourceCheckAutoEnabled*`: boolean；`bookSourceCheckIntervalHours*`: integer；`expireDays*`: integer；`flowThreshold*`: integer；`icpNumber*`: string；…共 21 个字段
+- `SettingsView`（object{aggregateExpiryReminderDays, aiBudgetEnforcement, aiThinkingMinMaxTokens, aiThinkingMode, aiThinkingOverride, aiTriggerDailyRunLimit, aiTriggerSchedulerEnabled, aiWorkbenchRetentionDays, …}）：`aggregateExpiryReminderDays*`: integer；`aiBudgetEnforcement*`: boolean；`aiThinkingMinMaxTokens*`: string；`aiThinkingMode*`: enum("" | "off" | "passthrough")；`aiThinkingOverride*`: enum("none" | "always" | "never")；`aiTriggerDailyRunLimit*`: integer；`aiTriggerSchedulerEnabled*`: boolean；`aiWorkbenchRetentionDays*`: integer；`autoEnabled*`: boolean；`bookSourceCheckAutoEnabled*`: boolean；`bookSourceCheckIntervalHours*`: integer；`expireDays*`: integer；…共 23 个字段
 - `SetupRequest`（object{password, username}）：`password*`: string；`username*`: string
 - `SubscriptionCheckItem`（object{attention, checkState, configChanged, currentSignature, displayName, enabled, engineReady, expire, …}）：`attention*`: object{any, expireHit, flowHit, reasons}；`checkState*`: enum("checked" | "local" | "running" | "never" | "config_changed" | "failed" | "unknown")；`configChanged*`: boolean；`currentSignature*`: string；`displayName*`: string；`enabled*`: boolean；`engineReady*`: boolean；`expire*`: object{daysLeft, expired, known, noExpiry, sourceAt, stale, value}；`host*`: string；`lastSuccessAt*`: string；`latest*`: object{checkedAt, configSignature, contentType, displayName, download, errorCode, errorKind, errorLabel, …}；`mergeSources*`: enum("" | "localFirst" | "remoteFirst")；…共 23 个字段
 - `SubscriptionCreate`（object{accessToken, clearAccessToken, content, displayName, mergeSources, name, noCache, noFlow, …}）：`accessToken`: string；`clearAccessToken`: boolean；`content`: string；`displayName`: string；`mergeSources`: enum("" | "localFirst" | "remoteFirst")；`name*`: string；`noCache`: boolean；`noFlow`: boolean；`process`: array<unknown>；`remark`: string；`source`: enum("local" | "remote")；`subUserinfo`: string；…共 15 个字段

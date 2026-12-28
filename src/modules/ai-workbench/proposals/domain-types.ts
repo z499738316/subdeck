@@ -39,4 +39,6 @@ export interface ProposalDomainDeps {
   statusEvents: { create(input: Record<string, unknown>): unknown };
   monitorIdsNow: () => Set<number>;
   groupsNow: () => Set<string>;
+  /** 告警通道（可选）：触发器域执行异常的原始错误落服务日志（复验小观察修复）。 */
+  warn?: (message: string, fields?: Record<string, unknown>) => void;
 }

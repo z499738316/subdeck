@@ -21,12 +21,18 @@ import {
 } from '../modules/ai-workbench/registry.js';
 import {
   API_V1_PREFIX,
+  collectNonRouteCapabilityViolations,
   stripRouteConstraints,
   validateRouteManifestAiExposure,
   type AiCapabilityDeclaration,
   type AiCapabilityRisk,
   type OperationIdResolver,
 } from '../modules/ai-workbench/rules.js';
+import {
+  nonRouteCapabilityInputs,
+  listTriggersDeclaredCapability,
+  nonRouteDeclaredCapabilities,
+} from '../modules/ai-workbench/declaration-non-route.js';
 
 /** routeManifest 条目的结构化投影（不依赖 Fastify 类型）。 */
 export interface CapabilityManifestEntry {
@@ -92,9 +98,26 @@ function collectDeclaredCapabilities(
       risk: declaration.risk as AiCapabilityRisk,
       elevated: declaration.elevated === true,
       schemaHash: capabilitySchemaHash(declaration),
+      source: 'route',
     });
   }
   return declared;
+}
+
+/**
+ * 跨源不相交校验的对照集合（MAJ-3 收紧：红线为「registry 全部 operationId」）——
+ * operationId 取契约 registry 全量操作（含非能力操作），tool 只取带 ai 对象的路由能力
+ * （无能力声明的操作 tool 记为空串、只参与 operationId 对照）；从契约 registry 派生，不写死。
+ */
+function routeCapabilityIdentities(): Array<{ operationId: string; tool: string }> {
+  return API_ROUTES.map((route) => {
+    const ai = (route as { ai?: unknown }).ai;
+    const tool =
+      ai && typeof ai === 'object' && typeof (ai as { tool?: unknown }).tool === 'string'
+        ? (ai as { tool: string }).tool
+        : '';
+    return { operationId: String((route as { operationId?: unknown }).operationId ?? ''), tool };
+  });
 }
 
 /**
@@ -157,7 +180,22 @@ export function syncCapabilitiesFromManifest({
   if (resolveOperationId === operationIdFromRegistry) {
     assertRegistryRouteEquivalence(entries);
   }
-  const declared = collectDeclaredCapabilities(entries, resolveOperationId);
+  const declared = [
+    ...collectDeclaredCapabilities(entries, resolveOperationId),
+    ...nonRouteDeclaredCapabilities(),
+    listTriggersDeclaredCapability(),
+  ];
+  // 非路由声明的启动校验（T1-01 检查点之二）：与路由声明同一规则 + 跨源不相交；
+  // 任一违规即启动失败（fail-closed，能力表零写入）。
+  const nonRouteViolations = collectNonRouteCapabilityViolations(
+    nonRouteCapabilityInputs(),
+    routeCapabilityIdentities(),
+  );
+  if (nonRouteViolations.length > 0) {
+    throw new Error(
+      `非路由能力声明校验失败（${nonRouteViolations.length} 处），拒绝启动：\n${nonRouteViolations.join('\n')}`,
+    );
+  }
   return syncCapabilityRegistry(db, declared, now);
 }
 

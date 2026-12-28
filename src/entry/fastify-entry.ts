@@ -5,6 +5,7 @@
  * 同步 forceStopEmbeddedSubStore 兜底；内嵌启动前注册早停钩子，启动等待期间收到
  * SIGINT/SIGTERM 也走同一清理链并 exit(0)（B7-L1/M1）。
  */
+import { bootstrapLegacyTriggers } from '../modules/ai-workbench/triggers/bootstrap.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,22 @@ interface EntryState {
   services: EntryServices;
   notifier: EntryNotificationDispatcher | null;
   shuttingDown: boolean;
+}
+
+/** m10 终审返工：触发器存量处置前移到 listen 之前（T-L-01 幂等，任务内再次调用无害）。 */
+function runEarlyTriggerDisposal(
+  app: {
+    services?: { auditWriter?: { write?: (entry: Record<string, unknown>) => unknown } } | null;
+  },
+  db: unknown,
+): void {
+  const audit = app.services?.auditWriter;
+  bootstrapLegacyTriggers(
+    db as Parameters<typeof bootstrapLegacyTriggers>[0],
+    Date.now,
+    audit?.write ? { write: (entry: Record<string, unknown>) => audit?.write?.(entry) } : undefined,
+    (message: string, fields?: Record<string, unknown>) => moduleLogger(LOG).warn(message, fields),
+  );
 }
 
 function fail(message: string, err?: unknown): never {
@@ -188,6 +205,7 @@ export async function runFastifyEntry(): Promise<void> {
     syncCapabilitiesFromApp({ app, db: connection.db });
     // 工作台启动收敛（listen 前，T8-05）+ listen 后后台知识构建（不阻塞）。
     state.services?.aiWorkbench?.convergeAtStartup?.();
+    runEarlyTriggerDisposal(app, connection.db);
     scheduleKnowledgeBuild(state.services);
     const tasks = createBackgroundTasks({
       db: connection.db,

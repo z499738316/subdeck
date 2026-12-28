@@ -19,7 +19,18 @@ import type { AiExposureOperation } from '../../src/modules/ai-workbench/rules.j
 
 type AiExposureRules = {
   collectAiExposureViolations: (operations: readonly AiExposureOperation[]) => string[];
+  collectNonRouteCapabilityViolations: (
+    entries: readonly NonRouteCapabilityInput[],
+    routeCapabilities: readonly { operationId: string; tool: string }[],
+  ) => string[];
   openApiPathShape: (path: string) => string;
+};
+type NonRouteCapabilityInput = {
+  operationId: string;
+  method: string;
+  path: string;
+  ai: unknown;
+  aiReason?: unknown;
 };
 
 // AI 暴露规则模块（src/**，单一实现）：以 .js 说明符动态导入——
@@ -67,9 +78,18 @@ export type GeneratedContractFiles = {
 
 type OpenApiOperation = { operationId?: string; 'x-ai'?: unknown; 'x-ai-reason'?: unknown };
 type OpenApiPathItem = Record<string, OpenApiOperation | null | undefined>;
+/** 非路由能力声明扩展条目（N1 甲方案：generate.ts 写入文档顶层，随契约评审）。 */
+type NonRouteCapabilityExtension = {
+  operationId?: string;
+  method?: string;
+  path?: string;
+  ai?: unknown;
+  'ai-reason'?: unknown;
+};
 type OpenApiDocument = {
   paths?: Record<string, OpenApiPathItem>;
   servers?: unknown;
+  'x-ai-non-route-capabilities'?: NonRouteCapabilityExtension[];
 };
 
 function fail(message: string, violations: string[] = []): void {
@@ -181,8 +201,10 @@ function scanCalls(openApi: OpenApiDocument, root: string = REPO_ROOT): string[]
  * OpenAPI 路径按 PAT 策略同法折叠为 :param 形状后再判定（A8-a / A8-d）。
  */
 function scanAiExposure(openApi: OpenApiDocument, rules: AiExposureRules): string[] {
-  const { collectAiExposureViolations, openApiPathShape } = rules;
+  const { collectAiExposureViolations, collectNonRouteCapabilityViolations, openApiPathShape } =
+    rules;
   const operations: AiExposureOperation[] = [];
+  const routeCapabilities: Array<{ operationId: string; tool: string }> = [];
   for (const [rawPath, item] of Object.entries(openApi.paths ?? {})) {
     const path = openApiPathShape(rawPath);
     for (const [method, operation] of Object.entries(item ?? {})) {
@@ -193,9 +215,33 @@ function scanAiExposure(openApi: OpenApiDocument, rules: AiExposureRules): strin
         ai: operation['x-ai'],
         aiReason: operation['x-ai-reason'],
       });
+      // MAJ-3 收紧：operationId 对照集合 = registry 全量操作（tool 只取带能力声明的）。
+      const ai = operation['x-ai'];
+      routeCapabilities.push({
+        operationId: String(operation.operationId ?? ''),
+        tool:
+          ai && typeof ai === 'object' && typeof (ai as { tool?: unknown }).tool === 'string'
+            ? (ai as { tool: string }).tool
+            : '',
+      });
     }
   }
-  return collectAiExposureViolations(operations);
+  const violations = collectAiExposureViolations(operations);
+  // 非路由能力声明扩展（N1）：与路由声明同一规则实现校验（T1-01 单一规则实现）；
+  // 数据源只有已提交契约，缺失扩展由 compareCommitted 的逐字节比对兜底（多一少一即红）。
+  violations.push(
+    ...collectNonRouteCapabilityViolations(
+      (openApi['x-ai-non-route-capabilities'] ?? []).map((entry) => ({
+        operationId: String(entry.operationId ?? ''),
+        method: String(entry.method ?? ''),
+        path: String(entry.path ?? ''),
+        ai: entry.ai,
+        aiReason: entry['ai-reason'],
+      })),
+      routeCapabilities,
+    ),
+  );
+  return violations;
 }
 
 function scanGenerated(

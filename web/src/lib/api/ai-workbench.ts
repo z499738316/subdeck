@@ -27,6 +27,8 @@ import type {
   AiWorkbenchRunStopResponse,
   AiWorkbenchToolCallListQuery,
   AiWorkbenchToolCallListResponse,
+  AiWorkbenchTriggerDetailResponse,
+  AiWorkbenchTriggerListResponse,
 } from '../contracts/generated';
 import { request, type RequestOptions } from './client';
 
@@ -154,6 +156,13 @@ export const aiWorkbenchApi = {
       params: { id },
       body,
     });
+  },
+  /** 触发器只读列表 / 详情（批次 3，端点 17/18；Cookie-only）。 */
+  triggerList(options?: RequestOptions): Promise<AiWorkbenchTriggerListResponse> {
+    return request('aiWorkbenchTriggerList', options);
+  },
+  triggerGet(id: number, options?: RequestOptions): Promise<AiWorkbenchTriggerDetailResponse> {
+    return request('aiWorkbenchTriggerGet', { ...options, params: { id } });
   },
 };
 

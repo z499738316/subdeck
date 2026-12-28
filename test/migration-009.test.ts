@@ -395,7 +395,7 @@ test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA
     'key_budgets_mcp_versions',
     '010_plugins.sql',
     '012_drop_l1_plugins.sql',
-    '001–018',
+    '001–021',
     '### mcp_aggregation_versions',
     '### host_plugins',
     'budget_json',

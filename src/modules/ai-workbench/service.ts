@@ -32,8 +32,15 @@ import {
 import type { ToolDispatcher } from './tools/types.js';
 import type { ProposalDomainDeps } from './proposals/domains.js';
 import type { KnowledgeSearchResult } from './knowledge/service.js';
+import {
+  listTriggerViews,
+  getTriggerDetailView,
+  type TriggerDetailView,
+  type TriggerListItemView,
+} from './triggers/view.js';
 import { buildProposalStack, proposalPort } from './service-proposals.js';
 import { buildContext, buildQueries, RUN_LIST_COLUMNS, type RunJoin } from './service-queries.js';
+import { runTriggerRounds } from './triggers/runner-bridge.js';
 
 export interface RequestActor {
   username: string;
@@ -79,6 +86,10 @@ export type Page<T> = { data: T[]; nextCursor: number | null };
 /** AI 工作台服务端口（surface 路由只消费本端口）。 */
 export interface AiWorkbenchPort {
   listCapabilities(): CapabilityRowView[];
+  /** 触发器列表（端点 17，Phase 2 批 1）：全部行、编号倒序、不含正文。 */
+  listTriggers(): TriggerListItemView[];
+  /** 触发器详情（端点 18）：带模板与配置正文；不存在返回 undefined。 */
+  getTrigger(id: number): TriggerDetailView | undefined;
   listAgents(): AgentView[];
   createConversation(input: { title?: string }): ConversationView;
   listConversations(input: { limit: number; cursor?: number }): Page<ConversationView>;
@@ -94,6 +105,8 @@ export interface AiWorkbenchPort {
   listRuns(input: {
     conversationId?: number;
     status?: string;
+    /** 按触发器编号筛选（批次 3；可选，不传行为不变）。 */
+    triggerId?: number;
     limit: number;
     cursor?: number;
   }): Page<RunView>;
@@ -167,6 +180,26 @@ export interface AiWorkbenchPort {
   /** preClose 调用。 */
   closeRuntime(): Promise<void>;
   runtimeStats(): { live: number; streams: number; slots: number };
+  /** 触发器来源运行的多轮执行入口（Phase 2 批 2 返工，组合根经 b6a 任务缝调用）：
+   *  复用会话链同一 runRounds / 预算 / 收尾实现；降权上下文与提案产出全程生效（AC-09）。 */
+  isConvergenceDirty(): boolean;
+  runTriggerDiagnostic(input: {
+    runId: number;
+    agentId: number;
+    model: string;
+    renderedPrompt: string;
+    /** 触发器独立名额池释放回调（launch 持有；finalize 收尾调用，幂等）。 */
+    release: () => void;
+    /** 值班总结预设零工具（批次 3，T-D-04）。 */
+    zeroTools?: boolean;
+    /** 角色来源如实（澄清记录 c：指定 → specified；回落 → auto；缺省 specified）。 */
+    agentReason?: 'specified' | 'auto';
+  }): Promise<{
+    status: 'completed' | 'failed' | 'budget_exceeded' | 'aborted';
+    summary: string;
+    rounds: number;
+    toolCalls: number;
+  }>;
 }
 
 export interface CapabilityOverrideInput {
@@ -290,38 +323,71 @@ function writeConversationDeletedAudit(
 export function createAiWorkbenchService(deps: AiWorkbenchServiceDeps): AiWorkbenchPort {
   const { db } = deps;
   const ctx = buildContext(deps);
+  const runtime: AiWorkbenchRuntime = createRuntime(ctx);
+  const queries = buildQueries(deps, db, ctx.now);
+  const proposalStack = buildProposalStack(deps, db, ctx.now);
+  return buildServicePort(deps, db, ctx, runtime, queries, proposalStack);
+}
+
+/** 会话删除（端口方法体；校验 + 删除 + 审计一处闭环）。 */
+function deleteConversationPort(
+  deps: AiWorkbenchServiceDeps,
+  db: AiWorkbenchServiceDeps['db'],
+  runtime: AiWorkbenchRuntime,
+  id: number,
+  actor: RequestActor,
+): { affectedRuns: number } | undefined {
+  if (!getConversation(db, id)) return undefined;
+  const result = runtime.deleteConversation(id);
+  writeConversationDeletedAudit(deps, id, actor, result.affectedRuns);
+  return { affectedRuns: result.affectedRuns };
+}
+
+/** 会话消息（端口方法体；startRun + 运行行视图一处闭环）。 */
+function sendMessagePort(
+  db: AiWorkbenchServiceDeps['db'],
+  runtime: AiWorkbenchRuntime,
+  conversationId: number,
+  input: SendMessageInput,
+  actor: RequestActor,
+): ReturnType<AiWorkbenchPort['sendMessage']> {
+  const result = runtime.startRun({
+    conversationId,
+    input: input.content,
+    agent: input.agent,
+    references: input.references,
+    request: { username: actor.username, ip: actor.ip, requestId: actor.requestId },
+  });
+  if ('error' in result) return result;
+  const row = db
+    .prepare(`SELECT ${RUN_LIST_COLUMNS} WHERE r.id = ?`)
+    .get(result.run.id) as unknown as RunJoin;
+  return { run: runView(row) };
+}
+
+/** 端口装配（从 createAiWorkbenchService 拆出；只做字段映射，无业务逻辑）。 */
+function buildServicePort(
+  deps: AiWorkbenchServiceDeps,
+  db: AiWorkbenchServiceDeps['db'],
+  ctx: ReturnType<typeof buildContext>,
+  runtime: AiWorkbenchRuntime,
+  queries: ReturnType<typeof buildQueries>,
+  proposalStack: ReturnType<typeof buildProposalStack>,
+): AiWorkbenchPort {
   const bus = ctx.bus;
   const now = ctx.now;
-  const runtime: AiWorkbenchRuntime = createRuntime(ctx);
-  const queries = buildQueries(deps, db, now);
-  const proposalStack = buildProposalStack(deps, db, now);
   return {
     listCapabilities: () => listCapabilityRows(db),
+    listTriggers: () => listTriggerViews(db),
+    getTrigger: (id) => getTriggerDetailView(db, id),
     listAgents: queries.listAgents,
     listRoles: queries.listRoles,
     createConversation: queries.createConversation,
     listConversations: queries.listConversations,
     getConversation: queries.getConversation,
-    deleteConversation(id, actor) {
-      if (!getConversation(db, id)) return undefined;
-      const result = runtime.deleteConversation(id);
-      writeConversationDeletedAudit(deps, id, actor, result.affectedRuns);
-      return { affectedRuns: result.affectedRuns };
-    },
-    sendMessage(conversationId, input, actor) {
-      const result = runtime.startRun({
-        conversationId,
-        input: input.content,
-        agent: input.agent,
-        references: input.references,
-        request: { username: actor.username, ip: actor.ip, requestId: actor.requestId },
-      });
-      if ('error' in result) return result;
-      const row = db
-        .prepare(`SELECT ${RUN_LIST_COLUMNS} WHERE r.id = ?`)
-        .get(result.run.id) as unknown as RunJoin;
-      return { run: runView(row) };
-    },
+    deleteConversation: (id, actor) => deleteConversationPort(deps, db, runtime, id, actor),
+    sendMessage: (conversationId, input, actor) =>
+      sendMessagePort(db, runtime, conversationId, input, actor),
     listRuns: queries.listRuns,
     getRun: queries.getRun,
     listRunEvents: queries.listRunEvents,
@@ -343,5 +409,8 @@ export function createAiWorkbenchService(deps: AiWorkbenchServiceDeps): AiWorkbe
       streams: bus.counts().instance,
       slots: ctx.slots.counts().global,
     }),
+    isConvergenceDirty: () => runtime.isConvergenceDirty(),
+    // M-1：runtime 传入 → 触发器 LiveRun 登记（abortRun / close 真实生效）。
+    runTriggerDiagnostic: (input) => runTriggerRounds(ctx, input, runtime),
   };
 }

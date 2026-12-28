@@ -65,7 +65,9 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['b5a', 8],
     // 批次 5：tool-data 自 b5a/ai-chat 迁入 b5b/mcp（52 → 53）；ai-assistant 目录删除。
     ['b5b/mcp', 53],
-    ['b6a', 26],
+    // 终审返工五：+tasks-runtime.ts（停止链基础设施拆分）。
+    // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
+    ['b6a', 32],
     ['ai-gateway', 66],
     ['ai-tools', 42],
     ['backup', 19],

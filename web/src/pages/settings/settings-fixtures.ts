@@ -28,6 +28,9 @@ export function makeSettings(overrides: Partial<SettingsView> = {}): SettingsVie
     versionRetentionCount: 50,
     versionRetentionDays: 180,
     speedtestTarget: '',
+    // 批次 3（N1）：自动运行默认关、日上限默认 10。
+    aiTriggerSchedulerEnabled: false,
+    aiTriggerDailyRunLimit: 10,
     ...overrides,
   };
 }

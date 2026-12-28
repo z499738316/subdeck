@@ -1,3 +1,4 @@
+import type { PlatformDatabase } from '../src/types/db.js';
 /*
  * AI 能力注册表扫描与管理接口（AC-02/03/04/05/06，安全 prep T1、T3、T4）：
  * - 受控声明（read / write / write+elevated / delete）落库逐字段一致，无重复行；
@@ -31,10 +32,15 @@ import {
   WRITE_TOOL_NAMES,
   WRITE_TOOL_OPERATIONS,
 } from '../src/modules/ai-workbench/tools/write-schemas.js';
+import { TRIGGER_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/trigger-write-schemas.js';
+import {
+  FULL_CHAIN_TABLE_COUNT,
+  MIGRATION_LATEST,
+  tablesAt,
+} from './helpers/structure-baseline.ts';
 import { API_ROUTES } from '../src/http/fastify/contracts/index.js';
 import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
 import { createPatContext } from './helpers/pat-app.ts';
-import { FULL_CHAIN_TABLE_COUNT } from './helpers/structure-baseline.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -316,19 +322,11 @@ function entry(url: string, method: string, config: unknown): AiManifestEntry {
   return { url, methods: [method], config };
 }
 
-test('AC-02/B1/B2：四类声明落库逐字段一致，无重复行，枚举合法', (t) => {
-  const fixture = makeFixture(t);
-  const entries = B1_ENTRIES;
-  const result = fixture.sync(entries);
-  assert.deepEqual({ ...result, staled: 0 }, { inserted: 4, updated: 0, unchanged: 0, staled: 0 });
-  const rows = listCapabilityRows(fixture.db);
-  assert.equal(rows.length, 4);
-  assert.deepEqual(rows.map((row) => row.toolName).sort(), [
-    'bulk_update_widgets',
-    'create_widget',
-    'delete_widget',
-    'list_items',
-  ]);
+/** B1 行断言（从用例主体拆出守 60 行函数上限）：字段逐项、枚举合法、schema JSON。 */
+function assertB1Rows(
+  fixture: { db: PlatformDatabase },
+  rows: ReturnType<typeof listCapabilityRows>,
+): void {
   const byTool = new Map(rows.map((row) => [row.toolName, row]));
   const readRow = byTool.get('list_items');
   assert.ok(readRow);
@@ -361,6 +359,38 @@ test('AC-02/B1/B2：四类声明落库逐字段一致，无重复行，枚举合
     additionalProperties: false,
     properties: {},
   });
+}
+
+test('AC-02/B1/B2：四类声明落库逐字段一致，无重复行，枚举合法', (t) => {
+  const fixture = makeFixture(t);
+  const entries = B1_ENTRIES;
+  const result = fixture.sync(entries);
+  // Phase 2 批 1 起：非路由触发器声明随同一同步落库（N1），路由部分仍按输入条数。
+  // 批次 3 翻转（原意图：路由 4 + 非路由四件；新断言：+ list_triggers 只读特例，
+  // 非路由 = TRIGGER_WRITE_TOOL_NAMES（含 create_digest_trigger）+ list_triggers）。
+  const expectedInserted = 4 + TRIGGER_WRITE_TOOL_NAMES.length + 1;
+  assert.deepEqual(
+    { ...result, staled: 0 },
+    { inserted: expectedInserted, updated: 0, unchanged: 0, staled: 0 },
+  );
+  const rows = listCapabilityRows(fixture.db);
+  assert.equal(rows.length, expectedInserted);
+  assert.deepEqual(
+    rows
+      .filter((row) => row.source === 'route')
+      .map((row) => row.toolName)
+      .sort(),
+    ['bulk_update_widgets', 'create_widget', 'delete_widget', 'list_items'],
+  );
+  assert.deepEqual(
+    rows
+      .filter((row) => row.source === 'tool')
+      .map((row) => row.toolName)
+      .sort(),
+    [...TRIGGER_WRITE_TOOL_NAMES, 'list_triggers'].sort(),
+    '非路由来源行 = 触发器五件（含 create_digest_trigger）+ list_triggers 只读特例',
+  );
+  assertB1Rows(fixture, rows);
 });
 
 test('AC-03/B3：重复扫描幂等，三个覆盖列保持改写后的值（T3-04-2）', (t) => {
@@ -387,7 +417,13 @@ test('AC-03/B3：重复扫描幂等，三个覆盖列保持改写后的值（T3-
     .prepare('SELECT id, updated_at FROM ai_workbench_capabilities WHERE tool_name = ?')
     .get('delete_widget') as { id: number; updated_at: number };
   const result = fixture.sync(entries);
-  assert.deepEqual(result, { inserted: 0, updated: 0, unchanged: 2, staled: 0 });
+  assert.deepEqual(result, {
+    inserted: 0,
+    updated: 0,
+    // 批次 3 翻转（+1：list_triggers 只读特例随同一同步落库）。
+    unchanged: 2 + TRIGGER_WRITE_TOOL_NAMES.length + 1,
+    staled: 0,
+  });
   const row = fixture.db
     .prepare(
       'SELECT id, enabled, description_override, role_visibility, stale, updated_at FROM ai_workbench_capabilities WHERE tool_name = ?',
@@ -424,7 +460,13 @@ test('AC-03/B4：声明变更仍是同一行，派生列更新、stale=1、覆�
     }),
   ];
   const result = fixture.sync(changed);
-  assert.deepEqual(result, { inserted: 0, updated: 1, unchanged: 0, staled: 0 });
+  assert.deepEqual(result, {
+    inserted: 0,
+    updated: 1,
+    // 批次 3 翻转（+1：list_triggers）。
+    unchanged: TRIGGER_WRITE_TOOL_NAMES.length + 1,
+    staled: 0,
+  });
   const row = fixture.db
     .prepare(
       'SELECT id, description, schema_hash, stale, enabled FROM ai_workbench_capabilities WHERE operation_id = ?',
@@ -458,7 +500,11 @@ test('AC-03/B5：声明移除行保留、stale=1、不物理删除（K4：无清
   const result = fixture.sync([entry('/api/v1/widgets', 'GET', { ai: declaration() })]);
   assert.equal(result.staled, 1);
   const rows = listCapabilityRows(fixture.db);
-  assert.equal(rows.length, 2, '行保留不物理删除');
+  assert.equal(
+    rows.length,
+    2 + TRIGGER_WRITE_TOOL_NAMES.length + 1,
+    '行保留不物理删除（+1 list_triggers）',
+  );
   const removed = rows.find((row) => row.toolName === 'delete_widget');
   assert.ok(removed);
   assert.equal(removed.stale, true);
@@ -519,10 +565,18 @@ test('AC-04/C8/C9：真实构建实例能力表恰为首批 16 行（MIN-2 机�
       assert.equal(row.method, identity.method);
       assert.equal(row.path, identity.path, `${tool} 的路径与 TOOL_OPERATIONS 一致`);
       assert.equal(row.risk, 'read', '只读能力 risk 必为 read');
-      assert.equal(row.enabled, true, '只读能力首轮扫描默认启用');
+      // 批次 3 翻转（T-L-01）：list_triggers 首轮默认停用（暴露面不自动扩大），
+      // 其余只读能力首轮扫描默认启用。
+      assert.equal(
+        row.enabled,
+        tool === 'list_triggers' ? false : true,
+        tool === 'list_triggers' ? 'list_triggers 默认停用（特例）' : '只读能力首轮扫描默认启用',
+      );
       assert.equal(row.stale, false, '首轮扫描无移除标记');
       assert.equal(row.elevated, false);
-      assert.equal(row.source, 'route');
+      // 批次 3 翻转（T-L-02）：list_triggers 为非路由只读特例（source='tool'），
+      // 其余只读能力仍为 route。
+      assert.equal(row.source, tool === 'list_triggers' ? 'tool' : 'route');
     }
     for (const tool of WRITE_TOOL_NAMES) {
       const row = byTool.get(tool);
@@ -533,7 +587,8 @@ test('AC-04/C8/C9：真实构建实例能力表恰为首批 16 行（MIN-2 机�
       assert.equal(row.risk, identity.risk, `写能力 ${tool} 风险等级取身份`);
       assert.equal(row.enabled, false, '写 / 删除能力首次落库默认停用（fail-closed，助理裁决 1）');
       assert.equal(row.stale, false);
-      assert.equal(row.source, 'route');
+      // source 按声明的来源逐行断言（T8-03）：路由承载 'route'；触发器四件 'tool'。
+      assert.equal(row.source, identity.source, `${tool} 的来源取身份`);
     }
   } finally {
     await app.close?.();
@@ -658,5 +713,5 @@ test('T3-04-4：本批不提供按 tool_name 取可调用能力的查询函数',
 });
 
 test('结构基线对齐：迁移链与全链表数从基线读取，不硬编码', () => {
-  assert.equal(FULL_CHAIN_TABLE_COUNT, 68);
+  assert.equal(FULL_CHAIN_TABLE_COUNT, tablesAt(MIGRATION_LATEST), '全链表数 = 最新版本表数');
 });

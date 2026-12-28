@@ -74,12 +74,31 @@ test('AI 工作台/MCP 文档：工作台能力数与登记一致（18 只读 + 
   const readCount = /export const TOOL_NAMES = \[([\s\S]*?)\] as const/.exec(tools);
   assert.ok(readCount, 'schemas.ts 缺 TOOL_NAMES');
   const readNames = [...readCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]);
-  const writeCount = /export const WRITE_TOOL_NAMES = \[([\s\S]*?)\] as const/.exec(writeTools);
-  assert.ok(writeCount, 'write-schemas.ts 缺 WRITE_TOOL_NAMES');
-  const writeNames = [...writeCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]);
-  assert.equal(readNames.length, 19, `只读能力恰 19（实际 ${readNames.length}）`);
-  assert.equal(writeNames.length, 14, `写/删除能力恰 14（实际 ${writeNames.length}）`);
-  assert.ok(doc.includes('只读能力 19 项 + 写 / 删除提案能力 14 项'), '文档能力数与代码不一致');
+  // Phase 2 批 1 起：路由承载清单（ROUTING_WRITE_TOOL_NAMES）与非路由清单
+  //（TRIGGER_WRITE_TOOL_NAMES）分开读取，合并断言恰 18（数量从源码清单统计，不写死）。
+  const routingCount = /const ROUTING_WRITE_TOOL_NAMES = \[([\s\S]*?)\] as const/.exec(writeTools);
+  assert.ok(routingCount, 'write-schemas.ts 缺 ROUTING_WRITE_TOOL_NAMES');
+  const triggerSource = fs.readFileSync(
+    new URL('../src/modules/ai-workbench/tools/trigger-write-schemas.ts', import.meta.url),
+    'utf8',
+  );
+  const triggerCount =
+    /TRIGGER_WRITE_TOOL_NAMES: readonly TriggerToolName\[\] = Object.freeze\(\[([\s\S]*?)\]\)/.exec(
+      triggerSource,
+    );
+  assert.ok(triggerCount, 'trigger-write-schemas.ts 缺 TRIGGER_WRITE_TOOL_NAMES');
+  const writeNames = [
+    ...[...routingCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
+    ...[...triggerCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
+  ];
+  // 批次 3 翻转（原意图：只读 19 + 写/删除 18；新断言：+ list_triggers 只读特例 →
+  // 只读 20；+ create_digest_trigger → 写/删除 19）。数字从源码清单统计。
+  assert.equal(readNames.length, 20, `只读能力恰 20（实际 ${readNames.length}）`);
+  assert.equal(writeNames.length, 19, `写/删除能力恰 19（实际 ${writeNames.length}）`);
+  assert.ok(
+    doc.includes(`只读能力 ${readNames.length} 项 + 写 / 删除提案能力 ${writeNames.length} 项`),
+    '文档能力数与代码不一致',
+  );
   // validate_resource（批次 5）/ analyze_mihomo_rules（批次 6）已登记；
   // test_ai_model 不在能力清单（负面锁定，T26-03）。
   assert.ok(readNames.includes('validate_resource'), '批次 5 登记 validate_resource 缺失');

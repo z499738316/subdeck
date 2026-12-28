@@ -2,9 +2,359 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.36.0",
+    "version": "4.37.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
+  "x-ai-non-route-capabilities": [
+    {
+      "operationId": "aiWorkbenchToolTriggerCreate",
+      "method": "POST",
+      "path": "tool:trigger/create",
+      "ai": {
+        "tool": "create_trigger",
+        "description": "生成创建触发器的提案（高危：启用后按计划与站内事件自动运行并发通知，需二次确认）；支持定时（cron）与事件（event）类型，Webhook 类型暂未开放",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "body": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["cron", "event"]
+                },
+                "schedule": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "eventKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9_.]{1,64}$"
+                },
+                "promptTemplate": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8000
+                },
+                "filter": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "op": {
+                      "type": "string",
+                      "enum": ["eq", "ne", "exists", "gt", "lt"]
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "delivery": {
+                  "type": "object",
+                  "properties": {
+                    "channelIds": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999999999
+                      }
+                    },
+                    "deepLink": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "dedupe": {
+                  "type": "object",
+                  "properties": {
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31536000
+                    },
+                    "suppressDuplicate": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "agent": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": ["name", "type", "promptTemplate"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["body"],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
+      "operationId": "aiWorkbenchToolTriggerUpdate",
+      "method": "PUT",
+      "path": "tool:trigger/update",
+      "ai": {
+        "tool": "update_trigger",
+        "description": "生成修改触发器配置（名称、时间表达式、事件键、过滤条件、指定角色、提示词模板、投递与去重配置）的提案（高危：影响无人值守运行与通知，需二次确认）；类型不可修改，启停请用专用操作",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999
+            },
+            "body": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["cron", "event"]
+                },
+                "schedule": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "eventKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-z0-9_.]{1,64}$"
+                },
+                "promptTemplate": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8000
+                },
+                "filter": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "op": {
+                      "type": "string",
+                      "enum": ["eq", "ne", "exists", "gt", "lt"]
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 200
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "delivery": {
+                  "type": "object",
+                  "properties": {
+                    "channelIds": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999999999
+                      }
+                    },
+                    "deepLink": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "dedupe": {
+                  "type": "object",
+                  "properties": {
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31536000
+                    },
+                    "suppressDuplicate": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "agent": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            }
+          },
+          "required": ["id", "body"],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
+      "operationId": "aiWorkbenchToolTriggerDelete",
+      "method": "DELETE",
+      "path": "tool:trigger/delete",
+      "ai": {
+        "tool": "delete_trigger",
+        "description": "生成删除触发器的提案（不可恢复；执行前保留脱敏快照；需二次确认）",
+        "risk": "delete",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999
+            }
+          },
+          "required": ["id"],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "删除提案能力：仅生成待审批提案，执行前保留脱敏快照，需二次确认"
+    },
+    {
+      "operationId": "aiWorkbenchToolTriggerToggle",
+      "method": "PUT",
+      "path": "tool:trigger/toggle",
+      "ai": {
+        "tool": "toggle_trigger",
+        "description": "生成启用或停用触发器的提案（高危：启用后开始自动运行，需二次确认）",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999
+            },
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": ["id", "enabled"],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
+      "operationId": "aiWorkbenchToolTriggerCreateDigest",
+      "method": "POST",
+      "path": "tool:trigger/create-digest",
+      "ai": {
+        "tool": "create_digest_trigger",
+        "description": "生成创建值班总结触发器的提案（每日或每周一条，内置总结模板不可修改，同周期至多一个；运行只读聚合不调用工具，按时把触发器运行情况汇总成通知）。参数：period（daily 或 weekly）、可选 schedule（标准 cron，默认每天或每周一 09:00）、可选投递与去重配置",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "body": {
+              "type": "object",
+              "properties": {
+                "period": {
+                  "type": "string",
+                  "enum": ["daily", "weekly"]
+                },
+                "schedule": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "delivery": {
+                  "type": "object",
+                  "properties": {
+                    "channelIds": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999999999
+                      }
+                    },
+                    "deepLink": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "dedupe": {
+                  "type": "object",
+                  "properties": {
+                    "cooldownSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 31536000
+                    },
+                    "suppressDuplicate": {
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["period"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["body"],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
+      "operationId": "aiWorkbenchToolTriggerList",
+      "method": "PUT",
+      "path": "tool:trigger/list",
+      "ai": {
+        "tool": "list_triggers",
+        "description": "列出触发器清单（编号、名称、类型、时间表达式或事件键、启停状态与最近触发时间）；按名称定位触发器用，不含提示词模板与投递配置",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "只读能力：进程内只读投影（批次 3 list_triggers）；默认停用 + 指定角色（T-L-01）"
+    }
+  ],
   "paths": {
     "/api/v1/auth/setup": {
       "post": {
@@ -675,6 +1025,116 @@
         },
         "x-ai": false,
         "x-ai-reason": "敏感：凭据、外发通道或系统配置面，默认不暴露"
+      }
+    },
+    "/api/v1/settings/automation": {
+      "put": {
+        "operationId": "settingsAutomationUpdate",
+        "summary": "更新自动运行总开关与单触发器日上限（Cookie-only）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationUpdate"
+              }
+            }
+          }
+        },
+        "x-ai": false,
+        "x-ai-reason": "敏感：无人值守自动运行控制面，默认不暴露"
       }
     },
     "/api/v1/settings/backup/auto": {
@@ -28310,6 +28770,15 @@
             }
           },
           {
+            "name": "triggerId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -29615,6 +30084,167 @@
         },
         "x-ai": false,
         "x-ai-reason": "敏感：可重新启用或停用模型能力并改变可见性，不暴露给模型上下文"
+      }
+    },
+    "/api/v1/ai-workbench/triggers": {
+      "get": {
+        "operationId": "aiWorkbenchTriggerList",
+        "summary": "触发器列表（全部行，编号倒序；不含模板与配置正文）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchTriggerListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-ai": false,
+        "x-ai-reason": "敏感：触发器正文含提示词模板与投递 / 去重 / 过滤配置，不暴露给模型上下文"
+      }
+    },
+    "/api/v1/ai-workbench/triggers/{id}": {
+      "get": {
+        "operationId": "aiWorkbenchTriggerGet",
+        "summary": "触发器详情（含提示词模板与投递 / 去重 / 过滤配置；修改一律经提案）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchTriggerDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "x-ai": false,
+        "x-ai-reason": "敏感：触发器正文含提示词模板与投递 / 去重 / 过滤配置，不暴露给模型上下文"
       }
     },
     "/api/v1/ai-workbench/config": {
@@ -62434,6 +63064,9 @@
           "id",
           "conversationId",
           "source",
+          "triggerId",
+          "triggerType",
+          "delivery",
           "agent",
           "status",
           "statusLabel",
@@ -62459,6 +63092,28 @@
           },
           "source": {
             "type": "string"
+          },
+          "triggerId": {
+            "type": ["integer", "null"]
+          },
+          "triggerType": {
+            "type": ["string", "null"]
+          },
+          "delivery": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["total", "failed", "skipped"],
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "skipped": {
+                "type": "integer"
+              }
+            }
           },
           "agent": {
             "type": "object",
@@ -62553,6 +63208,9 @@
           "id",
           "conversationId",
           "source",
+          "triggerId",
+          "triggerType",
+          "delivery",
           "agent",
           "status",
           "statusLabel",
@@ -62580,6 +63238,28 @@
           },
           "source": {
             "type": "string"
+          },
+          "triggerId": {
+            "type": ["integer", "null"]
+          },
+          "triggerType": {
+            "type": ["string", "null"]
+          },
+          "delivery": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["total", "failed", "skipped"],
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "failed": {
+                "type": "integer"
+              },
+              "skipped": {
+                "type": "integer"
+              }
+            }
           },
           "agent": {
             "type": "object",
@@ -62917,6 +63597,10 @@
             "type": "string",
             "enum": ["running", "completed", "failed", "aborted", "budget_exceeded"]
           },
+          "triggerId": {
+            "type": "integer",
+            "minimum": 1
+          },
           "limit": {
             "type": "integer",
             "minimum": 1,
@@ -62950,6 +63634,225 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          }
+        }
+      },
+      "AiWorkbenchTriggerListItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "type",
+          "schedule",
+          "eventKey",
+          "enabled",
+          "agentName",
+          "lastFiredAt",
+          "createdAt",
+          "updatedAt",
+          "scheduleDescription",
+          "nextFireAt",
+          "presetKey"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "type": {
+            "type": "string",
+            "enum": ["cron", "event"]
+          },
+          "schedule": {
+            "type": ["string", "null"]
+          },
+          "eventKey": {
+            "type": ["string", "null"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "agentName": {
+            "type": ["string", "null"]
+          },
+          "lastFiredAt": {
+            "type": ["integer", "null"]
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "scheduleDescription": {
+            "type": ["string", "null"]
+          },
+          "nextFireAt": {
+            "type": ["integer", "null"]
+          },
+          "presetKey": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "AiWorkbenchTriggerDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "type",
+          "schedule",
+          "eventKey",
+          "enabled",
+          "agentName",
+          "lastFiredAt",
+          "createdAt",
+          "updatedAt",
+          "scheduleDescription",
+          "nextFireAt",
+          "presetKey",
+          "promptTemplate",
+          "filter",
+          "delivery",
+          "dedupe",
+          "channelNames"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "type": {
+            "type": "string",
+            "enum": ["cron", "event"]
+          },
+          "schedule": {
+            "type": ["string", "null"]
+          },
+          "eventKey": {
+            "type": ["string", "null"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "agentName": {
+            "type": ["string", "null"]
+          },
+          "lastFiredAt": {
+            "type": ["integer", "null"]
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "scheduleDescription": {
+            "type": ["string", "null"]
+          },
+          "nextFireAt": {
+            "type": ["integer", "null"]
+          },
+          "presetKey": {
+            "type": ["string", "null"]
+          },
+          "promptTemplate": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000
+          },
+          "filter": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "op": {
+                "type": "string",
+                "enum": ["eq", "ne", "exists", "gt", "lt"]
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
+          },
+          "delivery": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "channelIds": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999999999
+                }
+              },
+              "deepLink": {
+                "type": "boolean"
+              }
+            }
+          },
+          "dedupe": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "cooldownSeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 31536000
+              },
+              "suppressDuplicate": {
+                "type": "boolean"
+              }
+            }
+          },
+          "channelNames": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        }
+      },
+      "AiWorkbenchTriggerListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiWorkbenchTriggerListItem"
+            }
+          }
+        }
+      },
+      "AiWorkbenchTriggerDetailResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AiWorkbenchTriggerDetail"
           }
         }
       },
@@ -63004,6 +63907,9 @@
               "runId": {
                 "type": ["integer", "null"]
               },
+              "conversationId": {
+                "type": ["integer", "null"]
+              },
               "toolName": {
                 "type": "string"
               },
@@ -63037,13 +63943,45 @@
                         {
                           "type": "array",
                           "items": {
-                            "type": ["string", "number", "boolean", "null"]
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
                           }
                         },
                         {
                           "type": "object",
                           "additionalProperties": {
-                            "type": ["string", "number", "boolean", "null"]
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
                           }
                         }
                       ]
@@ -63112,10 +64050,7 @@
               "diff": {
                 "type": ["object", "null"],
                 "properties": {
-                  "id": {
-                    "type": ["integer", "string"]
-                  },
-                  "body": {
+                  "before": {
                     "type": "object",
                     "maxProperties": 64,
                     "additionalProperties": {
@@ -63126,23 +64061,214 @@
                         {
                           "type": "array",
                           "items": {
-                            "type": ["string", "number", "boolean", "null"]
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
                           }
                         },
                         {
                           "type": "object",
                           "additionalProperties": {
-                            "type": ["string", "number", "boolean", "null"]
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
                           }
                         }
                       ]
                     }
                   },
-                  "enabled": {
-                    "type": "boolean"
+                  "after": {
+                    "type": "object",
+                    "maxProperties": 64,
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": ["string", "number", "boolean", "null"]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
                   },
-                  "expectedRevision": {
-                    "type": ["integer", "null"]
+                  "willCreate": {
+                    "type": "object",
+                    "maxProperties": 64,
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": ["string", "number", "boolean", "null"]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "willDelete": {
+                    "type": "object",
+                    "maxProperties": 64,
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": ["string", "number", "boolean", "null"]
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": ["string", "number", "boolean", "null"]
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "type": ["string", "number", "boolean", "null"]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
                   }
                 },
                 "maxProperties": 8,
@@ -63374,6 +64500,9 @@
                 "runId": {
                   "type": ["integer", "null"]
                 },
+                "conversationId": {
+                  "type": ["integer", "null"]
+                },
                 "toolName": {
                   "type": "string"
                 },
@@ -63407,13 +64536,45 @@
                           {
                             "type": "array",
                             "items": {
-                              "type": ["string", "number", "boolean", "null"]
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
                             }
                           },
                           {
                             "type": "object",
                             "additionalProperties": {
-                              "type": ["string", "number", "boolean", "null"]
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
                             }
                           }
                         ]
@@ -63482,10 +64643,7 @@
                 "diff": {
                   "type": ["object", "null"],
                   "properties": {
-                    "id": {
-                      "type": ["integer", "string"]
-                    },
-                    "body": {
+                    "before": {
                       "type": "object",
                       "maxProperties": 64,
                       "additionalProperties": {
@@ -63496,23 +64654,214 @@
                           {
                             "type": "array",
                             "items": {
-                              "type": ["string", "number", "boolean", "null"]
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
                             }
                           },
                           {
                             "type": "object",
                             "additionalProperties": {
-                              "type": ["string", "number", "boolean", "null"]
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
                             }
                           }
                         ]
                       }
                     },
-                    "enabled": {
-                      "type": "boolean"
+                    "after": {
+                      "type": "object",
+                      "maxProperties": 64,
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": ["string", "number", "boolean", "null"]
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
                     },
-                    "expectedRevision": {
-                      "type": ["integer", "null"]
+                    "willCreate": {
+                      "type": "object",
+                      "maxProperties": 64,
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": ["string", "number", "boolean", "null"]
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "willDelete": {
+                      "type": "object",
+                      "maxProperties": 64,
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": ["string", "number", "boolean", "null"]
+                          },
+                          {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": ["string", "number", "boolean", "null"]
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": ["string", "number", "boolean", "null"]
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
                     }
                   },
                   "maxProperties": 8,
@@ -64078,7 +65427,7 @@
                 },
                 "source": {
                   "type": "string",
-                  "enum": ["route"]
+                  "enum": ["route", "tool"]
                 },
                 "roleVisibility": {
                   "type": "array",
@@ -64461,7 +65810,9 @@
           "bookSourceCheckIntervalHours",
           "versionRetentionCount",
           "versionRetentionDays",
-          "speedtestTarget"
+          "speedtestTarget",
+          "aiTriggerSchedulerEnabled",
+          "aiTriggerDailyRunLimit"
         ],
         "additionalProperties": false,
         "properties": {
@@ -64529,6 +65880,14 @@
           },
           "speedtestTarget": {
             "type": "string"
+          },
+          "aiTriggerSchedulerEnabled": {
+            "type": "boolean"
+          },
+          "aiTriggerDailyRunLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -64627,6 +65986,21 @@
           }
         }
       },
+      "AutomationUpdate": {
+        "type": "object",
+        "required": [],
+        "additionalProperties": false,
+        "properties": {
+          "aiTriggerSchedulerEnabled": {
+            "type": "boolean"
+          },
+          "aiTriggerDailyRunLimit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
       "BackupExportRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -64670,7 +66044,9 @@
                   "bookSourceCheckIntervalHours",
                   "versionRetentionCount",
                   "versionRetentionDays",
-                  "speedtestTarget"
+                  "speedtestTarget",
+                  "aiTriggerSchedulerEnabled",
+                  "aiTriggerDailyRunLimit"
                 ],
                 "additionalProperties": false,
                 "properties": {
@@ -64738,6 +66114,14 @@
                   },
                   "speedtestTarget": {
                     "type": "string"
+                  },
+                  "aiTriggerSchedulerEnabled": {
+                    "type": "boolean"
+                  },
+                  "aiTriggerDailyRunLimit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200
                   }
                 }
               },

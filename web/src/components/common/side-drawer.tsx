@@ -12,8 +12,10 @@ import { cn } from '@/lib/utils';
 const widthMap = {
   /** 窄宽 400：历史对话、工作台栏。 */
   narrow: 'w-[min(400px,100vw)]',
-  /** 中宽 560：待审批。 */
+  /** 中宽 560：待审批、触发器详情。 */
   medium: 'w-[min(560px,100vw)]',
+  /** 宽 720：触发器运行视图（批次 3；min(720px,100vw)）。 */
+  wide: 'w-[min(720px,100vw)]',
 } as const;
 
 export interface SideDrawerProps {
@@ -24,7 +26,44 @@ export interface SideDrawerProps {
   width?: keyof typeof widthMap;
   /** 关闭后焦点回归的入口元素（抽屉由该按钮打开）。 */
   returnFocusRef?: React.RefObject<HTMLElement | null>;
+  /** 标题右侧内联附件（批次 3：状态芯片；随标题换行）。 */
+  titleAddon?: React.ReactNode;
+  /** 滚动区之外的固定底部（批次 3：触发器详情「在对话中修改」）。 */
+  footer?: React.ReactNode;
   children: React.ReactNode;
+}
+
+/** 抽屉头部：可编程聚焦的标题（可附 titleAddon）与可选说明。 */
+function DrawerHeader({
+  titleId,
+  descriptionId,
+  title,
+  description,
+  titleAddon,
+}: {
+  titleId: string;
+  descriptionId: string;
+  title: string;
+  description?: string;
+  titleAddon?: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <div className="flex min-h-[72px] flex-col justify-center gap-1 border-b border-border-soft px-6 py-4 pr-16">
+      <DialogPrimitive.Title
+        id={titleId}
+        tabIndex={-1}
+        className="flex items-center gap-2 text-lg font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2"
+      >
+        {title}
+        {titleAddon ? <span className="inline-flex items-center">{titleAddon}</span> : null}
+      </DialogPrimitive.Title>
+      {description ? (
+        <DialogPrimitive.Description id={descriptionId} className="text-sm text-muted">
+          {description}
+        </DialogPrimitive.Description>
+      ) : null}
+    </div>
+  );
 }
 
 export function SideDrawer({
@@ -34,6 +73,8 @@ export function SideDrawer({
   description,
   width = 'narrow',
   returnFocusRef,
+  titleAddon,
+  footer,
   children,
 }: SideDrawerProps): React.ReactElement {
   const titleId = React.useId();
@@ -61,20 +102,13 @@ export function SideDrawer({
             widthMap[width],
           )}
         >
-          <div className="flex min-h-[72px] flex-col justify-center gap-1 border-b border-border-soft px-6 py-4 pr-16">
-            <DialogPrimitive.Title
-              id={titleId}
-              tabIndex={-1}
-              className="text-lg font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2"
-            >
-              {title}
-            </DialogPrimitive.Title>
-            {description ? (
-              <DialogPrimitive.Description id={descriptionId} className="text-sm text-muted">
-                {description}
-              </DialogPrimitive.Description>
-            ) : null}
-          </div>
+          <DrawerHeader
+            titleId={titleId}
+            descriptionId={descriptionId}
+            title={title}
+            description={description}
+            titleAddon={titleAddon}
+          />
           <DialogPrimitive.Close
             aria-label="关闭"
             className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-sm text-muted hover:bg-surface-hover hover:text-text"
@@ -82,6 +116,11 @@ export function SideDrawer({
             <X aria-hidden className="size-4" />
           </DialogPrimitive.Close>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
+          {footer ? (
+            <div className="shrink-0 border-t border-border-soft px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
+              {footer}
+            </div>
+          ) : null}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

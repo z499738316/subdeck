@@ -25,6 +25,7 @@ import {
   TWO_FACTOR_STATUS_RESPONSE,
 } from './two-factor-contracts.js';
 import {
+  AUTOMATION_UPDATE,
   BACKUP_EXPORT_REQUEST,
   PASSWORD_UPDATE_REQUEST,
   PASSWORD_UPDATE_RESPONSE,
@@ -115,6 +116,10 @@ import {
   AI_WORKBENCH_CONFIG_SCHEMAS,
   AI_WORKBENCH_CONFIG_ROUTES,
 } from './ai-workbench-config-contracts.js';
+import {
+  AI_WORKBENCH_TRIGGER_SCHEMAS,
+  AI_WORKBENCH_TRIGGER_ROUTES,
+} from './ai-workbench-triggers-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -133,6 +138,7 @@ export const API_SCHEMAS = Object.freeze({
   ...PLUGIN_HOST_SCHEMAS,
   ...BACKUP_AUTO_SCHEMAS,
   ...AI_WORKBENCH_SCHEMAS,
+  ...AI_WORKBENCH_TRIGGER_SCHEMAS,
   ...AI_WORKBENCH_PROPOSAL_SCHEMAS,
   ...AI_WORKBENCH_CONFIG_SCHEMAS,
   AiWorkbenchCapabilityListResponse: AI_WORKBENCH_CAPABILITY_LIST_RESPONSE,
@@ -149,6 +155,7 @@ export const API_SCHEMAS = Object.freeze({
   PublicBaseView: PUBLIC_BASE_VIEW,
   SettingsView: SETTINGS_VIEW,
   SettingsUpdate: SETTINGS_UPDATE,
+  AutomationUpdate: AUTOMATION_UPDATE,
   BackupExportRequest: BACKUP_EXPORT_REQUEST,
   SettingsResponse: SETTINGS_RESPONSE,
   PasswordUpdateRequest: PASSWORD_UPDATE_REQUEST,
@@ -209,6 +216,19 @@ export const B3A_ROUTES = Object.freeze([
     summary: '更新系统设置（整单校验）',
     query: 'EmptyQuery',
     body: 'SettingsUpdate',
+    success: { status: 200, schema: 'SettingsResponse' },
+    errors: [400, 401, 403, 405, 413, 415, 422, 500],
+  },
+  {
+    // 自动运行面板（批次 3，N1）：Cookie-only 独立端点（policy.ts 已登记 PUT）。
+    method: 'PUT',
+    path: '/api/v1/settings/automation',
+    operationId: 'settingsAutomationUpdate',
+    ai: false,
+    aiReason: '敏感：无人值守自动运行控制面，默认不暴露',
+    summary: '更新自动运行总开关与单触发器日上限（Cookie-only）',
+    query: 'EmptyQuery',
+    body: 'AutomationUpdate',
     success: { status: 200, schema: 'SettingsResponse' },
     errors: [400, 401, 403, 405, 413, 415, 422, 500],
   },
@@ -453,5 +473,6 @@ export const API_ROUTES = Object.freeze([
   ...PLUGIN_HOST_ROUTES,
   ...AI_WORKBENCH_ROUTES,
   ...AI_WORKBENCH_PROPOSAL_ROUTES,
+  ...AI_WORKBENCH_TRIGGER_ROUTES,
   ...AI_WORKBENCH_CONFIG_ROUTES,
 ]);

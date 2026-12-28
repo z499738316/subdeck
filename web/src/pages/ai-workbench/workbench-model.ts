@@ -136,12 +136,14 @@ export function failureCopy(proposal: ProposalView): FailureCopy {
 }
 
 /** 对象类型 → 站内路由固定映射（T17-03：类型不在映射内不渲染「查看结果」）。 */
-const TARGET_TYPE_ROUTES: Readonly<Record<string, (id: string | null) => string>> = {
+const TARGET_TYPE_ROUTES: Record<string, (id: string | null) => string> = {
   resource: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/r/${id}` : '/rules'),
   aggregate: () => '/aggregates',
   subscription: (id) =>
     id !== null && /^\d{1,12}$/.test(id) ? `/subscriptions/${id}` : '/subscriptions',
   monitor: () => '/monitor',
+  // 批次 3（§14.3）：触发器提案「查看结果」在当前页打开详情抽屉。
+  trigger: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/ai?trigger=${id}` : '/ai'),
 };
 
 /** 返回站内 hash 路由；映射外类型返回 null（不渲染按钮）。 */
@@ -248,4 +250,64 @@ export function eventAnnouncement(
     default:
       return null;
   }
+}
+
+// ---- 批次 3（触发器段 / 运行视图 / 深链，02-ui §14.2 纯函数）----
+
+/** 运行时间点（02-ui §14.2 formatRunTime：今天/昨天 + HH:mm，否则 MM/DD HH:mm，跨年带年）。 */
+export function formatRunTime(ms: number | null | undefined, now = Date.now()): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const date = new Date(ms);
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const today = new Date(now);
+  const day = new Date(ms);
+  const sameDay = (a: Date, b: Date): boolean =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (sameDay(day, today)) return `今天 ${time}`;
+  if (sameDay(day, yesterday)) return `昨天 ${time}`;
+  if (day.getFullYear() === today.getFullYear()) {
+    return `${pad(day.getMonth() + 1)}/${pad(day.getDate())} ${time}`;
+  }
+  return `${day.getFullYear()}/${pad(day.getMonth() + 1)}/${pad(day.getDate())} ${time}`;
+}
+
+export interface DeliverySummaryShape {
+  total: number;
+  failed: number;
+  skipped: number;
+}
+
+/** 投递汇总文案（02-ui §6.3 第二行；无记录 → null 表示「未投递」由调用方渲染）。 */
+export function deliverySummaryText(summary: DeliverySummaryShape | null | undefined): string {
+  if (!summary || summary.total <= 0) return '未投递';
+  let text = `推送至 ${summary.total} 个渠道`;
+  if (summary.failed > 0) text += ` · ${summary.failed} 个失败`;
+  if (summary.skipped > 0) text += ` · ${summary.skipped} 个跳过`;
+  return text;
+}
+
+export interface NextFireTriggerLike {
+  type: string;
+  scheduleDescription?: string | null;
+  schedule?: string | null;
+  eventKey?: string | null;
+  presetKey?: string | null;
+}
+
+/** 下次触发电文（02-ui §7.3：定时 → 可读时间；事件 → 等待事件；总开关关 → 提示）。 */
+export function nextFireText(
+  trigger: NextFireTriggerLike | null,
+  schedulerEnabled: boolean,
+): string {
+  if (!trigger) return '';
+  if (!schedulerEnabled) return '自动运行未开启';
+  if (trigger.type === 'event') {
+    return trigger.eventKey ? `等待事件「${trigger.eventKey}」` : '等待事件';
+  }
+  return trigger.scheduleDescription ?? trigger.schedule ?? '';
 }

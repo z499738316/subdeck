@@ -8,6 +8,7 @@ import {
   stripControlChars,
 } from '../../../shared/version-redaction.js';
 import { stableStringify, proposalAuditDetail, PROPOSAL_AUDIT_ACTIONS } from './audit.js';
+import { TRIGGER_PENDING_PROPOSAL_QUOTA } from '../triggers/limits.js';
 import {
   FAILURE_PAYLOAD_SANITIZED,
   FAILURE_SNAPSHOT_TOO_LARGE,
@@ -108,6 +109,38 @@ function assertLimits(deps: ProposalExecutorDeps, input: Parameters<ProposalCrea
     runProposalCount(deps.db, input.runContext.runId) >= PROPOSALS_PER_RUN_LIMIT
   ) {
     throw new ProposalValidationError(FAILURE_VALIDATION, '单运行提案数量已达上限');
+  }
+  // 纵深兜底（T6-05d / T6-01）：按运行行回查来源——触发器来源运行下删除类与触发器管理
+  // 工具一律拒绝（即便绕过分发层直调本入口），并叠加按来源的未决提案配额。
+  if (input.runContext.runId > 0) {
+    const run = deps.db
+      .prepare('SELECT source FROM ai_workbench_runs WHERE id = ?')
+      .get(input.runContext.runId) as { source: string } | undefined;
+    if (run?.source === 'trigger') {
+      const lower = input.toolName.toLowerCase();
+      if (
+        input.capability.risk === 'delete' ||
+        input.capability.method === 'DELETE' ||
+        lower.includes('_delete') ||
+        lower.startsWith('delete') ||
+        lower.includes('trigger')
+      ) {
+        throw new ProposalValidationError(
+          FAILURE_VALIDATION,
+          '触发器来源运行不可生成删除类或触发器管理提案',
+        );
+      }
+      const quotaRow = deps.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM ai_workbench_proposals p
+             WHERE p.status IN ('pending','awaiting_approval','executing')
+               AND EXISTS (SELECT 1 FROM ai_workbench_runs r WHERE r.id = p.run_id AND r.source = 'trigger')`,
+        )
+        .get() as { n: number };
+      if (Number(quotaRow.n) >= TRIGGER_PENDING_PROPOSAL_QUOTA) {
+        throw new ProposalValidationError(FAILURE_VALIDATION, '触发器来源未决提案已达配额');
+      }
+    }
   }
 }
 

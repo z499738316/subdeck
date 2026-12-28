@@ -176,6 +176,8 @@ function writeOutcomeMessages(
 ): void {
   const db = ctx.db;
   const now = ctx.now();
+  // 触发器来源运行（Phase 2 批 2 返工）：无会话（conversationId=0），零消息表写入（AC-03）。
+  if (live && live.conversationId <= 0) return;
   if (final.status === 'completed' && live) {
     const { final: answer } = final;
     const role = answer.kind === 'clarification' ? 'clarification' : 'assistant';

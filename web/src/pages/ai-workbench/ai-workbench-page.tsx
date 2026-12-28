@@ -13,6 +13,11 @@ import { useWorkbenchDrawers } from './use-workbench-drawers';
 import { useWorkbenchSendMessage } from './use-send-message';
 import { useWorkbenchStream } from './use-workbench-stream';
 import { WorkbenchPageView } from './workbench-page-view';
+import {
+  useTriggerPrefillBridge,
+  useTriggerRunLocator,
+  useTriggerViews,
+} from './use-trigger-views';
 
 export default function AiWorkbenchPage(): React.ReactElement {
   const url = useWorkbenchUrl();
@@ -23,7 +28,11 @@ export default function AiWorkbenchPage(): React.ReactElement {
   const actions = useProposalActions(announcer.announce);
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const drawers = useWorkbenchDrawers();
+  const triggers = useTriggerViews(url);
+  useTriggerPrefillBridge(composer, inputRef);
   const [highlightRunId, setHighlightRunId] = React.useState<number | null>(null);
+  // M-7（N1 闭环）：待审批抽屉定位 trigger 来源运行 → 运行视图抽屉（hook 见 use-trigger-views）。
+  const { isTriggerRun, onLocateTriggerRun } = useTriggerRunLocator(data.runs, triggers);
   const message = useWorkbenchSendMessage({
     conversationId: url.conversationId,
     composer,
@@ -60,6 +69,9 @@ export default function AiWorkbenchPage(): React.ReactElement {
       setHighlightRunId={setHighlightRunId}
       onSend={() => void message.send()}
       openConversation={message.openConversation}
+      triggers={triggers}
+      onLocateTriggerRun={onLocateTriggerRun}
+      isTriggerRun={isTriggerRun}
     />
   );
 }

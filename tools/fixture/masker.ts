@@ -65,6 +65,8 @@ import {
   maskAiWorkbenchKnowledgeChunk,
   maskAiWorkbenchMessage,
   maskAiWorkbenchProposal,
+  maskAiWorkbenchTrigger,
+  maskAiTriggerDeliveryRecord,
   maskAiWorkbenchRun,
   maskAiWorkbenchRunEvent,
 } from './mask-ai-workbench.ts';
@@ -121,6 +123,8 @@ interface MaskContext {
 }
 
 export const MASKERS: Record<string, Masker> = {
+  ai_workbench_triggers: maskAiWorkbenchTrigger,
+  ai_trigger_delivery_records: maskAiTriggerDeliveryRecord,
   settings: maskSettings,
   app_meta: maskAppMeta,
   auth_sessions: maskAuthSession,

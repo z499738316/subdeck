@@ -99,6 +99,9 @@ export function countRunningRuns(db: PlatformDatabase): number {
 export interface RunRow {
   id: number;
   conversation_id: number | null;
+  source: string;
+  trigger_id?: number | null;
+  trigger_type?: string | null;
   agent_id: number | null;
   agent_reason: string;
   status: RunStatus;
@@ -165,6 +168,47 @@ export function insertRunningRun(db: PlatformDatabase, input: StartRunInput): Ru
       input.title,
       input.model,
       input.startedBy,
+      input.now,
+      input.now,
+    );
+  return getRun(db, Number(info.lastInsertRowid));
+}
+
+/**
+ * 触发器来源运行插入（Phase 2 批 2，T-R-01：与会话路径并列的独立写入点，受静态断言锁定；
+ * 无会话、无消息表写入、标题固定句式、发起者记系统；source 字面量 'trigger'）。
+ */
+export function insertTriggerRun(
+  db: PlatformDatabase,
+  input: {
+    triggerId: number;
+    triggerType: string;
+    input: string;
+    title: string;
+    model: string;
+    agentId: number | null;
+    /** 角色来源如实写入（批次 3，澄清记录 c：配置固定角色 → specified；系统回落 → auto）。 */
+    agentReason: 'specified' | 'auto';
+    now: number;
+  },
+): RunRow | undefined {
+  // m7 终审返工：渲染结果（含事件字段值）入库前脱敏（凭据样式 / 已知结构形态）。
+  const safeInput = sanitizeValue(input.input) as string;
+  const info = db
+    .prepare(
+      `INSERT INTO ai_workbench_runs
+         (conversation_id, source, trigger_id, trigger_type, agent_id, agent_reason, status, input, title, model,
+          started_by, started_at, created_at)
+       VALUES (NULL, 'trigger', ?, ?, ?, ?, 'running', ?, ?, ?, 'system', ?, ?)`,
+    )
+    .run(
+      input.triggerId,
+      input.triggerType,
+      input.agentId,
+      input.agentReason,
+      safeInput,
+      input.title,
+      input.model,
       input.now,
       input.now,
     );

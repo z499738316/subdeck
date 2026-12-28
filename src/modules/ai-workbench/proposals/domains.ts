@@ -13,6 +13,7 @@ import { maintenanceDomain, statusEventDomain } from './domain-b4.js';
 import { resourceDomain } from './domain-resources.js';
 import { subscriptionDomain } from './domain-subscriptions.js';
 import { monitorDomain } from './domain-b4.js';
+import { triggerDomain } from '../triggers/domain.js';
 import type { WriteDomainPort } from './executors.js';
 import type { ProposalDomainDeps } from './domain-types.js';
 
@@ -51,6 +52,14 @@ export function createProposalDomains(deps: ProposalDomainDeps): Record<string, 
     toggle_monitor: monitorDomain(deps, 'toggle'),
     create_maintenance_window: maintenanceDomain(deps),
     create_status_event: statusEventDomain(deps),
+    // 触发器四件（Phase 2 批 1）：非路由来源，提案执行链进程内调用服务层（不经 HTTP）；
+    // warn 由提案执行链依赖传入（原始异常落服务日志，对外固定文案——复验小观察修复）。
+    create_trigger: triggerDomain(deps.db, 'create', deps.warn),
+    update_trigger: triggerDomain(deps.db, 'update', deps.warn),
+    delete_trigger: triggerDomain(deps.db, 'delete', deps.warn),
+    toggle_trigger: triggerDomain(deps.db, 'toggle', deps.warn),
+    // 值班总结预设（批次 3，N3）：标记 / 模板 / 名称全为服务端常量（T-D-01），走同一提案链。
+    create_digest_trigger: triggerDomain(deps.db, 'create-digest', deps.warn),
   };
   return domains;
 }

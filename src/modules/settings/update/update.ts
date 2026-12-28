@@ -219,6 +219,11 @@ function applyAiKeyAndRetention(deps: SettingsWriteDeps, input: Record<string, u
     );
     if (value !== null) setSetting('ai_workbench_retention_days', String(value));
   }
+  // B-1 终审修复：自动化两键（aiTriggerSchedulerEnabled / aiTriggerDailyRunLimit）已
+  // 移出通用更新——validate-update.ts 白名单同步移除，通用 PUT 提交两键回 422
+  // 「不支持的字段」且库值不变；即使绕过校验直调本函数，两键也被静默忽略（不写库，
+  // fail-closed）。唯一写入口为本文件 updateAutomationWithDeps（专用端点经
+  // service.updateAutomation 调用）。
   if (typeof input.speedtestTarget === 'string') {
     // 节点测速探测目标（015）：空串恢复默认；https/私网校验在保存入口走统一出站校验链。
     setSetting('speedtest_target', input.speedtestTarget.trim());
@@ -263,5 +268,28 @@ export function updateAiConfigWithDeps(
   if (typeof input.aiApiKey === 'string') {
     const key = input.aiApiKey.trim();
     setSetting('ai_api_key', key ? encryptSecret(key) : '');
+  }
+}
+
+/**
+ * 自动运行两键专用写方法（B-1 终审修复）：`PUT /api/v1/settings/automation` 的唯一
+ * 写入口；通用更新路径不再接受两键（validate-update.ts 白名单已移除 → 通用 PUT
+ * 提交回 422「不支持的字段」，库值不变）。语义与原通用分支等价：总开关只存 '1'/'0'
+ * （T-S-03(b) 写入层窄值域，读取端 triggerDailyRunLimitOf 同口径解析）；日上限只存
+ * 1–200 十进制整数字符串。
+ */
+export function updateAutomationWithDeps(
+  deps: SettingsWriteDeps,
+  input: { aiTriggerSchedulerEnabled?: unknown; aiTriggerDailyRunLimit?: unknown },
+) {
+  const { setSetting } = deps;
+  if (input.aiTriggerSchedulerEnabled !== undefined) {
+    setSetting(
+      'ai_trigger_scheduler_enabled',
+      input.aiTriggerSchedulerEnabled === true ? '1' : '0',
+    );
+  }
+  if (input.aiTriggerDailyRunLimit !== undefined) {
+    setSetting('ai_trigger_daily_run_limit', String(input.aiTriggerDailyRunLimit));
   }
 }

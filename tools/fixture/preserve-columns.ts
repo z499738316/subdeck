@@ -740,6 +740,8 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'id',
       'conversation_id',
       'source',
+      'trigger_id',
+      'trigger_type',
       'agent_id',
       'agent_reason',
       'status',
@@ -793,6 +795,35 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     columns: ['id', 'chunk_index', 'token_count', 'built_at'],
     reason:
       '知识块主键/分片序号/ token 数/构建时间戳；标题/正文/文档路径/版本串已映射、内容哈希重算（取舍 #2 从严）',
+  },
+  ai_workbench_triggers: {
+    columns: [
+      'id',
+      'type',
+      'enabled',
+      'agent_id',
+      'last_fired_at',
+      'created_at',
+      'updated_at',
+      // 迁移 021（批次 3）：值班总结预设键（固定常量 daily / weekly，非敏感）。
+      'preset_key',
+    ],
+    reason:
+      '触发器元数据：类型/启停/外键/时间戳/预设键（固定常量）保留；名称/表达式/事件键/模板/配置列按敏感矩阵映射（webhook_token 本批恒空）',
+  },
+  ai_trigger_delivery_records: {
+    columns: [
+      'id',
+      'run_id',
+      'trigger_id',
+      'channel_id',
+      'status',
+      'attempts',
+      'error_kind',
+      'created_at',
+    ],
+    reason:
+      '投递记录全标量：外键/结果枚举/尝试次数/时间戳与固定错误类别短语保留（不含标题/正文/提示词）',
   },
 };
 

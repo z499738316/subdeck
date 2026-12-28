@@ -15,6 +15,7 @@ import { alertGroupOf, alertNameOf } from './host-alert-format.js';
 import type { DispatchContext, DispatchFn } from './host-alert-dispatch.js';
 import type { LogSink, NotifyPayload } from './monitor-notify.js';
 import type { PlatformDatabase, SqlRow } from '../../types/db.js';
+import { clearTriggerBeat, publishTriggerEvent } from '../ai-workbench/triggers/event-publisher.js';
 
 export const HOST_OFFLINE_WINDOW_MS = 5 * 60 * 1000;
 export const HOST_OFFLINE_JITTER_MS = 10 * 60 * 1000;
@@ -110,6 +111,16 @@ function recoveredPayload(host: OfflineHostRow, nowMs: number): NotifyPayload {
 }
 
 function notifyOffline(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: number): void {
+  // M-5 终审返工：触发器事件只在一次离线的首次判定发布（attemptAt 未写过 = 首次）；
+  // 通知投递失败的重试（30 分钟退避）不再重复发布——否则持续离线每 30 分钟再触发一次。
+  if (!Number(host.offline_attempt_at_ms)) {
+    publishTriggerEvent({
+      eventKey: 'host_offline',
+      objectKey: `host:${Number(host.id)}`,
+      objectName: alertNameOf(host.name, `主机 ${host.id}`),
+      fields: { hostId: Number(host.id), group: alertGroupOf(host.group_name) },
+    });
+  }
   const payload = offlinePayload(host, nowMs);
   payload.onSettled = (outcome) => {
     try {
@@ -129,6 +140,9 @@ function notifyOffline(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: num
 }
 
 function notifyRecovered(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: number): void {
+  // AC-09-1（批次 3）：主机恢复路径清除 host_offline 节拍——恢复后短期内再次离线
+  // 不被去重窗口误吞（漏报防护；离线首判发布不在此分支）。
+  clearTriggerBeat('host_offline', `host:${Number(host.id)}`);
   const payload = recoveredPayload(host, nowMs);
   payload.onSettled = (outcome) => {
     try {

@@ -40,6 +40,8 @@ export interface StructureBaseline {
     hostApiPermissions: number;
     /** 声明为能力的操作清单（MIN-2 机器锁定）：x-ai 为对象的 [METHOD + 路径]，排序。 */
     aiCapabilityOperations: string[];
+    /** 非路由能力声明工具清单（Phase 2 批 1，N1；从 openapi 顶层扩展派生，排序）。 */
+    aiNonRouteCapabilityTools: string[];
   };
   dirs: Record<string, DirStats>;
   counts: Record<string, number>;
@@ -253,6 +255,15 @@ function collectRoutes(root: string): StructureBaseline['routes'] {
     }
   }
   aiCapabilityOperations.sort();
+  // 非路由能力声明（N1）：openapi 文档顶层扩展的 tool 清单（机器锁定的非路由部分）。
+  const aiNonRouteCapabilityTools: string[] = [];
+  for (const entry of (
+    doc as { 'x-ai-non-route-capabilities'?: Array<{ ai?: { tool?: unknown } }> }
+  )['x-ai-non-route-capabilities'] ?? []) {
+    const tool = entry.ai?.tool;
+    if (typeof tool === 'string') aiNonRouteCapabilityTools.push(tool);
+  }
+  aiNonRouteCapabilityTools.sort();
   return {
     apiRoutes: operations,
     openapiOperations: operations,
@@ -260,6 +271,7 @@ function collectRoutes(root: string): StructureBaseline['routes'] {
     subsets,
     hostApiPermissions: hostApiPermissionCount(doc),
     aiCapabilityOperations,
+    aiNonRouteCapabilityTools,
   };
 }
 

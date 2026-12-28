@@ -64,6 +64,8 @@ function declaredCapabilities(): DeclaredCapability[] {
       risk: 'read' as const,
       elevated: false,
       schemaHash: capabilitySchemaHash(declaration),
+      // 批次 3（T-L-02）：list_triggers 为非路由只读特例（source='tool'，伪方法 PUT）。
+      source: name === 'list_triggers' ? ('tool' as const) : ('route' as const),
     };
   });
 }
@@ -710,6 +712,18 @@ function makeFixture(t: { after(fn: () => unknown): unknown }): Fixture {
     fs.rmSync(dir, { recursive: true, force: true });
   });
   syncCapabilityRegistry(db, declaredCapabilities(), NOW);
+  // 批次 3（T-L-01）：list_triggers 首落库默认停用 → 夹具显式开启（管理员开启并指定角色口径）。
+  db.prepare(
+    "UPDATE ai_workbench_capabilities SET enabled = 1 WHERE tool_name = 'list_triggers'",
+  ).run();
+  // 批次 3（T-L-02）：list_triggers 为非路由来源——仅特权会话运行（source='conversation' 且
+  // conversation_id 非空）可分发；夹具补一条会话运行（id=1，与 dispatch 默认 context 一致）。
+  db.prepare(
+    "INSERT INTO ai_workbench_conversations (id, title, created_at, updated_at) VALUES (1, '工具夹具会话', 0, 0)",
+  ).run();
+  db.prepare(
+    "INSERT INTO ai_workbench_runs (id, conversation_id, source, input, title, created_at) VALUES (1, 1, 'conversation', '夹具输入', '夹具运行', 0)",
+  ).run();
   const ports = stubPorts();
   const deps: ToolDispatcherDeps = { db, clock: () => NOW, ...ports };
   const world: World = { db, deps, calls: ports.calls };
@@ -903,6 +917,7 @@ const TOOL_ARGS: Record<ToolName, Record<string, unknown>> = {
   list_status_events: { page: 1, pageSize: 20 },
   list_maintenance_windows: {},
   search_knowledge: { q: '配置' },
+  list_triggers: {},
 };
 
 async function assertAiResourceShape(fixture: Fixture): Promise<void> {

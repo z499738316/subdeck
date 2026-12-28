@@ -16,6 +16,7 @@ import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import {
   MIGRATION_COUNT,
+  MIGRATION_LATEST,
   MIGRATION_VERSIONS,
   FULL_CHAIN_TABLE_COUNT,
 } from './helpers/structure-baseline.ts';
@@ -86,9 +87,16 @@ function rewindTo012(db: ReturnType<typeof initDb>['db']): void {
       ' DROP TABLE IF EXISTS ai_workbench_agents;' +
       ' DROP TABLE IF EXISTS ai_workbench_proposals; DROP TABLE IF EXISTS ai_workbench_knowledge_chunks;',
   );
+  // 版本清单从基线派生（不做 '013'...'019' 写死清单）；019 起的表在下方按名字面量 drop。
   db.prepare(
-    "DELETE FROM schema_migrations WHERE version IN ('013', '014', '015', '016', '017', '018')",
+    `DELETE FROM schema_migrations WHERE version IN (${MIGRATION_VERSIONS.filter(
+      (version) => version >= '013',
+    )
+      .map((version) => `'${version}'`)
+      .join(', ')})`,
   ).run();
+  db.exec('DROP TABLE IF EXISTS ai_workbench_triggers');
+  db.exec('DROP TABLE IF EXISTS ai_trigger_delivery_records');
 }
 
 test('迁移 013：存量库（001–012 + 已有行）只应用 013–015，既有行 display_name 为空', (t) => {
@@ -110,7 +118,7 @@ test('迁移 013：存量库（001–012 + 已有行）只应用 013–015，既
     assert.deepEqual(
       upgraded.applied.map((item) => String(item.version)),
       MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('013')),
-      '存量库只应用 013 与 014',
+      `存量库只应用 013 起迁移（至 ${MIGRATION_LATEST}）`,
     );
     assert.equal(upgraded.skipped.length, MIGRATION_VERSIONS.indexOf('013'));
     assert.deepEqual(columnsOf(upgraded.db, 'host_plugins').slice(-3), [

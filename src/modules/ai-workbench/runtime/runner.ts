@@ -24,6 +24,7 @@ function newLiveRun(
   release: () => void,
   agentId: number,
   now: number,
+  agentReason: LiveRun['agentReason'],
 ): LiveRun {
   return {
     runId: run.id,
@@ -48,6 +49,7 @@ function newLiveRun(
     failures: new Map(),
     relatedObjects: new Set(),
     checksOk: 0,
+    agentReason,
   };
 }
 
@@ -160,6 +162,7 @@ export function createRuntime(
       planned.plan.release,
       planned.plan.agent.id,
       planned.now,
+      planned.plan.reason,
     );
     return launchRun(ctx, { liveRuns, finalize, cleanup }, input, created.run, live, planned.plan);
   }
@@ -172,6 +175,14 @@ export function createRuntime(
     converge: () => convergeWith(ctx, state),
     close: () => closeWith(ctx, finalize, liveRuns),
     liveCount: () => liveRuns.size,
+    isConvergenceDirty: () => state.convergenceDirty,
+    // M-1 终审返工：触发器来源 LiveRun 同一登记表——abortRun / converge / close 对其真实生效。
+    registerTriggerLive: (live: LiveRun) => {
+      liveRuns.set(live.runId, live);
+    },
+    unregisterTriggerLive: (runId: number) => {
+      liveRuns.delete(runId);
+    },
   };
 }
 

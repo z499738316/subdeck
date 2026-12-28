@@ -1,4 +1,6 @@
 import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { e2eApiContext, expect, test, type APIRequestContext } from '../helpers/playwright';
 import {
@@ -323,7 +325,16 @@ test('E2 路由替换与旧接口下线', async ({ page }) => {
   expect(legacyBody.error?.code).toBe('not_found');
   const caps = await api!.get('/api/v1/ai-workbench/capabilities');
   const capsBody = (await caps.json()) as { data: unknown[] };
-  expect(capsBody.data.length).toBe(33);
+  // 能力数派生（不写死）：路由声明（aiCapabilityOperations）+ 非路由声明
+  //（aiNonRouteCapabilityTools）之和，来自结构基线单一事实来源——批 2/3 增能力时
+  // 基线随 npm run baseline:sync 更新，此处无需跟随。
+  const baseline = JSON.parse(
+    fs.readFileSync(path.resolve(process.cwd(), '.quality/structure-baseline.json'), 'utf8'),
+  ) as { routes: { aiCapabilityOperations: string[]; aiNonRouteCapabilityTools: string[] } };
+  const expectedCapabilities =
+    baseline.routes.aiCapabilityOperations.length +
+    baseline.routes.aiNonRouteCapabilityTools.length;
+  expect(capsBody.data.length).toBe(expectedCapabilities);
 });
 
 test('E3 澄清候选点选插入输入框', async ({ page }) => {

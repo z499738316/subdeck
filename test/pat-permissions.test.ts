@@ -122,11 +122,17 @@ function deniedRows(ctx: PatContext, path: string, reason: string = 'cookie_only
 }
 
 const COOKIE_ONLY_CASES = [
+  // Phase 2 批 1：触发器只读列表 / 详情（正文含提示词模板与投递配置）代表路由。
+  ['GET', '/api/v1/ai-workbench/triggers'],
+  ['GET', '/api/v1/ai-workbench/triggers/1'],
+
   ['GET', '/api/v1/settings/access-tokens'],
   ['POST', '/api/v1/settings/access-tokens'],
   ['DELETE', '/api/v1/settings/access-tokens/1'],
   ['POST', '/api/v1/settings/access-tokens/1/actions/purge'],
   ['PUT', '/api/v1/settings/password'],
+  // 批次 3（B-1 终审修复）：自动运行两键唯一写入口——无人值守高危控制，Cookie-only。
+  ['PUT', '/api/v1/settings/automation'],
   ['GET', '/api/v1/settings/2fa'],
   ['POST', '/api/v1/settings/2fa/setup'],
   ['POST', '/api/v1/settings/2fa/enable'],
@@ -302,6 +308,31 @@ test('读写 PAT：常规写放行；Cookie-only 高敏面全部 403 且 reason=
     body: { notificationDedupeMinutes: 12 },
   });
   assert.equal(updateSettings.statusCode, 200);
+  // B-1 终审修复：自动化两键已移出通用更新白名单——读写 PAT 经通用 PUT 提交两键
+  // 422「不支持的字段」，库值不变；专用端点 /settings/automation 为 Cookie-only（上表）。
+  const beforeAuto = ctx.db
+    .prepare(
+      "SELECT key, value FROM settings WHERE key IN ('ai_trigger_scheduler_enabled','ai_trigger_daily_run_limit') ORDER BY key",
+    )
+    .all();
+  const automationViaGeneric = await ctx.inject('PUT', '/api/v1/settings', {
+    headers: patAuth(token.token),
+    body: { aiTriggerSchedulerEnabled: true, aiTriggerDailyRunLimit: 200 },
+  });
+  assert.equal(automationViaGeneric.statusCode, 422, '通用 PUT 提交自动化两键被拒');
+  const errBody = json(automationViaGeneric) as {
+    error?: { code?: string; fieldErrors?: Array<{ path?: string }> };
+  };
+  assert.equal(errBody.error?.code, 'validation_failed');
+  const rejectedPaths = JSON.stringify(errBody.error?.fieldErrors ?? []);
+  assert.ok(rejectedPaths.includes('aiTriggerSchedulerEnabled'), '总开关注记不支持的字段');
+  assert.ok(rejectedPaths.includes('aiTriggerDailyRunLimit'), '日上限记不支持的字段');
+  const afterAuto = ctx.db
+    .prepare(
+      "SELECT key, value FROM settings WHERE key IN ('ai_trigger_scheduler_enabled','ai_trigger_daily_run_limit') ORDER BY key",
+    )
+    .all();
+  assert.deepEqual(afterAuto, beforeAuto, '库值不变');
 });
 
 test('4.26.0：L1 /api/v1/plugins* 路由已移除——PAT 请求 404、不写拒绝审计、不消耗限流桶', async (t) => {

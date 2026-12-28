@@ -91,6 +91,11 @@ export const settingsApi = {
   settings: (signal?: AbortSignal) => request<SettingsResponse>('settingsGet', { signal }),
   saveSettings: (input: Body) =>
     request<SettingsResponse>('settingsUpdate', { method: 'PUT', body: input }),
+  /** 自动运行面板（批次 3）：Cookie-only 独立端点（读写 PAT 403，policy.ts 登记）。 */
+  saveAutomation: (input: {
+    aiTriggerSchedulerEnabled?: boolean;
+    aiTriggerDailyRunLimit?: number;
+  }) => request<SettingsResponse>('settingsAutomationUpdate', { method: 'PUT', body: input }),
   changePassword: (input: { currentPassword: string; newPassword?: string; username?: string }) =>
     request<PasswordUpdateResponse>('settingsUpdatePassword', { method: 'PUT', body: input }),
   previewAiPricing: (input: Body) =>

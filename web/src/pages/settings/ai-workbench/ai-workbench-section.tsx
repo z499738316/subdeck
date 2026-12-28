@@ -6,10 +6,11 @@ import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ModelConfigPanel } from './model-config-panel';
 import { CapabilityPanel } from './capability-panel';
+import { AutomationPanel } from './automation-panel';
 import { RetentionPanel } from './retention-panel';
 import { ReasoningOverridePanel } from './reasoning-override-panel';
 
-const PANELS = ['model', 'capabilities', 'retention'] as const;
+const PANELS = ['model', 'capabilities', 'automation', 'retention'] as const;
 export type AiWorkbenchPanel = (typeof PANELS)[number];
 
 export function AiWorkbenchSection(): React.ReactElement {
@@ -39,6 +40,7 @@ export function AiWorkbenchSection(): React.ReactElement {
     <div className="space-y-6" data-testid="settings-ai-workbench">
       <ModelConfigPanel />
       <CapabilityPanel />
+      <AutomationPanel />
       <RetentionPanel />
       <ReasoningOverridePanel />
     </div>

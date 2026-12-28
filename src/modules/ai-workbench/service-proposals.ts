@@ -32,7 +32,9 @@ export function buildProposalStack(
     audit: deps.audit,
     warn: deps.warn ?? (() => {}),
     now,
-    domains: deps.proposalDomains ? createProposalDomains(deps.proposalDomains) : {},
+    domains: deps.proposalDomains
+      ? createProposalDomains({ ...deps.proposalDomains, warn: deps.warn ?? (() => {}) })
+      : {},
     reloadCapability: (toolName: string) =>
       db
         .prepare(

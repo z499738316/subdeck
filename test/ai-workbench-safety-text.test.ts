@@ -168,6 +168,7 @@ function seedCapabilities(db: PlatformDatabase): void {
       risk: 'read' as const,
       elevated: false,
       schemaHash: 'x'.repeat(64),
+      source: 'route',
     })),
     1_700_000_000_000,
   );

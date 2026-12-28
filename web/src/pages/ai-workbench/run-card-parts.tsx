@@ -142,6 +142,9 @@ export interface RunOutcomeBlockProps {
   run: AiWorkbenchRunView;
   hasCapabilityDisabled: boolean;
   onRetry(): void;
+  /** 触发器来源变体（批次 3，02-ui §7.3）：无「重试」，失败块换「下次触发」一行。 */
+  triggerSource?: boolean;
+  nextFire?: string | null;
   onOpenDetail(): void;
 }
 
@@ -150,10 +153,14 @@ function RunFailedBlock({
   run,
   onRetry,
   onOpenDetail,
+  triggerSource = false,
+  nextFire = null,
 }: {
   run: AiWorkbenchRunView;
   onRetry(): void;
   onOpenDetail(): void;
+  triggerSource?: boolean;
+  nextFire?: string | null;
 }): React.ReactElement {
   const unsupported = isUnsupportedToolsError(run.error);
   return (
@@ -163,8 +170,13 @@ function RunFailedBlock({
     >
       <p className="text-meta font-medium text-danger">失败</p>
       <p className="mt-0.5 line-clamp-2 text-body">{run.error ?? '运行失败'}</p>
+      {triggerSource && nextFire ? (
+        <p className="mt-1 text-meta text-muted" data-testid="run-next-fire">
+          下次触发：{nextFire}
+        </p>
+      ) : null}
       <div className="mt-2 flex gap-2">
-        {unsupported ? (
+        {triggerSource ? null : unsupported ? (
           <Button
             variant="secondary"
             size="sm"
@@ -234,9 +246,19 @@ export function RunOutcomeBlock({
   hasCapabilityDisabled,
   onRetry,
   onOpenDetail,
+  triggerSource = false,
+  nextFire = null,
 }: RunOutcomeBlockProps): React.ReactElement | null {
   if (run.status === 'failed') {
-    return <RunFailedBlock run={run} onRetry={onRetry} onOpenDetail={onOpenDetail} />;
+    return (
+      <RunFailedBlock
+        run={run}
+        onRetry={onRetry}
+        onOpenDetail={onOpenDetail}
+        triggerSource={triggerSource}
+        nextFire={nextFire}
+      />
+    );
   }
   if (run.status === 'budget_exceeded') {
     return <RunBudgetBlock run={run} />;

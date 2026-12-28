@@ -782,12 +782,36 @@ function insertWorkbenchKnowledgeChunk(db: Database, epoch: number): void {
   });
 }
 
+// 触发器（019，Phase 2 批 1）：名称/表达式/事件键/模板为口述派生文本（哨兵供脱敏映射）；
+// webhook_token 本批恒空（不写入）；三个 JSON 配置为声明封闭键集的结构化载体。
+function insertWorkbenchTrigger(db: Database, epoch: number): void {
+  insert(db, 'ai_workbench_triggers', {
+    id: 1,
+    name: '真实触发器',
+    type: 'cron',
+    schedule: '0 8 * * *',
+    event_key: null,
+    webhook_token: null,
+    filter: 'REAL_TRIGGER_FILTER',
+    agent_id: null,
+    prompt_template: '真实触发器提示词模板',
+    delivery: 'REAL_TRIGGER_DELIVERY',
+    enabled: 1,
+    last_fired_at: null,
+    dedupe: 'REAL_TRIGGER_DEDUPE',
+    created_by: 'realadmin',
+    created_at: epoch,
+    updated_at: epoch,
+  });
+}
+
 function insertAiWorkbench(db: Database): void {
   const epoch = Date.parse(NOW);
   insertWorkbenchCapabilityAndAgents(db, epoch);
   insertWorkbenchConversationsAndRuns(db, epoch);
   insertWorkbenchProposal(db, epoch);
   insertWorkbenchKnowledgeChunk(db, epoch);
+  insertWorkbenchTrigger(db, epoch);
 }
 
 function insertPatToken(db: Database): void {

@@ -68,7 +68,9 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['b3c', 53],
     ['b5a', 8],
     ['b5b/mcp', 53],
-    ['b6a', 26],
+    // 终审返工五：+tasks-runtime.ts。
+    // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
+    ['b6a', 32],
     // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
     ['ai-gateway', 66],
     ['ai-tools', 42],
