@@ -34,8 +34,8 @@ Sub-Store 的版权归其上游作者所有，并继续适用其自身许可证�
 ## VictoriaMetrics
 
 - 项目：<https://github.com/VictoriaMetrics/VictoriaMetrics>
-- 使用版本：`v1.158.0`
-- 来源：官方多架构镜像 `victoriametrics/victoria-metrics:v1.158.0`（索引 digest `sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af`）
+- 使用版本：`v1.159.0`
+- 来源：官方多架构镜像 `victoriametrics/victoria-metrics:v1.159.0`（索引 digest `sha256:96d3d5b7f49e031b9fab57f4972ac792486fa0efa562bcc3b3113dffb6e1ea14`）
 - 发行文件：镜像内 `/victoria-metrics-prod`，构建时原样复制为 `/usr/local/bin/victoria-metrics`
 - 许可证：Apache-2.0，原文随镜像保存在 `licenses/Apache-2.0.txt`
 - 上游仓库未提供额外的 NOTICE 文件
