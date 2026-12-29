@@ -16,6 +16,9 @@ import type {
   AiWorkbenchConversationListResponse,
   AiWorkbenchConversationResponse,
   AiWorkbenchMessageCreateRequest,
+  AiWorkbenchOutputDetailResponse,
+  AiWorkbenchOutputListResponse,
+  AiWorkbenchOutputReadingsResponse,
   AiWorkbenchProposalApproveRequest,
   AiWorkbenchProposalResponse,
   AiWorkbenchProposalDecideRequest,
@@ -163,6 +166,16 @@ export const aiWorkbenchApi = {
   },
   triggerGet(id: number, options?: RequestOptions): Promise<AiWorkbenchTriggerDetailResponse> {
     return request('aiWorkbenchTriggerGet', { ...options, params: { id } });
+  },
+  /** 产出只读列表 / 详情 / 看板读数（Phase 3 批 3，端点 19/20/21；全部 GET、Cookie-only）。 */
+  outputList(options?: RequestOptions): Promise<AiWorkbenchOutputListResponse> {
+    return request('aiWorkbenchOutputList', options);
+  },
+  outputGet(id: number, options?: RequestOptions): Promise<AiWorkbenchOutputDetailResponse> {
+    return request('aiWorkbenchOutputGet', { ...options, params: { id } });
+  },
+  outputReadings(id: number, options?: RequestOptions): Promise<AiWorkbenchOutputReadingsResponse> {
+    return request('aiWorkbenchOutputReadings', { ...options, params: { id } });
   },
 };
 

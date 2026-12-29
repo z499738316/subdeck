@@ -107,6 +107,8 @@ export interface AuditLog {
   reason: string;
   method: string;
   path: string;
+  /** 原始 detail 对象（Phase 3 批 3：产出审计 detail 字段展示用，纯文本渲染）。 */
+  detail?: JsonObject;
 }
 
 export interface LogPage<T> {
@@ -302,6 +304,7 @@ function parseAuditItem(value: JsonObject): AuditLog {
     reason: text(value.reason) || text(detail.reason),
     method: text(value.method) || text(detail.method),
     path: text(value.path) || text(detail.path),
+    detail,
   };
 }
 

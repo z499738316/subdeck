@@ -99,6 +99,11 @@ export const MARKERS = [
   'docs/README.md',
   'v4.31.0',
   'REAL_KNOWLEDGE_HASH',
+  // A8 产出（Phase 3 批 1，迁移 022）
+  '真实产出标题',
+  '真实产出正文',
+  'REAL_OUTPUT_DEFINITION',
+  'REAL_OUTPUT_DELIVERY',
 ];
 
 interface SyntheticTokens {

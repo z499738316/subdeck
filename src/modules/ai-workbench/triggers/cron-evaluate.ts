@@ -49,7 +49,7 @@ export interface EvalCursorStore {
 }
 
 /** 游标窗口 (lastEval, now] 内首个未评估过的触发点；无点返回 null（01 §5.1）。 */
-function nextCronFireMs(schedule: string, lastEval: number, now: number): number | null {
+export function nextCronFireMs(schedule: string, lastEval: number, now: number): number | null {
   let cursor = lastEval > 0 ? lastEval : now;
   for (let i = 0; i < 8; i += 1) {
     const at = nextFireTime(schedule, new Date(cursor - 1));

@@ -29,12 +29,20 @@ function TriggerRows({
   isError,
   full,
   shown,
+  total,
   onRetry,
   onOpenDetail,
   onToggleRequest,
 }: Pick<
   TriggerListBodyProps,
-  'isLoading' | 'isError' | 'full' | 'shown' | 'onRetry' | 'onOpenDetail' | 'onToggleRequest'
+  | 'isLoading'
+  | 'isError'
+  | 'full'
+  | 'shown'
+  | 'total'
+  | 'onRetry'
+  | 'onOpenDetail'
+  | 'onToggleRequest'
 >): React.ReactElement {
   if (isLoading) {
     return (
@@ -49,7 +57,8 @@ function TriggerRows({
     );
   }
   if (isError) return <InlineError message="触发器读取失败" onRetry={onRetry} />;
-  if (shown.length === 0) {
+  // Phase 3 批 3（S5 同址修复）：仅总数 0 显示空态；全部停用时仍可经「查看全部」到达。
+  if (total === 0) {
     return (
       <div className="py-2">
         <p className="text-meta text-muted">还没有触发器</p>
@@ -95,6 +104,7 @@ export function TriggerListBody({
           isError={isError}
           full={full}
           shown={shown}
+          total={total}
           onRetry={onRetry}
           onOpenDetail={onOpenDetail}
           onToggleRequest={onToggleRequest}

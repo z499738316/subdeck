@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.37.0",
+    "version": "4.38.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "x-ai-non-route-capabilities": [
@@ -338,6 +338,302 @@
       "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
     },
     {
+      "operationId": "aiWorkbenchToolOutputCreate",
+      "method": "POST",
+      "path": "tool:output/create",
+      "ai": {
+        "tool": "create_output",
+        "description": "生成创建产出的提案（看板组件 / 报表订阅 / 事故复盘）；启用后报表按计划生成并投递，事故复盘在关联事件恢复时生成取证草稿，看板组件提供只读读数",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["widget", "report", "postmortem"]
+                },
+                "definition": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "metrics": {
+                      "type": "array",
+                      "maxItems": 6,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "traffic.requests",
+                          "traffic.bytes",
+                          "traffic.errors",
+                          "ai.requests",
+                          "ai.errors",
+                          "ai.cost"
+                        ]
+                      },
+                      "description": "看板组件受控指标键列表（1 到 6 项，不重复）"
+                    },
+                    "range": {
+                      "type": "string",
+                      "enum": ["1h", "24h", "7d", "30d"],
+                      "description": "看板组件时间窗口（省略时按 24h 保存）"
+                    },
+                    "display": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "chart": {
+                          "type": "string",
+                          "enum": ["line", "bar", "stat"],
+                          "description": "展示类型枚举：折线、柱状或单值"
+                        },
+                        "unit": {
+                          "type": "string",
+                          "maxLength": 16,
+                          "description": "单位标注（纯展示，最多 16 字，不参与查询）"
+                        }
+                      }
+                    },
+                    "reportKind": {
+                      "type": "string",
+                      "enum": ["traffic", "subscription_status", "ai_cost", "health", "host"],
+                      "description": "报表订阅种类枚举"
+                    },
+                    "period": {
+                      "type": "string",
+                      "enum": ["day", "week", "month"],
+                      "description": "报表订阅覆盖周期枚举"
+                    },
+                    "markdown": {
+                      "type": "string",
+                      "maxLength": 20000,
+                      "description": "事故复盘正文（Markdown 纯文本，支持换行，最多 20000 字）"
+                    },
+                    "sourceEventId": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 999999999999,
+                      "description": "关联的状态页事件编号（可选）"
+                    }
+                  }
+                },
+                "schedule": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "delivery": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "channelIds": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999999999
+                      },
+                      "description": "投递渠道编号列表（0 到 16 项，只存编号）"
+                    },
+                    "deepLink": {
+                      "type": "boolean",
+                      "description": "通知是否附带站点深链"
+                    }
+                  }
+                }
+              },
+              "required": ["title", "type", "definition"]
+            }
+          },
+          "required": ["body"]
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
+      "operationId": "aiWorkbenchToolOutputUpdate",
+      "method": "PUT",
+      "path": "tool:output/update",
+      "ai": {
+        "tool": "update_output",
+        "description": "生成修改产出（标题、定义、时间表达式与投递配置）的提案；批准后按新定义生效，报表按计划生成与投递；类型不可修改，启停请用专用操作",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999
+            },
+            "body": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "definition": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "metrics": {
+                      "type": "array",
+                      "maxItems": 6,
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "traffic.requests",
+                          "traffic.bytes",
+                          "traffic.errors",
+                          "ai.requests",
+                          "ai.errors",
+                          "ai.cost"
+                        ]
+                      },
+                      "description": "看板组件受控指标键列表（1 到 6 项，不重复）"
+                    },
+                    "range": {
+                      "type": "string",
+                      "enum": ["1h", "24h", "7d", "30d"],
+                      "description": "看板组件时间窗口（省略时按 24h 保存）"
+                    },
+                    "display": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "chart": {
+                          "type": "string",
+                          "enum": ["line", "bar", "stat"],
+                          "description": "展示类型枚举：折线、柱状或单值"
+                        },
+                        "unit": {
+                          "type": "string",
+                          "maxLength": 16,
+                          "description": "单位标注（纯展示，最多 16 字，不参与查询）"
+                        }
+                      }
+                    },
+                    "reportKind": {
+                      "type": "string",
+                      "enum": ["traffic", "subscription_status", "ai_cost", "health", "host"],
+                      "description": "报表订阅种类枚举"
+                    },
+                    "period": {
+                      "type": "string",
+                      "enum": ["day", "week", "month"],
+                      "description": "报表订阅覆盖周期枚举"
+                    },
+                    "markdown": {
+                      "type": "string",
+                      "maxLength": 20000,
+                      "description": "事故复盘正文（Markdown 纯文本，支持换行，最多 20000 字）"
+                    },
+                    "sourceEventId": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 999999999999,
+                      "description": "关联的状态页事件编号（可选）"
+                    }
+                  }
+                },
+                "schedule": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "delivery": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "channelIds": {
+                      "type": "array",
+                      "maxItems": 16,
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 999999999999
+                      },
+                      "description": "投递渠道编号列表（0 到 16 项，只存编号）"
+                    },
+                    "deepLink": {
+                      "type": "boolean",
+                      "description": "通知是否附带站点深链"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "required": ["id", "body"]
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
+      "operationId": "aiWorkbenchToolOutputDelete",
+      "method": "DELETE",
+      "path": "tool:output/delete",
+      "ai": {
+        "tool": "delete_output",
+        "description": "生成删除产出的提案（不可恢复；执行前保留脱敏快照；需二次确认）",
+        "risk": "delete",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999
+            }
+          },
+          "required": ["id"]
+        }
+      },
+      "ai-reason": "删除提案能力：仅生成待审批提案，执行前保留脱敏快照，需二次确认"
+    },
+    {
+      "operationId": "aiWorkbenchToolOutputToggle",
+      "method": "PUT",
+      "path": "tool:output/toggle",
+      "ai": {
+        "tool": "toggle_output",
+        "description": "生成启用或停用产出的提案；启用后报表按计划生成与投递、事故复盘在关联事件恢复时生成取证草稿、看板组件提供只读读数",
+        "risk": "write",
+        "elevated": true,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999
+            },
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": ["id", "enabled"]
+        }
+      },
+      "ai-reason": "写提案能力：仅生成待审批提案，审批与执行只认管理员执行端点"
+    },
+    {
       "operationId": "aiWorkbenchToolTriggerList",
       "method": "PUT",
       "path": "tool:trigger/list",
@@ -352,7 +648,24 @@
           "additionalProperties": false
         }
       },
-      "ai-reason": "只读能力：进程内只读投影（批次 3 list_triggers）；默认停用 + 指定角色（T-L-01）"
+      "ai-reason": "只读能力：进程内只读投影（触发器列表）；默认停用 + 指定角色"
+    },
+    {
+      "operationId": "aiWorkbenchToolOutputList",
+      "method": "PUT",
+      "path": "tool:output/list",
+      "ai": {
+        "tool": "list_outputs",
+        "description": "列出产出清单（编号、标题、类型、时间表达式、启停状态与最近生成时间）；按名称定位产出用，不含定义正文与投递配置",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "ai-reason": "只读能力：进程内只读投影（产出列表）；默认停用 + 指定角色"
     }
   ],
   "paths": {
@@ -30245,6 +30558,1131 @@
         ],
         "x-ai": false,
         "x-ai-reason": "敏感：触发器正文含提示词模板与投递 / 去重 / 过滤配置，不暴露给模型上下文"
+      }
+    },
+    "/api/v1/ai-workbench/outputs": {
+      "get": {
+        "operationId": "aiWorkbenchOutputList",
+        "summary": "产出列表（全部行，编号倒序；不含定义正文与投递配置）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchOutputListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-ai": false,
+        "x-ai-reason": "敏感：产出正文、指标配置与投递配置，不暴露给模型上下文"
+      }
+    },
+    "/api/v1/ai-workbench/outputs/{id}": {
+      "get": {
+        "operationId": "aiWorkbenchOutputGet",
+        "summary": "产出详情（含定义、投递配置与最近生成物；写操作一律经提案）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchOutputDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "x-ai": false,
+        "x-ai-reason": "敏感：产出正文、指标配置与投递配置，不暴露给模型上下文"
+      }
+    },
+    "/api/v1/ai-workbench/outputs/{id}/readings": {
+      "get": {
+        "operationId": "aiWorkbenchOutputReadings",
+        "summary": "看板组件只读读数（受控指标键与时间窗，不接受查询参数）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchOutputReadingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "x-ai": false,
+        "x-ai-reason": "敏感：页面展示用只读读数，不暴露给模型上下文，模型侧由流量与取证工具覆盖"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/diagnose": {
+      "get": {
+        "operationId": "aiWorkbenchForensicDiagnose",
+        "summary": "确定性全链路诊断（时间线 / 判定 / 根因 / 修复步骤）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicDiagnoseResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": ["1h", "24h", "7d", "30d"],
+              "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+            }
+          },
+          {
+            "name": "objectType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["resource", "aggregate", "subscription", "monitor", "host", "mcp_server"],
+              "description": "对象类型枚举"
+            }
+          },
+          {
+            "name": "objectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999,
+              "description": "对象编号，正整数（订阅请用 subscriptionId）"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^sub_[a-f0-9]{40}$",
+              "description": "订阅标识（对象类型为订阅时使用）"
+            }
+          },
+          {
+            "name": "hint",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "subscription_source_fallback",
+                "member_disabled",
+                "rule_error",
+                "ai_upstream_failure",
+                "mcp_check_failed"
+              ],
+              "description": "故障类型提示枚举（仅缩小展示重点，不改变判定逻辑）"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "diagnose_issue",
+          "description": "对指定时间窗做确定性全链路诊断：跨模块只读取证并输出因果时间线、已确认或疑似判定、根因置信度与修复步骤建议；纯本地只读，不执行任何写操作",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "range": {
+                "enum": ["1h", "24h", "7d", "30d"],
+                "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+              },
+              "objectType": {
+                "enum": ["resource", "aggregate", "subscription", "monitor", "host", "mcp_server"],
+                "description": "对象类型枚举"
+              },
+              "objectId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999,
+                "description": "对象编号，正整数（订阅请用 subscriptionId）"
+              },
+              "subscriptionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^sub_[a-f0-9]{40}$",
+                "description": "订阅标识（对象类型为订阅时使用）"
+              },
+              "hint": {
+                "enum": [
+                  "subscription_source_fallback",
+                  "member_disabled",
+                  "rule_error",
+                  "ai_upstream_failure",
+                  "mcp_check_failed"
+                ],
+                "description": "故障类型提示枚举（仅缩小展示重点，不改变判定逻辑）"
+              }
+            },
+            "required": ["range"],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/access-errors": {
+      "get": {
+        "operationId": "aiWorkbenchForensicAccessErrors",
+        "summary": "访问错误与回退命中取证（按时间窗）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicAccessErrorsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["1h", "24h", "7d", "30d"],
+              "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "get_access_errors",
+          "description": "按时间窗汇总访问错误与回退命中：按状态码类别、路由形状与目标统计错误序列及过期快照回退次数；不返回原始路径、来源地址与请求详情；访问日志默认保留 90 天",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "range": {
+                "enum": ["1h", "24h", "7d", "30d"],
+                "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/subscription-checks": {
+      "get": {
+        "operationId": "aiWorkbenchForensicSubscriptionChecks",
+        "summary": "订阅拉取与体检记录取证（按时间窗）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicSubscriptionChecksResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["1h", "24h", "7d", "30d"],
+              "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^sub_[a-f0-9]{40}$",
+              "description": "订阅标识（省略表示全部订阅）"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "get_subscription_checks",
+          "description": "读取指定订阅或全部订阅在时间窗内的拉取与体检记录：时间、触发方式、状态、HTTP 状态码与错误类别；不含源地址与原始错误文本",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "range": {
+                "enum": ["1h", "24h", "7d", "30d"],
+                "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+              },
+              "subscriptionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^sub_[a-f0-9]{40}$",
+                "description": "订阅标识（省略表示全部订阅）"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/ai-failures": {
+      "get": {
+        "operationId": "aiWorkbenchForensicAiFailures",
+        "summary": "AI 网关失败序列与聚合×模型熔断状态取证",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicAiFailuresResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["1h", "24h", "7d", "30d"],
+              "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+            }
+          },
+          {
+            "name": "aggregateId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999,
+              "description": "聚合编号（可选）"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "pattern": "^[A-Za-z0-9_.:-]*$",
+              "description": "模型名筛选（可选）"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "get_ai_failure_timeline",
+          "description": "读取时间窗内 AI 网关失败序列：时间、聚合与模型、候选序号、尝试次数、客户端与上游状态与错误类别；不含上游密钥标识与上游地址",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "range": {
+                "enum": ["1h", "24h", "7d", "30d"],
+                "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+              },
+              "aggregateId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999,
+                "description": "聚合编号（可选）"
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^[A-Za-z0-9_.:-]*$",
+                "description": "模型名筛选（可选）"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/mcp-checks": {
+      "get": {
+        "operationId": "aiWorkbenchForensicMcpChecks",
+        "summary": "MCP 服务器与聚合成员最近检查状态",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicMcpChecksResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "serverId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999,
+              "description": "MCP 服务器编号（可选）"
+            }
+          },
+          {
+            "name": "aggregationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999,
+              "description": "MCP 聚合编号（可选）"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "get_mcp_check_status",
+          "description": "读取 MCP 服务器与聚合成员的最近检查状态（状态、时间、错误码）；仅保留最近一次检查状态，没有巡检历史表；不含端点地址、令牌与原始错误文本",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "serverId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999,
+                "description": "MCP 服务器编号（可选）"
+              },
+              "aggregationId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999,
+                "description": "MCP 聚合编号（可选）"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/object-history": {
+      "get": {
+        "operationId": "aiWorkbenchForensicObjectHistory",
+        "summary": "对象变更历史（版本记录 + 审计轨迹）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicObjectHistoryResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["1h", "24h", "7d", "30d"],
+              "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+            }
+          },
+          {
+            "name": "objectType",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": ["resource", "aggregate", "subscription", "monitor", "host", "mcp_server"],
+              "description": "对象类型枚举"
+            }
+          },
+          {
+            "name": "objectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999,
+              "description": "对象编号，正整数（订阅请用 subscriptionId）"
+            }
+          },
+          {
+            "name": "subscriptionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^sub_[a-f0-9]{40}$",
+              "description": "订阅标识（对象类型为订阅时使用）"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "get_object_history",
+          "description": "按对象读取变更历史：资源或聚合的版本记录与按对象精确过滤的审计轨迹（动作、时间、目标名）；不含版本正文与审计详情原文",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "range": {
+                "enum": ["1h", "24h", "7d", "30d"],
+                "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+              },
+              "objectType": {
+                "enum": ["resource", "aggregate", "subscription", "monitor", "host", "mcp_server"],
+                "description": "对象类型枚举"
+              },
+              "objectId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999,
+                "description": "对象编号，正整数（订阅请用 subscriptionId）"
+              },
+              "subscriptionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^sub_[a-f0-9]{40}$",
+                "description": "订阅标识（对象类型为订阅时使用）"
+              }
+            },
+            "required": ["objectType"],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
+      }
+    },
+    "/api/v1/ai-workbench/forensics/status-event": {
+      "get": {
+        "operationId": "aiWorkbenchForensicStatusEvent",
+        "summary": "状态页事件详情（字段 / 更新 / 监控状态变化）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWorkbenchForensicStatusEventResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 999999999999,
+              "description": "状态页事件编号，正整数"
+            }
+          }
+        ],
+        "x-ai": {
+          "tool": "get_status_event",
+          "description": "读取单个状态页事件详情：事件字段、全部状态更新与关联监控在事件窗口内的状态变化区间；用于复盘与时间线取证",
+          "risk": "read",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "eventId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999,
+                "description": "状态页事件编号，正整数"
+              }
+            },
+            "required": ["eventId"],
+            "additionalProperties": false
+          }
+        },
+        "x-ai-reason": "只读取证：本地只读投影与封闭枚举入参，不含凭据与地址"
       }
     },
     "/api/v1/ai-workbench/config": {
@@ -63853,6 +65291,1329 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/AiWorkbenchTriggerDetail"
+          }
+        }
+      },
+      "AiWorkbenchOutputListItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "type",
+          "schedule",
+          "enabled",
+          "lastGeneratedAt",
+          "createdAt",
+          "updatedAt",
+          "scheduleDescription"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "type": {
+            "type": "string",
+            "enum": ["widget", "report", "postmortem"]
+          },
+          "schedule": {
+            "type": ["string", "null"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "lastGeneratedAt": {
+            "type": ["integer", "null"]
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "scheduleDescription": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "AiWorkbenchOutputDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "definition",
+          "delivery",
+          "channelNames",
+          "content",
+          "sourceEventLabel",
+          "id",
+          "title",
+          "type",
+          "schedule",
+          "enabled",
+          "lastGeneratedAt",
+          "createdAt",
+          "updatedAt",
+          "scheduleDescription"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "type": {
+            "type": "string",
+            "enum": ["widget", "report", "postmortem"]
+          },
+          "schedule": {
+            "type": ["string", "null"]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "lastGeneratedAt": {
+            "type": ["integer", "null"]
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "scheduleDescription": {
+            "type": ["string", "null"]
+          },
+          "definition": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "metrics": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "traffic.requests",
+                    "traffic.bytes",
+                    "traffic.errors",
+                    "ai.requests",
+                    "ai.errors",
+                    "ai.cost"
+                  ]
+                }
+              },
+              "range": {
+                "type": "string",
+                "enum": ["1h", "24h", "7d", "30d"]
+              },
+              "display": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["chart"],
+                "properties": {
+                  "chart": {
+                    "type": "string",
+                    "enum": ["line", "bar", "stat"]
+                  },
+                  "unit": {
+                    "type": "string",
+                    "maxLength": 16
+                  }
+                }
+              },
+              "reportKind": {
+                "type": "string",
+                "enum": ["traffic", "subscription_status", "ai_cost", "health", "host"]
+              },
+              "period": {
+                "type": "string",
+                "enum": ["day", "week", "month"]
+              },
+              "markdown": {
+                "type": "string",
+                "maxLength": 20000
+              },
+              "sourceEventId": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999999999999
+              }
+            }
+          },
+          "delivery": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "channelIds": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 999999999999
+                }
+              },
+              "deepLink": {
+                "type": "boolean"
+              }
+            }
+          },
+          "channelNames": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          "content": {
+            "type": ["string", "null"]
+          },
+          "sourceEventLabel": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "AiWorkbenchOutputListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiWorkbenchOutputListItem"
+            }
+          }
+        }
+      },
+      "AiWorkbenchOutputDetailResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AiWorkbenchOutputDetail"
+          }
+        }
+      },
+      "AiWorkbenchOutputReadings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outputId",
+          "range",
+          "granularityMs",
+          "generatedAt",
+          "windowStart",
+          "windowEnd",
+          "coverageStart",
+          "empty",
+          "coverageNote",
+          "metrics"
+        ],
+        "properties": {
+          "outputId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "range": {
+            "type": "string",
+            "enum": ["1h", "24h", "7d", "30d"]
+          },
+          "granularityMs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "generatedAt": {
+            "type": "integer"
+          },
+          "windowStart": {
+            "type": "integer"
+          },
+          "windowEnd": {
+            "type": "integer"
+          },
+          "coverageStart": {
+            "type": "integer"
+          },
+          "empty": {
+            "type": "boolean"
+          },
+          "coverageNote": {
+            "type": ["string", "null"]
+          },
+          "metrics": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "points", "summary", "missing"],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "traffic.requests",
+                    "traffic.bytes",
+                    "traffic.errors",
+                    "ai.requests",
+                    "ai.errors",
+                    "ai.cost"
+                  ]
+                },
+                "points": {
+                  "type": "array",
+                  "maxItems": 60,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["at", "value"],
+                    "properties": {
+                      "at": {
+                        "type": "integer"
+                      },
+                      "value": {
+                        "type": ["number", "null"]
+                      }
+                    }
+                  }
+                },
+                "summary": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["total", "peak", "trough"],
+                      "properties": {
+                        "total": {
+                          "type": "number"
+                        },
+                        "peak": {
+                          "type": "number"
+                        },
+                        "trough": {
+                          "type": "number"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "missing": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchOutputReadingsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AiWorkbenchOutputReadings"
+          }
+        }
+      },
+      "AiWorkbenchForensicDiagnoseQuery": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "enum": ["1h", "24h", "7d", "30d"],
+            "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+          },
+          "objectType": {
+            "enum": ["resource", "aggregate", "subscription", "monitor", "host", "mcp_server"],
+            "description": "对象类型枚举"
+          },
+          "objectId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "对象编号，正整数（订阅请用 subscriptionId）"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^sub_[a-f0-9]{40}$",
+            "description": "订阅标识（对象类型为订阅时使用）"
+          },
+          "hint": {
+            "enum": [
+              "subscription_source_fallback",
+              "member_disabled",
+              "rule_error",
+              "ai_upstream_failure",
+              "mcp_check_failed"
+            ],
+            "description": "故障类型提示枚举（仅缩小展示重点，不改变判定逻辑）"
+          }
+        },
+        "required": ["range"],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicAccessErrorsQuery": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "enum": ["1h", "24h", "7d", "30d"],
+            "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicSubscriptionChecksQuery": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "enum": ["1h", "24h", "7d", "30d"],
+            "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^sub_[a-f0-9]{40}$",
+            "description": "订阅标识（省略表示全部订阅）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicAiFailuresQuery": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "enum": ["1h", "24h", "7d", "30d"],
+            "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+          },
+          "aggregateId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "聚合编号（可选）"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 120,
+            "pattern": "^[A-Za-z0-9_.:-]*$",
+            "description": "模型名筛选（可选）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicMcpChecksQuery": {
+        "type": "object",
+        "properties": {
+          "serverId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "MCP 服务器编号（可选）"
+          },
+          "aggregationId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "MCP 聚合编号（可选）"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicObjectHistoryQuery": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "enum": ["1h", "24h", "7d", "30d"],
+            "description": "时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时"
+          },
+          "objectType": {
+            "enum": ["resource", "aggregate", "subscription", "monitor", "host", "mcp_server"],
+            "description": "对象类型枚举"
+          },
+          "objectId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "对象编号，正整数（订阅请用 subscriptionId）"
+          },
+          "subscriptionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^sub_[a-f0-9]{40}$",
+            "description": "订阅标识（对象类型为订阅时使用）"
+          }
+        },
+        "required": ["objectType"],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicStatusEventQuery": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999,
+            "description": "状态页事件编号，正整数"
+          }
+        },
+        "required": ["eventId"],
+        "additionalProperties": false
+      },
+      "AiWorkbenchForensicDiagnoseResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "range",
+              "window",
+              "timeline",
+              "findings",
+              "rootCause",
+              "fixSteps",
+              "coverage",
+              "truncated"
+            ],
+            "properties": {
+              "range": {
+                "type": "string"
+              },
+              "window": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to"],
+                "properties": {
+                  "from": {
+                    "type": "number"
+                  },
+                  "to": {
+                    "type": "number"
+                  }
+                }
+              },
+              "timeline": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["at", "source", "description", "mark", "evidence"],
+                  "properties": {
+                    "at": {
+                      "type": "number"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "mark": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "type",
+                    "typeLabel",
+                    "status",
+                    "confidence",
+                    "evidence",
+                    "summary"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "typeLabel": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "confidence": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "rootCause": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status", "findingId", "candidates"],
+                "properties": {
+                  "status": {
+                    "type": "string"
+                  },
+                  "findingId": {
+                    "type": "string"
+                  },
+                  "candidates": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["type", "typeLabel", "status", "confidence"],
+                      "properties": {
+                        "type": {
+                          "type": "string"
+                        },
+                        "typeLabel": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "confidence": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "fixSteps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["id", "mode", "text", "proposalHint"],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "proposalHint": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "coverage": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["faces", "retentionNote"],
+                "properties": {
+                  "faces": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["face", "status", "note"],
+                      "properties": {
+                        "face": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "retentionNote": {
+                    "type": "string"
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchForensicAccessErrorsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "range",
+              "window",
+              "totalRequests",
+              "totalErrors",
+              "byStatusClass",
+              "byRoute",
+              "targets",
+              "fallbackHits",
+              "fallbackByTarget",
+              "truncated",
+              "retentionNote"
+            ],
+            "properties": {
+              "range": {
+                "type": "string"
+              },
+              "window": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to"],
+                "properties": {
+                  "from": {
+                    "type": "number"
+                  },
+                  "to": {
+                    "type": "number"
+                  }
+                }
+              },
+              "totalRequests": {
+                "type": "number"
+              },
+              "totalErrors": {
+                "type": "number"
+              },
+              "byStatusClass": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["statusClass", "count"],
+                  "properties": {
+                    "statusClass": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "byRoute": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["route", "method", "statusClass", "count", "errors", "lastErrorAt"],
+                  "properties": {
+                    "route": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "statusClass": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "number"
+                    },
+                    "errors": {
+                      "type": "number"
+                    },
+                    "lastErrorAt": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "targetType",
+                    "targetId",
+                    "targetName",
+                    "errors",
+                    "lastErrorAt"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "targetType": {
+                      "type": "string"
+                    },
+                    "targetId": {
+                      "type": "number"
+                    },
+                    "targetName": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "number"
+                    },
+                    "lastErrorAt": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "fallbackHits": {
+                "type": "number"
+              },
+              "fallbackByTarget": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["targetType", "targetId", "targetName", "hits"],
+                  "properties": {
+                    "targetType": {
+                      "type": "string"
+                    },
+                    "targetId": {
+                      "type": "number"
+                    },
+                    "targetName": {
+                      "type": "string"
+                    },
+                    "hits": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "retentionNote": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchForensicSubscriptionChecksResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["range", "window", "items", "total", "truncated", "retentionNote"],
+            "properties": {
+              "range": {
+                "type": "string"
+              },
+              "window": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to"],
+                "properties": {
+                  "from": {
+                    "type": "number"
+                  },
+                  "to": {
+                    "type": "number"
+                  }
+                }
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "subscriptionName",
+                    "displayName",
+                    "trigger",
+                    "status",
+                    "httpStatus",
+                    "errorKind",
+                    "checkedAt"
+                  ],
+                  "properties": {
+                    "subscriptionName": {
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "trigger": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "httpStatus": {
+                      "type": "number"
+                    },
+                    "errorKind": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "total": {
+                "type": "number"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "retentionNote": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchForensicAiFailuresResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "range",
+              "window",
+              "failures",
+              "total",
+              "circuits",
+              "truncated",
+              "retentionNote"
+            ],
+            "properties": {
+              "range": {
+                "type": "string"
+              },
+              "window": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "to"],
+                "properties": {
+                  "from": {
+                    "type": "number"
+                  },
+                  "to": {
+                    "type": "number"
+                  }
+                }
+              },
+              "failures": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "at",
+                    "aggregateId",
+                    "aggregateName",
+                    "model",
+                    "candidateIndex",
+                    "attempts",
+                    "clientStatus",
+                    "upstreamStatus",
+                    "errorCategory"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "number"
+                    },
+                    "aggregateId": {
+                      "type": "number"
+                    },
+                    "aggregateName": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "candidateIndex": {
+                      "type": "number"
+                    },
+                    "attempts": {
+                      "type": "number"
+                    },
+                    "clientStatus": {
+                      "type": "number"
+                    },
+                    "upstreamStatus": {
+                      "type": "number"
+                    },
+                    "errorCategory": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "total": {
+                "type": "number"
+              },
+              "circuits": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "aggregateId",
+                    "aggregateName",
+                    "model",
+                    "consecutiveFailures",
+                    "lastFailureAt",
+                    "status"
+                  ],
+                  "properties": {
+                    "aggregateId": {
+                      "type": "number"
+                    },
+                    "aggregateName": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "consecutiveFailures": {
+                      "type": "number"
+                    },
+                    "lastFailureAt": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "retentionNote": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchForensicMcpChecksResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["servers", "historyAvailable", "history", "historyNote", "truncated"],
+            "properties": {
+              "servers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "serverId",
+                    "name",
+                    "kind",
+                    "enabled",
+                    "status",
+                    "checkedAt",
+                    "errorCode"
+                  ],
+                  "properties": {
+                    "serverId": {
+                      "type": "number"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "errorCode": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "historyAvailable": {
+                "type": "boolean"
+              },
+              "history": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["serverId", "status", "checkedAt"],
+                  "properties": {
+                    "serverId": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "historyNote": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchForensicObjectHistoryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "objectType",
+              "objectId",
+              "subscriptionId",
+              "found",
+              "name",
+              "versions",
+              "auditEvents",
+              "truncated",
+              "retentionNote"
+            ],
+            "properties": {
+              "objectType": {
+                "type": "string"
+              },
+              "objectId": {
+                "type": "number"
+              },
+              "subscriptionId": {
+                "type": "string"
+              },
+              "found": {
+                "type": "boolean"
+              },
+              "name": {
+                "type": "string"
+              },
+              "versions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["versionNo", "createdAt", "source", "actor", "contentBytes"],
+                  "properties": {
+                    "versionNo": {
+                      "type": "number"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "actor": {
+                      "type": "string"
+                    },
+                    "contentBytes": {
+                      "type": "number"
+                    }
+                  }
+                }
+              },
+              "auditEvents": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["at", "action", "targetType", "targetId", "targetName"],
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "action": {
+                      "type": "string"
+                    },
+                    "targetType": {
+                      "type": "string"
+                    },
+                    "targetId": {
+                      "type": "number"
+                    },
+                    "targetName": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "retentionNote": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "AiWorkbenchForensicStatusEventResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["found", "event", "updates", "monitorChanges", "truncated"],
+            "properties": {
+              "found": {
+                "type": "boolean"
+              },
+              "event": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "title",
+                  "status",
+                  "scopeType",
+                  "scopeLabel",
+                  "createdAt",
+                  "updatedAt",
+                  "resolvedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "number"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "scopeType": {
+                    "type": "string"
+                  },
+                  "scopeLabel": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  },
+                  "resolvedAt": {
+                    "type": "string"
+                  }
+                }
+              },
+              "updates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["status", "note", "createdAt"],
+                  "properties": {
+                    "status": {
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "monitorChanges": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["monitorId", "monitorName", "fromStatus", "toStatus", "at"],
+                  "properties": {
+                    "monitorId": {
+                      "type": "number"
+                    },
+                    "monitorName": {
+                      "type": "string"
+                    },
+                    "fromStatus": {
+                      "type": "string"
+                    },
+                    "toStatus": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            }
           }
         }
       },

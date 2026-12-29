@@ -1,6 +1,6 @@
 /**
- * 地址参数读写（批次 4，02-ui L5/§4.1/T22-04；批次 3 扩展 §8.1）：
- * conversation / run / trigger / proposal 为正整数，非法静默剔除；
+ * 地址参数读写（批次 4，02-ui L5/§4.1/T22-04；批次 3 扩展 §8.1；Phase 3 批 3 加 output）：
+ * conversation / run / trigger / proposal / output 为正整数，非法静默剔除；
  * 界面内主动打开抽屉不写地址；外部深链进入时保留、关闭目标视图用 replace 清参，
  * 全程不 push（手机返回键直接离开页面，无陷阱）。
  */
@@ -12,6 +12,7 @@ export interface WorkbenchUrlState {
   runId: number | null;
   triggerId: number | null;
   proposalId: number | null;
+  outputId: number | null;
 }
 
 function parsePositiveInt(value: string | null): number | null {
@@ -25,12 +26,14 @@ export function useWorkbenchUrl(): WorkbenchUrlState & {
   focusRun(runId: number | null): void;
   openTrigger(triggerId: number | null): void;
   focusProposal(proposalId: number | null): void;
+  openOutput(outputId: number | null): void;
 } {
   const [params, setParams] = useSearchParams();
   const conversationId = parsePositiveInt(params.get('conversation'));
   const runId = parsePositiveInt(params.get('run'));
   const triggerId = parsePositiveInt(params.get('trigger'));
   const proposalId = parsePositiveInt(params.get('proposal'));
+  const outputId = parsePositiveInt(params.get('output'));
   const setParam = useParamSetter(setParams);
   const selectConversation = React.useCallback(
     (id: number | null) => setParam('conversation', id, ['run']),
@@ -42,15 +45,18 @@ export function useWorkbenchUrl(): WorkbenchUrlState & {
     (id: number | null) => setParam('proposal', id),
     [setParam],
   );
+  const openOutput = React.useCallback((id: number | null) => setParam('output', id), [setParam]);
   return {
     conversationId,
     runId,
     triggerId,
     proposalId,
+    outputId,
     selectConversation,
     focusRun,
     openTrigger,
     focusProposal,
+    openOutput,
   };
 }
 

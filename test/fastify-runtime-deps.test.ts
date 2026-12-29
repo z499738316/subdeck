@@ -473,8 +473,8 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
   ['ai-gateway', 66],
   // 批次 5：ai-assistant 目录删除；ai-workbench（批次 1–4 65 个 + 迁入 2 个）入表。
-  // 批次 3 翻转（原意图 89；新断言：+ digest / digest-notify / domain-actions-digest / cron-describe / notify-body = 94）。
-  ['ai-workbench', 94],
+  // Phase 3 批 2 翻转（原意图 104；新断言：+ 批 2 outputs 18 + forensics 15 = 137）。
+  ['ai-workbench', 137],
   ['ai-tools', 42],
   ['backup', 19],
   ['tvbox', 17],
@@ -650,16 +650,16 @@ const PROCESS_ENV_ALLOWED = new Set([
   ...[...BACKUP_PROCESS_ENV, ...VM_METRICS_PROCESS_ENV],
 ]);
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 30 + ai-gateway 62 + ai-workbench 85 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 30 + ai-gateway 62 + ai-workbench 137 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
   const scanned = assertModules4aRuntimeDeps(runtime, PROCESS_ENV_ALLOWED, NODE_IMPORTS_BY_FILE);
   assert.equal(
     scanned.length,
-    // 批次 3 翻转（原意图 739；新断言：+5 个 ai-workbench 触发器文件 = 744）。
-    744,
-    '744 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
+    // Phase 3 批 2 翻转（原意图 754；新断言：+33 个 ai-workbench 批 2 文件 = 787）。
+    787,
+    '787 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
   );
 });
 

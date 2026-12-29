@@ -83,7 +83,10 @@ export function useWorkbenchSendMessage(options: SendMessageOptions): WorkbenchS
       if (error instanceof ApiError && error.status === 403) {
         setForbidden(true);
       } else {
-        setSubmitError(composerErrorOf(error) ?? { message: '发送没有完成，稍后再试' });
+        const mapped = composerErrorOf(error) ?? { message: '发送没有完成，稍后再试' };
+        // 引用对象不存在（invalid_reference）：固定文案 + 清除引用（02-ui §4.1.5 / AC-02-7）。
+        if (mapped.action === 'clear-reference') composer.setReference(null);
+        setSubmitError(mapped);
       }
     } finally {
       setSending(false);

@@ -153,7 +153,9 @@ export function AutomationPanel(): React.ReactElement {
       >
         自动运行
       </h3>
-      <p className="mt-1 text-meta text-muted">触发器到点或事件发生时自动发起运行</p>
+      <p className="mt-1 text-meta text-muted">
+        触发器到点或事件发生时自动发起运行；报表按计划生成并投递，关联事件恢复后自动生成复盘草稿
+      </p>
       <AutomationBody />
     </section>
   );

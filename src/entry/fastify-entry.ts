@@ -6,6 +6,7 @@
  * SIGINT/SIGTERM 也走同一清理链并 exit(0)（B7-L1/M1）。
  */
 import { bootstrapLegacyTriggers } from '../modules/ai-workbench/triggers/bootstrap.js';
+import { bootstrapLegacyOutputs } from '../modules/ai-workbench/outputs/bootstrap.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,11 +65,23 @@ function runEarlyTriggerDisposal(
   db: unknown,
 ): void {
   const audit = app.services?.auditWriter;
+  const auditWriter = audit?.write
+    ? { write: (entry: Record<string, unknown>) => audit?.write?.(entry) }
+    : undefined;
+  const warn = (message: string, fields?: Record<string, unknown>) =>
+    moduleLogger(LOG).warn(message, fields);
   bootstrapLegacyTriggers(
     db as Parameters<typeof bootstrapLegacyTriggers>[0],
     Date.now,
-    audit?.write ? { write: (entry: Record<string, unknown>) => audit?.write?.(entry) } : undefined,
-    (message: string, fields?: Record<string, unknown>) => moduleLogger(LOG).warn(message, fields),
+    auditWriter,
+    warn,
+  );
+  // Phase 3 批 2（R2）：产出存量启用一次性处置（先于 listen 与产出引擎评估/事件入口）。
+  bootstrapLegacyOutputs(
+    db as Parameters<typeof bootstrapLegacyOutputs>[0],
+    Date.now,
+    auditWriter,
+    warn,
   );
 }
 

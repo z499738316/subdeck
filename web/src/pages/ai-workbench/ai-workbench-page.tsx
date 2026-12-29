@@ -13,11 +13,41 @@ import { useWorkbenchDrawers } from './use-workbench-drawers';
 import { useWorkbenchSendMessage } from './use-send-message';
 import { useWorkbenchStream } from './use-workbench-stream';
 import { WorkbenchPageView } from './workbench-page-view';
+import { useOutputViews } from './use-output-views';
 import {
   useTriggerPrefillBridge,
   useTriggerRunLocator,
   useTriggerViews,
 } from './use-trigger-views';
+
+/** S1：关闭全部工作台抽屉层（工作台抽屉 / 触发器详情 / 运行视图 / 产出详情；深链参数 replace 清参）。 */
+function useCloseAllLayers(
+  drawers: ReturnType<typeof useWorkbenchDrawers>,
+  triggers: ReturnType<typeof useTriggerViews>,
+  outputs: ReturnType<typeof useOutputViews>,
+): () => void {
+  return React.useCallback(() => {
+    drawers.setRailOpen(false);
+    triggers.closeDetail();
+    triggers.closeRun();
+    outputs.closeDetail();
+  }, [drawers, outputs, triggers]);
+}
+
+/** 运行流状态（当前运行 + 提案事件刷新待审批计数，60s 轮询兜底保留）。 */
+function useActiveRunStream(
+  data: ReturnType<typeof useConversationData>,
+  pending: ReturnType<typeof usePendingApprovals>,
+  announcer: ReturnType<typeof useAnnouncer>,
+): ReturnType<typeof useWorkbenchStream> {
+  const activeRun = data.runs.find((run) => run.status === 'running') ?? null;
+  return useWorkbenchStream({
+    activeRun,
+    reload: data.reload,
+    onProposalCreated: pending.refresh,
+    announce: announcer.announce,
+  });
+}
 
 export default function AiWorkbenchPage(): React.ReactElement {
   const url = useWorkbenchUrl();
@@ -29,7 +59,9 @@ export default function AiWorkbenchPage(): React.ReactElement {
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const drawers = useWorkbenchDrawers();
   const triggers = useTriggerViews(url);
-  useTriggerPrefillBridge(composer, inputRef);
+  const outputs = useOutputViews(url);
+  const closeAllLayers = useCloseAllLayers(drawers, triggers, outputs);
+  useTriggerPrefillBridge(composer, inputRef, closeAllLayers, announcer.announce);
   const [highlightRunId, setHighlightRunId] = React.useState<number | null>(null);
   // M-7（N1 闭环）：待审批抽屉定位 trigger 来源运行 → 运行视图抽屉（hook 见 use-trigger-views）。
   const { isTriggerRun, onLocateTriggerRun } = useTriggerRunLocator(data.runs, triggers);
@@ -40,14 +72,7 @@ export default function AiWorkbenchPage(): React.ReactElement {
     selectConversation: url.selectConversation,
   });
   const isRunning = data.runs.some((run) => run.status === 'running');
-  const activeRun = data.runs.find((run) => run.status === 'running') ?? null;
-  const stream = useWorkbenchStream({
-    activeRun,
-    reload: data.reload,
-    // 复验轮 ②：提案事件驱动待审批计数即时刷新（60s 轮询兜底保留）。
-    onProposalCreated: pending.refresh,
-    announce: announcer.announce,
-  });
+  const stream = useActiveRunStream(data, pending, announcer);
   return (
     <WorkbenchPageView
       announcer={announcer}
@@ -72,6 +97,9 @@ export default function AiWorkbenchPage(): React.ReactElement {
       triggers={triggers}
       onLocateTriggerRun={onLocateTriggerRun}
       isTriggerRun={isTriggerRun}
+      outputs={outputs}
+      urlOutputId={url.outputId}
+      closeAll={closeAllLayers}
     />
   );
 }

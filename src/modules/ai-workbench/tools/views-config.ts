@@ -267,3 +267,19 @@ export const LIST_TRIGGERS: TemplateFields = {
   }),
   truncated: bool(),
 };
+
+// Phase 3 批 1：list_outputs 出参白名单模板（与 list_triggers 同型）——只含编号、标题、
+// 类型、时间表达式、启停、最近生成时间与可读计划说明；不含 definition / delivery /
+// content 及任何正文、指标配置、渠道编号或名称。
+export const LIST_OUTPUTS: TemplateFields = {
+  items: arr({
+    id: num(),
+    title: shortText(),
+    type: str({ max: 20 }),
+    schedule: str({ max: 520 }),
+    enabled: bool(),
+    lastGeneratedAt: num(),
+    readable: str({ max: 200 }),
+  }),
+  truncated: bool(),
+};

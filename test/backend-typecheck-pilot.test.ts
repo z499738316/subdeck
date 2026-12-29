@@ -1470,7 +1470,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  // test/**/*.ts 当前总数：577 = 521 用例 + 52 helpers + 4 fixtures（Phase 2 批 1 新增 4 个测试文件后实测）。
+  // test/**/*.ts 当前总数：592 = 536 用例 + 52 helpers + 4 fixtures（Phase 3 批次 3 新增 1 个测试文件后实测）。
   // 旧「逐批累计链」（…=552）已删除：新增用例后直接更新本注释的三段式总数，不再维护逐批加法链。
   if (!PUBLIC_TREE) assert.equal(diskTs.length, dirTs('test'));
   const listedTestTs = [...listed].filter(

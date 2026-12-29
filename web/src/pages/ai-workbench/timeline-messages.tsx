@@ -3,9 +3,47 @@
  * 用户消息一律纯文本（T17-05）；助手正文走 SafeMarkdown 唯一调用点（T17-01）。
  */
 import * as React from 'react';
-import { SafeMarkdown } from '@/components/common/safe-markdown';
+import {
+  MAX_INPUT_CHARS,
+  MAX_LINE_CHARS,
+  SafeMarkdown,
+  renderMarkdownResult,
+} from '@/components/common/safe-markdown';
+import { cn } from '@/lib/utils';
 import type { AiWorkbenchMessageView } from '@/lib/contracts/generated';
 import { interruptedCopy, type RunStatusValue } from './workbench-model';
+
+/** 渲染上限常量再导出（Phase 3 批 3：产出正文组件预检同口径，不直接 import 渲染器子路径）。 */
+export { MAX_INPUT_CHARS, MAX_LINE_CHARS };
+
+export interface ModelTextProps {
+  content: string;
+  className?: string;
+  /** 产出抽屉启用：渲染器因节点数超限降级时显示提示行（助手正文不传，行为不变）。 */
+  degradedHint?: boolean;
+}
+
+/**
+ * 具名内容渲染出口（Phase 3 批 3）：助手正文仍是同一个 SafeMarkdown 实现；
+ * 抽屉经本组件再导出引用，保持 SafeMarkdown 唯一调用点锁（hardening.test）。
+ */
+export function ModelText({
+  content,
+  className,
+  degradedHint = false,
+}: ModelTextProps): React.ReactElement {
+  const result = React.useMemo(() => renderMarkdownResult(content), [content]);
+  return (
+    <>
+      {degradedHint && result.degraded ? (
+        <p className="mb-1 text-hint text-dim" data-testid="output-text-degraded">
+          内容较长，以纯文本显示
+        </p>
+      ) : null}
+      <div className={cn('space-y-2 text-body text-text', className)}>{result.blocks}</div>
+    </>
+  );
+}
 
 export interface TimelineMessagesProps {
   message: AiWorkbenchMessageView;

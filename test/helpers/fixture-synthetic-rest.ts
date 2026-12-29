@@ -805,6 +805,25 @@ function insertWorkbenchTrigger(db: Database, epoch: number): void {
   });
 }
 
+// 产出（022，Phase 3 批 1）：标题 / 计划 / 正文 / 创建者为口述派生文本（哨兵）；
+// definition / delivery 为结构化载体（哨兵，脱敏时 fail-closed 最小化为 '{}'）。
+function insertWorkbenchOutput(db: Database, epoch: number): void {
+  insert(db, 'ai_workbench_outputs', {
+    id: 1,
+    type: 'report',
+    title: '真实产出标题',
+    definition: 'REAL_OUTPUT_DEFINITION',
+    schedule: '0 9 * * 1',
+    delivery: 'REAL_OUTPUT_DELIVERY',
+    enabled: 1,
+    last_generated_at: null,
+    content: '真实产出正文',
+    created_by: 'realadmin',
+    created_at: epoch,
+    updated_at: epoch,
+  });
+}
+
 function insertAiWorkbench(db: Database): void {
   const epoch = Date.parse(NOW);
   insertWorkbenchCapabilityAndAgents(db, epoch);
@@ -812,6 +831,7 @@ function insertAiWorkbench(db: Database): void {
   insertWorkbenchProposal(db, epoch);
   insertWorkbenchKnowledgeChunk(db, epoch);
   insertWorkbenchTrigger(db, epoch);
+  insertWorkbenchOutput(db, epoch);
 }
 
 function insertPatToken(db: Database): void {

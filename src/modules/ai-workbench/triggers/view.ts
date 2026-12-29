@@ -87,11 +87,12 @@ function listViewOf(db: PlatformDatabase, row: TriggerRow): TriggerListItemView 
   };
 }
 
-/** 渠道名称服务端派生（单一清洗点：剥控制字符 + 限长 40；渠道被删 → 「编号 N 渠道」）。 */
-function channelNamesOf(db: PlatformDatabase, row: TriggerRow): string[] {
+/** 渠道名称服务端派生（单一清洗点：剥控制字符 + 限长 40；渠道被删 → 「编号 N 渠道」）。
+ * 触发器与产出共用同一派生（delivery 只存渠道编号，名称由服务端按编号回读）。 */
+export function deliveryChannelNames(db: PlatformDatabase, deliveryText: string): string[] {
   let parsed: { channelIds?: unknown };
   try {
-    parsed = JSON.parse(row.delivery || '{}') as { channelIds?: unknown };
+    parsed = JSON.parse(deliveryText || '{}') as { channelIds?: unknown };
   } catch {
     return [];
   }
@@ -105,6 +106,10 @@ function channelNamesOf(db: PlatformDatabase, row: TriggerRow): string[] {
     if (name === '') return `编号 ${id} 渠道`;
     return stripChannelName(name);
   });
+}
+
+function channelNamesOf(db: PlatformDatabase, row: TriggerRow): string[] {
+  return deliveryChannelNames(db, row.delivery);
 }
 
 /** 渠道名清洗（T-F-02(c)：剥控制 + 限长；名称进文本与 title，不进 href/id）。 */

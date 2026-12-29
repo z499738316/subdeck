@@ -6,6 +6,7 @@ import * as React from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatRelative } from '@/lib/format';
+import { formatDateTimeShort } from './workbench-model';
 import type { TriggerDetail } from './use-triggers';
 
 const PROMPT_PREVIEW_CHARS = 200;
@@ -38,12 +39,6 @@ function dedupeText(detail: TriggerDetail): string {
   const cooldown = typeof dedupe.cooldownSeconds === 'number' ? dedupe.cooldownSeconds : 300;
   const suppress = dedupe.suppressDuplicate !== false;
   return `冷却 ${cooldown} 秒 · 重复抑制${suppress ? '开' : '关'}`;
-}
-
-function formatDateTimeShort(ms: number): string {
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  const date = new Date(ms);
-  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /** 提示词纯文本块（T-F-01：只经文本节点 + whitespace-pre-wrap；码点截断）。 */

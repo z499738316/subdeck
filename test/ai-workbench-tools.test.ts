@@ -23,6 +23,7 @@ import {
   type DeclaredCapability,
 } from '../src/modules/ai-workbench/registry.js';
 import {
+  isReadonlyListTool,
   TOOL_DESCRIPTIONS,
   TOOL_INPUT_SCHEMAS,
   TOOL_NAMES,
@@ -64,8 +65,9 @@ function declaredCapabilities(): DeclaredCapability[] {
       risk: 'read' as const,
       elevated: false,
       schemaHash: capabilitySchemaHash(declaration),
-      // 批次 3（T-L-02）：list_triggers 为非路由只读特例（source='tool'，伪方法 PUT）。
-      source: name === 'list_triggers' ? ('tool' as const) : ('route' as const),
+      // 批次 3（T-L-02）+ Phase 3 批 1：只读特例集合（list_triggers / list_outputs）
+      // 为非路由来源（source='tool'，伪方法 PUT）。
+      source: isReadonlyListTool(name, 'read', 'tool') ? ('tool' as const) : ('route' as const),
     };
   });
 }
@@ -712,9 +714,10 @@ function makeFixture(t: { after(fn: () => unknown): unknown }): Fixture {
     fs.rmSync(dir, { recursive: true, force: true });
   });
   syncCapabilityRegistry(db, declaredCapabilities(), NOW);
-  // 批次 3（T-L-01）：list_triggers 首落库默认停用 → 夹具显式开启（管理员开启并指定角色口径）。
+  // 批次 3（T-L-01）+ Phase 3 批 1：非路由只读特例集合首落库默认停用 → 夹具显式开启
+  // （管理员开启并指定角色口径）。
   db.prepare(
-    "UPDATE ai_workbench_capabilities SET enabled = 1 WHERE tool_name = 'list_triggers'",
+    "UPDATE ai_workbench_capabilities SET enabled = 1 WHERE tool_name IN ('list_triggers','list_outputs')",
   ).run();
   // 批次 3（T-L-02）：list_triggers 为非路由来源——仅特权会话运行（source='conversation' 且
   // conversation_id 非空）可分发；夹具补一条会话运行（id=1，与 dispatch 默认 context 一致）。
@@ -918,6 +921,14 @@ const TOOL_ARGS: Record<ToolName, Record<string, unknown>> = {
   list_maintenance_windows: {},
   search_knowledge: { q: '配置' },
   list_triggers: {},
+  list_outputs: {},
+  diagnose_issue: { range: '24h' },
+  get_access_errors: { range: '24h' },
+  get_subscription_checks: { range: '24h' },
+  get_ai_failure_timeline: { range: '24h' },
+  get_mcp_check_status: {},
+  get_object_history: { objectType: 'resource', objectId: 11 },
+  get_status_event: { eventId: 1 },
 };
 
 async function assertAiResourceShape(fixture: Fixture): Promise<void> {
@@ -961,7 +972,7 @@ async function assertAuditAndUsageExclusions(fixture: Fixture): Promise<void> {
   }
 }
 
-test('19 个只读工具逐个分发成功：键集合等于白名单、敏感样式 0 命中、点名字段剔除', async (t) => {
+test('全部只读工具逐个分发成功：键集合等于白名单、敏感样式 0 命中、点名字段剔除', async (t) => {
   const fixture = makeFixture(t);
   for (const tool of TOOL_NAMES.filter((name) => name !== 'search_knowledge')) {
     const result = (await dispatchOk(fixture, tool, TOOL_ARGS[tool])) as Record<string, unknown>;

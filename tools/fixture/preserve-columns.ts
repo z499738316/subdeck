@@ -825,6 +825,11 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     reason:
       '投递记录全标量：外键/结果枚举/尝试次数/时间戳与固定错误类别短语保留（不含标题/正文/提示词）',
   },
+  ai_workbench_outputs: {
+    columns: ['id', 'type', 'enabled', 'last_generated_at', 'created_at', 'updated_at'],
+    reason:
+      '产出主键/类型枚举/启停/最近生成时间/时间戳保留；标题/计划/正文/创建者按敏感矩阵映射，definition/delivery 结构化清洗',
+  },
 };
 
 export function preservedColumnSet(table: string): Set<string> {

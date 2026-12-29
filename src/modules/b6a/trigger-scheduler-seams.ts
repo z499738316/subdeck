@@ -97,3 +97,31 @@ export function triggerNotifySeam(
     });
   };
 }
+
+/** 产出摘要定向投递缝（Phase 3 批 2）：复用既有 deliverTriggerOnce 单次尝试（内部渠道解密）。 */
+export function outputDeliverSeam(
+  ctx: TaskContext,
+):
+  | ((input: {
+      channelId: number;
+      title: string;
+      body: string;
+      eventType: string;
+      dedupeKey: string;
+    }) => Promise<{ ok: boolean; retryable: boolean; errorKind: string }>)
+  | undefined {
+  const notifier = ctx.services?.notificationDelivery as
+    | {
+        deliverTriggerOnce?: (input: {
+          channelId: number;
+          title: string;
+          body: string;
+          eventType: string;
+          dedupeKey: string;
+        }) => Promise<{ ok: boolean; retryable: boolean; errorKind: string }>;
+      }
+    | null
+    | undefined;
+  if (!notifier || typeof notifier.deliverTriggerOnce !== 'function') return undefined;
+  return (input) => notifier.deliverTriggerOnce!(input);
+}

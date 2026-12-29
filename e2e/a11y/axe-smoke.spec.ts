@@ -23,6 +23,7 @@ import {
   pluginId,
   uninstallPluginApi,
 } from '../helpers/plugin-package';
+import { installOutputRoutes } from '../helpers/ai-workbench-fixtures';
 
 /*
  * W3-3 axe 扩样（02-ui §6.1）+ 4b a11y 全站扩样（01 §3）：
@@ -606,6 +607,96 @@ test('错误态：新建资源校验错误', async ({ browser }) => {
       await expect(dialog.getByRole('alert').first()).toBeVisible();
       await scanPage(page, `error-new-resource ${combo.viewport.key} ${combo.theme}`, fixtures);
     });
+  }
+});
+
+async function openOutputDeepLink(page: Page, id: number): Promise<void> {
+  await page.goto(new URL(`#/ai?output=${id}`, `${baseURLRef}/`).toString());
+  await page.reload();
+}
+
+async function scanOutputReport(page: Page, label: string, fx: Fixtures): Promise<void> {
+  await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+  await expect(page.getByTestId('output-report')).toContainText('周度 AI 费用报告');
+  await scanPage(page, `drawer-output-report ${label}`, fx);
+}
+
+async function scanOutputPostmortem(page: Page, label: string, fx: Fixtures): Promise<void> {
+  await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+  await expect(page.getByTestId('output-postmortem')).toContainText('上游连接池耗尽');
+  await scanPage(page, `drawer-output-postmortem ${label}`, fx);
+  await page.getByTestId('output-content-tabs').getByRole('tab', { name: '取证草稿' }).click();
+  await expect(page.getByTestId('output-draft-banner')).toBeVisible();
+  await scanPage(page, `drawer-output-draft ${label}`, fx);
+}
+
+async function scanOutputWidget(page: Page, label: string, fx: Fixtures): Promise<void> {
+  await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+  await expect(page.locator('[role="img"][aria-label*="访问请求数"]')).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByTestId('output-readings-missing')).toBeVisible();
+  await scanPage(page, `drawer-output-widget ${label}`, fx);
+  await page.getByTestId('output-readings-tabs').getByRole('tab', { name: '数据表' }).click();
+  await expect(page.getByTestId('output-readings-table')).toBeVisible();
+  await scanPage(page, `drawer-output-widget-table ${label}`, fx);
+}
+
+async function scanOutputDrawerCombo(
+  browser: Browser,
+  combo: { viewport: Viewport; theme: Theme },
+): Promise<void> {
+  const label = `${combo.viewport.key} ${combo.theme}`;
+  await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+    await installOutputRoutes(page);
+    await openOutputDeepLink(page, 101);
+    await scanOutputReport(page, label, fixtures);
+    await openOutputDeepLink(page, 102);
+    await scanOutputPostmortem(page, label, fixtures);
+    await openOutputDeepLink(page, 103);
+    await scanOutputWidget(page, label, fixtures);
+  });
+}
+
+test('抽屉：产出详情（报表 / 复盘正文 / 取证草稿 / 看板 / 数据表）', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await scanOutputDrawerCombo(browser, combo);
+  }
+});
+
+test('弹窗：产出启停经提案', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installOutputRoutes(page);
+      await page.reload();
+      await expect(page.getByTestId('page-ai')).toBeVisible();
+      if (combo.viewport.width < 1200) {
+        await page.getByTestId('open-rail').click();
+        await expect(page.locator('[data-testid="output-section"]:visible')).toBeVisible();
+      }
+      await page.locator('[data-testid="output-switch"]:visible').first().click();
+      await expect(page.getByTestId('output-toggle-dialog')).toBeVisible();
+      await scanPage(page, `dialog-output-toggle ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
+});
+
+test('面板：自动运行', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(
+      browser,
+      combo.viewport,
+      combo.theme,
+      '#/settings?section=ai-workbench&panel=automation',
+      async (page) => {
+        await expect(page.getByTestId('automation-panel')).toBeVisible();
+        await expect(page.getByTestId('automation-enabled')).toBeVisible();
+        await scanPage(page, `panel-automation ${combo.viewport.key} ${combo.theme}`, fixtures);
+      },
+    );
   }
 });
 

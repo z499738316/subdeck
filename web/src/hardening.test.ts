@@ -45,9 +45,11 @@ describe('仓库级原生 HTML 注入锁定（T22-02 / M-R9）', () => {
 });
 
 describe('渲染器调用点唯一（T17-05）', () => {
-  it('SafeMarkdown 只在助手正文组件引用', () => {
-    const callers = files.filter((file) =>
-      /from ['"].*safe-markdown['"]/.test(readFileSync(file, 'utf8')),
+  it('SafeMarkdown 只在助手正文组件引用（含子路径收紧；渲染器自身除外）', () => {
+    const callers = files.filter(
+      (file) =>
+        rel(file) !== posix.join('components', 'common', 'safe-markdown.tsx') &&
+        /from ['"].*safe-markdown(\/[^'"]*)?['"]/.test(readFileSync(file, 'utf8')),
     );
     expect(callers.map(rel)).toEqual(['pages/ai-workbench/timeline-messages.tsx']);
   });

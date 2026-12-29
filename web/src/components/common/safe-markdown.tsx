@@ -27,7 +27,9 @@ import { cn } from '@/lib/utils';
 import { renderMarkdownBlocks } from './safe-markdown/blocks';
 
 export { safeHref } from './safe-markdown/link';
-export { renderMarkdownBlocks };
+export { renderMarkdownBlocks, renderMarkdownResult } from './safe-markdown/blocks';
+export type { MarkdownRenderResult } from './safe-markdown/blocks';
+export { MAX_INPUT_CHARS, MAX_LINE_CHARS } from './safe-markdown/blocks';
 
 export interface SafeMarkdownProps {
   content: string;

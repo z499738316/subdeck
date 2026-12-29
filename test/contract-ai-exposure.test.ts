@@ -30,6 +30,7 @@ import {
   validateInputSchema,
 } from '../src/modules/ai-workbench/rules.js';
 import { COOKIE_ONLY_ROUTES, isCookieOnlyRoute } from '../src/modules/auth/pat/policy.js';
+import { AI_WORKBENCH_CAPABILITY_EXCEPTIONS } from '../src/modules/ai-workbench/declaration-rules.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OPENAPI_PATH = path.join(REPO_ROOT, 'contracts/openapi.json');
@@ -384,9 +385,15 @@ test('交叉锁定（审查 MAJ-2/MAJ-3）：理由为「敏感」的操作 ⇔ 
   const doc = loadOpenApi();
   let sensitive = 0;
   for (const operation of openApiOperations(doc)) {
-    // 批次 3 助理裁决 2：知识检索只读接口为挂工作台前缀的命名例外（见 rules 例外常量），
-    // 与「敏感理由 ⇔ 机器拒绝」的交叉锁定分开由 ai-workbench-declarations 断言。
-    if (operation.method === 'GET' && operation.path === '/api/v1/ai-workbench/knowledge/search') {
+    // 批次 3 助理裁决 2 + Phase 3 批 2：挂工作台前缀的精确例外（知识检索 + 7 取证 / 诊断只读路由）
+    // 由 ai-workbench-declarations 逐条断言，不参与「敏感理由 ⇔ 机器拒绝」交叉锁定。
+    if (
+      AI_WORKBENCH_CAPABILITY_EXCEPTIONS.some(
+        (entry) =>
+          entry.method === operation.method &&
+          openApiPathShape(entry.path) === openApiPathShape(operation.path),
+      )
+    ) {
       continue;
     }
     // 把该操作假设声明为能力，看机器是否拒绝；与留痕理由的类别必须一致。

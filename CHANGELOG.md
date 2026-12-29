@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-28
+updated: 2026-12-29
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,31 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.38.0（2026-12-29）
+
+AI 工作台 Phase 3 批次 1–3 合流（产出：看板组件 / 报表订阅 / 事故复盘从无到有——数据模型与提案管理、执行引擎与全链路取证、右栏产出段 / 只读详情抽屉 / 看板读数 / 安全渲染与本地 Markdown 导出 / 深链入口）；新增迁移 022 `ai_workbench_outputs`（001–022 / 71 表）；公开面零变化（公开链接、AI 网关 `/ai/<slug>`、内置 MCP 路径 / Token / 工具清单与调用行为不变）。
+
+- **产出数据模型与提案管理（批 1）**：迁移 022 新建 `ai_workbench_outputs`（12 列 + `UNIQUE(title)` + 索引，建表类）；只读端点 19/20（列表 / 详情，Cookie-only，投影显式白名单，不回传 `content` 与令牌列）；口述提案四件 `create_output` / `update_output` / `delete_output` / `toggle_output` 与只读列表 `list_outputs`；审计新增 `ai.output.created` / `updated` / `deleted` / `enabled` / `disabled` 五动作；能力注册表只读 21 + 写 / 删除 23；契约 198 路径 / 252 操作。
+- **产出执行引擎（批 2）**：产出（看板组件 / 报表订阅 / 事故复盘）从「只保存定义」变为启用即生效，受自动运行总开关约束（复用 `ai_trigger_scheduler_enabled`，默认关；关闭时行为同旧，报表游标推进不补跑、复盘不生成）；升级后存量启用产出一律一次性停用（settings 标记 `ai_output_bootstrap_disabled_done`，汇总审计 `ai.output.bootstrap_disabled` 恰一条含 0 行，`reason=legacy_outputs_disabled_once`），逐个重新启用并过完整校验闸门；创建 / 修改 / 启用共用存在性校验（投递渠道须存在且启用、关联事件须存在）与保真断言，`toggle_output` 启用走完整校验、停用不校验。报表五类 × 三周期确定性模板生成（零模型、零出站；缺数据三态、无环比、不补零；整篇复扫凭据 / URL / IPv4 / 不可见字符，超限拒绝不截断）与摘要投递（复用定向投递队列与重试，独立队列不占触发器通知队列，每渠道恰一条审计）；事故复盘在关联事件恢复时（或周期兜底）生成五段取证草稿（不覆盖定义正文，行级预检失败每启动至多一次 `generate_failed`，真实生成尝试失败每次恰一条 `generate_failed`）；看板读数 GET 端点 21（6 指标 × 4 对齐窗口，保留期外 `null`、整窗无数据空态，不写正文、不受总开关与启停影响）。
+- **全链路取证与诊断（批 2）**：新增 7 个只读取证 / 诊断工具（访问错误与回退、订阅体检、AI 失败与熔断、MCP 最近检查状态、对象变更史、状态页事件详情等）与确定性五类诊断（confirmed / suspected / excluded，窗口边缘或不一致降 `suspected`，无记录 `undetermined`）；内置角色「值班诊断员」「事故复盘员」零迁移启动期幂等补齐 7 只读工具与取证约束（不覆盖管理员自定义、其余角色不变）；调度器评估周期微任务接入产出执行、事件馈线接入事件恢复复盘入口；引用类型 7 → 9（+ 主机、MCP 服务器）；触发器运行仅放开 `create_output` 且 `type=postmortem`（待审批 + 二次确认 + 运行溯源），其余写件永久关闭；`elevated` 声明哈希修复（7 行能力声明 `stale=1`，见不兼容变更）；审计动作扩为恰十项（+ `generated` / `generate_failed` / `delivered` / `deliver_failed` / `bootstrap_disabled`）；契约 206 路径 / 260 操作；能力注册表只读 28 + 写 / 删除 23；零新增迁移（保持 001–022 / 71 表）。
+- **工作台前端与深链入口（批 3）**：右栏真实产出段（紧凑 3 条、＋新建预填、未开启提示、开关经提案、查看全部每批 20、均停用行）；产出只读详情抽屉（定义 / 投递 / 复盘正文与取证草稿分段查看，看板按定义渲染读数图表与数据表，停用不展示；抽屉零输入、前端零产出写请求）；报表 / 复盘安全 Markdown 渲染（唯一渲染出口、与预检同单位降级提示、链接白名单不变）与本地 Markdown 导出（`.md`，正文 ≤128 KiB UTF-8 字节、控制字符清洗、文件名 64 码点、零网络、不写审计）；深链 `#/ai?output=<编号>` 进入即开抽屉、关闭 `replace` 清参、`output` 优先 `trigger`，未登录往返白名单四键 → 五键（`conversation` / `run` / `trigger` / `proposal` / `output`）；会话引用类型 9 → 10（新增 `output`，仅数字编号）；产出提案完成后「查看结果」直达产出抽屉；设置「自动运行」面板文案覆盖产出执行（四段）；审计日志 `ai.output.*` 十动作中文标签与 tone（3 条显式 warn）；能力面板只读列表工具角色语义提示。
+- **两处后端偏差（C-1，如实登记）**：① 非法会话引用 `invalid_reference` 的 HTTP 状态由误落的 409 `conflict` 恢复为 422（对既有 9 类引用同样生效；前端改为固定文案「引用的对象不存在，请重新选择」并自动清除引用）；② `create_output` 提案执行成功后回写提案 `target_id`（仅产出域，资源 / 触发器 create 不回写、行为不变），使完成提案出现「查看结果」直达 `#/ai?output=<编号>`。
+- **已登记遗留与 P1（不阻断发布，未宣称已修）**：诊断面板对 MCP `warn` 按保守口径不计失败（仅 `bad` / `error` 计失败；系统事件侧仍对 `warn` 发 `mcp_check_failed`）；同一评估内多个到点报表受 30 秒全局最小间隔约束只生成首个其余丢弃不补跑；触发器多行模板分发器仍拒 LF（仅产出 `definition.markdown` 放行）；「采用草稿为正文」未实施；看板组件嵌入首页 / 监控页未实施；既有工作台 / 触发器审计动作未加中文标签（仅产出十动作有标签）；`.testdata` 未重生成；批 2 安全终审次要项 r5（预检已见集合 FIFO 淘汰边界）/ r6（`event_not_resolved` 归一）/ t1（`sourceEventId` 形状非法分支引擎级用例）未随本版修；导出正文保留 Cf 字符、文件名未剥 Zl/Zp（与标题口径一致）；回退路径原型链查找（`fieldLabel` / `auditActionLabel`）未改。
+- **不兼容变更（旧 → 新）**：
+  1. 产出从无到有（右栏「产出将在后续版本提供」占位 → 真实列表 / 详情抽屉 / 读数 / 导出 / 深链）；产出三件启用即生效（受自动运行总开关约束，默认关）。
+  2. 升级前已启用的产出 → 升级后全部停用（一次性处置，汇总审计 `ai.output.bootstrap_disabled` 恰一条，`reason=legacy_outputs_disabled_once`），需管理员逐个重新启用并过完整校验。
+  3. 迁移 021 → 022（表 70 → 71，`ai_workbench_outputs` 建表类）；契约 196 路径 / 250 操作 → 198 / 252（批 1）→ 206 / 260（批 2）；迁移 022 必跑，回滚须成对恢复 + 迁移必跑，禁止只退镜像。
+  4. 能力注册表：只读 20 + 写 / 删除 19 → 只读 21 + 写 / 删除 23（批 1，新增五项默认停用、无角色可达）→ 只读 28 + 写 / 删除 23（批 2，+7 只读取证工具，路由能力操作 33 → 40，非路由工具 11 不变，工作台前缀 AI 能力精确例外 1 → 8 条）；新工具由管理员在能力面板启用并指定角色后方可用。
+  5. `create_output` / `update_output` / `toggle_output` 标高危 `elevated=1`（待审批 + 二次确认）；声明哈希修复后触发器四写件（`create_trigger` / `update_trigger` / `toggle_trigger` / `create_digest_trigger`）与产出三写件（`create_output` / `update_output` / `toggle_output`）共 **7 行能力声明 `stale=1`** 逾期一次（既有 `enabled` / 角色可见性保留）；原已启用的触发器写能力需管理员在能力面板重新确认启用；升级前待审批的上述写件提案在批准时失败关闭（失败类别 `capability_disabled`，不可重试，需重新发起）；删除类与 `list_triggers` / `list_outputs` 不受影响。
+  6. `delivery.channelIds` / `sourceEventId` 只校形状 → 校验存在性（创建 / 修改 / 启用；不存在渠道或事件提案被拒并指明编号）；`toggle_output` 启用路径零业务校验 → 完整校验闸门（含保真）。
+  7. 触发器运行不可生成产出提案 → 仅 `create_output` 且 `type=postmortem` 可生成（待审批 + 二次确认 + 运行溯源）；其余三件永久关闭；需管理员启用 `create_output` 并指定角色。
+  8. 会话消息引用类型 7 类 → 9 类（批 2，+ 主机、MCP 服务器）→ 10 类（批 3，+ `output`，仅数字编号）；未登录往返白名单四键 → 五键（+ `output`，正整数重新序列化）；管理接口新增读数 GET 与 7 条只读取证 / 诊断 GET（Cookie-only、`no-store`）。
+  9. 非法会话引用 HTTP 状态 409 `conflict` → 422 `invalid_reference`（既有 9 类 + 新增 `output` 同样生效；前端显示固定文案「引用的对象不存在，请重新选择」并自动清除引用）；`create_output` 提案执行成功后回写 `target_id`（仅产出域），完成提案出现「查看结果」直达 `#/ai?output=<编号>`；提案预演失败目标缺失文案统一为「目标对象不存在」（同样影响触发器域，失败类别仍 `validation_failed`）。
+  10. 审计动作新增五个（批 1：`ai.output.created` / `updated` / `deleted` / `enabled` / `disabled`）与五个（批 2：`generated` / `generate_failed` / `delivered` / `deliver_failed` / `bootstrap_disabled`），合计恰十项；日志页对 `ai.output.*` 显示中文标签（原始动作名作详情副文本），其余既有动作仍显示原始名；`ai.output.generate_failed` 口径：进入尝试后的真实失败每次恰一条，行级预检失败（非法 cron / 非法定义 / 关联事件不存在）每进程启动每行每类别至多一条、不占调度预算。
+  11. 设置页「自动运行」总开关只管触发器 → 同时覆盖产出执行；面板文案更新为四段（字段 / 端点未改）；看板组件描述 / 产出提案折叠展示与默认展开调整、审计详情新增产出 detail 字段、`trigger `hidden` 包含停用（内部口径同步）。
+  12. 内置角色「值班诊断员」「事故复盘员」工具策略与提示词 → 启动期幂等追加 7 只读工具与取证约束（仅当逐项等于旧值才追加；管理员自定义不被覆盖，其余四内置角色不变）；夹具 `MASKING_RULES_VERSION` 2026-12-27.1 → 2026-12-28.1、能力表 fixture source 保留枚举增加 `tool`（`.testdata` 未重生成）。
+- **版本与回滚**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`AGENT_VERSION`、`contracts/openapi.json`、`docs/api-reference.md` 与支持线三件套统一为 4.38.0；`/health` 返回 4.38.0；本次带迁移 022（建表类，001–022 / 71 表），回滚须成对恢复发布前数据库与 `secret.key`（在线 bundle 经 `db-backup-verify` 校验 + 冷备成对）、迁移必跑、禁止只退镜像（镜像回滚点 4.37.0）；行为级回退 = 保持自动运行总开关关闭（默认关，本次不开启）。
 
 ### 4.37.0（2026-12-28）
 

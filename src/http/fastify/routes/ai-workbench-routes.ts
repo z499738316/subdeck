@@ -14,6 +14,22 @@ import { handleRunEvents } from './ai-workbench-run-events.js';
 import { adminUsername, sendCreated, sendData, sendNoContent } from './b3b-helpers.js';
 import { AI_WORKBENCH_ROUTES } from '../contracts/ai-workbench-contracts.js';
 import { AI_WORKBENCH_TRIGGER_ROUTES } from '../contracts/ai-workbench-triggers-contracts.js';
+import { AI_WORKBENCH_OUTPUT_ROUTES } from '../contracts/ai-workbench-outputs-contracts.js';
+import {
+  AI_WORKBENCH_FORENSIC_ROUTES,
+  FORENSIC_AI_REASON,
+} from '../contracts/ai-workbench-forensics-contracts.js';
+import {
+  FORENSICS_TOOL_NAMES,
+  type ForensicsToolName,
+} from '../../../modules/ai-workbench/forensics/tool-names.js';
+import {
+  TOOL_DESCRIPTIONS,
+  TOOL_INPUT_SCHEMAS,
+  TOOL_OPERATIONS,
+  type ToolName,
+} from '../../../modules/ai-workbench/tools/schemas.js';
+import { ToolDispatchError } from '../../../modules/ai-workbench/tools/types.js';
 import {
   AI_WORKBENCH_PROPOSAL_ROUTES,
   AI_WORKBENCH_REASONS,
@@ -81,7 +97,7 @@ interface RouteApp {
 interface OperationLike {
   handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
   config: {
-    ai: false;
+    ai: false | Record<string, unknown>;
     aiReason: string;
     rateLimit?: { max: number; windowMs: number; key: 'subject' };
   };
@@ -136,6 +152,60 @@ async function handleTriggerGet(context: RouteContext, request: RouteRequest, re
   }
   const detail = serviceOf(context).getTrigger(id);
   if (!detail) throw createApiError(404, 'not_found', '触发器不存在');
+  return sendData(reply, detail);
+}
+
+/** 看板组件只读读数（Phase 3 批 2）：仅 widget 行；404 / 非正整数 422 / 非组件 422 固定文案。 */
+async function handleOutputReadings(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const id = idOf(request);
+  if (!Number.isInteger(id) || id < 1 || String(id) !== request.params?.id) {
+    throw createApiError(422, 'validation_failed', '产出编号必须是正整数');
+  }
+  const result = serviceOf(context).getOutputReadings(id);
+  if (result.ok) return sendData(reply, result.view);
+  if (result.reason === 'not_found') throw createApiError(404, 'not_found', '产出不存在');
+  throw createApiError(422, 'validation_failed', '该产出不是看板组件');
+}
+
+/** 取证 / 诊断只读路由处理器：与工具执行器共用同一只读函数与白名单投影。 */
+function forensicsHandler(toolName: ForensicsToolName): OperationLike['handler'] {
+  return (context, request, reply) => {
+    const query = request.query ?? {};
+    try {
+      const data = serviceOf(context).runForensicsTool(toolName, { ...query });
+      return sendData(reply, data);
+    } catch (error) {
+      if (error instanceof ToolDispatchError) {
+        if (error.code === 'invalid_args') {
+          throw createApiError(422, 'validation_failed', '查询参数校验未通过');
+        }
+        if (error.code === 'closed') {
+          throw createApiError(500, 'internal_error', '查询结果未通过安全检查');
+        }
+      }
+      throw error;
+    }
+  };
+}
+
+/** 产出列表（端点 19，Phase 3 批 1）：全部行、编号倒序、不含定义正文与投递配置；只读。 */
+async function handleOutputList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  void request;
+  return sendData(reply, serviceOf(context).listOutputs());
+}
+
+/** 产出详情（端点 20）：带定义、投递配置、渠道名称与最近生成物；写操作一律经提案。 */
+async function handleOutputGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const id = idOf(request);
+  if (!Number.isInteger(id) || id < 1 || String(id) !== request.params?.id) {
+    throw createApiError(422, 'validation_failed', '产出编号必须是正整数');
+  }
+  const detail = serviceOf(context).getOutput(id);
+  if (!detail) throw createApiError(404, 'not_found', '产出不存在');
   return sendData(reply, detail);
 }
 
@@ -257,11 +327,22 @@ const triggerSurface = (handler: OperationLike['handler']): OperationLike => ({
   handler,
   config: { ai: false, aiReason: AI_WORKBENCH_REASONS.trigger },
 });
+/** 产出只读端点（Phase 3 批 1）：专属不暴露理由（正文、指标配置与投递配置），与契约 registry 同值。 */
+const outputSurface = (handler: OperationLike['handler']): OperationLike => ({
+  handler,
+  config: { ai: false, aiReason: AI_WORKBENCH_REASONS.output },
+});
 
 const AI_WORKBENCH_OPERATIONS: Record<string, OperationLike> = {
   aiWorkbenchCapabilities: surface(handleCapabilities),
   aiWorkbenchTriggerList: triggerSurface(handleTriggerList),
   aiWorkbenchTriggerGet: triggerSurface(handleTriggerGet),
+  aiWorkbenchOutputList: outputSurface(handleOutputList),
+  aiWorkbenchOutputGet: outputSurface(handleOutputGet),
+  aiWorkbenchOutputReadings: {
+    handler: handleOutputReadings,
+    config: { ai: false, aiReason: AI_WORKBENCH_REASONS.outputReadings },
+  },
   aiWorkbenchConversationCreate: surface(handleConversationCreate),
   aiWorkbenchConversationList: surface(handleConversationList),
   aiWorkbenchConversationGet: surface(handleConversationGet),
@@ -282,7 +363,29 @@ const AI_WORKBENCH_OPERATIONS: Record<string, OperationLike> = {
     config: { ai: false, aiReason: AI_WORKBENCH_REASONS.stop, rateLimit: RATE_STOP },
   },
   ...proposalOperations(),
+  ...forensicsOperations(),
 };
+
+/** 取证 / 诊断只读操作表（config.ai 与契约 registry 声明逐字段一致，等价性测试锁定）。 */
+function forensicsOperations(): Record<string, OperationLike> {
+  const operations: Record<string, OperationLike> = {};
+  for (const tool of FORENSICS_TOOL_NAMES) {
+    const operation = TOOL_OPERATIONS[tool as ToolName];
+    operations[operation.operationId] = {
+      handler: forensicsHandler(tool),
+      config: {
+        ai: {
+          tool,
+          description: TOOL_DESCRIPTIONS[tool as ToolName],
+          risk: 'read' as const,
+          inputSchema: TOOL_INPUT_SCHEMAS[tool as ToolName],
+        },
+        aiReason: FORENSIC_AI_REASON,
+      },
+    };
+  }
+  return operations;
+}
 
 function operationsFor(context: RouteContext) {
   // 提案写端点（approve/reject/cancel/能力覆盖）的 handler 期望 context.actorOf
@@ -306,7 +409,13 @@ function operationsFor(context: RouteContext) {
 export function registerAiWorkbenchRoutes(app: RouteApp, context: RouteContext) {
   registerContractRoutes(
     app,
-    [...AI_WORKBENCH_ROUTES, ...AI_WORKBENCH_PROPOSAL_ROUTES, ...AI_WORKBENCH_TRIGGER_ROUTES],
+    [
+      ...AI_WORKBENCH_ROUTES,
+      ...AI_WORKBENCH_PROPOSAL_ROUTES,
+      ...AI_WORKBENCH_TRIGGER_ROUTES,
+      ...AI_WORKBENCH_OUTPUT_ROUTES,
+      ...AI_WORKBENCH_FORENSIC_ROUTES,
+    ],
     operationsFor(context),
   );
   // 配置读写 / 连通测试 / 角色名单（批次 4；同一 routeContext，服务 seam 见

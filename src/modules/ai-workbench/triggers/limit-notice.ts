@@ -86,7 +86,13 @@ export function clearSuppressActiveForTest(): void {
 }
 
 export type LimitNoticeReason =
-  'daily_limit' | 'per_trigger_daily_limit' | 'proposal_quota' | 'notify_queue_full';
+  | 'daily_limit'
+  | 'per_trigger_daily_limit'
+  | 'proposal_quota'
+  | 'notify_queue_full'
+  // Phase 3 批 2：产出限额提醒（复用触发器提醒机制与动作名，原因以 output_ 前缀区分）。
+  | 'output_per_daily_limit'
+  | 'output_global_daily_limit';
 
 /** 提醒去重键冷却（与 scheduler warnOnce 同款 1 小时；模块内独立表防相互挤兑）。 */
 const noticeOnceKeys = new Map<string, number>();

@@ -6,6 +6,7 @@ import * as React from 'react';
 import { Lock } from 'lucide-react';
 import { StatusChip } from '@/components/common/status-chip';
 import { Button } from '@/components/ui/button';
+import { ProposalFoldText } from './proposal-fold-text';
 import { proposalTone, isIrrecoverable, type ProposalView } from './workbench-model';
 
 export interface ProposalCardProps {
@@ -72,7 +73,14 @@ export function ProposalContent({ proposal }: { proposal: ProposalView }): React
           }
         >
           <span className="mr-1 text-code-gutter">{line.marker}</span>
-          <span className="break-all">{line.text}</span>
+          {line.fold !== undefined ? (
+            <div>
+              <span className="break-all">{line.text}</span>
+              <ProposalFoldText text={line.fold} />
+            </div>
+          ) : (
+            <span className="break-all">{line.text}</span>
+          )}
         </div>
       ))}
       {lines.length > 8 ? (
@@ -85,10 +93,42 @@ export function ProposalContent({ proposal }: { proposal: ProposalView }): React
 interface ContentLine {
   marker: string;
   text: string;
+  /** 多行或超 200 码点的字符串值：可折叠纯文本块（text 为 `键:` 前缀）。 */
+  fold?: string;
   tone: 'add' | 'remove' | 'plain';
 }
 
-/** 自由结构 → 行列表（值一律文本节点；嵌套序列化截断，02-ui §6.7）。 */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 二级展平仅限 payload.body.definition / payload.body.delivery 的非数组普通对象。 */
+const FLATTEN_BODY_KEYS = new Set(['definition', 'delivery']);
+
+function pushValueLine(lines: ContentLine[], key: string, value: unknown): void {
+  if (typeof value === 'string' && (value.includes('\n') || Array.from(value).length > 200)) {
+    lines.push({ marker: '', text: `${key}:`, fold: value, tone: 'plain' });
+    return;
+  }
+  lines.push({ marker: '', text: `${key}: ${scalar(value)}`, tone: 'plain' });
+}
+
+/** 一级对象展平：definition / delivery 非数组普通对象再展一层（点号键，Phase 3 批 3）。 */
+function objectLines(source: Record<string, unknown>): ContentLine[] {
+  const lines: ContentLine[] = [];
+  for (const [key, value] of Object.entries(source)) {
+    if (FLATTEN_BODY_KEYS.has(key) && isPlainObject(value)) {
+      for (const [nestedKey, nestedValue] of Object.entries(value)) {
+        pushValueLine(lines, `${key}.${nestedKey}`, nestedValue);
+      }
+      continue;
+    }
+    pushValueLine(lines, key, value);
+  }
+  return lines;
+}
+
+/** 自由结构 → 行列表（值一律文本节点；嵌套序列化截断，02-ui §6.7 / §4.7）。 */
 function contentLines(proposal: ProposalView): ContentLine[] {
   const lines: ContentLine[] = [];
   const diff = proposal.diff as Record<string, unknown> | null;
@@ -98,14 +138,12 @@ function contentLines(proposal: ProposalView): ContentLine[] {
   }
   if (diff !== null && typeof diff === 'object') {
     for (const [key, value] of Object.entries(diff)) {
-      if (
-        typeof value === 'object' &&
-        value !== null &&
-        'before' in (value as Record<string, unknown>)
-      ) {
-        const pair = value as Record<string, unknown>;
-        lines.push({ marker: '−', text: `${key}: ${scalar(pair.before)}`, tone: 'remove' });
-        lines.push({ marker: '+', text: `${key}: ${scalar(pair.after)}`, tone: 'add' });
+      if (isPlainObject(value) && 'before' in value) {
+        lines.push({ marker: '−', text: `${key}: ${scalar(value.before)}`, tone: 'remove' });
+        lines.push({ marker: '+', text: `${key}: ${scalar(value.after)}`, tone: 'add' });
+      } else if (key === 'willCreate' && isPlainObject(value)) {
+        // create 类 diff（含 create_output 复盘正文）：展平为点号键并折叠多行字符串。
+        lines.push(...objectLines(value));
       } else {
         lines.push({ marker: '', text: `${key}: ${scalar(value)}`, tone: 'plain' });
       }
@@ -115,10 +153,8 @@ function contentLines(proposal: ProposalView): ContentLine[] {
   const payload = proposal.payload as Record<string, unknown> | null;
   if (payload !== null && typeof payload === 'object') {
     for (const [key, value] of Object.entries(payload)) {
-      if (key === 'body' && typeof value === 'object' && value !== null) {
-        for (const [bodyKey, bodyValue] of Object.entries(value as Record<string, unknown>)) {
-          lines.push({ marker: '', text: `${bodyKey}: ${scalar(bodyValue)}`, tone: 'plain' });
-        }
+      if (key === 'body' && isPlainObject(value)) {
+        lines.push(...objectLines(value));
         continue;
       }
       lines.push({ marker: '', text: `${key}: ${scalar(value)}`, tone: 'plain' });

@@ -411,15 +411,17 @@ test('迁移 019：文件卫生——注释口径齐全、无 IF NOT EXISTS / CA
     .readdirSync(dir)
     .filter((name) => name.endsWith('.sql'))
     .sort();
-  assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数（021 已入基线）');
-  // 批次 3 翻转（原意图：末位 020；新断言：末位 021 值班总结预设列 + 部分唯一索引）。
-  assert.equal(files.at(-1), '021_ai_trigger_digest_preset.sql');
+  assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数（022 已入基线）');
+  // Phase 3 批 1 翻转（原意图：末位 021；新断言：末位 022 产出表）。
+  assert.equal(files.at(-1), '022_ai_workbench_outputs.sql');
   for (const name of [
     '016_ai_workbench_capabilities.sql',
     '017_ai_workbench_runtime.sql',
     '018_ai_workbench_proposals_knowledge.sql',
     '019_ai_workbench_triggers.sql',
     '020_ai_trigger_delivery_records.sql',
+    '021_ai_trigger_digest_preset.sql',
+    '022_ai_workbench_outputs.sql',
   ]) {
     const status = fs.statSync(path.join(dir, name));
     assert.ok(status.isFile(), `${name} 存在且未被改动（checksum 由迁移记录校验）`);

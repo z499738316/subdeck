@@ -22,7 +22,8 @@
       "018",
       "019",
       "020",
-      "021"
+      "021",
+      "022"
     ],
     "files": [
       "001_baseline_3_0.sql",
@@ -45,13 +46,14 @@
       "018_ai_workbench_proposals_knowledge.sql",
       "019_ai_workbench_triggers.sql",
       "020_ai_trigger_delivery_records.sql",
-      "021_ai_trigger_digest_preset.sql"
+      "021_ai_trigger_digest_preset.sql",
+      "022_ai_workbench_outputs.sql"
     ],
-    "count": 21,
-    "latest": "021"
+    "count": 22,
+    "latest": "022"
   },
   "tables": {
-    "fullChainCount": 70,
+    "fullChainCount": 71,
     "fullChain": [
       "access_logs",
       "aggregate_access_keys",
@@ -68,6 +70,7 @@
       "ai_workbench_conversations",
       "ai_workbench_knowledge_chunks",
       "ai_workbench_messages",
+      "ai_workbench_outputs",
       "ai_workbench_proposals",
       "ai_workbench_run_events",
       "ai_workbench_runs",
@@ -145,7 +148,8 @@
       "018": 68,
       "019": 69,
       "020": 70,
-      "021": 70
+      "021": 70,
+      "022": 71
     },
     "columns": {
       "access_logs": 23,
@@ -163,6 +167,7 @@
       "ai_workbench_conversations": 7,
       "ai_workbench_knowledge_chunks": 9,
       "ai_workbench_messages": 9,
+      "ai_workbench_outputs": 12,
       "ai_workbench_proposals": 36,
       "ai_workbench_run_events": 6,
       "ai_workbench_runs": 27,
@@ -221,9 +226,9 @@
     }
   },
   "routes": {
-    "apiRoutes": 250,
-    "openapiOperations": 250,
-    "openapiPaths": 196,
+    "apiRoutes": 260,
+    "openapiOperations": 260,
+    "openapiPaths": 206,
     "subsets": {
       "b3b": {
         "operations": 70,
@@ -253,6 +258,13 @@
       "DELETE /api/v1/subscriptions/{id}",
       "GET /api/v1/aggregates",
       "GET /api/v1/aggregates/{id}",
+      "GET /api/v1/ai-workbench/forensics/access-errors",
+      "GET /api/v1/ai-workbench/forensics/ai-failures",
+      "GET /api/v1/ai-workbench/forensics/diagnose",
+      "GET /api/v1/ai-workbench/forensics/mcp-checks",
+      "GET /api/v1/ai-workbench/forensics/object-history",
+      "GET /api/v1/ai-workbench/forensics/status-event",
+      "GET /api/v1/ai-workbench/forensics/subscription-checks",
       "GET /api/v1/ai-workbench/knowledge/search",
       "GET /api/v1/ai/usage",
       "GET /api/v1/check-runs",
@@ -284,16 +296,21 @@
     ],
     "aiNonRouteCapabilityTools": [
       "create_digest_trigger",
+      "create_output",
       "create_trigger",
+      "delete_output",
       "delete_trigger",
+      "list_outputs",
       "list_triggers",
+      "toggle_output",
       "toggle_trigger",
+      "update_output",
       "update_trigger"
     ]
   },
   "dirs": {
     "e2e": {
-      "ts": 84,
+      "ts": 87,
       "topTs": 5,
       "js": 0
     },
@@ -308,13 +325,13 @@
       "js": 0
     },
     "e2e/flows": {
-      "ts": 6,
-      "topTs": 6,
+      "ts": 7,
+      "topTs": 7,
       "js": 0
     },
     "e2e/helpers": {
-      "ts": 4,
-      "topTs": 4,
+      "ts": 6,
+      "topTs": 6,
       "js": 0
     },
     "e2e/layout": {
@@ -393,7 +410,7 @@
       "js": 0
     },
     "src": {
-      "ts": 1001,
+      "ts": 1047,
       "topTs": 0,
       "js": 0
     },
@@ -408,18 +425,18 @@
       "js": 0
     },
     "src/http": {
-      "ts": 130,
+      "ts": 133,
       "topTs": 0,
       "js": 0
     },
     "src/http/fastify": {
-      "ts": 130,
+      "ts": 133,
       "topTs": 22,
       "js": 0
     },
     "src/http/fastify/contracts": {
-      "ts": 58,
-      "topTs": 58,
+      "ts": 61,
+      "topTs": 61,
       "js": 0
     },
     "src/http/fastify/routes": {
@@ -433,7 +450,7 @@
       "js": 0
     },
     "src/modules": {
-      "ts": 744,
+      "ts": 787,
       "topTs": 0,
       "js": 0
     },
@@ -523,7 +540,7 @@
       "js": 0
     },
     "src/modules/ai-workbench": {
-      "ts": 94,
+      "ts": 137,
       "topTs": 9,
       "js": 0
     },
@@ -532,9 +549,19 @@
       "topTs": 1,
       "js": 0
     },
+    "src/modules/ai-workbench/forensics": {
+      "ts": 15,
+      "topTs": 15,
+      "js": 0
+    },
     "src/modules/ai-workbench/knowledge": {
       "ts": 2,
       "topTs": 2,
+      "js": 0
+    },
+    "src/modules/ai-workbench/outputs": {
+      "ts": 27,
+      "topTs": 27,
       "js": 0
     },
     "src/modules/ai-workbench/proposals": {
@@ -548,8 +575,8 @@
       "js": 0
     },
     "src/modules/ai-workbench/tools": {
-      "ts": 17,
-      "topTs": 17,
+      "ts": 18,
+      "topTs": 18,
       "js": 0
     },
     "src/modules/ai-workbench/triggers": {
@@ -1028,8 +1055,8 @@
       "js": 0
     },
     "test": {
-      "ts": 581,
-      "topTs": 525,
+      "ts": 590,
+      "topTs": 534,
       "js": 0
     },
     "test/fixtures": {
@@ -1058,7 +1085,7 @@
       "js": 0
     },
     "web/src": {
-      "ts": 445,
+      "ts": 451,
       "topTs": 2,
       "js": 0
     },
@@ -1103,7 +1130,7 @@
       "js": 0
     },
     "web/src/pages": {
-      "ts": 337,
+      "ts": 343,
       "topTs": 0,
       "js": 0
     },
@@ -1118,8 +1145,8 @@
       "js": 0
     },
     "web/src/pages/ai-workbench": {
-      "ts": 17,
-      "topTs": 17,
+      "ts": 23,
+      "topTs": 23,
       "js": 0
     },
     "web/src/pages/login": {
@@ -1285,8 +1312,8 @@
   },
   "counts": {
     "gateDevSteps": 15,
-    "testTestFiles": 525,
-    "testTopTsFiles": 525,
+    "testTestFiles": 534,
+    "testTopTsFiles": 534,
     "testHelpersTs": 52,
     "testFixturesTs": 4
   },
@@ -1299,7 +1326,7 @@
       "g": 3,
       "h": 2,
       "l": 11,
-      "m": 40,
+      "m": 41,
       "n": 15,
       "o": 9,
       "p": 68,
@@ -1310,7 +1337,7 @@
       "v": 13,
       "w": 14
     },
-    "migrated": 522,
+    "migrated": 531,
     "bPrefix": 46
   }
 }

@@ -72,7 +72,15 @@ const REFERENCE_TYPES = [
   'status_event',
   // 触发器（批次 3，R4 / AC-02-4）：「在对话中修改」预填引用；按数字查存在性。
   'trigger',
+  // Phase 3 批 2：主机与 MCP 服务器引用（深链上下文后端参数；仅接受数字编号）。
+  'host',
+  'mcp_server',
+  // Phase 3 批 3：产出引用（抽屉「在对话中修改」/ 启停预填；仅数字编号，只带类型与编号）。
+  'output',
 ] as const;
+
+/** 仅数字编号的引用类型（主机 / MCP 服务器 / 产出；slug 形态不进入运行输入与提示）。 */
+const NUMERIC_ONLY_REFERENCE_TYPES: readonly string[] = ['host', 'mcp_server', 'output'];
 
 interface ReferenceLookupDeps {
   findAggregateById?: (id: number) => { id: unknown } | null | undefined;
@@ -109,6 +117,20 @@ function referenceExists(
           numeric !== null &&
           db.prepare('SELECT 1 FROM ai_workbench_triggers WHERE id = ?').get(numeric),
         );
+      case 'host':
+        return Boolean(
+          numeric !== null && db.prepare('SELECT 1 FROM hosts WHERE id = ?').get(numeric),
+        );
+      case 'mcp_server':
+        return Boolean(
+          numeric !== null && db.prepare('SELECT 1 FROM mcp_servers WHERE id = ?').get(numeric),
+        );
+      case 'output':
+        // Phase 3 批 3：按数字查产出行存在性（不读取标题 / 定义 / 正文 / 投递配置）。
+        return Boolean(
+          numeric !== null &&
+          db.prepare('SELECT 1 FROM ai_workbench_outputs WHERE id = ?').get(numeric),
+        );
       default:
         return false;
     }
@@ -127,6 +149,9 @@ export function validateReferences(
   for (const ref of references.slice(0, 5)) {
     if (!(REFERENCE_TYPES as readonly string[]).includes(ref.type)) return 'invalid_reference';
     if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(ref.id)) return 'invalid_reference';
+    if (NUMERIC_ONLY_REFERENCE_TYPES.includes(ref.type) && !/^[1-9][0-9]{0,11}$/.test(ref.id)) {
+      return 'invalid_reference';
+    }
     if (!referenceExists(db, ref.type, ref.id, deps)) return 'invalid_reference';
   }
   return null;

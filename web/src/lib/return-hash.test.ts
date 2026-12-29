@@ -46,3 +46,40 @@ describe('return-hash 敏感参数清理', () => {
     expect(readReturnHash()).toBe('#/aggregates/1');
   });
 });
+
+// Phase 3 批 3：白名单四键 → 五键（+ output，追加在既有四键之后）。
+describe('return-hash 工作台深链五键（Phase 3 批 3）', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it('output 保留，其余 query 与 fragment 剥离；非法值剔除', () => {
+    saveReturnHash('#/ai?output=5&foo=bar#frag');
+    expect(readReturnHash()).toBe('#/ai?output=5');
+    const stored = sessionStorage.getItem('subdeck:return-hash') ?? '';
+    expect(stored).not.toContain('foo');
+    expect(stored).not.toContain('frag');
+    saveReturnHash('#/ai?output=abc');
+    expect(readReturnHash()).toBe('#/ai');
+    saveReturnHash('#/ai?output=0');
+    expect(readReturnHash()).toBe('#/ai');
+    saveReturnHash('#/ai?output=1e3');
+    expect(readReturnHash()).toBe('#/ai');
+  });
+
+  it('五键序列化顺序固定：conversation / run / trigger / proposal / output', () => {
+    saveReturnHash('#/ai?output=9&trigger=1&proposal=2&run=3&conversation=4');
+    expect(readReturnHash()).toBe('#/ai?conversation=4&run=3&trigger=1&proposal=2&output=9');
+  });
+
+  it('会话存储不含 token 与标题', () => {
+    const title = encodeURIComponent('周度 AI 费用报告');
+    saveReturnHash(`#/ai?output=5&token=secret&title=${title}#frag`);
+    const stored = sessionStorage.getItem('subdeck:return-hash') ?? '';
+    expect(stored).toBe('#/ai?output=5');
+    expect(stored).not.toContain('secret');
+    expect(stored).not.toContain('token');
+    expect(stored).not.toContain('title');
+    expect(stored).not.toContain(title);
+  });
+});

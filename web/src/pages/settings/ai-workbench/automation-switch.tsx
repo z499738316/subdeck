@@ -52,8 +52,8 @@ export function AutomationSwitchRow({
           </label>
           <p role="status" className="mt-0.5 text-hint text-dim">
             {enabled
-              ? '开启：下一评估周期（30 秒内）生效；在途运行跑完后照常投递'
-              : '关闭：启用中的触发器不会到点运行，事件也不会触发'}
+              ? '开启：下一评估周期（30 秒内）生效；在途运行跑完后照常投递；报表与复盘草稿按各自条件生成。看板读数不受此开关影响'
+              : '关闭：启用中的触发器不会到点运行，事件也不会触发；报表不会生成和投递，复盘草稿也不会生成'}
           </p>
         </div>
         <Switch

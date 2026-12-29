@@ -25,6 +25,9 @@ export interface WorkbenchDrawersProps {
   /** 批次 3：触发器段回调透传（抽屉内工作台栏 → 详情抽屉 / 预填）。 */
   onOpenDetail(trigger: unknown, entry?: HTMLElement | null): void;
   onPrefill(request: unknown): void;
+  /** Phase 3 批 3：产出段回调透传（抽屉内工作台栏 → 产出详情 / 预填）。 */
+  onOpenOutput(output: unknown, entry?: HTMLElement | null): void;
+  onOutputPrefill(request: unknown): void;
   /** M-7（N1 闭环）：trigger 来源运行没有会话时间线——定位改走运行视图抽屉。 */
   onLocateTriggerRun(runId: number): void;
   /** M-7：判定运行行是否 trigger 来源（页面层查详情缓存）。 */
@@ -101,6 +104,35 @@ function HistoryDrawerSection({
   );
 }
 
+/** 工作台栏抽屉（<1200 的内容抽屉：触发器段 + 产出段）。 */
+function RailDrawer({
+  drawers,
+  onOpenDetail,
+  onPrefill,
+  onOpenOutput,
+  onOutputPrefill,
+}: Pick<
+  WorkbenchDrawersProps,
+  'drawers' | 'onOpenDetail' | 'onPrefill' | 'onOpenOutput' | 'onOutputPrefill'
+>): React.ReactElement {
+  return (
+    <SideDrawer
+      open={drawers.railOpen}
+      onOpenChange={drawers.setRailOpen}
+      title="工作台"
+      returnFocusRef={drawers.railButtonRef}
+    >
+      <WorkbenchRail
+        variant="drawer-content"
+        onOpenDetail={onOpenDetail}
+        onPrefill={onPrefill}
+        onOpenOutput={onOpenOutput}
+        onOutputPrefill={onOutputPrefill}
+      />
+    </SideDrawer>
+  );
+}
+
 export function WorkbenchDrawers({
   drawers,
   pending,
@@ -112,19 +144,20 @@ export function WorkbenchDrawers({
   setHighlightRunId,
   onOpenDetail,
   onPrefill,
+  onOpenOutput,
+  onOutputPrefill,
   onLocateTriggerRun,
   isTriggerRun,
 }: WorkbenchDrawersProps): React.ReactElement {
   return (
     <>
-      <SideDrawer
-        open={drawers.railOpen}
-        onOpenChange={drawers.setRailOpen}
-        title="工作台"
-        returnFocusRef={drawers.railButtonRef}
-      >
-        <WorkbenchRail variant="drawer-content" onOpenDetail={onOpenDetail} onPrefill={onPrefill} />
-      </SideDrawer>
+      <RailDrawer
+        drawers={drawers}
+        onOpenDetail={onOpenDetail}
+        onPrefill={onPrefill}
+        onOpenOutput={onOpenOutput}
+        onOutputPrefill={onOutputPrefill}
+      />
       <HistoryDrawerSection
         drawers={drawers}
         pending={pending}

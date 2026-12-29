@@ -142,6 +142,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
           'ai_workbench_knowledge_chunks',
           'ai_workbench_triggers', // 019
           'ai_trigger_delivery_records', // 020
+          'ai_workbench_outputs', // 022
         ].includes(name),
     ),
     oldTables,

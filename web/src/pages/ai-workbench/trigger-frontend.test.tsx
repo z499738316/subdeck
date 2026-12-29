@@ -6,11 +6,12 @@
  * - use-composer-draft 前缀族（同前缀不重复 / 换前缀替换 / 追加）与引用白名单 trigger。
  */
 import * as React from 'react';
-import { describe, expect, it } from 'vitest';
-import { act, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { useWorkbenchUrlProbe } from './use-workbench-url.test-helper';
 import { applyPrefill, useComposerDraft } from './use-composer-draft';
+import { useTriggerPrefillBridge } from './use-trigger-views';
 import { deliverySummaryText, formatRunTime, nextFireText, targetRoute } from './workbench-model';
 
 const NOW = new Date('2026-12-28T10:00:00').getTime();
@@ -110,5 +111,206 @@ describe('useComposerDraft 引用白名单', () => {
     });
     expect(harness.result.current.reference?.type).toBe('trigger');
     expect(harness.result.current.reference?.id).toBe('9');
+  });
+});
+
+describe('targetRoute output 映射与原型键防御（Phase 3 批 3）', () => {
+  it('output 数字主键 → 深链；null / abc 回退 /ai', () => {
+    expect(targetRoute('output', '7')).toBe('#/ai?output=7');
+    expect(targetRoute('output', null)).toBe('#/ai');
+    expect(targetRoute('output', 'abc')).toBe('#/ai');
+  });
+
+  it('原型键与未知类型返回 null 且不抛错；既有映射不变', () => {
+    for (const key of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf']) {
+      expect(() => targetRoute(key, '7')).not.toThrow();
+      expect(targetRoute(key, '7')).toBeNull();
+    }
+    expect(targetRoute('proposal', '7')).toBeNull();
+    expect(targetRoute('unknown', '1')).toBeNull();
+    expect(targetRoute('resource', '5')).toBe('#/r/5');
+    expect(targetRoute('resource', 'abc')).toBe('#/rules');
+    expect(targetRoute('aggregate', '1')).toBe('#/aggregates');
+    expect(targetRoute('subscription', '6')).toBe('#/subscriptions/6');
+    expect(targetRoute('monitor', '1')).toBe('#/monitor');
+    expect(targetRoute('trigger', '7')).toBe('#/ai?trigger=7');
+    expect(targetRoute('trigger', null)).toBe('#/ai');
+  });
+});
+
+function renderUrlProbe(initialEntry: string) {
+  return renderHook(() => useWorkbenchUrlProbe(), {
+    wrapper: ({ children }) => (
+      <MemoryRouter initialEntries={[initialEntry]}>{children as React.ReactNode}</MemoryRouter>
+    ),
+  });
+}
+
+describe('深链 output 参数解析（Phase 3 批 3）', () => {
+  it.each([
+    ['?output=7', 7],
+    ['?output=abc', null],
+    ['?output=0', null],
+    ['?output=1e3', null],
+  ])('%s → %s', (query, expected) => {
+    const harness = renderUrlProbe(`/ai${query}`);
+    expect(harness.result.current.outputId).toBe(expected);
+  });
+
+  it('output 与 trigger 同时解析；开/清 output 不影响 trigger', async () => {
+    const harness = renderUrlProbe('/ai?output=7&trigger=3');
+    expect(harness.result.current.outputId).toBe(7);
+    expect(harness.result.current.triggerId).toBe(3);
+    act(() => harness.result.current.openOutput(null));
+    await waitFor(() => expect(harness.result.current.outputId).toBeNull());
+    expect(harness.result.current.triggerId).toBe(3);
+    act(() => harness.result.current.openOutput(9));
+    await waitFor(() => expect(harness.result.current.outputId).toBe(9));
+    expect(harness.result.current.triggerId).toBe(3);
+  });
+});
+
+describe('applyPrefill 产出前缀族四条（Phase 3 批 3）', () => {
+  const prefixes = ['新建产出：', '停用产出「x」：', '启用产出「x」：', '修改产出「x」：'];
+
+  it('同前缀不重复', () => {
+    for (const prefix of prefixes) {
+      expect(applyPrefill(`${prefix}正文`, prefix)).toBe(`${prefix}正文`);
+    }
+  });
+
+  it('与触发器前缀互相替换', () => {
+    expect(applyPrefill('新建触发器：说明', '新建产出：')).toBe('新建产出：说明');
+    expect(applyPrefill('新建产出：说明', '新建触发器：')).toBe('新建触发器：说明');
+    expect(applyPrefill('停用触发器「x」：旧', '停用产出「x」：')).toBe('停用产出「x」：旧');
+    expect(applyPrefill('修改产出「x」：旧', '启用触发器「x」：')).toBe('启用触发器「x」：旧');
+  });
+
+  it('与提案前缀替换、产出前缀互相替换、其他内容前置追加', () => {
+    expect(applyPrefill('修改提案 PB-000001：旧文', '修改产出「x」：')).toBe('修改产出「x」：旧文');
+    expect(applyPrefill('重新生成提案 PB-000002：旧文', '启用产出「x」：')).toBe(
+      '启用产出「x」：旧文',
+    );
+    expect(applyPrefill('停用产出「x」：旧', '启用产出「x」：')).toBe('启用产出「x」：旧');
+    expect(applyPrefill('修改产出「旧」：旧', '修改产出「新」：')).toBe('修改产出「新」：旧');
+    for (const prefix of prefixes) {
+      expect(applyPrefill('普通输入', prefix)).toBe(`${prefix}普通输入`);
+    }
+  });
+});
+
+describe('useComposerDraft output 引用', () => {
+  it('output 引用被接受并保留 label', () => {
+    const harness = renderHook(() => useComposerDraft(null));
+    act(() => {
+      harness.result.current.prefill({
+        prefix: '修改产出「z」：',
+        reference: { type: 'output', id: '9', label: '产出「z」' },
+      });
+    });
+    expect(harness.result.current.reference).toEqual({
+      type: 'output',
+      id: '9',
+      label: '产出「z」',
+    });
+  });
+});
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+function setupBridge() {
+  const order: string[] = [];
+  const composer = {
+    prefill: vi.fn((_request: unknown) => {
+      order.push('prefill');
+    }),
+  };
+  const textarea = document.createElement('textarea');
+  textarea.value = '已有文字';
+  document.body.appendChild(textarea);
+  const focusSpy = vi.spyOn(textarea, 'focus').mockImplementation(() => {
+    order.push('focus');
+  });
+  const inputRef = { current: textarea } as React.RefObject<HTMLTextAreaElement | null>;
+  const closeAll = vi.fn(() => {
+    order.push('closeAll');
+  });
+  const announce = vi.fn((text: string) => {
+    order.push(`announce:${text}`);
+  });
+  const rafSpy = vi
+    .spyOn(window, 'requestAnimationFrame')
+    .mockImplementation((callback: FrameRequestCallback) => {
+      callback(0);
+      return 0;
+    });
+  const rendered = renderHook(() =>
+    useTriggerPrefillBridge(composer, inputRef, closeAll, announce),
+  );
+  cleanups.push(() => {
+    rendered.unmount();
+    textarea.remove();
+    rafSpy.mockRestore();
+  });
+  return { order, composer, closeAll, announce, focusSpy };
+}
+
+describe('预填桥：先关抽屉再预填（S1，Phase 3 批 3）', () => {
+  it('合法事件：closeAll 在 prefill 之前、prefill 参数正确、announce 与 focus 被调用', () => {
+    const { order, composer, closeAll, announce, focusSpy } = setupBridge();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('subdeck:workbench-prefill', {
+          detail: {
+            prefix: '停用产出「z」：',
+            reference: { type: 'output', id: '7', label: '产出「z」' },
+            announce: '停用产出「z」：发送后生成提案',
+          },
+        }),
+      );
+    });
+    expect(closeAll).toHaveBeenCalledTimes(1);
+    expect(composer.prefill).toHaveBeenCalledTimes(1);
+    expect(composer.prefill).toHaveBeenCalledWith({
+      prefix: '停用产出「z」：',
+      reference: { type: 'output', id: '7', label: '产出「z」' },
+    });
+    expect(order.indexOf('closeAll')).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf('closeAll')).toBeLessThan(order.indexOf('prefill'));
+    expect(order.indexOf('prefill')).toBeLessThan(order.indexOf('focus'));
+    expect(announce).toHaveBeenCalledWith('停用产出「z」：发送后生成提案');
+    expect(focusSpy).toHaveBeenCalled();
+  });
+
+  it('非法 reference.id 或超长 prefix 被丢弃，closeAll 不调用', () => {
+    const { composer, closeAll, announce, focusSpy } = setupBridge();
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('subdeck:workbench-prefill', {
+          detail: {
+            prefix: '停用产出「z」：',
+            reference: { type: 'output', id: 'abc', label: '产出「z」' },
+            announce: '不应播报',
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new CustomEvent('subdeck:workbench-prefill', {
+          detail: {
+            prefix: `新建产出：${'x'.repeat(2000)}`,
+            reference: null,
+            announce: '不应播报',
+          },
+        }),
+      );
+    });
+    expect(closeAll).not.toHaveBeenCalled();
+    expect(composer.prefill).not.toHaveBeenCalled();
+    expect(announce).not.toHaveBeenCalled();
+    expect(focusSpy).not.toHaveBeenCalled();
   });
 });

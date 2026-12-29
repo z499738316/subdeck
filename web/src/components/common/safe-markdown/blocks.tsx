@@ -8,11 +8,11 @@ import { parseInline, type NodeBudget } from './inline';
 import { consumeTable } from './table';
 
 /** 输入长度上限（M-R7）：超限整段降级为纯文本段落。 */
-const MAX_INPUT_CHARS = 20_000;
+export const MAX_INPUT_CHARS = 20_000;
 /** 列表嵌套深度上限。 */
 const MAX_LIST_DEPTH = 4;
-/** 单行长度上限：超长行按纯文本截断保护。 */
-const MAX_LINE_CHARS = 4_000;
+/** 单行长度上限：超长行按纯文本截断保护（导出/正文组件预检同口径）。 */
+export const MAX_LINE_CHARS = 4_000;
 /**
  * 显式节点数上限（M-R7 返工）：块元素 + 行内节点合计超限即整段降级为纯文本段落，
  * 不再只靠 20k 输入长度的隐式上界（密集行内语法的文本可在 20k 内产出约 1 万节点）。
@@ -196,11 +196,25 @@ function consumeParagraph(
   };
 }
 
-/** 块级解析：逐行状态机（M-R10），产出白名单元素。 */
-export function renderMarkdownBlocks(content: string): React.ReactElement[] {
+/** 块级解析结果：blocks 为白名单元素；degraded 表示整段因超限降级为纯文本（同一实现信号）。 */
+export interface MarkdownRenderResult {
+  blocks: React.ReactElement[];
+  degraded: boolean;
+}
+
+function overflowParagraph(content: string): React.ReactElement {
+  return (
+    <p key="overflow" className="whitespace-pre-wrap break-words">
+      {content}
+    </p>
+  );
+}
+
+/** 块级解析：逐行状态机（M-R10），产出白名单元素并报告是否降级（M-R7）。 */
+export function renderMarkdownResult(content: string): MarkdownRenderResult {
   if (content.length > MAX_INPUT_CHARS) {
     // 超限整段降级纯文本（M-R7）。
-    return [<p key="overflow">{content}</p>];
+    return { blocks: [overflowParagraph(content)], degraded: true };
   }
   const lines = splitLines(content);
   const blocks: React.ReactElement[] = [];
@@ -225,8 +239,13 @@ export function renderMarkdownBlocks(content: string): React.ReactElement[] {
     seq += 1;
     if (budget.nodes > MAX_RENDER_NODES) {
       // 显式节点数超限：整段降级为纯文本段落（M-R7 返工：有界，不渲染上千节点）。
-      return [<p key="overflow">{content}</p>];
+      return { blocks: [overflowParagraph(content)], degraded: true };
     }
   }
-  return blocks;
+  return { blocks, degraded: false };
+}
+
+/** 块级解析：逐行状态机（M-R10），产出白名单元素（兼容出口，行为不变）。 */
+export function renderMarkdownBlocks(content: string): React.ReactElement[] {
+  return renderMarkdownResult(content).blocks;
 }

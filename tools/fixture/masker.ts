@@ -66,6 +66,7 @@ import {
   maskAiWorkbenchMessage,
   maskAiWorkbenchProposal,
   maskAiWorkbenchTrigger,
+  maskAiWorkbenchOutput,
   maskAiTriggerDeliveryRecord,
   maskAiWorkbenchRun,
   maskAiWorkbenchRunEvent,
@@ -125,6 +126,7 @@ interface MaskContext {
 export const MASKERS: Record<string, Masker> = {
   ai_workbench_triggers: maskAiWorkbenchTrigger,
   ai_trigger_delivery_records: maskAiTriggerDeliveryRecord,
+  ai_workbench_outputs: maskAiWorkbenchOutput,
   settings: maskSettings,
   app_meta: maskAppMeta,
   auth_sessions: maskAuthSession,

@@ -120,6 +120,12 @@ import {
   AI_WORKBENCH_TRIGGER_SCHEMAS,
   AI_WORKBENCH_TRIGGER_ROUTES,
 } from './ai-workbench-triggers-contracts.js';
+import {
+  AI_WORKBENCH_OUTPUT_SCHEMAS,
+  AI_WORKBENCH_OUTPUT_ROUTES,
+} from './ai-workbench-outputs-contracts.js';
+import { AI_WORKBENCH_FORENSIC_ROUTES } from './ai-workbench-forensics-contracts.js';
+import { AI_WORKBENCH_FORENSIC_SCHEMAS } from './ai-workbench-forensics-schemas.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -139,6 +145,8 @@ export const API_SCHEMAS = Object.freeze({
   ...BACKUP_AUTO_SCHEMAS,
   ...AI_WORKBENCH_SCHEMAS,
   ...AI_WORKBENCH_TRIGGER_SCHEMAS,
+  ...AI_WORKBENCH_OUTPUT_SCHEMAS,
+  ...AI_WORKBENCH_FORENSIC_SCHEMAS,
   ...AI_WORKBENCH_PROPOSAL_SCHEMAS,
   ...AI_WORKBENCH_CONFIG_SCHEMAS,
   AiWorkbenchCapabilityListResponse: AI_WORKBENCH_CAPABILITY_LIST_RESPONSE,
@@ -474,5 +482,7 @@ export const API_ROUTES = Object.freeze([
   ...AI_WORKBENCH_ROUTES,
   ...AI_WORKBENCH_PROPOSAL_ROUTES,
   ...AI_WORKBENCH_TRIGGER_ROUTES,
+  ...AI_WORKBENCH_OUTPUT_ROUTES,
+  ...AI_WORKBENCH_FORENSIC_ROUTES,
   ...AI_WORKBENCH_CONFIG_ROUTES,
 ]);

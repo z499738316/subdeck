@@ -117,6 +117,8 @@ export interface ExecOutcome {
   auditTargetId?: number | null;
   auditTargetName?: string;
   auditDetail?: Record<string, unknown>;
+  /** create 类执行成功后回写提案 target_id（如产出创建得到的新编号；不进入 exec_result）。 */
+  resolvedTargetId?: string | number | null;
 }
 
 /** 提案创建（写工具唯一入口；approve/reject/cancel 不在本文件——T11-01-1）。 */
@@ -289,6 +291,20 @@ function outcomeAttribution(outcome: ExecOutcome): {
   return { errorCode: undefined, failureKind: FAILURE_VALIDATION };
 }
 
+/** create 类执行成功后回写提案 target_id（仅当原 target_id 为空；不进入 exec_result）。 */
+function persistResolvedTarget(ctx: ChainContext, outcome: ExecOutcome): void {
+  if (!outcome.ok || ctx.row.target_id !== null) return;
+  const resolved = outcome.resolvedTargetId;
+  if (resolved === undefined || resolved === null) return;
+  try {
+    ctx.deps.db
+      .prepare('UPDATE ai_workbench_proposals SET target_id = ? WHERE id = ?')
+      .run(String(resolved), ctx.row.id);
+  } catch {
+    ctx.deps.warn('提案目标编号回写失败', { proposal: ctx.numberText });
+  }
+}
+
 /** ⑥ 回写执行结果（已脱敏）。 */
 function writeExecResult(
   ctx: ChainContext,
@@ -325,6 +341,12 @@ function writeExecResult(
   return true;
 }
 
+/** 预演失败文案：目标缺失保留固定文案「目标对象不存在」（产出域 AC-08-5 口径）；
+ * 其余预检统一固定类别，不把任意校验细节/入参回显进 exec_result。 */
+function dryRunFailureMessage(dry: { errors?: string[] }): string {
+  return (dry.errors ?? []).includes('目标对象不存在') ? '目标对象不存在' : '批准时预检未通过';
+}
+
 /** 执行链（审批端点专用；claim 已由调用方完成——本函数只处理 executing 态）。 */
 export async function executeApprovedProposal(
   deps: ProposalExecutorDeps,
@@ -352,7 +374,7 @@ export async function executeApprovedProposal(
     return finishFailure(ctx, {
       failureKind: FAILURE_VALIDATION,
       retryable: false,
-      message: '批准时预检未通过',
+      message: dryRunFailureMessage(dry),
     });
   }
   const check = domain.checkTarget(row.target_id, row.target_revision, row.target_fingerprint);
@@ -369,6 +391,7 @@ export async function executeApprovedProposal(
   const outcome = await runDomainExecute(ctx, domain, args);
   if ('failureKind' in outcome) return finishFailure(ctx, outcome);
   const attribution = outcomeAttribution(outcome);
+  persistResolvedTarget(ctx, outcome);
   // 域审计 = 业务生效后的补写记录（AC-11 序列：失败路径只有 ai.proposal.exec_failed，不写域审计）
   if (outcome.ok) writeDomainAudit(ctx, domain, outcome);
   writeExecResult(ctx, outcome, attribution.failureKind);

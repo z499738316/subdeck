@@ -92,6 +92,9 @@ function refreshAfterAction(
   }
   queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'proposals'] });
   queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'pending-count'] });
+  // Phase 3 批 3（02-ui §4.1 / §3.1）：提案操作成功后刷新产出段与触发器段查询。
+  queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'outputs'] });
+  queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'triggers'] });
 }
 
 /** 提交结果播报（按动作与终态）。 */

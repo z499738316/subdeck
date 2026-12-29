@@ -915,4 +915,18 @@ export const EXPECTED_COLUMNS: Record<string, string[]> = {
     'error_kind',
     'created_at',
   ],
+  ai_workbench_outputs: [
+    'id',
+    'type',
+    'title',
+    'definition',
+    'schedule',
+    'delivery',
+    'enabled',
+    'last_generated_at',
+    'content',
+    'created_by',
+    'created_at',
+    'updated_at',
+  ],
 };

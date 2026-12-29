@@ -7,7 +7,7 @@
 export const TOOL_NAME = 'fixture-snapshot';
 export const TOOL_VERSION = '1.7.0';
 export const TOOL_MARKER = 'subdeck-fixture-snapshot';
-export const MASKING_RULES_VERSION = '2026-12-27.1';
+export const MASKING_RULES_VERSION = '2026-12-28.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
 // 与迁移全链（001..018 重放）的业务表一一对应（排除 sqlite_*；schema_migrations
@@ -83,6 +83,7 @@ export const TABLE_NAMES = [
   'ai_workbench_knowledge_chunks',
   'ai_workbench_triggers',
   'ai_trigger_delivery_records',
+  'ai_workbench_outputs',
 ];
 
 // 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
@@ -510,6 +511,16 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
   },
   // 投递记录（Phase 2 批 2）：全标量（外键/枚举/计数/时间戳/固定错误类别短语），无敏感列。
   ai_trigger_delivery_records: {},
+  // 产出（Phase 3 批 1）：标题 / 计划 / 正文 / 创建者为口述派生文本 → M；definition /
+  // delivery 为结构化载体 → S（fail-closed 最小化）；类型 / 启停 / 最近生成时间 / 时间戳保留。
+  ai_workbench_outputs: {
+    title: 'M',
+    definition: 'S',
+    schedule: 'M',
+    delivery: 'S',
+    content: 'M',
+    created_by: 'M',
+  },
 };
 
 // 已知 JSON/OPML/结构化文本列：只有这些列（或值本身以 { / [ / <opml 开头）
@@ -564,6 +575,8 @@ export const STRUCTURED_COLUMNS = new Set([
   'ai_workbench_triggers.dedupe',
   'ai_workbench_proposals.origin',
   'ai_workbench_proposals.snapshot_json',
+  'ai_workbench_outputs.definition',
+  'ai_workbench_outputs.delivery',
 ]);
 
 // 整列都是公开枚举（状态/动作/类型）的列：等值扫描只做整值比对意义不大，

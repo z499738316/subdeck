@@ -41,7 +41,10 @@ function ProposalWithActions({
     kind: proposal.kind as 'create',
   } as unknown as Parameters<typeof ProposalActions>[0]['proposal'];
   // 02-ui §6.7：待审批内容区默认收起（经「查看改动与影响 / 查看内容」展开）；其余状态直接可见。
-  const [contentOpen, setContentOpen] = React.useState(proposal.status !== 'awaiting_approval');
+  // Phase 3 批 3（S4）：create 类待审批卡片默认展开（内容在批准前可见；两处各一行）。
+  const [contentOpen, setContentOpen] = React.useState(
+    proposal.status !== 'awaiting_approval' || proposal.kind === 'create',
+  );
   const actionProposal = {
     ...proposal,
     status: proposal.status,

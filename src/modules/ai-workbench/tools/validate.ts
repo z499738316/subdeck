@@ -13,10 +13,33 @@ type SchemaRecord = Record<string, unknown>;
 
 const FORBIDDEN_CHARS_PATTERN = /[/\\?#%]/;
 
-/** 是否含 C0 控制字符或 DEL（逐码点判断，不用正则字面量，规避 no-control-regex）。 */
+/** 是否含 C0 控制字符或 DEL（逐码点判断，不用正则字面量，规避 no-control-regex）。
+ * 本体口径保持不变：既有写工具 / 只读工具字符串校验统一调用本函数（N1：不改本函数体）。 */
 export function hasControlChars(value: string): boolean {
   for (const point of value) {
     const code = point.codePointAt(0) ?? 0;
+    if (code <= 31 || code === 127) return true;
+  }
+  return false;
+}
+
+/** N1（Phase 3 批 1）显式允许换行 LF 的字段路径清单（工具名 + 点分字段路径，恰两项）：
+ * 只有 `definition.markdown` 放行 LF（0x0a），其余 C0 / DEL 仍拒；其他任何字段路径、
+ * 任何其他工具（含既有 19 个写工具与全部只读工具）仍走 `hasControlChars` 原口径。 */
+export const ALLOW_LF_FIELD_PATHS: readonly string[] = Object.freeze([
+  'create_output:body.definition.markdown',
+  'update_output:body.definition.markdown',
+]);
+
+export function allowsLfAt(toolName: string, fieldPath: string): boolean {
+  return ALLOW_LF_FIELD_PATHS.includes(`${toolName}:${fieldPath}`);
+}
+
+/** 仅用于显式允许清单字段：放行 LF（0x0a），其余 C0 与 DEL 仍拒。 */
+export function hasControlCharsExceptLf(value: string): boolean {
+  for (const point of value) {
+    const code = point.codePointAt(0) ?? 0;
+    if (code === 0x0a) continue;
     if (code <= 31 || code === 127) return true;
   }
   return false;

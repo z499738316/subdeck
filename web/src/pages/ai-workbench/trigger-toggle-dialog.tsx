@@ -10,12 +10,15 @@ export interface TriggerToggleDialogProps {
   pending: { name: string; next: boolean };
   onCancel(): void;
   onConfirm(): void;
+  /** 可选 testid（默认 trigger-toggle-dialog；产出段复用同一弹窗传 output-toggle-dialog）。 */
+  testId?: string;
 }
 
 export function TriggerToggleDialog({
   pending,
   onCancel,
   onConfirm,
+  testId = 'trigger-toggle-dialog',
 }: TriggerToggleDialogProps): React.ReactElement {
   const action = pending.next ? '启用' : '停用';
   return (
@@ -28,7 +31,7 @@ export function TriggerToggleDialog({
       <AlertDialogPrimitive.Portal>
         <AlertDialogPrimitive.Overlay className="sd-dialog-overlay fixed inset-0 z-[var(--z-backdrop)] bg-overlay" />
         <AlertDialogPrimitive.Content
-          data-testid="trigger-toggle-dialog"
+          data-testid={testId}
           className="sd-dialog fixed left-1/2 top-1/2 z-[var(--z-dialog)] w-[min(420px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border-strong bg-surface-raised p-5 text-text shadow-modal"
         >
           <AlertDialogPrimitive.Title className="text-base font-semibold">

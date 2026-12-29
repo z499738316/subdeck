@@ -102,7 +102,8 @@ export function AutomationFields({
           单触发器日上限
         </label>
         <p className="mt-0.5 text-hint text-dim">
-          1–200 的整数，默认 10；达到后当天不再触发并提醒一次
+          1–200 的整数，默认
+          10；达到后当天不再触发并提醒一次。同一个数值也是单个产出每日生成次数的上限
         </p>
         {(error ?? serverError) ? (
           <p role="alert" className="mt-1 text-meta text-danger" data-testid="automation-error">

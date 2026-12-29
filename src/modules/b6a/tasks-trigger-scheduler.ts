@@ -7,6 +7,12 @@
 import type { PlatformDatabase } from '../../types/db.js';
 
 import { bootstrapLegacyTriggers } from '../ai-workbench/triggers/bootstrap.js';
+import { bootstrapLegacyOutputs } from '../ai-workbench/outputs/bootstrap.js';
+import {
+  evaluateOutputs,
+  evaluateOutputsForEvent,
+  type OutputEngineDeps,
+} from '../ai-workbench/outputs/engine.js';
 import { TriggerEventFeed, type TriggerEventItem } from '../ai-workbench/triggers/event-feed.js';
 import {
   setTriggerBeatClearer,
@@ -21,6 +27,7 @@ import {
 } from '../ai-workbench/triggers/scheduler.js';
 import { hasTriggerSlot, launchTriggerRun } from '../ai-workbench/triggers/launch.js';
 import {
+  outputDeliverSeam,
   triggerNotifySeam,
   triggerReadAiConfigSeam,
   triggerRunnerSeam,
@@ -62,6 +69,8 @@ export interface TriggerSchedulerContext {
   notify?: (input: TriggerNotifyInput) => void;
   /** 环境变量强制关（T-R-05：SUB_DECK_TRIGGER_SCHEDULER=0 → e2e / 夹具实例不自动外呼）。 */
   enabledByEnv?: boolean;
+  /** 产出摘要投递缝（组合根注入 deliverTriggerOnce；未注入则渠道记失败）。 */
+  deliverOutputToChannel?: OutputEngineDeps['deliverToChannel'];
   timer: (name: string, ms: number, run: () => void) => unknown;
 }
 
@@ -81,6 +90,11 @@ export function startTriggerScheduler(ctx: TriggerSchedulerContext): TriggerSche
   const disposal = bootstrapLegacyTriggers(ctx.db, ctx.clock, ctx.audit, ctx.warn);
   if (disposal.executed) {
     ctx.warn('触发器存量处置完成（全部停用待逐个启用）', { disabled: disposal.disabled });
+  }
+  // Phase 3 批 2（R2）：产出存量启用一次性处置（先于引擎评估与事件入口；环境变量关闭时仍执行）。
+  const outputDisposal = bootstrapLegacyOutputs(ctx.db, ctx.clock, ctx.audit, ctx.warn);
+  if (outputDisposal.executed) {
+    ctx.warn('产出存量处置完成（全部停用待逐个启用）', { disabled: outputDisposal.disabled });
   }
   // T-R-05：环境变量显式关闭时（e2e / 夹具实例）不注册定时器、不接事件馈线。
   if (ctx.enabledByEnv === false) {
@@ -130,12 +144,44 @@ function sharedDepsOf(
   };
 }
 
-/** 馈线回调：名额闸门 → evaluateEvent → 未触发原因告警。 */
+/** 产出引擎依赖（独立预算与名额；不占触发器运行名额与全局最小间隔）。 */
+function outputDepsOf(ctx: TriggerSchedulerContext, focusEventId?: number): OutputEngineDeps {
+  return {
+    db: ctx.db,
+    clock: ctx.clock,
+    warn: ctx.warn,
+    audit: ctx.audit,
+    deliverToChannel: ctx.deliverOutputToChannel,
+    enabledByEnv: ctx.enabledByEnv !== false,
+    convergenceDirty: () => Boolean(ctx.services?.aiWorkbench?.isConvergenceDirty?.()),
+    ...(focusEventId === undefined ? {} : { focusEventId }),
+  };
+}
+
+function statusEventIdOf(item: TriggerEventItem): number | null {
+  const raw = item.fields?.statusEventId;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : null;
+}
+
+/** 馈线回调：产出事件驱动（独立于触发器名额）→ 触发器名额闸门 → evaluateEvent。 */
 function feedOnEvent(
   ctx: TriggerSchedulerContext,
   item: TriggerEventItem,
   lastGlobalFire: { at: number },
 ): void {
+  if (item.eventKey === 'status_event_resolved') {
+    const eventId = statusEventIdOf(item);
+    if (eventId !== null) {
+      queueMicrotask(() => {
+        void evaluateOutputsForEvent(outputDepsOf(ctx, eventId), eventId).catch((err: unknown) => {
+          ctx.warn('产出事件驱动评估异常（已隔离）', {
+            eventId,
+            errorName: err instanceof Error ? err.name : 'Error',
+          });
+        });
+      });
+    }
+  }
   if (!hasTriggerRunSlot()) return;
   const result = evaluateEvent(sharedDepsOf(ctx, lastGlobalFire), item);
   if (!result.fired && result.reason) {
@@ -143,12 +189,19 @@ function feedOnEvent(
   }
 }
 
-/** cron 分支评估节拍。 */
+/** cron 分支评估节拍：触发器评估保持同步段；产出评估排入微任务、不在触发器同步段内执行。 */
 function tickSchedule(ctx: TriggerSchedulerContext, lastGlobalFire: { at: number }): void {
   const result = evaluateSchedule(
     sharedDepsOf(ctx, lastGlobalFire) as Parameters<typeof evaluateSchedule>[0],
   );
   void result;
+  queueMicrotask(() => {
+    void evaluateOutputs(outputDepsOf(ctx)).catch((err: unknown) => {
+      ctx.warn('产出调度评估异常（已隔离）', {
+        errorName: err instanceof Error ? err.name : 'Error',
+      });
+    });
+  });
 }
 
 function agentIdOf(ctx: TriggerSchedulerContext) {
@@ -258,6 +311,8 @@ export interface TriggerSchedulerTaskDeps {
   trackTimer: (name: string, timer: NodeJS.Timeout) => unknown;
   /** 运行终态通知缝（AC-10，组合根注入 deliverTriggerNotification）；未注入 = 不投递。 */
   notify?: (input: TriggerNotifyInput) => void;
+  /** 产出摘要投递缝（组合根注入 deliverTriggerOnce）；未注入 = 渠道记失败。 */
+  deliverOutputToChannel?: OutputEngineDeps['deliverToChannel'];
   /** 环境变量强制关（T-R-05）：任务层由 ctx.env 派生传入（本模块不直接读环境变量）。 */
   enabledByEnv?: boolean;
 }
@@ -301,6 +356,7 @@ export function startAiTriggerSchedulerTask(
       (async () => ({ status: 'failed' as const, summary: '', rounds: 0, toolCalls: 0 })),
     readAiConfig: deps.readAiConfig ?? (() => ({ baseUrl: '', model: '', apiKey: '' })),
     notify: deps.notify,
+    deliverOutputToChannel: deps.deliverOutputToChannel,
     services: deps.services,
     enabledByEnv: deps.enabledByEnv,
     timer,
@@ -342,6 +398,7 @@ export function triggerSchedulerTasksOf(
     workbenchRunner: triggerRunnerSeam(ctx as TaskContext),
     readAiConfig: triggerReadAiConfigSeam(ctx as TaskContext),
     notify: triggerNotifySeam(ctx as TaskContext),
+    deliverOutputToChannel: outputDeliverSeam(ctx as TaskContext),
     enabledByEnv: String(ctx.env.SUB_DECK_TRIGGER_SCHEDULER ?? '') !== '0',
   });
 }

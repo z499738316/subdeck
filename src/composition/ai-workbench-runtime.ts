@@ -10,6 +10,7 @@ import { defaultNormalizeDeps } from '../modules/b3b/resources/import-preview.js
 import { loadKnowledgeDocs } from '../modules/ai-workbench/knowledge/builder.js';
 import { listMonitorRows } from '../modules/b4/monitors/store.js';
 import { listGroups } from '../modules/b4/maintenance/store.js';
+import { syncForensicsBuiltinRoles } from '../modules/ai-workbench/forensics/role-sync.js';
 
 type ToolDeps = Parameters<typeof createToolDispatcher>[0];
 type ToolPort<K extends keyof ToolDeps> = NonNullable<ToolDeps[K]>;
@@ -127,6 +128,14 @@ export function buildAiWorkbenchRuntime(
   const workbenchLog = moduleLogger('ai-workbench');
   const warn = (message: string, fields?: Record<string, unknown>) =>
     workbenchLog.warn(message, fields ?? {});
+  // Phase 3 批 2：内置「值班诊断员」「事故复盘员」幂等追加 7 个只读取证工具与约束（零迁移等价方案）。
+  try {
+    syncForensicsBuiltinRoles(db);
+  } catch (error) {
+    warn('内置角色取证工具策略同步失败（已隔离）', {
+      name: error instanceof Error ? error.name : 'Error',
+    });
+  }
   const proposalDomains = buildProposalDomainDeps(db, b3b, b4);
   const service = createAiWorkbenchService({
     db,

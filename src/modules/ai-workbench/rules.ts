@@ -116,8 +116,12 @@ export function validateAiExposureOperation(operation: AiExposureOperation): str
   }
 
   validateCapabilityDeclaration(ai as Record<string, unknown>, method, path, push);
-  // 批次 3 助理裁决 2：知识检索只读接口挂工作台前缀并声明为能力（逐条精确例外，见 §8 登记）。
+  // 批次 3 助理裁决 2 + Phase 3 批 2：工作台前缀只读能力例外（逐条精确三元组，见声明例外常量）。
+  // 加固：例外只允许 GET + risk=read（防止日后误登记写能力越过敏感面检查）。
   if (isAiWorkbenchCapabilityException(method, path, (ai as Record<string, unknown>).tool)) {
+    if (String(method).toUpperCase() !== 'GET' || (ai as Record<string, unknown>).risk !== 'read') {
+      push('工作台前缀能力例外只允许 GET + risk=read');
+    }
     return errors;
   }
   const segment = sensitiveSegmentOf(path);

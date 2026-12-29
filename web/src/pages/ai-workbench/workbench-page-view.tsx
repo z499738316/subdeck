@@ -10,12 +10,14 @@ import { WorkbenchHeader } from './workbench-header';
 import { WorkbenchRail } from './workbench-rail';
 import { WorkbenchConversation } from './workbench-conversation';
 import { WorkbenchDrawers } from './workbench-drawers';
+import { WorkbenchOutputDrawers } from './workbench-output-drawers';
 import type { useWorkbenchDrawers } from './use-workbench-drawers';
 import type { RunStreamState } from './use-run-stream';
 import type { PendingApprovals } from './use-pending-approvals';
 import type { ConversationBundle } from './use-conversation';
 import type { useComposerDraft } from './use-composer-draft';
 import type { useProposalActions } from './use-proposal-actions';
+import type { OutputListItem } from './use-outputs';
 import {
   WorkbenchTriggerDrawers,
   prefillToComposer,
@@ -61,6 +63,17 @@ export interface WorkbenchPageViewProps {
   onLocateTriggerRun(runId: number): void;
   /** M-7：判定运行行是否 trigger 来源（页面层查详情缓存）。 */
   isTriggerRun(runId: number): boolean;
+  /** Phase 3 批 3：产出详情 / 深链编排（ai-workbench-page useOutputViews）。 */
+  outputs: {
+    detailId: number | null;
+    openDetail(output: OutputListItem | number, entry?: HTMLElement | null): void;
+    closeDetail(): void;
+    detailEntryRef: React.RefObject<HTMLElement | null>;
+  };
+  /** 深链 output 参数（未登录往返五键之一）。 */
+  urlOutputId: number | null;
+  /** S1：关闭全部工作台抽屉层（预填 / 开关去对话 / 在对话中修改共用）。 */
+  closeAll(): void;
 }
 
 /** 无权访问视图（01 §4.5：固定文案）。 */
@@ -155,6 +168,8 @@ function WorkbenchMain({
           variant="rail"
           onOpenDetail={props.triggers.openDetail}
           onPrefill={prefillToComposer}
+          onOpenOutput={props.outputs.openDetail}
+          onOutputPrefill={prefillToComposer}
         />
       </div>
     </>
@@ -182,6 +197,8 @@ function WorkbenchDrawerArea({
         setHighlightRunId={props.setHighlightRunId}
         onOpenDetail={props.triggers.openDetail}
         onPrefill={prefillToComposer}
+        onOpenOutput={props.outputs.openDetail}
+        onOutputPrefill={prefillToComposer}
         onLocateTriggerRun={props.onLocateTriggerRun}
         isTriggerRun={props.isTriggerRun}
       />
@@ -192,6 +209,17 @@ function WorkbenchDrawerArea({
         composer={props.composer}
         announcer={props.announcer}
         inputRef={props.inputRef}
+        closeAll={props.closeAll}
+      />
+      <WorkbenchOutputDrawers
+        outputs={props.outputs}
+        urlOutputId={props.urlOutputId}
+        schedulerState={schedulerState}
+        composer={props.composer}
+        announcer={props.announcer}
+        inputRef={props.inputRef}
+        railButtonRef={props.drawers.railButtonRef}
+        closeAll={props.closeAll}
       />
     </>
   );

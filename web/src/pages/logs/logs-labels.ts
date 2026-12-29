@@ -150,6 +150,17 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'ai_sampling.update': '更新 AI 采样配置',
   'ai_sampling.clear': '清空 AI 采样数据',
   'plugin_host.display_name_update': '更新插件显示名',
+  // Phase 3 批 3：十个产出审计动作中文标签（原始动作名在详情弹窗作副文本展示）。
+  'ai.output.created': '新建产出',
+  'ai.output.updated': '更新产出',
+  'ai.output.deleted': '删除产出',
+  'ai.output.enabled': '启用产出',
+  'ai.output.disabled': '停用产出',
+  'ai.output.generated': '生成产出',
+  'ai.output.generate_failed': '产出生成失败',
+  'ai.output.delivered': '投递产出',
+  'ai.output.deliver_failed': '产出投递失败',
+  'ai.output.bootstrap_disabled': '停用存量产出',
 };
 
 export function auditActionLabel(action: string): string {
@@ -162,6 +173,15 @@ export function auditActionTone(action: string): ActionTone {
   if (action === 'pat.write_denied') return 'danger';
   if (action === 'pat.purge') return 'danger';
   if (action.endsWith('_failed')) return 'danger';
+  // Phase 3 批 3：产出三个 warn 动作显式映射（`.deleted` 不匹配既有 `.delete`、
+  // `.disabled` / `.bootstrap_disabled` 不匹配 `.disable`，否则会落 neutral）。
+  if (
+    action === 'ai.output.deleted' ||
+    action === 'ai.output.disabled' ||
+    action === 'ai.output.bootstrap_disabled'
+  ) {
+    return 'warn';
+  }
   if (action === 'pat.revoke') return 'warn';
   if (action.endsWith('.delete') || action.endsWith('.disable')) return 'warn';
   if (action === 'auth.login' || action === 'auth.setup') return 'success';
@@ -215,7 +235,45 @@ export const FIELD_LABELS: Record<string, string> = {
   'nodeDrop.minCount': '最少减少节点数',
   'nodeDrop.minPercent': '最少减少比例',
   'nodeDrop.cooldownHours': '通知冷却',
+  // Phase 3 批 3：产出审计 detail 字段（标题 / 类型 / 来源为通用键名，仅在产出详情映射）。
+  outputId: '产出编号',
+  targetEnabled: '目标启用状态',
+  changedFields: '改动字段',
+  windowStart: '窗口起点',
+  windowEnd: '窗口终点',
+  eventId: '事件编号',
+  bytes: '正文字节',
+  failureKind: '失败类别',
+  channelId: '渠道编号',
+  attempts: '尝试次数',
+  errorKind: '错误类别',
+  disabledCount: '停用条数',
 };
+
+/** 产出审计 detail 字段中文标签（含通用键名 title / type / source 的产出语境映射）。 */
+export const OUTPUT_DETAIL_LABELS: Readonly<Record<string, string>> = {
+  outputId: '产出编号',
+  title: '标题',
+  type: '类型',
+  targetEnabled: '目标启用状态',
+  changedFields: '改动字段',
+  source: '来源',
+  windowStart: '窗口起点',
+  windowEnd: '窗口终点',
+  eventId: '事件编号',
+  bytes: '正文字节',
+  failureKind: '失败类别',
+  channelId: '渠道编号',
+  attempts: '尝试次数',
+  errorKind: '错误类别',
+  disabledCount: '停用条数',
+  reason: '原因',
+};
+
+export function outputDetailFieldLabel(field: string): string {
+  if (Object.hasOwn(OUTPUT_DETAIL_LABELS, field)) return OUTPUT_DETAIL_LABELS[field];
+  return fieldLabel({ field });
+}
 
 export function fieldLabel(entry: AuditChange): string {
   return text(entry.label) || FIELD_LABELS[text(entry.field)] || text(entry.field) || '字段';

@@ -1,18 +1,19 @@
 /*
  * 未登录往返的回跳地址（批次 3，R1 修订 / threats T-F-05 / 00 裁决「R1 红线修订」）：
  * 保留语义从「剥离全部 query」改为「白名单保留」——仅 `/ai` 的 conversation / run /
- * trigger / proposal 四键、值过正整数校验后**重新序列化**（不保存原文）；其余页面与其余
+ * trigger / proposal / output 五键、值过正整数校验后**重新序列化**（不保存原文）；其余页面与其余
  * query（含 fragment）继续剥离，防 URL token / 外部构造的 query 进会话存储。
  * 站内确有把凭据放 query 的入口（聚合 AI 访问的 token），白名单外一律不保留。
  */
 const RETURN_KEY = 'subdeck:return-hash';
 
-/** `/ai` 深链白名单四键（01 §4.4 深链落地；值恒为正整数）。 */
+/** `/ai` 深链白名单五键（01 §4.4 深链落地；值恒为正整数）；`output` 追加在既有四键之后。 */
 const AI_DEEP_LINK_KEYS: ReadonlySet<string> = new Set([
   'conversation',
   'run',
   'trigger',
   'proposal',
+  'output',
 ]);
 
 /** 正整数校验（与前端 use-workbench-url 的 parsePositiveInt 同口径：1–12 位十进制）。 */
@@ -20,7 +21,7 @@ function isPositiveInt(value: string | null): value is string {
   return value !== null && /^\d{1,12}$/.test(value) && Number(value) >= 1;
 }
 
-/** `/ai` 白名单保留：只保留四键、值过正整数、重新序列化；其余 query 与 fragment 剥离。 */
+/** `/ai` 白名单保留：只保留五键、值过正整数、重新序列化；其余 query 与 fragment 剥离。 */
 function safeAiHash(query: string): string | null {
   const params = new URLSearchParams(query);
   const kept = new URLSearchParams();

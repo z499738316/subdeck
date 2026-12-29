@@ -3,6 +3,11 @@ import path from 'node:path';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { gotoHash, loginApi, themeInitScript } from '../helpers/e2e-helpers';
 import {
+  installOutputRoutes,
+  outputFixtureList,
+  uninstallOutputRoutes,
+} from '../helpers/ai-workbench-fixtures';
+import {
   HEADING_TARGETS,
   OVERFLOW_CONTAINERS,
   OVERLAP_TARGETS,
@@ -128,6 +133,211 @@ const SETTINGS_CHANNEL_DIALOG: ExtraState = {
   },
 };
 
+async function isSmallViewport(page: Page): Promise<boolean> {
+  return page.evaluate(() => window.innerWidth < 1200);
+}
+
+function visibleOutputSection(page: Page) {
+  return page.locator('[data-testid="output-section"]:visible');
+}
+
+async function openRailIfSmall(page: Page): Promise<void> {
+  if (!(await isSmallViewport(page))) return;
+  await page.getByTestId('open-rail').click();
+  await expect(visibleOutputSection(page)).toBeVisible();
+}
+
+async function closeRailIfSmall(page: Page): Promise<void> {
+  if (!(await isSmallViewport(page))) return;
+  await page.keyboard.press('Escape');
+  await expect(visibleOutputSection(page)).toHaveCount(0);
+}
+
+/** AI 工作台：真实空库默认即产出空态。 */
+const OUTPUT_EMPTY: ExtraState = {
+  name: '产出空态',
+  async enter(page) {
+    await openRailIfSmall(page);
+    const section = visibleOutputSection(page);
+    await expect(section).toBeVisible();
+    await expect(section).toContainText('还没有产出');
+    await expect(section).toContainText('在对话里描述即可创建');
+  },
+  async leave(page) {
+    await closeRailIfSmall(page);
+  },
+};
+
+/** AI 工作台：路由注入 1 启用报表 + 1 停用看板，展开完整模式后打开启停说明弹窗。 */
+const OUTPUT_LIST_DIALOG: ExtraState = {
+  name: '产出段列表与启停说明弹窗',
+  async enter(page) {
+    await installOutputRoutes(page, { list: outputFixtureList });
+    await page.reload();
+    await expect(page.getByTestId('page-ai')).toBeVisible();
+    await openRailIfSmall(page);
+    await expect(page.locator('[data-testid="output-item"]:visible')).toHaveCount(1);
+    const viewAll = page.locator('[data-testid="output-view-all"]:visible');
+    if ((await viewAll.count()) > 0) await viewAll.click();
+    await expect(page.locator('[data-testid="output-item"]:visible')).toHaveCount(2);
+    await expect(visibleOutputSection(page)).toContainText('· 停用');
+    await page.locator('[data-testid="output-switch"]:visible').first().click();
+    const dialog = page.getByTestId('output-toggle-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('启停经提案');
+    await expect(dialog).toContainText('停用提案');
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    const dialog = page.getByTestId('output-toggle-dialog');
+    if (await dialog.isVisible()) {
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(dialog).toBeHidden();
+    }
+    await closeRailIfSmall(page);
+    await uninstallOutputRoutes(page);
+    await gotoHash(page, '#/ai');
+  },
+};
+
+/** 产出详情抽屉：报表（id=101，全文与渠道名）。 */
+const OUTPUT_DETAIL_REPORT: ExtraState = {
+  name: '产出详情抽屉（报表）',
+  async enter(page) {
+    await installOutputRoutes(page);
+    await gotoHash(page, '#/ai?output=101');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+    const report = page.getByTestId('output-report');
+    await expect(report).toContainText('周度 AI 费用报告（第 52 周）');
+    await expect(report.locator('table')).toBeVisible();
+    await expect(page.getByTestId('output-detail-fields')).toContainText('渠道甲 · 附深链');
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeHidden();
+    await expect(page).not.toHaveURL(/output=/);
+    await uninstallOutputRoutes(page);
+    await gotoHash(page, '#/ai');
+  },
+};
+
+/** 产出详情抽屉：复盘默认正文（id=102）。 */
+const OUTPUT_DETAIL_POSTMORTEM_BODY: ExtraState = {
+  name: '产出详情抽屉（复盘·正文）',
+  async enter(page) {
+    await installOutputRoutes(page);
+    await gotoHash(page, '#/ai?output=102');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+    const postmortem = page.getByTestId('output-postmortem');
+    await expect(postmortem).toContainText('12·21 网关故障复盘');
+    await expect(postmortem).toContainText('上游连接池耗尽');
+    await expect(
+      page.getByTestId('output-content-tabs').getByRole('tab', { name: '正文' }),
+    ).toHaveAttribute('aria-selected', 'true');
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeHidden();
+    await expect(page).not.toHaveURL(/output=/);
+    await uninstallOutputRoutes(page);
+    await gotoHash(page, '#/ai');
+  },
+};
+
+/** 产出详情抽屉：复盘切换到取证草稿，覆盖 sticky 标识条。 */
+const OUTPUT_DETAIL_POSTMORTEM_DRAFT: ExtraState = {
+  name: '产出详情抽屉（复盘·取证草稿）',
+  async enter(page) {
+    await installOutputRoutes(page);
+    await gotoHash(page, '#/ai?output=102');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+    await page.getByTestId('output-content-tabs').getByRole('tab', { name: '取证草稿' }).click();
+    await expect(page.getByTestId('output-draft-banner')).toBeVisible();
+    await expect(page.getByTestId('output-draft-banner')).toContainText(
+      '草稿由系统按取证记录生成，仅供编辑参考',
+    );
+    await expect(page.getByTestId('output-postmortem')).toContainText('取证时间线');
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeHidden();
+    await expect(page).not.toHaveURL(/output=/);
+    await uninstallOutputRoutes(page);
+    await gotoHash(page, '#/ai');
+  },
+};
+
+/** 产出详情抽屉：看板（id=103，两指标 / bar / TB / 缺数据 / coverageNote）。 */
+const OUTPUT_DETAIL_WIDGET: ExtraState = {
+  name: '产出详情抽屉（看板）',
+  async enter(page) {
+    await installOutputRoutes(page);
+    await gotoHash(page, '#/ai?output=103');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+    const fields = page.getByTestId('output-detail-fields');
+    await expect(fields).toContainText('访问请求数、流量字节数');
+    await expect(fields).toContainText('近 7 天');
+    await expect(fields).toContainText('柱状图');
+    await expect(fields).toContainText('TB');
+    await expect(page.getByTestId('output-readings-partial')).toContainText('有 4 个时段缺数据');
+    const missing = page.getByTestId('output-readings-missing');
+    await expect(missing).toBeVisible();
+    await expect(missing).toContainText('数据仅覆盖 2026/12/01 00:00 至 2026/12/29 00:00');
+    await expect(page.locator('[role="img"][aria-label*="访问请求数"]')).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeHidden();
+    await expect(page).not.toHaveURL(/output=/);
+    await uninstallOutputRoutes(page);
+    await gotoHash(page, '#/ai');
+  },
+};
+
+/** 产出详情抽屉：看板切到数据表页签（5 列汇总表）。 */
+const OUTPUT_DETAIL_WIDGET_TABLE: ExtraState = {
+  name: '产出详情抽屉（看板·数据表）',
+  async enter(page) {
+    await installOutputRoutes(page);
+    await gotoHash(page, '#/ai?output=103');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+    await page.getByTestId('output-readings-tabs').getByRole('tab', { name: '数据表' }).click();
+    const table = page.getByTestId('output-readings-table');
+    await expect(table).toBeVisible();
+    await expect(table.locator('thead th')).toHaveCount(5);
+    await expect(table).toContainText('缺数据时段数');
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('output-edit-in-chat')).toBeHidden();
+    await expect(page).not.toHaveURL(/output=/);
+    await uninstallOutputRoutes(page);
+    await gotoHash(page, '#/ai');
+  },
+};
+
+/** 设置 · AI 工作台：自动运行面板。 */
+const SETTINGS_AUTOMATION: ExtraState = {
+  name: '自动运行面板',
+  async enter(page) {
+    await gotoHash(page, '#/settings?section=ai-workbench&panel=automation');
+    await expect(page.getByTestId('automation-panel')).toBeVisible();
+    await expect(page.getByTestId('automation-skeleton')).toHaveCount(0);
+    await expect(page.getByTestId('automation-enabled')).toBeVisible();
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await gotoHash(page, '#/settings');
+  },
+};
+
 const PAGES = [
   { name: 'rules', hash: '#/rules', ready: '[data-testid^="card-"]', states: [] },
   {
@@ -137,13 +347,26 @@ const PAGES = [
     states: [AGGREGATE_KEYS_DIALOG, AGGREGATE_VERSIONS_DIALOG, AGGREGATE_SUBSTORE_LINK_DIALOG],
   },
   { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="mcp-server-card-"]', states: [] },
-  { name: 'ai', hash: '#/ai', ready: '', states: [] },
+  {
+    name: 'ai',
+    hash: '#/ai',
+    ready: '',
+    states: [
+      OUTPUT_EMPTY,
+      OUTPUT_LIST_DIALOG,
+      OUTPUT_DETAIL_REPORT,
+      OUTPUT_DETAIL_POSTMORTEM_BODY,
+      OUTPUT_DETAIL_POSTMORTEM_DRAFT,
+      OUTPUT_DETAIL_WIDGET,
+      OUTPUT_DETAIL_WIDGET_TABLE,
+    ],
+  },
   { name: 'logs', hash: '#/logs', ready: '', states: [LOGS_DATATABLE] },
   {
     name: 'settings',
     hash: '#/settings',
     ready: '[data-testid="page-settings"]',
-    states: [SETTINGS_CHANNEL_DIALOG],
+    states: [SETTINGS_CHANNEL_DIALOG, SETTINGS_AUTOMATION],
   },
 ] as const satisfies ReadonlyArray<{
   name: string;

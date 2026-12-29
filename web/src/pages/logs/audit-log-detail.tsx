@@ -12,6 +12,7 @@ import {
   auditActionLabel,
   FIELD_LABELS,
   fieldLabel,
+  outputDetailFieldLabel,
   secretMaskText,
   targetTypeLabel,
 } from './logs-labels';
@@ -277,6 +278,29 @@ function AuditLegacy({ log }: { log: AuditLog }) {
   );
 }
 
+/** 产出审计 detail 字段（Phase 3 批 3；纯文本原值，键名中文标签、无标签显示原键名）。 */
+function AuditOutputDetail({ log }: { log: AuditLog }) {
+  const rows = Object.entries(log.detail ?? {}).filter(
+    ([, value]) => value === null || typeof value !== 'object',
+  );
+  if (rows.length === 0) return null;
+  return (
+    <section className="mt-3" data-testid="audit-output-detail">
+      <h3 className="mb-1 text-title-sm font-semibold text-text">操作详情</h3>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-meta">
+        {rows.map(([key, value]) => (
+          <div key={key} className="contents">
+            <dt className="text-muted">{outputDetailFieldLabel(key)}</dt>
+            <dd className="min-w-0 break-words font-mono text-text-soft">
+              {value === null || value === undefined || value === '' ? '—' : String(value)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function AuditLogDetail({
   log,
   onOpenChange,
@@ -306,6 +330,8 @@ export function AuditLogDetail({
               <AuditDenied log={log} />
               {log.structured ? (
                 <AuditChanges log={log} />
+              ) : log.action.startsWith('ai.output.') ? (
+                <AuditOutputDetail log={log} />
               ) : log.action.startsWith('pat.') ? null : (
                 <AuditLegacy log={log} />
               )}

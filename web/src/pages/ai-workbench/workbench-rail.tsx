@@ -1,13 +1,15 @@
 /**
- * 工作台栏（批次 3，02-ui §3.1/§4）：触发器段（真实列表，E4 回填）+ 产出占位（Phase 3
- * 不变，无「＋ 新建」）；≥1200 常驻 / <1200 抽屉内容共用。
+ * 工作台栏（批次 3，02-ui §3.1/§4；Phase 3 批 3 替换产出占位）：触发器段 + 产出段
+ * （真实列表，端点 19；＋ 新建 / 开关经提案 / 未开启说明）；≥1200 常驻 / <1200 抽屉内容共用。
  */
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import { settingsApi } from '@/lib/api/settings';
 import { TriggerSection, type TriggerPrefillAction } from './trigger-section';
+import { OutputSection, type OutputPrefillAction } from './output-section';
 import type { TriggerListItem } from './use-triggers';
+import type { OutputListItem } from './use-outputs';
 
 /** 总开关状态（与设置页共用 queryKeys.settings；读取失败不显示提示——宁可少说）。 */
 function useSchedulerEnabled(): boolean | null {
@@ -27,14 +29,22 @@ export interface WorkbenchRailProps {
   onOpenDetail?: (trigger: TriggerListItem, entry: HTMLElement | null) => void;
   /** 预填草稿（开关经提案 / ＋ 新建）。 */
   onPrefill?: (request: TriggerPrefillAction) => void;
+  /** Phase 3 批 3：产出条目打开详情抽屉。 */
+  onOpenOutput?: (output: OutputListItem, entry: HTMLElement | null) => void;
+  /** Phase 3 批 3：产出预填（＋ 新建 / 开关去对话）。 */
+  onOutputPrefill?: (request: OutputPrefillAction) => void;
 }
 
 function RailSections({
   onOpenDetail,
   onPrefill,
+  onOpenOutput,
+  onOutputPrefill,
 }: {
   onOpenDetail?: (trigger: TriggerListItem, entry: HTMLElement | null) => void;
   onPrefill?: (request: TriggerPrefillAction) => void;
+  onOpenOutput?: (output: OutputListItem, entry: HTMLElement | null) => void;
+  onOutputPrefill?: (request: OutputPrefillAction) => void;
 }): React.ReactElement {
   const schedulerEnabled = useSchedulerEnabled();
   const fallbackPrefill = React.useCallback(() => undefined, []);
@@ -47,12 +57,11 @@ function RailSections({
         onPrefill={onPrefill ?? fallbackPrefill}
         onOpenDetail={onOpenDetail ?? fallbackDetail}
       />
-      <section aria-labelledby="rail-outputs-title">
-        <h2 id="rail-outputs-title" className="text-sm font-medium text-text">
-          产出
-        </h2>
-        <p className="mt-1 text-meta text-muted">产出将在后续版本提供</p>
-      </section>
+      <OutputSection
+        schedulerEnabled={schedulerEnabled}
+        onPrefill={onOutputPrefill ?? fallbackPrefill}
+        onOpenDetail={onOpenOutput ?? fallbackDetail}
+      />
     </div>
   );
 }
@@ -61,6 +70,8 @@ export function WorkbenchRail({
   variant,
   onOpenDetail,
   onPrefill,
+  onOpenOutput,
+  onOutputPrefill,
 }: WorkbenchRailProps): React.ReactElement {
   if (variant === 'rail') {
     return (
@@ -70,10 +81,22 @@ export function WorkbenchRail({
         data-testid="workbench-rail"
       >
         <div className="rounded-md border border-border bg-surface-raised p-4">
-          <RailSections onOpenDetail={onOpenDetail} onPrefill={onPrefill} />
+          <RailSections
+            onOpenDetail={onOpenDetail}
+            onPrefill={onPrefill}
+            onOpenOutput={onOpenOutput}
+            onOutputPrefill={onOutputPrefill}
+          />
         </div>
       </aside>
     );
   }
-  return <RailSections onOpenDetail={onOpenDetail} onPrefill={onPrefill} />;
+  return (
+    <RailSections
+      onOpenDetail={onOpenDetail}
+      onPrefill={onPrefill}
+      onOpenOutput={onOpenOutput}
+      onOutputPrefill={onOutputPrefill}
+    />
+  );
 }

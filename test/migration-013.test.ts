@@ -97,6 +97,7 @@ function rewindTo012(db: ReturnType<typeof initDb>['db']): void {
   ).run();
   db.exec('DROP TABLE IF EXISTS ai_workbench_triggers');
   db.exec('DROP TABLE IF EXISTS ai_trigger_delivery_records');
+  db.exec('DROP TABLE IF EXISTS ai_workbench_outputs');
 }
 
 test('迁移 013：存量库（001–012 + 已有行）只应用 013–015，既有行 display_name 为空', (t) => {

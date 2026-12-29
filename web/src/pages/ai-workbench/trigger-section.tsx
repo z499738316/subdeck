@@ -108,7 +108,8 @@ export function TriggerSection({
   const enabledCount = items.filter((item) => item.enabled).length;
   const { ordered, visibleCount, showMore } = useTriggerOrder(items, full);
   const shown = full ? ordered.slice(0, visibleCount) : ordered.slice(0, COMPACT_LIMIT);
-  const hidden = ordered.length - shown.length;
+  // Phase 3 批 3（S5 同址修复）：隐藏数按总数计（停用条目也计入，保证全部停用时仍可「查看全部」）。
+  const hidden = items.length - shown.length;
 
   const { handleToggle, confirmToggle } = useToggleConfirm(setPending, pending, onPrefill);
 

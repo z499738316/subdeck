@@ -36,7 +36,8 @@ function PendingProposalCard({
   actions: ReturnType<typeof useProposalActions>;
 }): React.ReactElement {
   // 02-ui §6.7：待审批内容区默认收起（经「查看改动与影响 / 查看内容」展开）。
-  const [contentOpen, setContentOpen] = React.useState(false);
+  // Phase 3 批 3（S4）：create 类待审批卡片默认展开（内容在批准前可见；两处各一行）。
+  const [contentOpen, setContentOpen] = React.useState(proposal.kind === 'create');
   return (
     <li>
       <ProposalCard proposal={proposal}>

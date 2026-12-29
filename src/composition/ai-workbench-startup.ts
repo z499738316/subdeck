@@ -30,7 +30,6 @@ import {
 } from '../modules/ai-workbench/rules.js';
 import {
   nonRouteCapabilityInputs,
-  listTriggersDeclaredCapability,
   nonRouteDeclaredCapabilities,
 } from '../modules/ai-workbench/declaration-non-route.js';
 
@@ -183,7 +182,6 @@ export function syncCapabilitiesFromManifest({
   const declared = [
     ...collectDeclaredCapabilities(entries, resolveOperationId),
     ...nonRouteDeclaredCapabilities(),
-    listTriggersDeclaredCapability(),
   ];
   // 非路由声明的启动校验（T1-01 检查点之二）：与路由声明同一规则 + 跨源不相交；
   // 任一违规即启动失败（fail-closed，能力表零写入）。

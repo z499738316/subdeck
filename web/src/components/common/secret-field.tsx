@@ -219,7 +219,7 @@ function SecretInputRow(props: SecretInputRowProps) {
           autoComplete={props.autoComplete}
           spellCheck={false}
           disabled={props.disabled}
-          className="pr-9 font-mono"
+          className="pr-9 max-lg:pr-11 font-mono"
         />
         <button
           type="button"
@@ -227,7 +227,7 @@ function SecretInputRow(props: SecretInputRowProps) {
           aria-pressed={props.visible}
           onClick={props.onToggle}
           disabled={props.disabled}
-          className="absolute right-1 top-1/2 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded-xs text-muted hover:bg-surface-hover hover:text-text disabled:text-dim"
+          className="absolute right-0.5 top-1/2 inline-flex size-8 max-lg:size-10 -translate-y-1/2 items-center justify-center rounded-xs text-muted hover:bg-surface-hover hover:text-text disabled:text-dim"
         >
           {props.visible ? (
             <EyeOff aria-hidden className="size-4" />

@@ -355,6 +355,7 @@ export function createDataExecutors(
     validate_resource: createValidateResource(db),
     analyze_mihomo_rules: createRulesAudit(db),
     list_triggers: createListTriggers(db),
+    list_outputs: createListOutputs(db),
     ...createSubscriptionExecutors(db),
   };
   if (ports.aggregates) {
@@ -404,6 +405,42 @@ function createListTriggers(db: PlatformDatabase): ToolExecutor {
         row.type === 'cron' && row.schedule
           ? (describeCronSchedule(row.schedule) ?? row.schedule)
           : (eventDisplayNameOf(row.event_key ?? '') ?? row.event_key ?? ''),
+    }));
+    return { items, truncated: rows.length >= 200 };
+  };
+}
+
+/**
+ * list_outputs 执行器（Phase 3 批次 1，与 list_triggers 同型）：进程内只读投影——编号 /
+ * 标题 / 类型 / 时间表达式 / 启停 / 最近生成时间 / 可读计划说明；不含 definition /
+ * delivery / content（01 §4.10）。上限 200 条，超过或触顶带截断标记。
+ */
+function createListOutputs(db: PlatformDatabase): ToolExecutor {
+  return (_args, signal) => {
+    const rows = db
+      .prepare(
+        'SELECT id, title, type, schedule, enabled, last_generated_at FROM ai_workbench_outputs ORDER BY id DESC LIMIT 200',
+      )
+      .all() as Array<{
+      id: number;
+      title: string;
+      type: string;
+      schedule: string | null;
+      enabled: number;
+      last_generated_at: number | null;
+    }>;
+    throwIfAborted(signal);
+    const items = rows.map((row) => ({
+      id: Number(row.id),
+      title: String(row.title ?? ''),
+      type: String(row.type ?? ''),
+      schedule: row.schedule ?? '',
+      enabled: Number(row.enabled) === 1,
+      lastGeneratedAt: row.last_generated_at ?? 0,
+      readable:
+        row.type === 'report' && row.schedule
+          ? (describeCronSchedule(row.schedule) ?? row.schedule)
+          : '',
     }));
     return { items, truncated: rows.length >= 200 };
   };

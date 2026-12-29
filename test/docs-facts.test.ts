@@ -364,11 +364,12 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     assert.ok(types.includes(term), `ai-model-types.md 缺少：${term}`);
   }
   for (const term of [
-    '70 张表',
+    '71 张表',
     'mcp_aggregation_versions',
     'detail.attribution',
     'subscription_speedtest_results',
     'ai_trigger_delivery_records',
+    'ai_workbench_outputs',
   ]) {
     assert.ok(arch.includes(term), `architecture.md 缺少：${term}`);
   }
@@ -378,7 +379,7 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     'architecture.md 不得再列 L1 绑定表',
   );
   for (const term of [
-    '001–021',
+    '001–022',
     '010_plugins',
     '011_plugin_host',
     '012_drop_l1_plugins',

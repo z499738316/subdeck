@@ -29,6 +29,15 @@ export const TOOL_NAMES = [
   'list_maintenance_windows',
   'search_knowledge',
   'list_triggers',
+  'list_outputs',
+  // Phase 3 批次 2：全链路取证诊断 7 个只读能力（1 个确定性诊断 + 6 个取证）。
+  'diagnose_issue',
+  'get_access_errors',
+  'get_subscription_checks',
+  'get_ai_failure_timeline',
+  'get_mcp_check_status',
+  'get_object_history',
+  'get_status_event',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
@@ -103,6 +112,49 @@ export const TOOL_OPERATIONS: Readonly<Record<ToolName, ToolOperation>> = Object
     path: 'tool:trigger/list',
     operationId: 'aiWorkbenchToolTriggerList',
   },
+  // 非路由只读工具（Phase 3 批次 1）：身份与 declaration-non-route.ts 的
+  // list_outputs 声明逐字一致（同型特例；投影不含 definition / delivery / content）。
+  list_outputs: {
+    method: 'PUT',
+    path: 'tool:output/list',
+    operationId: 'aiWorkbenchToolOutputList',
+  },
+  // Phase 3 批次 2：取证 / 诊断只读能力（工作台前缀精确例外登记；全部 GET + read）。
+  diagnose_issue: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/diagnose',
+    operationId: 'aiWorkbenchForensicDiagnose',
+  },
+  get_access_errors: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/access-errors',
+    operationId: 'aiWorkbenchForensicAccessErrors',
+  },
+  get_subscription_checks: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/subscription-checks',
+    operationId: 'aiWorkbenchForensicSubscriptionChecks',
+  },
+  get_ai_failure_timeline: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/ai-failures',
+    operationId: 'aiWorkbenchForensicAiFailures',
+  },
+  get_mcp_check_status: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/mcp-checks',
+    operationId: 'aiWorkbenchForensicMcpChecks',
+  },
+  get_object_history: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/object-history',
+    operationId: 'aiWorkbenchForensicObjectHistory',
+  },
+  get_status_event: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/status-event',
+    operationId: 'aiWorkbenchForensicStatusEvent',
+  },
 });
 
 /** 能力描述（进入模型上下文的工具说明；不含路径与敏感词）。 */
@@ -140,6 +192,22 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = Object.free
     '检索当前版本使用文档的片段，用于回答配置方法、口径与功能位置问题；不编造文档中不存在的内容',
   list_triggers:
     '列出触发器清单（编号、名称、类型、时间表达式或事件键、启停状态与最近触发时间）；按名称定位触发器用，不含提示词模板与投递配置',
+  list_outputs:
+    '列出产出清单（编号、标题、类型、时间表达式、启停状态与最近生成时间）；按名称定位产出用，不含定义正文与投递配置',
+  diagnose_issue:
+    '对指定时间窗做确定性全链路诊断：跨模块只读取证并输出因果时间线、已确认或疑似判定、根因置信度与修复步骤建议；纯本地只读，不执行任何写操作',
+  get_access_errors:
+    '按时间窗汇总访问错误与回退命中：按状态码类别、路由形状与目标统计错误序列及过期快照回退次数；不返回原始路径、来源地址与请求详情；访问日志默认保留 90 天',
+  get_subscription_checks:
+    '读取指定订阅或全部订阅在时间窗内的拉取与体检记录：时间、触发方式、状态、HTTP 状态码与错误类别；不含源地址与原始错误文本',
+  get_ai_failure_timeline:
+    '读取时间窗内 AI 网关失败序列：时间、聚合与模型、候选序号、尝试次数、客户端与上游状态与错误类别；不含上游密钥标识与上游地址',
+  get_mcp_check_status:
+    '读取 MCP 服务器与聚合成员的最近检查状态（状态、时间、错误码）；仅保留最近一次检查状态，没有巡检历史表；不含端点地址、令牌与原始错误文本',
+  get_object_history:
+    '按对象读取变更历史：资源或聚合的版本记录与按对象精确过滤的审计轨迹（动作、时间、目标名）；不含版本正文与审计详情原文',
+  get_status_event:
+    '读取单个状态页事件详情：事件字段、全部状态更新与关联监控在事件窗口内的状态变化区间；用于复盘与时间线取证',
 });
 
 type Schema = Record<string, unknown>;
@@ -203,6 +271,31 @@ const P = {
   ),
 } satisfies Record<string, Schema>;
 
+/** 取证对象类型枚举（封闭；订阅使用 subscriptionId 字符串标识，其余为数字编号）。 */
+export const FORENSICS_OBJECT_TYPES = [
+  'resource',
+  'aggregate',
+  'subscription',
+  'monitor',
+  'host',
+  'mcp_server',
+] as const;
+/** 典型故障类型枚举（确定性判定；提示只缩小展示重点，不改变判定逻辑）。 */
+export const FORENSICS_FAULT_TYPES = [
+  'subscription_source_fallback',
+  'member_disabled',
+  'rule_error',
+  'ai_upstream_failure',
+  'mcp_check_failed',
+] as const;
+const SUBSCRIPTION_ID = str({ minLength: 1, maxLength: 64, pattern: '^sub_[a-f0-9]{40}$' });
+const FORENSICS_OBJECT_TYPE = d(enumOf([...FORENSICS_OBJECT_TYPES]), '对象类型枚举');
+const FORENSICS_OBJECT_ID = d(NUMERIC_ID, '对象编号，正整数（订阅请用 subscriptionId）');
+const FORENSICS_RANGE = d(
+  enumOf(['1h', '24h', '7d', '30d']),
+  '时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时',
+);
+
 export const TOOL_INPUT_SCHEMAS: Readonly<Record<ToolName, Schema>> = Object.freeze({
   list_resources: obj({
     kind: P.kind,
@@ -253,6 +346,44 @@ export const TOOL_INPUT_SCHEMAS: Readonly<Record<ToolName, Schema>> = Object.fre
     ['q'],
   ),
   list_triggers: obj({}),
+  list_outputs: obj({}),
+  diagnose_issue: obj(
+    {
+      range: FORENSICS_RANGE,
+      objectType: FORENSICS_OBJECT_TYPE,
+      objectId: FORENSICS_OBJECT_ID,
+      subscriptionId: d(SUBSCRIPTION_ID, '订阅标识（对象类型为订阅时使用）'),
+      hint: d(
+        enumOf([...FORENSICS_FAULT_TYPES]),
+        '故障类型提示枚举（仅缩小展示重点，不改变判定逻辑）',
+      ),
+    },
+    ['range'],
+  ),
+  get_access_errors: obj({ range: FORENSICS_RANGE }),
+  get_subscription_checks: obj({
+    range: FORENSICS_RANGE,
+    subscriptionId: d(SUBSCRIPTION_ID, '订阅标识（省略表示全部订阅）'),
+  }),
+  get_ai_failure_timeline: obj({
+    range: FORENSICS_RANGE,
+    aggregateId: d(NUMERIC_ID, '聚合编号（可选）'),
+    model: d(str({ maxLength: 120, pattern: '^[A-Za-z0-9_.:-]*$' }), '模型名筛选（可选）'),
+  }),
+  get_mcp_check_status: obj({
+    serverId: d(NUMERIC_ID, 'MCP 服务器编号（可选）'),
+    aggregationId: d(NUMERIC_ID, 'MCP 聚合编号（可选）'),
+  }),
+  get_object_history: obj(
+    {
+      range: FORENSICS_RANGE,
+      objectType: FORENSICS_OBJECT_TYPE,
+      objectId: FORENSICS_OBJECT_ID,
+      subscriptionId: d(SUBSCRIPTION_ID, '订阅标识（对象类型为订阅时使用）'),
+    },
+    ['objectType'],
+  ),
+  get_status_event: obj({ eventId: d(NUMERIC_ID, '状态页事件编号，正整数') }, ['eventId']),
 });
 
 /** 展开全部工具定义里的属性名（含描述），供 MIN-2 / 卫生测试与分发器校验复用。 */
@@ -261,12 +392,23 @@ export function isToolName(value: unknown): value is ToolName {
 }
 
 /**
- * 非路由只读特例（M-6 终审修复，单一事实来源）：`list_triggers` 为进程内只读投影
- * 能力——声明为非路由（method='PUT' 伪方法、source='tool'），但语义为只读。可读性 /
- * 可见性 / 可分发判定对它放行（默认停用 + 指定角色 + 无人值守排除由其余维度约束）。
- * dispatcher.assertReadable / conversations.selectAgentCapabilities /
- * getDispatchableCapability 三处共用本判定，不得各自复制字面量。
+ * 非路由只读特例（M-6 终审修复，Phase 3 批次 1 泛化为集合，单一事实来源）：
+ * 进程内只读投影能力——声明为非路由（method='PUT' 伪方法、source='tool'），但语义为只读。
+ * 集合 `{ list_triggers, list_outputs }` 全部经本判定；可读性 / 可见性 / 可分发判定对它放行
+ * （默认停用 + 指定角色 + 无人值守排除由其余维度约束）。
+ * 声明规则两处 / registry 首落库 / dispatcher.assertReadable /
+ * conversations.selectAgentCapabilities / getDispatchableCapability 均共用本判定，不得各自复制字面量。
  */
+export const READONLY_LIST_TOOL_NAMES: readonly string[] = Object.freeze([
+  'list_triggers',
+  'list_outputs',
+]);
+
 export function isReadonlyListTool(toolName: unknown, risk: unknown, source: unknown): boolean {
-  return toolName === 'list_triggers' && risk === 'read' && source === 'tool';
+  return (
+    typeof toolName === 'string' &&
+    READONLY_LIST_TOOL_NAMES.includes(toolName) &&
+    risk === 'read' &&
+    source === 'tool'
+  );
 }

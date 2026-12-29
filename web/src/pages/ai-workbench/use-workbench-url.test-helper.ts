@@ -1,13 +1,9 @@
 /**
- * use-workbench-url 测试探针（批次 3）：MemoryRouter 包裹下直接读 hook 返回值。
+ * use-workbench-url 测试探针（批次 3；Phase 3 批 3 暴露 outputId / openOutput）：
+ * MemoryRouter 包裹下直接读 hook 返回值。
  */
-import { useWorkbenchUrl, type WorkbenchUrlState } from './use-workbench-url';
+import { useWorkbenchUrl } from './use-workbench-url';
 
-export function useWorkbenchUrlProbe(): WorkbenchUrlState & {
-  selectConversation(id: number | null): void;
-  focusRun(runId: number | null): void;
-  openTrigger(triggerId: number | null): void;
-  focusProposal(proposalId: number | null): void;
-} {
+export function useWorkbenchUrlProbe(): ReturnType<typeof useWorkbenchUrl> {
   return useWorkbenchUrl();
 }

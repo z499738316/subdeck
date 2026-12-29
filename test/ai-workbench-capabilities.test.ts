@@ -27,12 +27,18 @@ import {
   stripRouteConstraints,
   type AiManifestEntry,
 } from '../src/modules/ai-workbench/rules.js';
-import { TOOL_NAMES, TOOL_OPERATIONS } from '../src/modules/ai-workbench/tools/schemas.js';
+import {
+  isReadonlyListTool,
+  TOOL_NAMES,
+  TOOL_OPERATIONS,
+} from '../src/modules/ai-workbench/tools/schemas.js';
 import {
   WRITE_TOOL_NAMES,
   WRITE_TOOL_OPERATIONS,
 } from '../src/modules/ai-workbench/tools/write-schemas.js';
 import { TRIGGER_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/trigger-write-schemas.js';
+import { AI_WORKBENCH_CAPABILITY_EXCEPTIONS } from '../src/modules/ai-workbench/declaration-rules.js';
+import { OUTPUT_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/output-write-schemas.js';
 import {
   FULL_CHAIN_TABLE_COUNT,
   MIGRATION_LATEST,
@@ -43,6 +49,17 @@ import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
 import { createPatContext } from './helpers/pat-app.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 非路由只读特例集合（list_triggers / list_outputs，经单一判定函数派生）。 */
+const READONLY_LIST_TOOLS = [...TOOL_NAMES].filter((tool) =>
+  isReadonlyListTool(tool, 'read', 'tool'),
+);
+/** 全部非路由来源工具：触发器五件 + 产出四件 + 只读特例集合。 */
+const NON_ROUTE_TOOL_NAMES = [
+  ...TRIGGER_WRITE_TOOL_NAMES,
+  ...OUTPUT_WRITE_TOOL_NAMES,
+  ...READONLY_LIST_TOOLS,
+];
 
 /** 测试替身 operationId 反查：合成路径 `op_` 前缀；真实 registry 反查用例单独覆盖。 */
 const stubResolver = (method: string, path: string): string | undefined =>
@@ -366,9 +383,9 @@ test('AC-02/B1/B2：四类声明落库逐字段一致，无重复行，枚举合
   const entries = B1_ENTRIES;
   const result = fixture.sync(entries);
   // Phase 2 批 1 起：非路由触发器声明随同一同步落库（N1），路由部分仍按输入条数。
-  // 批次 3 翻转（原意图：路由 4 + 非路由四件；新断言：+ list_triggers 只读特例，
-  // 非路由 = TRIGGER_WRITE_TOOL_NAMES（含 create_digest_trigger）+ list_triggers）。
-  const expectedInserted = 4 + TRIGGER_WRITE_TOOL_NAMES.length + 1;
+  // Phase 3 批 1 翻转（原意图：路由 4 + 非路由 6；新断言：+ 产出四件 + list_outputs，
+  // 非路由 = 触发器五件 + 产出四件 + 只读特例集合）。
+  const expectedInserted = 4 + NON_ROUTE_TOOL_NAMES.length;
   assert.deepEqual(
     { ...result, staled: 0 },
     { inserted: expectedInserted, updated: 0, unchanged: 0, staled: 0 },
@@ -387,8 +404,8 @@ test('AC-02/B1/B2：四类声明落库逐字段一致，无重复行，枚举合
       .filter((row) => row.source === 'tool')
       .map((row) => row.toolName)
       .sort(),
-    [...TRIGGER_WRITE_TOOL_NAMES, 'list_triggers'].sort(),
-    '非路由来源行 = 触发器五件（含 create_digest_trigger）+ list_triggers 只读特例',
+    [...NON_ROUTE_TOOL_NAMES].sort(),
+    '非路由来源行 = 触发器五件 + 产出四件 + 只读特例集合（list_triggers / list_outputs）',
   );
   assertB1Rows(fixture, rows);
 });
@@ -420,8 +437,8 @@ test('AC-03/B3：重复扫描幂等，三个覆盖列保持改写后的值（T3-
   assert.deepEqual(result, {
     inserted: 0,
     updated: 0,
-    // 批次 3 翻转（+1：list_triggers 只读特例随同一同步落库）。
-    unchanged: 2 + TRIGGER_WRITE_TOOL_NAMES.length + 1,
+    // Phase 3 批 1 翻转（非路由集合随同一同步落库）。
+    unchanged: 2 + NON_ROUTE_TOOL_NAMES.length,
     staled: 0,
   });
   const row = fixture.db
@@ -463,8 +480,8 @@ test('AC-03/B4：声明变更仍是同一行，派生列更新、stale=1、覆�
   assert.deepEqual(result, {
     inserted: 0,
     updated: 1,
-    // 批次 3 翻转（+1：list_triggers）。
-    unchanged: TRIGGER_WRITE_TOOL_NAMES.length + 1,
+    // Phase 3 批 1 翻转（非路由集合）。
+    unchanged: NON_ROUTE_TOOL_NAMES.length,
     staled: 0,
   });
   const row = fixture.db
@@ -502,8 +519,8 @@ test('AC-03/B5：声明移除行保留、stale=1、不物理删除（K4：无清
   const rows = listCapabilityRows(fixture.db);
   assert.equal(
     rows.length,
-    2 + TRIGGER_WRITE_TOOL_NAMES.length + 1,
-    '行保留不物理删除（+1 list_triggers）',
+    2 + NON_ROUTE_TOOL_NAMES.length,
+    '行保留不物理删除（非路由集合 11 条）',
   );
   const removed = rows.find((row) => row.toolName === 'delete_widget');
   assert.ok(removed);
@@ -565,18 +582,17 @@ test('AC-04/C8/C9：真实构建实例能力表恰为首批 16 行（MIN-2 机�
       assert.equal(row.method, identity.method);
       assert.equal(row.path, identity.path, `${tool} 的路径与 TOOL_OPERATIONS 一致`);
       assert.equal(row.risk, 'read', '只读能力 risk 必为 read');
-      // 批次 3 翻转（T-L-01）：list_triggers 首轮默认停用（暴露面不自动扩大），
-      // 其余只读能力首轮扫描默认启用。
+      const readonlyList = isReadonlyListTool(tool, 'read', 'tool');
+      // Phase 3 批 1：非路由只读特例集合（list_triggers / list_outputs）首轮默认停用
+      // （暴露面不自动扩大）；其余只读能力首轮扫描默认启用。
       assert.equal(
         row.enabled,
-        tool === 'list_triggers' ? false : true,
-        tool === 'list_triggers' ? 'list_triggers 默认停用（特例）' : '只读能力首轮扫描默认启用',
+        readonlyList ? false : true,
+        readonlyList ? `${tool} 默认停用（非路由只读特例）` : '只读能力首轮扫描默认启用',
       );
       assert.equal(row.stale, false, '首轮扫描无移除标记');
       assert.equal(row.elevated, false);
-      // 批次 3 翻转（T-L-02）：list_triggers 为非路由只读特例（source='tool'），
-      // 其余只读能力仍为 route。
-      assert.equal(row.source, tool === 'list_triggers' ? 'tool' : 'route');
+      assert.equal(row.source, readonlyList ? 'tool' : 'route');
     }
     for (const tool of WRITE_TOOL_NAMES) {
       const row = byTool.get(tool);
@@ -636,6 +652,13 @@ test('T2-01：等价性断言——运行期 config.ai 与契约 registry 条目
   }
 });
 
+function isWorkbenchExceptionRow(row: { path: string; toolName: string }): boolean {
+  if (!row.path.startsWith('/api/v1/ai-workbench')) return true;
+  return AI_WORKBENCH_CAPABILITY_EXCEPTIONS.some(
+    (entry) => entry.path === row.path && entry.tool === row.toolName,
+  );
+}
+
 test('AC-06/C1–C3/C6：只读接口鉴权矩阵、空态与负面断言', async (t) => {
   const pat = await createPatContext(t);
   const readonlyToken = await pat.createToken({ name: 'ro', permission: 'readonly' });
@@ -685,12 +708,8 @@ test('AC-06/C1–C3/C6：只读接口鉴权矩阵、空态与负面断言', asyn
       '真实实例能力表恰为锁定清单行数',
     );
     assert.ok(
-      rows.every(
-        (row) =>
-          !row.path.startsWith('/api/v1/ai-workbench') ||
-          row.path === '/api/v1/ai-workbench/knowledge/search',
-      ),
-      '工作台自身路由不入能力表（知识检索为唯一精确例外，助理裁决 2）',
+      rows.every(isWorkbenchExceptionRow),
+      '工作台自身路由不入能力表（仅精确例外清单：知识检索 + 7 取证）',
     );
   } finally {
     db.close();

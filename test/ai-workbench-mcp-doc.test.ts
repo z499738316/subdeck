@@ -87,14 +87,24 @@ test('AI 工作台/MCP 文档：工作台能力数与登记一致（18 只读 + 
       triggerSource,
     );
   assert.ok(triggerCount, 'trigger-write-schemas.ts 缺 TRIGGER_WRITE_TOOL_NAMES');
+  const outputSource = fs.readFileSync(
+    new URL('../src/modules/ai-workbench/tools/output-write-schemas.ts', import.meta.url),
+    'utf8',
+  );
+  const outputCount =
+    /OUTPUT_WRITE_TOOL_NAMES: readonly OutputToolName\[\] = Object\.freeze\(\[([\s\S]*?)\]\)/.exec(
+      outputSource,
+    );
+  assert.ok(outputCount, 'output-write-schemas.ts 缺 OUTPUT_WRITE_TOOL_NAMES');
   const writeNames = [
     ...[...routingCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
     ...[...triggerCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
+    ...[...outputCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
   ];
-  // 批次 3 翻转（原意图：只读 19 + 写/删除 18；新断言：+ list_triggers 只读特例 →
-  // 只读 20；+ create_digest_trigger → 写/删除 19）。数字从源码清单统计。
-  assert.equal(readNames.length, 20, `只读能力恰 20（实际 ${readNames.length}）`);
-  assert.equal(writeNames.length, 19, `写/删除能力恰 19（实际 ${writeNames.length}）`);
+  // Phase 3 批 2 翻转（原意图：批 1 只读 21 + 写/删除 23；新断言：+ 7 取证 / 诊断只读路由 →
+  // 只读 28；写/删除仍 23）。数字从源码清单统计。
+  assert.equal(readNames.length, 28, `只读能力恰 28（实际 ${readNames.length}）`);
+  assert.equal(writeNames.length, 23, `写/删除能力恰 23（实际 ${writeNames.length}）`);
   assert.ok(
     doc.includes(`只读能力 ${readNames.length} 项 + 写 / 删除提案能力 ${writeNames.length} 项`),
     '文档能力数与代码不一致',

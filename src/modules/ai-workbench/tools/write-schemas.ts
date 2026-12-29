@@ -16,6 +16,12 @@ import {
   TRIGGER_WRITE_TOOL_OPERATIONS,
   TRIGGER_WRITE_TOOL_DESCRIPTIONS,
 } from './trigger-write-schemas.js';
+import {
+  OUTPUT_WRITE_TOOL_DESCRIPTIONS,
+  OUTPUT_WRITE_TOOL_INPUT_SCHEMAS,
+  OUTPUT_WRITE_TOOL_NAMES,
+  OUTPUT_WRITE_TOOL_OPERATIONS,
+} from './output-write-schemas.js';
 
 const ROUTING_WRITE_TOOL_NAMES = [
   'create_resource',
@@ -35,12 +41,14 @@ const ROUTING_WRITE_TOOL_NAMES = [
 ] as const;
 /**
  * 写 / 删除能力全量清单：路由承载 14 条 + 非路由（触发器）5 条（批次 3 加
- * create_digest_trigger）= 19（机器锁定口径）。list_triggers 为只读特例，不在本清单
- * （在 TOOL_NAMES 只读清单，落库默认停用由 registry 特例决定）。
+ * create_digest_trigger）+ 非路由（产出）4 条（Phase 3 批次 1）= 23（机器锁定口径）。
+ * list_triggers / list_outputs 为只读特例，不在本清单（在 TOOL_NAMES 只读清单，
+ * 落库默认停用由 registry 特例决定）。
  */
 export const WRITE_TOOL_NAMES = Object.freeze([
   ...ROUTING_WRITE_TOOL_NAMES,
   ...TRIGGER_WRITE_TOOL_NAMES,
+  ...OUTPUT_WRITE_TOOL_NAMES,
 ] as const);
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
 
@@ -172,7 +180,11 @@ const ROUTING_WRITE_TOOL_OPERATIONS: Readonly<
 });
 
 export const WRITE_TOOL_OPERATIONS: Readonly<Record<WriteToolName, WriteToolOperation>> =
-  Object.freeze({ ...ROUTING_WRITE_TOOL_OPERATIONS, ...TRIGGER_WRITE_TOOL_OPERATIONS });
+  Object.freeze({
+    ...ROUTING_WRITE_TOOL_OPERATIONS,
+    ...TRIGGER_WRITE_TOOL_OPERATIONS,
+    ...OUTPUT_WRITE_TOOL_OPERATIONS,
+  });
 
 type Schema = Record<string, unknown>;
 const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
@@ -329,6 +341,7 @@ const ROUTING_WRITE_TOOL_INPUT_SCHEMAS: Record<string, Schema> = Object.freeze({
 export const WRITE_TOOL_INPUT_SCHEMAS: Readonly<Record<WriteToolName, Schema>> = Object.freeze({
   ...ROUTING_WRITE_TOOL_INPUT_SCHEMAS,
   ...TRIGGER_WRITE_TOOL_INPUT_SCHEMAS,
+  ...OUTPUT_WRITE_TOOL_INPUT_SCHEMAS,
 }) as Readonly<Record<WriteToolName, Schema>>;
 
 /** 工具描述（进入模型上下文；不含路径与敏感词）。 */
@@ -351,6 +364,7 @@ export const WRITE_TOOL_DESCRIPTIONS: Readonly<Record<WriteToolName, string>> = 
     '生成创建维护窗口的提案（高危：窗口内抑制告警，最长 30 天；需二次确认）',
   create_status_event: '生成创建状态页事件的提案（高危：创建后对外公开；需二次确认）',
   ...TRIGGER_WRITE_TOOL_DESCRIPTIONS,
+  ...OUTPUT_WRITE_TOOL_DESCRIPTIONS,
 }) as Readonly<Record<WriteToolName, string>>;
 
 export function isWriteToolName(value: unknown): value is WriteToolName {

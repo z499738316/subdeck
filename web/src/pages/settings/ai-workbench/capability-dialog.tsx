@@ -28,21 +28,32 @@ function CapabilityDialogSummary({ row }: { row: CapabilityRow }): React.ReactEl
   );
 }
 
+/** 只读列表工具（list_triggers / list_outputs）：R7 角色可见性语义提示（P1，A3）。 */
+const READONLY_LIST_TOOLS = new Set(['list_triggers', 'list_outputs']);
+
 /** 可用角色多选（写/删除类至少一个角色）。 */
 function CapabilityRolesFieldset({
   roles,
   selected,
   writeLike,
+  roleHint,
   onChange,
 }: {
   roles: RoleRow[];
   selected: string[];
   writeLike: boolean;
+  roleHint: boolean;
   onChange(next: string[]): void;
 }): React.ReactElement {
+  const hintId = React.useId();
   return (
-    <fieldset className="mt-3">
+    <fieldset className="mt-3" aria-describedby={roleHint ? hintId : undefined}>
       <legend className="text-sm font-medium">可用角色</legend>
+      {roleHint ? (
+        <p id={hintId} className="mt-1 text-meta text-muted">
+          只读列表工具需角色工具策略包含该工具名才可达；未指定角色时对全部角色可见，建议启用时同时指定角色
+        </p>
+      ) : null}
       <div className="mt-1 grid gap-1">
         {roles.map((role) => (
           <label key={role.name} className="flex items-center gap-2 text-sm">
@@ -215,6 +226,7 @@ function CapabilityEditDialogFields({
   advanced,
   descriptionOverride,
   writeLike,
+  roleHint,
   onRolesChange,
   onEnabledChange,
   onToggleAdvanced,
@@ -226,6 +238,7 @@ function CapabilityEditDialogFields({
   advanced: boolean;
   descriptionOverride: string;
   writeLike: boolean;
+  roleHint: boolean;
   onRolesChange(next: string[]): void;
   onEnabledChange(next: boolean): void;
   onToggleAdvanced(): void;
@@ -238,6 +251,7 @@ function CapabilityEditDialogFields({
         roles={roles}
         selected={selected}
         writeLike={writeLike}
+        roleHint={roleHint}
         onChange={onRolesChange}
       />
       <CapabilityEnabledCheckbox
@@ -280,6 +294,7 @@ function CapabilityEditDialogContent({
     setError(null);
   }, [row]);
   const writeLike = row.risk !== 'read';
+  const roleHint = row.risk === 'read' && READONLY_LIST_TOOLS.has(row.toolName);
   const save = useCapabilitySave(row, {
     selected,
     enabled,
@@ -297,6 +312,7 @@ function CapabilityEditDialogContent({
         advanced={advanced}
         descriptionOverride={descriptionOverride}
         writeLike={writeLike}
+        roleHint={roleHint}
         onRolesChange={setSelected}
         onEnabledChange={setEnabled}
         onToggleAdvanced={() => setAdvanced((previous) => !previous)}

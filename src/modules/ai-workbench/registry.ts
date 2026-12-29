@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 import type { AiCapabilityDeclaration, AiCapabilityRisk } from './rules.js';
 import { CAPABILITY_SOURCES } from './declaration-constants.js';
+import { isReadonlyListTool } from './tools/schemas.js';
 
 /** 能力表名（迁移 016）。 */
 export const CAPABILITY_TABLE = 'ai_workbench_capabilities';
@@ -133,9 +134,11 @@ function upsertDeclared(
   }
   // 写 / 删除能力首次落库默认停用（fail-closed）：仅由能力覆盖入口显式开启，
   // 开启时指定可达角色（role_visibility，默认空 = 无角色可达）；只读能力维持启用。
-  // 批次 3 特例（T-L-01）：只读工具 list_triggers 亦默认停用——暴露面不得在管理员
-  // 未授权下自动扩大（01 §7.1「默认停用」、§9.5「启用…并指定可用角色」）。
-  const initialEnabled = item.risk === 'read' && item.toolName !== 'list_triggers' ? 1 : 0;
+  // 批次 3 特例（T-L-01）+ Phase 3 批 1 泛化：非路由只读列表特例集合（list_triggers /
+  // list_outputs，经 schemas.ts:isReadonlyListTool 单一判定）亦默认停用——暴露面不得在
+  // 管理员未授权下自动扩大（01 §7.1「默认停用」、§9.5「启用…并指定可用角色」）。
+  const initialEnabled =
+    item.risk === 'read' && !isReadonlyListTool(item.toolName, item.risk, item.source) ? 1 : 0;
   db.prepare(
     `INSERT INTO ${CAPABILITY_TABLE}
       (tool_name, operation_id, method, path, description, input_schema, risk, elevated,

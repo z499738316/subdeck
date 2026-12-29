@@ -125,6 +125,9 @@ const COOKIE_ONLY_CASES = [
   // Phase 2 批 1：触发器只读列表 / 详情（正文含提示词模板与投递配置）代表路由。
   ['GET', '/api/v1/ai-workbench/triggers'],
   ['GET', '/api/v1/ai-workbench/triggers/1'],
+  // Phase 3 批 1：产出只读列表 / 详情（定义正文与投递配置敏感）代表路由。
+  ['GET', '/api/v1/ai-workbench/outputs'],
+  ['GET', '/api/v1/ai-workbench/outputs/1'],
 
   ['GET', '/api/v1/settings/access-tokens'],
   ['POST', '/api/v1/settings/access-tokens'],

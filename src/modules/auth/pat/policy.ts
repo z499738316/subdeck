@@ -178,6 +178,18 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       // 管理面数据），逐条登记，子路径不继承；触发器无独立写端点，写操作一律经提案。
       ['/api/v1/ai-workbench/triggers', ALL_METHODS],
       ['/api/v1/ai-workbench/triggers/:id', ALL_METHODS],
+      // Phase 3 批 1：产出只读列表 / 详情（正文、定义与投递配置敏感，逐条登记不继承）。
+      ['/api/v1/ai-workbench/outputs', ALL_METHODS],
+      ['/api/v1/ai-workbench/outputs/:id', ALL_METHODS],
+      // Phase 3 批 2：产出读数与 7 条取证 / 诊断只读路由（子路径不继承，逐条登记）。
+      ['/api/v1/ai-workbench/outputs/:id/readings', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/diagnose', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/access-errors', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/subscription-checks', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/ai-failures', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/mcp-checks', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/object-history', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/status-event', ALL_METHODS],
       // 自动运行面板（批次 3，N1 / T-S-01）：无人值守高危控制只对 Cookie 会话开放
       // （读写 PAT 不可开关自动运行 / 调日上限，与启用能力、建触发器、审批同口径）。
       ['/api/v1/settings/automation', new Set(['PUT'])],

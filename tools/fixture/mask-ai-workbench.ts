@@ -197,3 +197,16 @@ export function maskAiWorkbenchKnowledgeChunk(row: Row, ctx: WorkbenchContext): 
   }
   return out;
 }
+
+/** 产出（Phase 3 批 1，迁移 022）：标题 / 计划 / 正文 / 创建者为口述派生文本 → 名称映射；
+ * definition / delivery 为结构化载体 → fail-closed 最小化到 '{}'；类型 / 启停 / 时间戳保留。 */
+export function maskAiWorkbenchOutput(row: Row, ctx: WorkbenchContext): MaskOutput {
+  const out = newOutput();
+  mapNameColumn(row, out, 'title', `wb-output-title:${row.id}`, ctx);
+  mapNameColumn(row, out, 'schedule', `wb-output-sched:${row.id}`, ctx);
+  mapNameColumn(row, out, 'content', `wb-output-content:${row.id}`, ctx);
+  if (row.created_by) setColumn(row, out, 'created_by', 'admin', 'M');
+  minimizeJson(row, out, ctx, 'definition', 'ai_workbench_outputs');
+  minimizeJson(row, out, ctx, 'delivery', 'ai_workbench_outputs');
+  return out;
+}

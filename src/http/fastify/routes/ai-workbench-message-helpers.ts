@@ -8,6 +8,9 @@ export const MESSAGE_ERROR_STATUS: Record<string, [number, string]> = {
   conversation_missing: [404, 'not_found'],
   agent_missing: [422, 'agent_not_found'],
   ai_not_configured: [422, 'ai_not_configured'],
+  // Phase 3 批 3 同址修复：Phase 1 03-dev 声称的引用拒绝映射（422 invalid_reference）
+  // 此前漏落在本表、被兜底成 409 conflict，导致前端固定文案与清除引用分支不可达。
+  invalid_reference: [422, 'invalid_reference'],
   rate_limited: [429, 'rate_limited'],
   run_concurrency_exceeded: [429, 'run_concurrency_exceeded'],
   session_active: [409, 'conversation_run_active'],

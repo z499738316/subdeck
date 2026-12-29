@@ -13,6 +13,7 @@
 import type { PlatformDatabase } from '../../../types/db.js';
 import { CAPABILITY_SOURCES } from '../declaration-constants.js';
 import { TRIGGER_WRITE_TOOL_NAMES } from './trigger-write-schemas.js';
+import { isTriggerRunOutputAllowed } from './output-write-schemas.js';
 
 /**
  * T6-01（威胁 6 要素①）：来源判定唯一函数——特权上下文须正面证明
@@ -33,9 +34,22 @@ function isPrivilegedRunSource(db: PlatformDatabase, context: { runId?: number }
  * 触发器管理四件与删除类常量（含 delete_resource 等，由名字判定覆盖注册表行）。
  * 失败类别沿用 not_in_policy（不扩事件契约枚举），照常计一次失败。
  */
-function isExcludedForTriggerRun(toolName: string, capability: DispatchableRow): boolean {
+function isExcludedForTriggerRun(
+  toolName: string,
+  capability: DispatchableRow,
+  args: Record<string, unknown>,
+): boolean {
   if (capability.risk === 'delete') return true;
-  if (capability.source !== 'route') return true;
+  if (capability.source !== 'route') {
+    // Phase 3 批 2（R15）：唯一放行口——create_output 且 body.type 严格为 postmortem
+    // （单一判定函数与提案创建纵深共用；其余非路由写工具一律拒绝）。
+    return !isTriggerRunOutputAllowed({
+      toolName,
+      path: capability.path,
+      risk: capability.risk,
+      args,
+    });
+  }
   if ((TRIGGER_WRITE_TOOL_NAMES as readonly string[]).includes(toolName)) return true;
   const lower = toolName.toLowerCase();
   return lower.startsWith('delete') || lower.includes('_delete');
@@ -43,11 +57,13 @@ function isExcludedForTriggerRun(toolName: string, capability: DispatchableRow):
 import { isReadonlyListTool, isToolName, type ToolName } from './schemas.js';
 import { ToolDispatchError, type ToolDispatchInput, type ToolDispatcher } from './types.js';
 import {
+  allowsLfAt,
   assertPathShape,
   checkEnum,
   checkInteger,
   checkProperty,
   hasControlChars,
+  hasControlCharsExceptLf,
   isPlainArgs,
   parseInputSchema,
   validateArgs,
@@ -66,6 +82,7 @@ import {
   VALIDATE_RESOURCE,
   RULES_AUDIT,
   LIST_TRIGGERS,
+  LIST_OUTPUTS,
 } from './views-config.js';
 import {
   GET_ACCESS_ATTRIBUTION,
@@ -80,6 +97,8 @@ import {
 } from './views-ops.js';
 import { createDataExecutors, type ExecutorMap, type ToolExecutor } from './executors-data.js';
 import { createOpsExecutors } from './executors-ops.js';
+import { FORENSICS_TEMPLATES } from '../forensics/templates.js';
+import { createForensicsExecutors } from '../forensics/executors.js';
 import { isAbortError, throwIfAborted } from './support.js';
 import type { ToolDispatcherDeps } from './ports.js';
 
@@ -105,7 +124,9 @@ export const TOOL_TEMPLATES: Readonly<Record<ToolName, TemplateFields>> = Object
   list_maintenance_windows: LIST_MAINTENANCE_WINDOWS,
   search_knowledge: SEARCH_KNOWLEDGE,
   list_triggers: LIST_TRIGGERS,
-});
+  list_outputs: LIST_OUTPUTS,
+  ...FORENSICS_TEMPLATES,
+} as Readonly<Record<ToolName, TemplateFields>>);
 
 interface CapabilityRow {
   tool_name: unknown;
@@ -237,6 +258,7 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
       traffic: deps.traffic,
       checkRuns: deps.checkRuns,
     }),
+    ...createForensicsExecutors(deps.db, clock),
   };
   if (deps.knowledgeSearch) {
     const search = deps.knowledgeSearch;
@@ -248,7 +270,7 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
     // T6-01：强制点先于 assertInPolicy 与读 / 写分发——触发器（无人值守）来源按三条判据拒绝。
     if (!isPrivilegedRunSource(deps.db, input.context)) {
       const candidate = asDispatchable(row);
-      if (isExcludedForTriggerRun(input.toolName, candidate)) {
+      if (isExcludedForTriggerRun(input.toolName, candidate, input.args)) {
         throw new ToolDispatchError('not_in_policy', '无人值守运行不可调用该工具');
       }
     }
@@ -261,6 +283,7 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
         String(row.input_schema ?? '{}'),
         input.args,
         String(row.path ?? ''),
+        input.toolName,
       );
       assertPathShape(String(row.path ?? ''), args);
       return writePort.createProposal({
@@ -293,6 +316,7 @@ function validateWriteArgs(
   inputSchemaJson: string,
   args: Record<string, unknown>,
   path: string,
+  toolName: string,
 ): Record<string, unknown> {
   const schema = parseInputSchema(inputSchemaJson);
   const properties = isPlainArgs(schema.properties) ? schema.properties : {};
@@ -307,7 +331,7 @@ function validateWriteArgs(
     if (!isPlainArgs(propertySchema))
       throw new ToolDispatchError('invalid_args', `未知参数 ${key}`);
     if (key === 'body') {
-      normalized.body = validateBodyObject(propertySchema, args.body);
+      normalized.body = validateBodyObject(propertySchema, args.body, toolName, 'body');
       continue;
     }
     if (pathKeys.has(key)) {
@@ -349,6 +373,8 @@ function checkWriteTopLevel(schema: Record<string, unknown>, value: unknown, key
 function validateBodyObject(
   schema: Record<string, unknown>,
   value: unknown,
+  toolName: string,
+  fieldPath: string,
 ): Record<string, unknown> {
   if (!isPlainArgs(value)) throw new ToolDispatchError('invalid_args', '请求体必须是对象');
   const properties = isPlainArgs(schema.properties) ? schema.properties : {};
@@ -361,12 +387,24 @@ function validateBodyObject(
     const propertySchema = properties[key];
     if (!isPlainArgs(propertySchema))
       throw new ToolDispatchError('invalid_args', `未知字段 ${key}`);
-    normalized[key] = checkBodyProperty(propertySchema, value[key], key);
+    normalized[key] = checkBodyProperty(
+      propertySchema,
+      value[key],
+      key,
+      toolName,
+      `${fieldPath}.${key}`,
+    );
   }
   return normalized;
 }
 
-function checkBodyProperty(schema: Record<string, unknown>, value: unknown, key: string): unknown {
+function checkBodyProperty(
+  schema: Record<string, unknown>,
+  value: unknown,
+  key: string,
+  toolName: string,
+  fieldPath: string,
+): unknown {
   if (Array.isArray(schema.enum)) return checkEnum(schema, value, key);
   const type = schema.type;
   if (type === 'boolean') {
@@ -379,7 +417,10 @@ function checkBodyProperty(schema: Record<string, unknown>, value: unknown, key:
     if (typeof value !== 'string')
       throw new ToolDispatchError('invalid_args', `字段 ${key} 必须是字符串`);
     // 长文本只拒控制字符并限长（路径参数规则不放宽——请求体允许 / 与空格，T12-02-1）。
-    if (hasControlChars(value))
+    // N1（Phase 3 批 1）：以「工具名 + 点分字段路径」显式允许清单表达换行放行（仅
+    // create_output / update_output 的 body.definition.markdown）；hasControlChars 本体不变。
+    const allowLf = allowsLfAt(toolName, fieldPath);
+    if (allowLf ? hasControlCharsExceptLf(value) : hasControlChars(value))
       throw new ToolDispatchError('invalid_args', `字段 ${key} 含控制字符`);
     const max = Number(schema.maxLength);
     if (Number.isFinite(max) && max > 0 && value.length > max) {
@@ -389,7 +430,7 @@ function checkBodyProperty(schema: Record<string, unknown>, value: unknown, key:
   }
   if (type === 'object') {
     if (schema.additionalProperties === false || isPlainArgs(schema.properties)) {
-      return validateBodyObject(schema, value);
+      return validateBodyObject(schema, value, toolName, fieldPath);
     }
     if (isPlainArgs(value)) return value;
     throw new ToolDispatchError('invalid_args', `字段 ${key} 必须是对象`);
@@ -399,7 +440,9 @@ function checkBodyProperty(schema: Record<string, unknown>, value: unknown, key:
       throw new ToolDispatchError('invalid_args', `字段 ${key} 必须是数组`);
     const items = isPlainArgs(schema.items) ? schema.items : null;
     return value.map((item, index) =>
-      items ? checkBodyProperty(items, item, `${key}[${index}]`) : item,
+      items
+        ? checkBodyProperty(items, item, `${key}[${index}]`, toolName, `${fieldPath}[${index}]`)
+        : item,
     );
   }
   throw new ToolDispatchError('invalid_args', `字段 ${key} 的声明类型不受支持`);

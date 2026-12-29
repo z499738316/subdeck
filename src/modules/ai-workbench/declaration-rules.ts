@@ -50,6 +50,42 @@ export const AI_WORKBENCH_CAPABILITY_EXCEPTIONS: readonly Readonly<{
     path: '/api/v1/ai-workbench/knowledge/search',
     tool: 'search_knowledge',
   }),
+  // Phase 3 批次 2：7 条取证 / 诊断只读路由（逐条精确三元组，不设通配；全部 GET + read）。
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/diagnose',
+    tool: 'diagnose_issue',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/access-errors',
+    tool: 'get_access_errors',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/subscription-checks',
+    tool: 'get_subscription_checks',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/ai-failures',
+    tool: 'get_ai_failure_timeline',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/mcp-checks',
+    tool: 'get_mcp_check_status',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/object-history',
+    tool: 'get_object_history',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/status-event',
+    tool: 'get_status_event',
+  }),
 ]);
 
 export function isAiWorkbenchCapabilityException(
@@ -206,18 +242,19 @@ export function validateNonRouteCapabilityEntry(entry: NonRouteCapabilityInput):
     entry.method,
     entry.path,
     push,
+    'tool',
   );
   const risk = (entry.ai as Record<string, unknown>).risk;
-  // 批次 3（N2 / T-L-01）：只读工具 list_triggers 为非路由声明特例（进程内只读投影，
-  // 无人值守排除 + 默认停用 + 指定角色；registry.ts 首落库特例）——其余只读仍拒。
-  // 特例判定单一事实来源在 schemas.ts:isReadonlyListTool（M-6：声明层 tool 键、来源恒 'tool'）。
+  // 批次 3（N2 / T-L-01）+ Phase 3 批 1：只读工具 list_triggers / list_outputs 为非路由
+  // 声明特例集合（进程内只读投影，无人值守排除 + 默认停用 + 指定角色）——其余只读仍拒。
+  // 特例判定单一事实来源在 schemas.ts:isReadonlyListTool（声明的来源恒 'tool'）。
   const isReadonlyListTool = isReadonlyListToolIdentity(
     (entry.ai as Record<string, unknown>).tool,
     risk,
     'tool',
   );
   if (risk === 'read' && !isReadonlyListTool) {
-    push('非路由声明只接受 write 或 delete（只读链保持只认路由声明；list_triggers 特例除外）');
+    push('非路由声明只接受 write 或 delete（只读链保持只认路由声明；只读列表特例集合除外）');
   }
   if (entry.method === 'GET' || entry.method === 'HEAD') {
     if (!isReadonlyListTool) {
@@ -271,12 +308,15 @@ function inputSchemaViolations(schema: unknown): string[] {
   return validateInputSchema(schema, checkDescription);
 }
 
-/** 能力声明对象字段检查（T1-01/T1-02/A3–A10，供单操作规则调用）。 */
+/** 能力声明对象字段检查（T1-01/T1-02/A3–A10，供单操作规则调用）。
+ * `source` 为声明的结构位置来源（路由声明默认 'route'；非路由声明传入 'tool'）——
+ * 只读列表特例集合经 schemas.ts:isReadonlyListTool 单一判定（不得复制字面量）。 */
 export function validateCapabilityDeclaration(
   declaration: Record<string, unknown>,
   method: string,
   path: string,
   push: (message: string) => void,
+  source: 'route' | 'tool' = 'route',
 ): void {
   for (const key of unknownDeclarationKeys(declaration)) {
     push(`config.ai 含未知键「${key}」（方法/路径/operationId 取自路由与契约，不得声明）`);
@@ -291,9 +331,9 @@ export function validateCapabilityDeclaration(
   }
   const risk = declaration.risk;
   const riskValid = typeof risk === 'string' && AI_CAPABILITY_RISKS.includes(risk);
-  // 批次 3 特例（T-L-01）：list_triggers 为非路由只读工具，伪方法 PUT + read 放行
-  //（分发层只读链单独放行该来源组合；无人值守排除不变）。
-  const isReadonlyListTool = risk === 'read' && declaration.tool === 'list_triggers';
+  // 批次 3 特例（T-L-01）+ Phase 3 批 1：只读列表特例集合（list_triggers / list_outputs）
+  // 为非路由只读工具，伪方法 PUT + read 放行（单一判定在 schemas.ts:isReadonlyListTool）。
+  const isReadonlyListTool = isReadonlyListToolIdentity(declaration.tool, risk, source);
   if (!riskValid) {
     push('config.ai.risk 非法，只能取 read/write/delete');
   } else if (!isReadonlyListTool && methodRiskMismatch(method, risk)) {

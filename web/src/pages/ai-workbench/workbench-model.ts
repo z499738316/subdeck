@@ -135,7 +135,7 @@ export function failureCopy(proposal: ProposalView): FailureCopy {
   };
 }
 
-/** 对象类型 → 站内路由固定映射（T17-03：类型不在映射内不渲染「查看结果」）。 */
+/** 对象类型 → 站内路由固定映射（T17-03：类型不在映射内不渲染「查看结果」；查找走自有键判定）。 */
 const TARGET_TYPE_ROUTES: Record<string, (id: string | null) => string> = {
   resource: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/r/${id}` : '/rules'),
   aggregate: () => '/aggregates',
@@ -144,12 +144,15 @@ const TARGET_TYPE_ROUTES: Record<string, (id: string | null) => string> = {
   monitor: () => '/monitor',
   // 批次 3（§14.3）：触发器提案「查看结果」在当前页打开详情抽屉。
   trigger: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/ai?trigger=${id}` : '/ai'),
+  // Phase 3 批 3：产出提案「查看结果」当前页打开产出抽屉；空/非法 targetId 回退 /ai。
+  output: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/ai?output=${id}` : '/ai'),
 };
 
-/** 返回站内 hash 路由；映射外类型返回 null（不渲染按钮）。 */
+/** 返回站内 hash 路由；映射外类型返回 null（不渲染按钮）；原型键一律 null。 */
 export function targetRoute(targetType: string, targetId: string | null): string | null {
+  if (!Object.hasOwn(TARGET_TYPE_ROUTES, targetType)) return null;
   const build = TARGET_TYPE_ROUTES[targetType];
-  return build ? `#${build(targetId)}` : null;
+  return typeof build === 'function' ? `#${build(targetId)}` : null;
 }
 
 /** 运行状态 → 标签色（文字取后端 statusLabel）。 */
@@ -310,4 +313,114 @@ export function nextFireText(
     return trigger.eventKey ? `等待事件「${trigger.eventKey}」` : '等待事件';
   }
   return trigger.scheduleDescription ?? trigger.schedule ?? '';
+}
+
+// ---- Phase 3 批 3（产出前端：展示映射与读数纯函数）----
+
+/** 产出类型 → 徽标文字（看板 / 报表 / 复盘）。未知类型显示原键。 */
+const OUTPUT_TYPE_BADGES: Readonly<Record<string, string>> = {
+  widget: '看板',
+  report: '报表',
+  postmortem: '复盘',
+};
+
+/** 产出类型 → 抽屉标题前缀（看板组件 / 报表订阅 / 事故复盘）。未知类型显示原键。 */
+const OUTPUT_TYPE_TITLES: Readonly<Record<string, string>> = {
+  widget: '看板组件',
+  report: '报表订阅',
+  postmortem: '事故复盘',
+};
+
+const OUTPUT_METRIC_LABELS: Readonly<Record<string, string>> = {
+  'traffic.requests': '访问请求数',
+  'traffic.bytes': '流量字节数',
+  'traffic.errors': '访问错误数',
+  'ai.requests': 'AI 请求数',
+  'ai.errors': 'AI 错误数',
+  'ai.cost': 'AI 费用（估算）',
+};
+
+const OUTPUT_RANGE_LABELS: Readonly<Record<string, string>> = {
+  '1h': '近 1 小时',
+  '24h': '近 24 小时',
+  '7d': '近 7 天',
+  '30d': '近 30 天',
+};
+
+const OUTPUT_CHART_LABELS: Readonly<Record<string, string>> = {
+  line: '折线图',
+  bar: '柱状图',
+  stat: '单值',
+};
+
+const OUTPUT_REPORT_KIND_LABELS: Readonly<Record<string, string>> = {
+  traffic: '流量',
+  subscription_status: '订阅状态',
+  ai_cost: 'AI 费用',
+  health: '体检',
+  host: '主机',
+};
+
+const OUTPUT_REPORT_PERIOD_LABELS: Readonly<Record<string, string>> = {
+  day: '日报',
+  week: '周报',
+  month: '月报',
+};
+
+/** 只读映射查找（自有键；未知键显示原键文本，不抛错）。 */
+function labelOf(map: Readonly<Record<string, string>>, key: string): string {
+  return Object.hasOwn(map, key) ? map[key] : key;
+}
+
+export function outputTypeBadge(type: string): string {
+  return labelOf(OUTPUT_TYPE_BADGES, type);
+}
+
+export function outputTypeTitle(type: string): string {
+  return labelOf(OUTPUT_TYPE_TITLES, type);
+}
+
+export function metricLabel(key: string): string {
+  return labelOf(OUTPUT_METRIC_LABELS, key);
+}
+
+/** 窗口中文名（缺失回退服务端默认 24h：近 24 小时）。 */
+export function rangeLabel(range: string | null | undefined): string {
+  if (typeof range !== 'string' || range === '') return OUTPUT_RANGE_LABELS['24h'];
+  return labelOf(OUTPUT_RANGE_LABELS, range);
+}
+
+export function chartLabel(chart: string): string {
+  return labelOf(OUTPUT_CHART_LABELS, chart);
+}
+
+export function reportKindLabel(kind: string): string {
+  return labelOf(OUTPUT_REPORT_KIND_LABELS, kind);
+}
+
+export function periodLabel(period: string): string {
+  return labelOf(OUTPUT_REPORT_PERIOD_LABELS, period);
+}
+
+/** 读数时间轴桶起点标签：粒度 ≤1 小时 → HH:mm；6 小时 → MM/DD HH:mm；1 天 → MM/DD。 */
+export function readingsTickLabel(at: number, granularityMs: number): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const date = new Date(at);
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const day = `${pad(date.getMonth() + 1)}/${pad(date.getDate())}`;
+  if (granularityMs <= 60 * 60_000) return time;
+  if (granularityMs <= 6 * 60 * 60_000) return `${day} ${time}`;
+  return day;
+}
+
+/** 桶序列中缺数据（value:null）的时段数（不把 null 当 0）。 */
+export function missingCount(points: ReadonlyArray<{ value: number | null }>): number {
+  return points.filter((point) => point.value === null).length;
+}
+
+/** 秒级/毫秒时间戳 → YYYY/MM/DD HH:mm（本地时间；触发器详情与产出详情共用）。 */
+export function formatDateTimeShort(ms: number): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const date = new Date(ms);
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

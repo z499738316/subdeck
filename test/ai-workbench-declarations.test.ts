@@ -30,10 +30,24 @@ import {
   TRIGGER_WRITE_TOOL_INPUT_SCHEMAS,
   TRIGGER_WRITE_TOOL_NAMES,
   TRIGGER_WRITE_TOOL_OPERATIONS,
-  type TriggerToolName,
 } from '../src/modules/ai-workbench/tools/trigger-write-schemas.js';
+import { READONLY_LIST_TOOL_NAMES } from '../src/modules/ai-workbench/tools/schemas.js';
 import { collectNonRouteCapabilityViolations } from '../src/modules/ai-workbench/rules.js';
-import { capabilitySchemaHash } from '../src/modules/ai-workbench/registry.js';
+import { AI_WORKBENCH_CAPABILITY_EXCEPTIONS } from '../src/modules/ai-workbench/declaration-rules.js';
+import {
+  capabilitySchemaHash,
+  syncCapabilityRegistry,
+} from '../src/modules/ai-workbench/registry.js';
+import { nonRouteDeclaredCapabilities } from '../src/modules/ai-workbench/declaration-non-route.js';
+import {
+  OUTPUT_WRITE_TOOL_DESCRIPTIONS,
+  OUTPUT_WRITE_TOOL_INPUT_SCHEMAS,
+  OUTPUT_WRITE_TOOL_NAMES,
+  OUTPUT_WRITE_TOOL_OPERATIONS,
+} from '../src/modules/ai-workbench/tools/output-write-schemas.js';
+import { initDb } from '../src/platform/db.js';
+import { generateSecretKey } from '../src/platform/crypto.js';
+import os from 'node:os';
 import { summarizeAccessLogs } from '../src/modules/ai-workbench/tools/access-summary.js';
 import { AI_WORKBENCH_PROPOSAL_SCHEMAS } from '../src/http/fastify/contracts/ai-workbench-proposals-contracts.js';
 import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
@@ -204,14 +218,16 @@ test('MIN-2：openapi 路由能力声明集合恰为锁定清单（只读 + 路�
   assert.equal(summary.operationId, 'accessLogSummary');
 });
 
-/** 非路由声明扩展的期望值（与常量派生深度相等；N1 单一事实来源）。 */
-function expectedNonRouteEntry(tool: TriggerToolName): Record<string, unknown> {
-  const identity = TRIGGER_WRITE_TOOL_OPERATIONS[tool];
+/** 非路由声明扩展的期望值（与常量派生深度相等；N1 单一事实来源）。
+ * Phase 3 批 1 泛化：非路由写 / 删除工具 = 全部 source='tool' 的写工具（触发器五件 +
+ * 产出四件）；非路由只读特例集合 = READONLY_LIST_TOOL_NAMES（list_triggers / list_outputs）。 */
+function expectedNonRouteEntry(tool: WriteToolName): Record<string, unknown> {
+  const identity = WRITE_TOOL_OPERATIONS[tool];
   const ai: Record<string, unknown> = {
     tool,
-    description: TRIGGER_WRITE_TOOL_DESCRIPTIONS[tool],
+    description: WRITE_TOOL_DESCRIPTIONS[tool],
     risk: identity.risk,
-    inputSchema: TRIGGER_WRITE_TOOL_INPUT_SCHEMAS[tool],
+    inputSchema: WRITE_TOOL_INPUT_SCHEMAS[tool],
   };
   if (identity.risk === 'write' && identity.elevated) ai.elevated = true;
   return {
@@ -222,27 +238,39 @@ function expectedNonRouteEntry(tool: TriggerToolName): Record<string, unknown> {
   };
 }
 
+function expectedNonRouteWriteTools(): WriteToolName[] {
+  return (Object.entries(WRITE_TOOL_OPERATIONS) as Array<[WriteToolName, { source: string }]>)
+    .filter(([, identity]) => identity.source === 'tool')
+    .map(([tool]) => tool);
+}
+
+function expectedReadonlyListEntry(tool: string): Record<string, unknown> {
+  const identity = TOOL_OPERATIONS[tool as ToolName];
+  return {
+    operationId: identity.operationId,
+    method: identity.method,
+    path: identity.path,
+    ai: {
+      tool,
+      description: TOOL_DESCRIPTIONS[tool as ToolName],
+      risk: 'read',
+      inputSchema: TOOL_INPUT_SCHEMAS[tool as ToolName],
+    },
+  };
+}
+
 function assertNonRouteExtensions(extensions: Array<Record<string, unknown>>): void {
-  // 批次 3 翻转（原意图：恰为触发器四件；新断言：五件 + list_triggers 只读特例，
-  // 共 6 条非路由声明——T-L-01/02）。
+  // Phase 3 批 1 翻转（原意图：触发器五件 + list_triggers；新断言：非路由写 / 删除全部 +
+  // 只读特例集合，共 11 条非路由声明，多一少一即红）。
+  const writeTools = expectedNonRouteWriteTools();
   assert.equal(
     extensions.length,
-    TRIGGER_WRITE_TOOL_NAMES.length + 1,
-    '恰为触发器五件 + list_triggers，多一少一即红',
+    writeTools.length + READONLY_LIST_TOOL_NAMES.length,
+    '非路由声明 = 全部 source=tool 写 / 删除工具 + 只读特例集合，多一少一即红',
   );
   const expected = [
-    ...[...TRIGGER_WRITE_TOOL_NAMES].map((tool) => expectedNonRouteEntry(tool)),
-    {
-      operationId: 'aiWorkbenchToolTriggerList',
-      method: 'PUT',
-      path: 'tool:trigger/list',
-      ai: {
-        tool: 'list_triggers',
-        description: TOOL_DESCRIPTIONS.list_triggers,
-        risk: 'read',
-        inputSchema: TOOL_INPUT_SCHEMAS.list_triggers,
-      },
-    },
+    ...writeTools.map((tool) => expectedNonRouteEntry(tool)),
+    ...READONLY_LIST_TOOL_NAMES.map((tool) => expectedReadonlyListEntry(tool)),
   ].sort((a, b) => String(a.operationId).localeCompare(String(b.operationId)));
   const actual = extensions
     .map((entry) => ({
@@ -253,15 +281,10 @@ function assertNonRouteExtensions(extensions: Array<Record<string, unknown>>): v
     }))
     .sort((a, b) => String(a.operationId).localeCompare(String(b.operationId)));
   assert.deepEqual(actual, expected, '扩展与常量派生深度相等（含 ai-reason 另比）');
+  const allowedTools = new Set<string>([...writeTools, ...READONLY_LIST_TOOL_NAMES]);
   for (const entry of extensions) {
     const tool = (entry.ai as { tool?: string }).tool;
-    // 批次 3 翻转：扩展 tool ∈ 触发器常量清单 ∪ {list_triggers 只读特例}。
-    assert.ok(
-      tool &&
-        ((TRIGGER_WRITE_TOOL_NAMES as readonly string[]).includes(tool) ||
-          tool === 'list_triggers'),
-      '扩展 tool 必须在触发器常量清单或 list_triggers 特例内',
-    );
+    assert.ok(tool && allowedTools.has(tool), '扩展 tool 必须在非路由写工具或只读特例集合内');
     assert.equal(typeof entry['ai-reason'], 'string');
     assert.ok(String(entry['ai-reason']).length >= 8, '非路由声明的理由过短');
   }
@@ -440,8 +463,25 @@ function assertBodyFieldDepth(tool: string, property: SchemaNode): void {
     if (valueDepth(fieldSchema) >= 2) {
       const nested = (fieldSchema.properties ?? {}) as Record<string, SchemaNode>;
       for (const [inner, innerSchema] of Object.entries(nested)) {
+        if (innerSchema.type === 'object') {
+          // N2（Phase 3 批 1）：definition 下最多一层子对象（display）；
+          // 子对象内只能标量或标量数组，不得出现对象数组或三层以上嵌套。
+          assert.equal(
+            innerSchema.additionalProperties,
+            false,
+            `${tool}.body.${field}.${inner} 子对象必须封闭`,
+          );
+          const leaves = (innerSchema.properties ?? {}) as Record<string, SchemaNode>;
+          for (const [leaf, leafSchema] of Object.entries(leaves)) {
+            assert.ok(
+              valueDepth(leafSchema) <= 1 && leafSchema.type !== 'object',
+              `${tool}.body.${field}.${inner}.${leaf} 超过 N2 深度约束（值只能标量或标量数组）`,
+            );
+          }
+          continue;
+        }
         assert.ok(
-          valueDepth(innerSchema) <= 1 && innerSchema.type !== 'object',
+          valueDepth(innerSchema) <= 1,
           `${tool}.body.${field}.${inner} 超过契约可表达深度（值只能标量或标量数组）`,
         );
       }
@@ -462,26 +502,27 @@ test('MIN-2：结构基线 routes.aiCapabilityOperations 与能力集合排序�
   assert.deepEqual([...baseline.routes.aiCapabilityOperations].sort(), expected);
   // 批次 3 翻转（原意图：恰为触发器四件；新断言：五件 + list_triggers 只读特例；
   // 内容断言在 MIN-2-N1 用例）。
-  assert.deepEqual([...baseline.routes.aiNonRouteCapabilityTools].sort(), [
-    'create_digest_trigger',
-    'create_trigger',
-    'delete_trigger',
-    'list_triggers',
-    'toggle_trigger',
-    'update_trigger',
-  ]);
+  assert.deepEqual(
+    [...baseline.routes.aiNonRouteCapabilityTools].sort(),
+    [...expectedNonRouteWriteTools(), ...READONLY_LIST_TOOL_NAMES].sort(),
+    '结构基线非路由工具与常量派生一致（非路由写工具 + 只读特例集合）',
+  );
 });
 
-test('MIN-2：ai-workbench 前缀除知识检索例外外全部 x-ai === false 且理由充足（A8-b 防漂移）', () => {
+test('MIN-2：ai-workbench 前缀除精确例外清单（知识检索 + 7 取证）外全部 x-ai === false 且理由充足（A8-b 防漂移）', () => {
   const doc = loadJson(OPENAPI_PATH);
   let checked = 0;
   for (const [routePath, item] of Object.entries(doc.paths ?? {})) {
     if (!routePath.startsWith('/api/v1/ai-workbench')) continue;
     for (const [method, operation] of Object.entries(item ?? {})) {
-      if (routePath === '/api/v1/ai-workbench/knowledge/search' && method === 'get') {
-        // 批次 3 助理裁决 2：唯一挂工作台前缀的只读能力例外（逐条精确匹配，见 rules 例外常量）。
+      const exception = AI_WORKBENCH_CAPABILITY_EXCEPTIONS.find(
+        (entry) => entry.path === routePath && entry.method.toLowerCase() === method.toLowerCase(),
+      );
+      if (exception) {
+        // 逐条精确例外（见 rules 例外常量）：只见 GET + read 且 tool 与常量一致。
         const ai = operation?.['x-ai'] as Record<string, unknown> | undefined;
-        assert.equal(ai?.tool, 'search_knowledge');
+        assert.equal(exception.method, 'GET', '例外仅允许 GET');
+        assert.equal(ai?.tool, exception.tool);
         assert.equal(ai?.risk, 'read');
         checked += 1;
         continue;
@@ -533,9 +574,16 @@ function assertOperationUnchanged(
 }
 
 /** 跳过「基线本就不存在 / 已登记合法变化」的路径（各自批次的例外注记见行内）。 */
-function isHeadCompareException(routePath: string): boolean {
+function isHeadCompareException(method: string, routePath: string): boolean {
   if (routePath === NEW_SUMMARY_PATH) return true;
-  if (routePath === '/api/v1/ai-workbench/knowledge/search') return true;
+  // 批次 3 + Phase 3 批 2：工作台前缀精确例外（知识检索 + 7 取证）为本批新增路径，不参与零变化比对。
+  if (
+    AI_WORKBENCH_CAPABILITY_EXCEPTIONS.some(
+      (entry) => entry.path === routePath && entry.method.toLowerCase() === method.toLowerCase(),
+    )
+  ) {
+    return true;
+  }
   // 批次 6（01 §4.1 #1）：rules-audit 为新增源端点，不参与零变化比对。
   if (routePath === '/api/v1/resources/rules-audit') return true;
   // 批次 4 报表扩 workbench 维度：响应契约相对 HEAD 合法变化，声明（x-ai）仍不变。
@@ -554,7 +602,7 @@ test('MIN-2：15 个存量操作剥离声明后与 git HEAD 同名操作逐字�
   const headDoc = JSON.parse(head.stdout) as OpenApiDoc;
   for (const { method, path: toolPath } of routedOperationsForHeadCompare()) {
     const routePath = toOpenApiPath(toolPath);
-    if (isHeadCompareException(routePath)) continue;
+    if (isHeadCompareException(method, routePath)) continue;
     assertOperationUnchanged(current, headDoc, method, routePath);
   }
 });
@@ -725,8 +773,10 @@ test('批次6 analyze_mihomo_rules：新只读接口鉴权、no-store、入参�
 });
 
 /**
- * MAJ-2（T1-07）：33 条路由承载能力的 schema_hash 冻结表——tool → capabilitySchemaHash
+ * MAJ-2（T1-07）：声明 schema_hash 冻结表——tool → capabilitySchemaHash
  * （五项声明派生字段 tool/description/risk/elevated/inputSchema 键排序 SHA-256）。
+ * Phase 3 批 1（R17）：由 33 条路由承载能力扩为 **39 条**（33 路由 + 6 存量非路由：
+ * 触发器五件 + list_triggers）；新增产出五件由 MIN-2-N1 常量深度相等另行锁定。
  * 任何一条变化即红（生产后果：重启后既有能力成批逾期 fail-closed），须评审后有意更新。
  * HEAD 比对例外名单中的 3 条能力声明（access-summary / knowledge-search / rules-audit）
  * 同被本表覆盖；第 4 条例外路径 /api/v1/ai/usage 不是能力声明（x-ai=false），无哈希对象。
@@ -773,10 +823,24 @@ const FROZEN_ROUTE_DECLARATION_HASHES: Record<string, string> = Object.freeze({
   update_resource: '0f9e386c9f19ad31f442aa0bbeae04488740e7682c2db0cb938efdeb047260af',
   validate_resource: '6f9d636c8039982d44f9604f98a93f7b33cb8e3e5a29a3a91f8040b4afdd8949',
   update_subscription: '39386099e60654451b29dbf7d1e4e80f3cb23452f57963e7c7d7ed5dd6c72a91',
+  // Phase 3 批 2：7 条取证 / 诊断只读路由（精确例外，全部 GET + read；冻结防漂移）。
+  diagnose_issue: '37d29f11644c75c853ed2e3fe746069cc5a44ff493504c45fdc668631b313e1f',
+  get_access_errors: '3b540ea6aa2603773f0b8d08cdfd757954b4a2c5eecbd414e232d15d0d3a9de1',
+  get_subscription_checks: '37b107f6c6f2a21e3e21c50566bc77517464a00b38789e14c47b0f431e4771a1',
+  get_ai_failure_timeline: '9502b29542145192a328c523553cd5b066ae0ed0b0ffec56d6ed8df9037d25f0',
+  get_mcp_check_status: 'fb17cba25b7e67b2f63b1b2148f991697edf76ba2f3d161bd4740949ca39be8a',
+  get_object_history: '51aaef5116a58c168ea4ff5054ed32a3bef867e9f6ef21a76e879ad70d33e730',
+  get_status_event: 'd026413f596d16a24eb38f8ccb2269f5518daddfd21cd50007225f37a16961e4',
+  // 存量非路由 6 条（Phase 2 批 1 / 批 3；Phase 3 批 1 扩展冻结，漂移即红）。
+  create_trigger: '535497edcbb0a043209c1a15cc8aa53c13ce04059f6c47018ae72e9afc068262',
+  update_trigger: '6929807bfe75aec5edbe0ddacb2485e3dc5dd23ab90c91ae6c56b12e31897ae7',
+  delete_trigger: 'a76a8443946d1f50d6c71ecb75ee73212deb658f8e8167499a4cbe056761f364',
+  toggle_trigger: '6dcdaddde44dea02cbd36f323f8b4f2e29960fbf7e545ff545c562715f48182b',
+  create_digest_trigger: 'b51c91378fcea596de5cd8b6bc348e15209f5bf269016bf5d2949aa5dc50a34d',
+  list_triggers: '8f9b44c12a6252b148fada4ae94fa666ef89ce12158764e107c2a9a48836d61a',
 });
 
-test('MAJ-2/T1-07：33 条路由声明 schema_hash 冻结表逐条相等（漂移即红，变更须评审）', () => {
-  const computed = new Map<string, string>();
+function addRouteDeclarationHashes(computed: Map<string, string>): void {
   for (const tool of Object.keys(TOOL_OPERATIONS)) {
     // 批次 3 翻转：list_triggers 为非路由只读特例，不计入路由承载能力（仍 33 条）。
     if (!TOOL_OPERATIONS[tool as keyof typeof TOOL_OPERATIONS].path.startsWith('/')) continue;
@@ -804,13 +868,113 @@ test('MAJ-2/T1-07：33 条路由声明 schema_hash 冻结表逐条相等（漂�
       }),
     );
   }
-  assert.equal(computed.size, 33, '路由承载能力恰 33 条（19 只读 + 14 路由写/删除）');
+}
+
+function addLegacyNonRouteHashes(computed: Map<string, string>): void {
+  // 存量非路由 6 条（触发器五件 + list_triggers）纳入同一冻结表（R17）；
+  // m2：哈希直接取生产 nonRouteDeclaredCapabilities() 派生结果，不再测试侧自拼。
+  const legacyTools = new Set<string>([...TRIGGER_WRITE_TOOL_NAMES, 'list_triggers']);
+  for (const row of nonRouteDeclaredCapabilities()) {
+    if (legacyTools.has(row.toolName)) computed.set(row.toolName, row.schemaHash);
+  }
+}
+
+test('MAJ-2/T1-07：46 条声明 schema_hash 冻结表逐条相等（40 路由 + 6 存量非路由；漂移即红）', () => {
+  const computed = new Map<string, string>();
+  addRouteDeclarationHashes(computed);
+  assert.equal(computed.size, 40, '路由承载能力恰 40 条（26 只读 + 14 路由写/删除）');
+  addLegacyNonRouteHashes(computed);
+  assert.equal(computed.size, 46, '存量声明恰 46 条（40 路由 + 6 非路由）');
   assert.deepEqual(
     Object.keys(FROZEN_ROUTE_DECLARATION_HASHES).sort(),
     [...computed.keys()].sort(),
-    '冻结表键集合与路由能力集合一致',
+    '冻结表键集合与存量能力集合一致',
   );
   for (const [tool, frozen] of Object.entries(FROZEN_ROUTE_DECLARATION_HASHES)) {
     assert.equal(computed.get(tool), frozen, `${tool} 的声明哈希漂移——须评审后有意更新冻结表`);
   }
+});
+
+function elevatedToolMeta(tool: string): {
+  identity: { operationId: string; method: string; path: string; risk: 'write' | 'delete' };
+  description: string;
+  schema: Record<string, unknown>;
+} {
+  const isTrigger = (TRIGGER_WRITE_TOOL_NAMES as readonly string[]).includes(tool);
+  if (isTrigger) {
+    return {
+      identity: TRIGGER_WRITE_TOOL_OPERATIONS[tool as keyof typeof TRIGGER_WRITE_TOOL_OPERATIONS],
+      description:
+        TRIGGER_WRITE_TOOL_DESCRIPTIONS[tool as keyof typeof TRIGGER_WRITE_TOOL_DESCRIPTIONS],
+      schema:
+        TRIGGER_WRITE_TOOL_INPUT_SCHEMAS[tool as keyof typeof TRIGGER_WRITE_TOOL_INPUT_SCHEMAS],
+    };
+  }
+  return {
+    identity: OUTPUT_WRITE_TOOL_OPERATIONS[tool as keyof typeof OUTPUT_WRITE_TOOL_OPERATIONS],
+    description:
+      OUTPUT_WRITE_TOOL_DESCRIPTIONS[tool as keyof typeof OUTPUT_WRITE_TOOL_DESCRIPTIONS],
+    schema: OUTPUT_WRITE_TOOL_INPUT_SCHEMAS[tool as keyof typeof OUTPUT_WRITE_TOOL_INPUT_SCHEMAS],
+  };
+}
+
+test('R12 回归：预置不含 elevated 旧哈希行 → 同步后触发器四写件与产出三写件 stale=1，覆盖列不变', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-decl-stale-'));
+  fs.chmodSync(dir, 0o700);
+  generateSecretKey(path.join(dir, 'secret.key'));
+  const { db } = initDb({ dataDir: dir });
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const legacy = nonRouteDeclaredCapabilities().filter((row) => row.elevated);
+  assert.equal(legacy.length, 7, '含 elevated 的非路由写件恰 7 条（触发器四 + 产出三）');
+  const insert = db.prepare(
+    `INSERT INTO ai_workbench_capabilities
+       (tool_name, operation_id, method, path, description, input_schema, risk, elevated,
+        enabled, description_override, role_visibility, source, schema_hash, stale,
+        created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, NULL, '["通用助手"]', 'tool', ?, 0, 1, 1)`,
+  );
+  for (const row of legacy) {
+    const meta = elevatedToolMeta(row.toolName);
+    const oldHash = capabilitySchemaHash({
+      tool: row.toolName,
+      description: meta.description,
+      risk: meta.identity.risk,
+      inputSchema: meta.schema,
+    });
+    insert.run(
+      row.toolName,
+      meta.identity.operationId,
+      meta.identity.method,
+      meta.identity.path,
+      meta.description,
+      JSON.stringify(meta.schema),
+      meta.identity.risk,
+      oldHash,
+    );
+  }
+  const result = syncCapabilityRegistry(db, nonRouteDeclaredCapabilities(), 1000);
+  assert.equal(result.updated, 7, '7 条旧哈希行更新');
+  assert.equal(result.inserted, 4, '其余 4 条非路由声明首次落库');
+  assert.equal(result.staled, 0);
+  const staleRows = db
+    .prepare(
+      "SELECT tool_name, stale, enabled, role_visibility, elevated FROM ai_workbench_capabilities WHERE source = 'tool' ORDER BY tool_name",
+    )
+    .all() as Array<Record<string, unknown>>;
+  const byName = new Map(staleRows.map((row) => [String(row.tool_name), row]));
+  for (const row of legacy) {
+    const after = byName.get(row.toolName);
+    assert.equal(after?.stale, 1, `${row.toolName} stale=1`);
+    assert.equal(after?.enabled, 1, `${row.toolName} enabled 覆盖列保留`);
+    assert.equal(after?.role_visibility, '["通用助手"]', `${row.toolName} role_visibility 保留`);
+    assert.equal(after?.elevated, 1, `${row.toolName} elevated 派生更新`);
+  }
+  for (const tool of ['delete_trigger', 'list_triggers', 'list_outputs', 'delete_output']) {
+    assert.equal(byName.get(tool)?.stale, 0, `${tool} 不受影响`);
+  }
+  assert.equal(byName.size, 11);
+  assert.equal(OUTPUT_WRITE_TOOL_NAMES.length, 4);
 });

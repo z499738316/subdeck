@@ -38,6 +38,15 @@ import {
   type TriggerDetailView,
   type TriggerListItemView,
 } from './triggers/view.js';
+import {
+  listOutputViews,
+  getOutputDetailView,
+  type OutputDetailView,
+  type OutputListItemView,
+} from './outputs/view.js';
+import { getOutputReadingsView, type ReadingsLookup } from './outputs/readings.js';
+import { runForensicsRead } from './forensics/executors.js';
+import { FORENSICS_TOOL_NAMES, type ForensicsToolName } from './forensics/tool-names.js';
 import { buildProposalStack, proposalPort } from './service-proposals.js';
 import { buildContext, buildQueries, RUN_LIST_COLUMNS, type RunJoin } from './service-queries.js';
 import { runTriggerRounds } from './triggers/runner-bridge.js';
@@ -90,6 +99,14 @@ export interface AiWorkbenchPort {
   listTriggers(): TriggerListItemView[];
   /** 触发器详情（端点 18）：带模板与配置正文；不存在返回 undefined。 */
   getTrigger(id: number): TriggerDetailView | undefined;
+  /** 产出列表（端点 19，Phase 3 批 1）：全部行、编号倒序；不含 definition / delivery / content。 */
+  listOutputs(): OutputListItemView[];
+  /** 产出详情（端点 20）：带 definition / delivery / 渠道名称 / content；不存在返回 undefined。 */
+  getOutput(id: number): OutputDetailView | undefined;
+  /** 看板组件只读读数（Phase 3 批 2）：只对 widget 行；不存在 / 非 widget 返回错误类别。 */
+  getOutputReadings(id: number): ReadingsLookup;
+  /** 7 个取证 / 诊断只读能力的共享入口（HTTP 与工具执行器同一投影与复扫）。 */
+  runForensicsTool(toolName: string, args: Record<string, unknown>): Record<string, unknown>;
   listAgents(): AgentView[];
   createConversation(input: { title?: string }): ConversationView;
   listConversations(input: { limit: number; cursor?: number }): Page<ConversationView>;
@@ -380,6 +397,15 @@ function buildServicePort(
     listCapabilities: () => listCapabilityRows(db),
     listTriggers: () => listTriggerViews(db),
     getTrigger: (id) => getTriggerDetailView(db, id),
+    listOutputs: () => listOutputViews(db),
+    getOutput: (id) => getOutputDetailView(db, id),
+    getOutputReadings: (id) => getOutputReadingsView(db, id, now()),
+    runForensicsTool: (toolName, args) => {
+      if (!(FORENSICS_TOOL_NAMES as readonly string[]).includes(toolName)) {
+        throw new Error('未知取证工具');
+      }
+      return runForensicsRead(db, toolName as ForensicsToolName, args, now());
+    },
     listAgents: queries.listAgents,
     listRoles: queries.listRoles,
     createConversation: queries.createConversation,

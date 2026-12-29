@@ -296,7 +296,9 @@ const EXACT_VALUES = new Map<string, Set<string>>([
   ['host_plugins.last_status', new Set(['stopped', 'running', 'error'])],
   ['host_plugin_versions.source_kind', PLUGIN_SOURCE_KINDS],
   ['host_plugin_versions.source_ref_kind', PLUGIN_SOURCE_REF_KINDS],
-  ['ai_workbench_capabilities.source', new Set(['route'])],
+  // D10：能力表 source 保留枚举随 Phase 2 批 1 同步为 route / tool。
+  ['ai_workbench_capabilities.source', new Set(['route', 'tool'])],
+  ['ai_workbench_outputs.type', new Set(['widget', 'report', 'postmortem'])],
   ['ai_workbench_conversations.status', new Set(['active', 'archived'])],
   ['ai_workbench_runs.source', new Set(['conversation', 'trigger'])],
   ['ai_workbench_runs.agent_reason', new Set(['auto', 'specified'])],

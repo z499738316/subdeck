@@ -15,6 +15,19 @@ async function locateProposalRun(id: number): Promise<{ runId: number | null }> 
   return { runId: response.data.runId ?? null };
 }
 
+/** 深链 trigger 参数打开详情（U8：output 优先——outputId 用 ref 读取、不进依赖）。 */
+function useTriggerDeepLinkOpen(
+  triggerId: number | null,
+  outputId: number | null,
+  setDetailId: React.Dispatch<React.SetStateAction<number | null>>,
+): void {
+  const outputIdRef = React.useRef<number | null>(outputId);
+  outputIdRef.current = outputId;
+  React.useEffect(() => {
+    if (triggerId !== null && outputIdRef.current === null) setDetailId(triggerId);
+  }, [setDetailId, triggerId]);
+}
+
 /** 批次 3：触发器详情 / 运行视图抽屉编排 + 深链落地（trigger / run 分流）。 */
 export function useTriggerViews(url: ReturnType<typeof useWorkbenchUrl>): {
   detailId: number | null;
@@ -54,10 +67,9 @@ export function useTriggerViews(url: ReturnType<typeof useWorkbenchUrl>): {
     if (url.runId !== null) url.focusRun(null);
     if (url.proposalId !== null) url.focusProposal(null);
   }, [url]);
-  // 深链 trigger 参数：进入页面即打开详情抽屉（刷新可恢复，关闭清参）。
-  React.useEffect(() => {
-    if (url.triggerId !== null) setDetailId(url.triggerId);
-  }, [url.triggerId]);
+  // 深链 trigger 参数：进入页面即打开详情抽屉（刷新可恢复，关闭清参）；
+  // Phase 3 批 3（U8）：output 优先，同现时只开产出抽屉，trigger 原样保留不打开。
+  useTriggerDeepLinkOpen(url.triggerId, url.outputId, setDetailId);
   // M-7：深链 run 参数（含 trigger+run 组合）切运行视图——诊断链接直达该运行。
   React.useEffect(() => {
     if (url.runId !== null) setRunViewId(url.runId);
@@ -77,10 +89,31 @@ export function useTriggerViews(url: ReturnType<typeof useWorkbenchUrl>): {
   return { detailId, openDetail, closeDetail, runViewId, openRun, closeRun, detailEntryRef };
 }
 
+/** 预填后聚焦输入框并光标末尾；抽屉关闭的焦点归还（rAF）可能随后覆盖，补两帧再聚焦。 */
+export function focusComposerInput(inputRef: React.RefObject<HTMLTextAreaElement | null>): void {
+  const focus = (): void => {
+    const node = inputRef.current;
+    if (!node || !node.isConnected) return;
+    node.focus();
+    try {
+      node.setSelectionRange(node.value.length, node.value.length);
+    } catch {
+      /* 非文本控件 / jsdom 忽略 */
+    }
+  };
+  focus();
+  window.requestAnimationFrame(() => {
+    focus();
+    window.requestAnimationFrame(focus);
+  });
+}
+
 /**
  * 触发器段预填桥（批次 3）：WorkbenchPageView 是纯组合层，经 CustomEvent 把
  * 「＋ 新建 / 开关经提案 / 在对话中修改」的预填转发到页面 composer + 输入框
  * （不自动发送，T-F-07；引用只提交 type + 数字 id）。
+ * Phase 3 批 3（S1）：预填与聚焦之前先关全部工作台抽屉层（closeAll 由页面层传入；
+ * 事件载荷与 m3 校验不变）。
  */
 export function useTriggerPrefillBridge(
   composer: {
@@ -90,7 +123,13 @@ export function useTriggerPrefillBridge(
     }): void;
   },
   inputRef: React.RefObject<HTMLTextAreaElement | null>,
+  closeAll?: () => void,
+  announce?: (text: string, urgent?: boolean) => void,
 ): void {
+  const closeAllRef = React.useRef(closeAll);
+  closeAllRef.current = closeAll;
+  const announceRef = React.useRef(announce);
+  announceRef.current = announce;
   React.useEffect(() => {
     const handler = (event: Event): void => {
       // m3 终审修复：事件总线路径与 React 回调同强度——prefix 必为字符串且限长
@@ -99,6 +138,7 @@ export function useTriggerPrefillBridge(
       const detail = (event as CustomEvent).detail as {
         prefix: string;
         reference: { type: string; id: string; label: string } | null;
+        announce?: unknown;
       } | null;
       if (!detail || typeof detail.prefix !== 'string' || detail.prefix.length > 2000) return;
       if (
@@ -111,8 +151,14 @@ export function useTriggerPrefillBridge(
       ) {
         return;
       }
+      // S1：先关全部工作台抽屉层（含工作台抽屉 / 详情 / 运行视图；深链参数走 replace 清参），
+      // 再预填与聚焦，避免 <1200 遮罩挡住输入框。
+      closeAllRef.current?.();
       composer.prefill({ prefix: detail.prefix, reference: detail.reference });
-      inputRef.current?.focus();
+      focusComposerInput(inputRef);
+      if (typeof detail.announce === 'string' && detail.announce.length <= 200) {
+        announceRef.current?.(detail.announce);
+      }
     };
     window.addEventListener('subdeck:workbench-prefill', handler);
     return () => window.removeEventListener('subdeck:workbench-prefill', handler);

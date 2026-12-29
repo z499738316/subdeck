@@ -14,6 +14,7 @@ import { resourceDomain } from './domain-resources.js';
 import { subscriptionDomain } from './domain-subscriptions.js';
 import { monitorDomain } from './domain-b4.js';
 import { triggerDomain } from '../triggers/domain.js';
+import { outputDomain } from '../outputs/domain.js';
 import type { WriteDomainPort } from './executors.js';
 import type { ProposalDomainDeps } from './domain-types.js';
 
@@ -60,6 +61,12 @@ export function createProposalDomains(deps: ProposalDomainDeps): Record<string, 
     toggle_trigger: triggerDomain(deps.db, 'toggle', deps.warn),
     // 值班总结预设（批次 3，N3）：标记 / 模板 / 名称全为服务端常量（T-D-01），走同一提案链。
     create_digest_trigger: triggerDomain(deps.db, 'create-digest', deps.warn),
+    // 产出四件：非路由来源，提案执行链进程内调用服务层（不经 HTTP）；启用后由执行引擎
+    // 按总开关生成、投递与提供读数（动作本身仍只生成提案）。
+    create_output: outputDomain(deps.db, 'create', deps.warn),
+    update_output: outputDomain(deps.db, 'update', deps.warn),
+    delete_output: outputDomain(deps.db, 'delete', deps.warn),
+    toggle_output: outputDomain(deps.db, 'toggle', deps.warn),
   };
   return domains;
 }

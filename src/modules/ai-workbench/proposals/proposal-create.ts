@@ -9,6 +9,7 @@ import {
 } from '../../../shared/version-redaction.js';
 import { stableStringify, proposalAuditDetail, PROPOSAL_AUDIT_ACTIONS } from './audit.js';
 import { TRIGGER_PENDING_PROPOSAL_QUOTA } from '../triggers/limits.js';
+import { isTriggerRunOutputAllowed } from '../tools/output-write-schemas.js';
 import {
   FAILURE_PAYLOAD_SANITIZED,
   FAILURE_SNAPSHOT_TOO_LARGE,
@@ -118,16 +119,26 @@ function assertLimits(deps: ProposalExecutorDeps, input: Parameters<ProposalCrea
       .get(input.runContext.runId) as { source: string } | undefined;
     if (run?.source === 'trigger') {
       const lower = input.toolName.toLowerCase();
+      // 纵深兜底（Phase 3 批 2，R15）：非路由写工具一律拒绝，唯一例外由共享判定函数
+      // isTriggerRunOutputAllowed 放行（create_output + body.type 严格为 postmortem）；
+      // 其余三件（update/delete/toggle）与 list_outputs 保持拒绝，不依赖工具名子串。
+      const allowedOutputPostmortem = isTriggerRunOutputAllowed({
+        toolName: input.toolName,
+        path: input.capability.path,
+        risk: input.capability.risk,
+        args: input.args,
+      });
+      const nonRouteTool = /^tool:/.test(input.capability.path);
       if (
         input.capability.risk === 'delete' ||
         input.capability.method === 'DELETE' ||
         lower.includes('_delete') ||
         lower.startsWith('delete') ||
-        lower.includes('trigger')
+        (nonRouteTool && !allowedOutputPostmortem)
       ) {
         throw new ProposalValidationError(
           FAILURE_VALIDATION,
-          '触发器来源运行不可生成删除类或触发器管理提案',
+          '触发器来源运行不可生成删除类或非路由写工具提案',
         );
       }
       const quotaRow = deps.db
@@ -189,7 +200,16 @@ function buildDraftRow(input: DraftRowInput): Parameters<typeof insertProposal>[
     diffJson: diffText,
     summary: dry.summary ?? '影响面未知',
     risk: source.capability.risk,
-    elevated: source.capability.elevated === 1,
+    // 触发器来源放行的 create_output(postmortem) 强制 elevated=1（待审批 + 二次确认 fail-closed，
+    // 即使能力行被直接改库成 elevated=0 也不降级为免确认）。
+    elevated:
+      source.capability.elevated === 1 ||
+      isTriggerRunOutputAllowed({
+        toolName: source.toolName,
+        path: source.capability.path,
+        risk: source.capability.risk,
+        args: source.args,
+      }),
     origin: stableStringify([
       {
         tool: source.toolName,

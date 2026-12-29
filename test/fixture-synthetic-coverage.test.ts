@@ -1,5 +1,5 @@
 // 新表非空覆盖与列级动作效应（AC-05 / 安全 prep T6-L4）：
-// 30 张新表逐表哨兵行 → 原哨兵零残留、脱敏统计非零（最小动作表改为保留列断言）；
+// 新增表逐表哨兵行 → 原哨兵零残留、脱敏统计非零（最小动作表改为保留列断言）；
 // R/E 列输出 ≠ 源值且形状合法；跨表同映射（request_id / 插件 id）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { decryptWithKey } from '../tools/fixture/crypto.ts';
 import { TABLE_NAMES, SENSITIVE_COLUMN_ACTIONS } from '../tools/fixture/constants.ts';
 
-// AC-02 表 A 契约清单（30 张新增表；派生集合一致性由 fixture-schema-derived 守卫）。
+// AC-02 表 A 契约清单（全量新增表；派生集合一致性由 fixture-schema-derived 守卫）。
 const NEW_TABLES = [
   // A1 元数据与簿记
   'app_meta',
@@ -53,6 +53,8 @@ const NEW_TABLES = [
   'ai_workbench_proposals',
   'ai_workbench_knowledge_chunks',
   'ai_workbench_triggers',
+  // A9 产出（Phase 3 批 1）
+  'ai_workbench_outputs',
 ];
 // 最小动作表（01 §3.2）：敏感映射显式空、脱敏器不改动列；断言保留列而非脱敏统计。
 const MINIMAL_TABLES = new Set([
@@ -102,7 +104,7 @@ after(() => {
   ctx?.cleanup();
 });
 
-test('AC-05 契约锚点：30 张新表都在表清单内且源库逐表有哨兵行', () => {
+test('AC-05 契约锚点：新增表都在表清单内且源库逐表有哨兵行', () => {
   for (const table of NEW_TABLES) {
     assert.ok(TABLE_NAMES.includes(table), `契约新表不在表清单：${table}`);
     const source = new Database(ctx.source, { readOnly: true });
