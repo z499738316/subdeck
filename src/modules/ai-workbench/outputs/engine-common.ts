@@ -3,9 +3,10 @@
  * 条件写入、内容上限与整篇复扫、摘要投递计划、投递前复核。
  */
 import type { PlatformDatabase } from '../../../types/db.js';
-import { OUTPUT_CONTENT_MAX_BYTES } from './constants.js';
+import { OUTPUT_CONTENT_MAX_BYTES, OUTPUT_NUMERIC_ID_MAX } from './constants.js';
 import {
   OUTPUT_AUDIT_ACTIONS,
+  OUTPUT_FAILURE_KINDS,
   outputGenerateFailedAuditDetail,
   outputGeneratedAuditDetail,
   type OutputFailureKind,
@@ -23,6 +24,7 @@ import { gatherReportContext, type ReportContext } from './report-data.js';
 import { renderReportContent } from './report-render.js';
 import { renderReportSummaryLines } from './report-summary.js';
 import type { OutputType } from './constants.js';
+import type { PostmortemBuildResult } from './postmortem.js';
 
 export interface OutputEngineDeps {
   db: PlatformDatabase;
@@ -53,6 +55,13 @@ export interface OutputEngineDeps {
       row: { id: number; type: string },
     ) => string | Promise<string>;
   };
+  /** 测试注入缝（仅类型层可选，生产装配不注入）：复盘草稿构建器，用于触达同步不可达的 failureKind 分支。 */
+  buildPostmortem?: (
+    db: PlatformDatabase,
+    eventId: number,
+    title: string,
+    now: number,
+  ) => PostmortemBuildResult;
 }
 
 export interface EngineRow {
@@ -111,9 +120,11 @@ export function writeAudit(
   detail: Record<string, unknown>,
   outputId: number,
   title: string,
-): void {
+): boolean {
+  // deps.audit 未装配：本进程不再补写（视为已处理，不进入逐评估重试循环，R-02(c)）。
+  if (!deps.audit) return true;
   try {
-    deps.audit?.write({
+    const result = deps.audit.write({
       action,
       targetType: 'ai_workbench_output',
       targetId: outputId,
@@ -121,11 +132,14 @@ export function writeAudit(
       detail,
       username: 'system',
     });
+    // 写入器返回 false 表示数据库写入失败（审计叶子返回成败）；其余（void/true）视为成功。
+    return result !== false;
   } catch {
     deps.warn('ai.output 审计写入失败（业务结果保留）', {
       outputId,
       action: action.replace('ai.output.', ''),
     });
+    return false;
   }
 }
 
@@ -156,6 +170,23 @@ export function failOutput(
     }),
     row.id,
     row.title,
+  );
+}
+
+/** r6：封闭枚举校验后透传 build.failureKind；未知 / 非字符串一律 internal_error。 */
+export function failureKindOfBuild(kind: string | undefined): OutputFailureKind {
+  return typeof kind === 'string' && (OUTPUT_FAILURE_KINDS as readonly string[]).includes(kind)
+    ? (kind as OutputFailureKind)
+    : 'internal_error';
+}
+
+/** t1：sourceEventId 形状严格校验（安全整数、≥ 1、≤ 12 位，与契约 {id} pattern 对齐）。 */
+export function isOutputSourceEventId(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= OUTPUT_NUMERIC_ID_MAX
   );
 }
 

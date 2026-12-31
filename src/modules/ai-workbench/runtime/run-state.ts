@@ -8,6 +8,7 @@ import type { BudgetSnapshot, EventType } from './constants.js';
 import type { RuntimeContext } from './types.js';
 import { appendRunEvent, type RunEventRow } from './store.js';
 import { formatEventFrame } from './event-bus.js';
+import { safeShapeKey } from '../../../shared/external-mcp/text.js';
 
 export interface LiveRun {
   runId: number;
@@ -68,11 +69,26 @@ export function summarizeArgs(args: unknown): Record<string, unknown> | null {
   return out;
 }
 
-/** 结果形状摘要（一行）：只记键名与条数，不记值。 */
-export function summarizeShape(value: unknown): Record<string, unknown> {
+/** 结果形状摘要（一行）：只记键名与条数，不记值；外部路径键名清洗/限长/跳不安全键（Q-08）。 */
+export function summarizeShape(
+  value: unknown,
+  options: { external?: boolean } = {},
+): Record<string, unknown> {
   if (Array.isArray(value)) return { shape: 'array', items: value.length };
   if (value && typeof value === 'object') {
-    const fields = Object.keys(value as Record<string, unknown>).slice(0, 12);
+    const keys = Object.keys(value as Record<string, unknown>);
+    let fields: string[];
+    if (options.external === true) {
+      fields = [];
+      for (const key of keys) {
+        const safe = safeShapeKey(key);
+        if (safe === null) continue;
+        fields.push(safe);
+        if (fields.length >= 12) break;
+      }
+    } else {
+      fields = keys.slice(0, 12);
+    }
     const items = (value as Record<string, unknown>).data;
     return {
       shape: 'object',

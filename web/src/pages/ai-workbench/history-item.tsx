@@ -30,12 +30,12 @@ export function HistoryItemRow({
     <li className="flex items-center gap-1">
       <button
         type="button"
-        aria-label={`打开对话 ${row.title === '' ? `#${row.id}` : row.title}`}
         aria-current={currentId === row.id || undefined}
         onClick={() => onSelect(row.id)}
         className="min-w-0 flex-1 rounded-sm px-2 py-2 text-left hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring aria-[current=true]:border-l-2 aria-[current=true]:border-accent aria-[current=true]:bg-surface-hover"
         data-testid="history-item"
       >
+        <span className="sr-only">打开对话 </span>
         <span className="block truncate text-sm text-text">
           {row.title === '' ? `对话 #${row.id}` : row.title}
         </span>
@@ -95,10 +95,23 @@ export function HistoryGroupedList({
   );
 }
 
-/** 「加载更早」按钮（有下一页游标时渲染）。 */
-export function HistoryLoadMoreButton({ onLoadMore }: { onLoadMore(): void }): React.ReactElement {
+/** 「加载更早」按钮（有下一页游标时渲染；加载中 loading，文字不变）。 */
+export function HistoryLoadMoreButton({
+  onLoadMore,
+  loading = false,
+}: {
+  onLoadMore(): void;
+  loading?: boolean;
+}): React.ReactElement {
   return (
-    <Button variant="secondary" size="sm" onClick={onLoadMore} data-testid="history-load-more">
+    <Button
+      variant="secondary"
+      size="sm"
+      loading={loading}
+      loadingLabel="加载更早"
+      onClick={onLoadMore}
+      data-testid="history-load-more"
+    >
       加载更早
     </Button>
   );

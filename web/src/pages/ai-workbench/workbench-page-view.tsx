@@ -66,7 +66,11 @@ export interface WorkbenchPageViewProps {
   /** Phase 3 批 3：产出详情 / 深链编排（ai-workbench-page useOutputViews）。 */
   outputs: {
     detailId: number | null;
-    openDetail(output: OutputListItem | number, entry?: HTMLElement | null): void;
+    openDetail(
+      output: OutputListItem | number,
+      entry?: HTMLElement | null,
+      initialTab?: 'body' | 'draft',
+    ): void;
     closeDetail(): void;
     detailEntryRef: React.RefObject<HTMLElement | null>;
   };
@@ -74,6 +78,8 @@ export interface WorkbenchPageViewProps {
   urlOutputId: number | null;
   /** S1：关闭全部工作台抽屉层（预填 / 开关去对话 / 在对话中修改共用）。 */
   closeAll(): void;
+  /** 完成提案「查看结果」同页 replace（S3：保留 conversation）。 */
+  onOpenResult(key: 'trigger' | 'output', id: number | null, initialTab?: 'draft'): void;
 }
 
 /** 无权访问视图（01 §4.5：固定文案）。 */
@@ -121,6 +127,9 @@ function WorkbenchHeaderBar({
       pendingCount={view.pending.count}
       pendingFailed={view.pending.loadFailed}
       isNewConversation={isEmpty}
+      conversationId={view.conversationId}
+      messages={view.data.messages}
+      messagesLoading={view.data.messagesLoading}
       onOpenApprovals={view.drawers.openApprovals}
       approvalsButtonRef={view.drawers.approvalsButtonRef}
       onOpenHistory={view.drawers.openHistory}
@@ -162,6 +171,8 @@ function WorkbenchMain({
           submitError={props.submitError}
           highlightRunId={props.highlightRunId}
           actions={props.actions}
+          onOpenResult={props.onOpenResult}
+          announce={props.announcer.announce}
           onSend={props.onSend}
         />
         <WorkbenchRail

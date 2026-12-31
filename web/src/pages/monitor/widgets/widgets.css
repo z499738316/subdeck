@@ -1,0 +1,40 @@
+/*
+ * 监控页 · 看板区局部样式（Phase 4 批 6，02-ui §3.5 / §6.3）。
+ * 只定义卡片几何（普通内容卡，不套 CardShell）：无固定高、不 hover 上浮；
+ * 颜色 / 圆角 / 阴影全部取 tokens.css，不新增 token 与断点。
+ */
+
+.monitor-widget-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+  padding: var(--sd-card-pad);
+  border: 1px solid var(--sd-border-soft);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--color-surface-raised) 0%, var(--color-surface) 120px);
+  box-shadow: var(--shadow-card);
+}
+
+.monitor-widgets-skeleton-card {
+  height: 280px;
+  min-width: 0;
+  padding: var(--sd-card-pad);
+  border: 1px solid var(--sd-border-soft);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.monitor-widget-reading-skeleton {
+  height: 180px;
+}
+
+@media (width < 720px) {
+  .monitor-widgets-skeleton-card {
+    height: 250px;
+  }
+
+  .monitor-widget-reading-skeleton {
+    height: 150px;
+  }
+}

@@ -3,12 +3,30 @@
  * 执行入口只存在于审批端点（T11-01-1：写工具执行器拿不到任何迁移函数）。
  */
 import { createProposalDraft, type ProposalExecutorDeps } from '../proposals/executors.js';
+import { createPlanDraft } from '../plans/plan-create.js';
 import type { WriteToolPort } from './dispatcher.js';
 
 export function createWriteToolPort(executor: ProposalExecutorDeps): WriteToolPort {
   return {
-    createProposal: async (input) =>
-      createProposalDraft(executor, {
+    createProposal: async (input) => {
+      if (input.toolName === 'propose_plan') {
+        return createPlanDraft(executor, {
+          toolName: input.toolName,
+          capability: {
+            risk: 'write',
+            elevated: 1,
+            schema_hash: input.capability.schema_hash,
+            method: input.capability.method,
+            path: input.capability.path,
+            operation_id: input.capability.operation_id,
+          },
+          args: input.args,
+          runContext: input.runContext,
+          origin: input.origin,
+          allowedTools: input.allowedTools,
+        });
+      }
+      return createProposalDraft(executor, {
         toolName: input.toolName,
         capability: {
           risk: input.capability.risk,
@@ -21,6 +39,8 @@ export function createWriteToolPort(executor: ProposalExecutorDeps): WriteToolPo
         args: input.args,
         runContext: input.runContext,
         origin: input.origin,
-      }),
+        allowedTools: input.allowedTools,
+      });
+    },
   };
 }

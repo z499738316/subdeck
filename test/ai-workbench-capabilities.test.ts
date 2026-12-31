@@ -39,6 +39,11 @@ import {
 import { TRIGGER_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/trigger-write-schemas.js';
 import { AI_WORKBENCH_CAPABILITY_EXCEPTIONS } from '../src/modules/ai-workbench/declaration-rules.js';
 import { OUTPUT_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/output-write-schemas.js';
+import { CONFIG_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/config-write-schemas.js';
+import { BUDGET_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/budget-write-schemas.js';
+import { TVBOX_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/tvbox-write-schemas.js';
+import { ADOPT_DRAFT_TOOL_NAMES } from '../src/modules/ai-workbench/tools/adopt-write-schemas.js';
+import { PLAN_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/plan-write-schemas.js';
 import {
   FULL_CHAIN_TABLE_COUNT,
   MIGRATION_LATEST,
@@ -58,6 +63,11 @@ const READONLY_LIST_TOOLS = [...TOOL_NAMES].filter((tool) =>
 const NON_ROUTE_TOOL_NAMES = [
   ...TRIGGER_WRITE_TOOL_NAMES,
   ...OUTPUT_WRITE_TOOL_NAMES,
+  ...CONFIG_WRITE_TOOL_NAMES,
+  ...BUDGET_WRITE_TOOL_NAMES,
+  ...TVBOX_WRITE_TOOL_NAMES,
+  ...ADOPT_DRAFT_TOOL_NAMES,
+  ...PLAN_WRITE_TOOL_NAMES,
   ...READONLY_LIST_TOOLS,
 ];
 
@@ -405,7 +415,7 @@ test('AC-02/B1/B2：四类声明落库逐字段一致，无重复行，枚举合
       .map((row) => row.toolName)
       .sort(),
     [...NON_ROUTE_TOOL_NAMES].sort(),
-    '非路由来源行 = 触发器五件 + 产出四件 + 只读特例集合（list_triggers / list_outputs）',
+    '非路由来源行 = 触发器五件 + 产出四件 + 配置回滚两件 + 预算管家四件 + 只读特例集合（list_triggers / list_outputs）',
   );
   assertB1Rows(fixture, rows);
 });
@@ -520,7 +530,7 @@ test('AC-03/B5：声明移除行保留、stale=1、不物理删除（K4：无清
   assert.equal(
     rows.length,
     2 + NON_ROUTE_TOOL_NAMES.length,
-    '行保留不物理删除（非路由集合 11 条）',
+    '行保留不物理删除（非路由集合 21 条）',
   );
   const removed = rows.find((row) => row.toolName === 'delete_widget');
   assert.ok(removed);

@@ -414,9 +414,73 @@ const AUDIT_OUTPUT_ACTIONS = [
   'bootstrap_disabled',
 ] as const;
 
+const AUDIT_WORKBENCH_ACTIONS = [
+  'ai.trigger.created',
+  'ai.trigger.updated',
+  'ai.trigger.deleted',
+  'ai.trigger.enabled',
+  'ai.trigger.disabled',
+  'ai.trigger.fired',
+  'ai.trigger.limit_notice',
+  'ai.trigger.bootstrap_disabled',
+  'ai.run.started',
+  'ai.run.completed',
+  'ai.run.failed',
+  'ai.run.budget_exceeded',
+  'ai.run.aborted',
+  'ai.proposal.created',
+  'ai.proposal.approved',
+  'ai.proposal.executed',
+  'ai.proposal.exec_failed',
+  'ai.proposal.rejected',
+  'ai.proposal.cancelled',
+  'ai.capability.updated',
+  'ai.retention.cleaned',
+  'ai.config.updated',
+  'ai.conversation.deleted',
+] as const;
+
+function workbenchAuditDetail(action: string): Record<string, unknown> {
+  if (action === 'ai.run.budget_exceeded') {
+    return {
+      reason: 'budget_exceeded',
+      agentId: 3,
+      model: '示例模型',
+      exceeded: ['rounds', 'toolCalls'],
+      budget: { exceeded: ['rounds', 'toolCalls'], rounds: 12, toolCalls: 30 },
+    };
+  }
+  if (action.startsWith('ai.run.')) {
+    return { agentId: 3, agentReason: 'auto', model: '示例模型' };
+  }
+  if (action.startsWith('ai.proposal.')) {
+    return { proposal: 'PB-000001', kind: 'update', risk: 'write', elevated: false };
+  }
+  if (action === 'ai.capability.updated') return { via: 'ai_proposal', reason: 'override' };
+  if (action === 'ai.retention.cleaned') {
+    return { cancelled: 1, proposals: 2, events: 3, runs: 4, messages: 5, conversations: 6 };
+  }
+  if (action === 'ai.config.updated') {
+    return {
+      v: 1,
+      changes: [
+        {
+          field: 'aiTriggerDailyRunLimit',
+          label: '单触发器 / 单产出日上限',
+          type: 'number',
+          from: 10,
+          to: 25,
+        },
+      ],
+    };
+  }
+  if (action === 'ai.conversation.deleted') return { affectedRuns: 2 };
+  return { triggerId: 5, name: '示例触发器', type: 'cron' };
+}
+
 function seedAuditRows(): number[] {
   const now = Date.now();
-  return AUDIT_OUTPUT_ACTIONS.map((action, index) => {
+  const outputIds = AUDIT_OUTPUT_ACTIONS.map((action, index) => {
     const detail: Record<string, unknown> = {
       outputId: 9000 + index,
       title: `${TITLE_PREFIX}审计-${action}`,
@@ -432,6 +496,23 @@ function seedAuditRows(): number[] {
       detail,
     });
   });
+  const workbenchIds = AUDIT_WORKBENCH_ACTIONS.map((action, index) =>
+    insertAuditRow({
+      createdAt: new Date(now - (index + 20) * 60_000).toISOString(),
+      action,
+      targetType: action.startsWith('ai.trigger.')
+        ? 'ai_workbench_trigger'
+        : action.startsWith('ai.run.')
+          ? 'ai_run'
+          : action.startsWith('ai.proposal.')
+            ? 'ai_proposal'
+            : 'ai_workbench',
+      targetId: 9100 + index,
+      targetName: `${TITLE_PREFIX}审计-${action.slice(3)}`,
+      detail: workbenchAuditDetail(action),
+    }),
+  );
+  return [...outputIds, ...workbenchIds];
 }
 
 function seedDirectData(): SeededData {
@@ -1087,6 +1168,14 @@ async function assertPostmortemView(page: Page): Promise<void> {
   for (const text of ['关联事件', '事件 #521', '关联事件存在', '创建时间']) {
     await expect(fields).toContainText(text);
   }
+  await expect(page.getByTestId('output-event-link')).toHaveAttribute(
+    'href',
+    '#/monitor/services?event=521',
+  );
+  await expect(page.getByTestId('output-event-link')).toHaveAttribute(
+    'aria-label',
+    '查看状态页事件 #521',
+  );
   const postmortem = page.getByTestId('output-postmortem');
   const tabs = page.getByTestId('output-content-tabs');
   await expect(tabs.getByRole('tab', { name: '正文' })).toHaveAttribute('aria-selected', 'true');
@@ -1149,6 +1238,14 @@ async function assertWidgetView(page: Page): Promise<void> {
   await expect(table).toContainText('单位：TB');
   await expect(table).toContainText('流量字节数');
   await expect(table.locator('tbody tr').nth(1)).toContainText('—');
+  const detail = page.getByTestId('output-readings-detail');
+  await expect(detail).toBeVisible();
+  await expect(detail.getByTestId('output-readings-detail-table')).toHaveCount(1);
+  const detailTable = detail.getByTestId('output-readings-detail-table');
+  await expect(detailTable).toHaveAttribute('data-metric', 'traffic.requests');
+  await expect(detailTable.locator('tbody tr')).toHaveCount(28);
+  await expect(detailTable).toContainText('— · 缺数据');
+  await expect(detail).toContainText('流量字节数');
   await tabs.getByRole('tab', { name: '图表' }).click();
   await expect(chart).toBeVisible();
 }
@@ -1303,6 +1400,14 @@ test('看板读数：直写访问日志后有数据并切数据表', async ({ pa
     { label: '访问请求数', metric: expected.requests },
     { label: '流量字节数', metric: expected.bytes },
   ]);
+  const detail = page.getByTestId('output-readings-detail');
+  await expect(detail).toBeVisible();
+  await expect(detail.getByTestId('output-readings-detail-table')).toHaveCount(2);
+  const requestDetail = detail.locator(
+    '[data-testid="output-readings-detail-table"][data-metric="traffic.requests"]',
+  );
+  await expect(requestDetail.locator('tbody tr')).toHaveCount(24);
+  await expect(requestDetail.locator('caption')).toHaveText('访问请求数 逐桶明细');
 });
 
 test('看板读数：空窗、422、失败重试与 404 降级', async ({ page }) => {
@@ -1539,7 +1644,7 @@ test('深链不存在与非法值：不存在降级、非法值静默剔除', as
   await expect(page.getByTestId('announce-urgent')).toContainText('产出不存在');
   await page.keyboard.press('Escape');
   await expect(page).not.toHaveURL(/output=/);
-  for (const value of ['abc', '0', '1e3']) {
+  for (const value of ['abc', '0', '1e3', '007', '01', '00']) {
     await gotoHash(page, `#/ai?output=${value}`);
     await expect(page.getByTestId('page-ai')).toBeVisible();
     await page.waitForTimeout(200);
@@ -1561,6 +1666,46 @@ test('未登录往返：output 五键保留、其余 query 与 fragment 剥离',
   expect(page.url()).not.toContain('#frag');
   await expect(page.getByTestId('output-edit-in-chat')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('heading', { name: '报表订阅「周度 AI 费用报告」' })).toBeVisible();
+  await uninstallOutputRoutes(page);
+});
+
+test('未登录往返：前导零 output=007 不保留（m7）', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installOutputRoutes(page);
+  await page.goto('/#/ai?output=007&foo=bar');
+  await expect(page).toHaveURL(/#\/login/, { timeout: 15_000 });
+  await loginViaUi(page);
+  await expect.poll(() => page.url()).toMatch(/#\/ai$/);
+  expect(page.url()).not.toContain('output=');
+  expect(page.url()).not.toContain('foo=');
+  await expect(page.getByTestId('output-edit-in-chat')).toHaveCount(0);
+  await uninstallOutputRoutes(page);
+});
+
+test('复盘关联事件链接：跳转监控状态页事件、定位槽与关闭清参（U3）', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginApi(page.request);
+  await installOutputRoutes(page);
+  await gotoHash(page, '#/ai?output=102');
+  const link = page.getByTestId('output-event-link');
+  await expect(link).toBeVisible({ timeout: 15_000 });
+  await expect(link).toHaveAttribute('href', '#/monitor/services?event=521');
+  await expect(link).toHaveAttribute('aria-label', '查看状态页事件 #521');
+  await link.click();
+  await expect(page).toHaveURL(/#\/monitor\/services\?event=521/);
+  await expect(page.getByTestId('dialog-status-events')).toBeVisible({ timeout: 15_000 });
+  // 临时库没有事件 521 → 404 提示不报错；列表照常。
+  await expect(page.getByTestId('status-event-locate-missing')).toHaveText(
+    '事件不存在或超出保留期',
+  );
+  await page
+    .getByTestId('dialog-status-events')
+    .getByRole('button', { name: '关闭' })
+    .first()
+    .click();
+  await expect(page).not.toHaveURL(/event=/);
   await uninstallOutputRoutes(page);
 });
 
@@ -1617,12 +1762,24 @@ test('真实提案链：口述创建报表、审批、产出段刷新与查看�
   const resultButton = card.getByRole('button', { name: '查看结果' });
   await expect(resultButton).toBeVisible();
   const pagesBefore = page.context().pages().length;
+  const historyBefore = await page.evaluate(() => history.length);
   await resultButton.click();
-  // Phase 3 批 3：创建成功回写 targetId →「查看结果」当前页直达 #/ai?output=<编号> 并打开抽屉。
-  await expect(page).toHaveURL(/#\/ai\?output=\d+$/);
+  // Phase 3 批 3 + S3：创建成功回写 targetId →「查看结果」同页 replace 直达 #/ai?...&output=<编号>；
+  // 保留 conversation，清 run / proposal / 另一对象键；不新增历史条目。
+  await expect(page).toHaveURL(/#\/ai\?[^#]*output=\d+/);
+  const hash = new URL(page.url()).hash;
+  expect(hash).toContain('conversation=');
+  expect(hash).not.toContain('run=');
+  expect(hash).not.toContain('proposal=');
+  expect(hash).not.toContain('trigger=');
   expect(page.context().pages().length).toBe(pagesBefore);
+  expect(await page.evaluate(() => history.length)).toBe(historyBefore);
   await expect(page.getByTestId('output-edit-in-chat')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole('dialog')).toContainText(`报表订阅「${title}」`);
+  // 关闭抽屉 replace 清目标键，返回键一次离开。
+  await page.keyboard.press('Escape');
+  await expect(page).not.toHaveURL(/output=/);
+  expect(await page.evaluate(() => history.length)).toBe(historyBefore);
 });
 
 test('真实提案链：口述创建复盘与批准', async ({ page }) => {
@@ -1831,9 +1988,16 @@ test('真实提案链：右栏开关经提案停用、审计、开关刷新与�
   const resultButton = card.getByRole('button', { name: '查看结果' });
   await expect(resultButton).toBeVisible();
   const pagesBefore = page.context().pages().length;
+  const historyBefore = await page.evaluate(() => history.length);
   await resultButton.click();
-  await expect(page).toHaveURL(new RegExp(`#/ai\\?output=${id}$`));
+  await expect(page).toHaveURL(new RegExp(`#/ai\\?[^#]*output=${id}(?:&|$)`));
+  const hash = new URL(page.url()).hash;
+  expect(hash).toContain('conversation=');
+  expect(hash).not.toContain('run=');
+  expect(hash).not.toContain('proposal=');
+  expect(hash).not.toContain('trigger=');
   expect(page.context().pages().length).toBe(pagesBefore);
+  expect(await page.evaluate(() => history.length)).toBe(historyBefore);
   await expect(page.getByTestId('output-edit-in-chat')).toBeVisible({ timeout: 15_000 });
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText(`报表订阅「${title}」`);
@@ -1866,35 +2030,60 @@ test('引用的产出在发送前被删：invalid_reference 固定文案并清�
   await expect(page.getByTestId('message-user')).toHaveCount(0);
 });
 
-test('审计日志：十个产出动作中文标签、原始动作名与 detail 字段标签', async ({ page }) => {
-  test.setTimeout(150_000);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await loginApi(page.request);
-  const search = encodeURIComponent(`${TITLE_PREFIX}审计-`);
-  await gotoHash(page, `#/logs?tab=audit&auditQ=${search}`);
-  await expect(page.getByTestId('page-logs')).toBeVisible({ timeout: 15_000 });
-  const table = page.getByTestId('audit-logs-table');
-  await expect(table).toBeVisible({ timeout: 15_000 });
-  const labels: Array<[string, string]> = [
-    ['ai.output.created', '新建产出'],
-    ['ai.output.updated', '更新产出'],
-    ['ai.output.deleted', '删除产出'],
-    ['ai.output.enabled', '启用产出'],
-    ['ai.output.disabled', '停用产出'],
-    ['ai.output.generated', '生成产出'],
-    ['ai.output.generate_failed', '产出生成失败'],
-    ['ai.output.delivered', '投递产出'],
-    ['ai.output.deliver_failed', '产出投递失败'],
-    ['ai.output.bootstrap_disabled', '停用存量产出'],
-  ];
-  for (const [, label] of labels) {
+const AUDIT_LABEL_EXPECTATIONS: Array<[string, string]> = [
+  ['ai.output.created', '新建产出'],
+  ['ai.output.updated', '更新产出'],
+  ['ai.output.deleted', '删除产出'],
+  ['ai.output.enabled', '启用产出'],
+  ['ai.output.disabled', '停用产出'],
+  ['ai.output.generated', '生成产出'],
+  ['ai.output.generate_failed', '产出生成失败'],
+  ['ai.output.delivered', '投递产出'],
+  ['ai.output.deliver_failed', '产出投递失败'],
+  ['ai.output.bootstrap_disabled', '停用存量产出'],
+  ['ai.trigger.created', '新建触发器'],
+  ['ai.trigger.deleted', '删除触发器'],
+  ['ai.trigger.limit_notice', '触发器限额提醒'],
+  ['ai.trigger.bootstrap_disabled', '停用存量触发器'],
+  ['ai.run.started', '运行开始'],
+  ['ai.run.completed', '运行完成'],
+  ['ai.run.failed', '运行失败'],
+  ['ai.run.budget_exceeded', '运行超预算'],
+  ['ai.run.aborted', '运行中止'],
+  ['ai.proposal.created', '新建提案'],
+  ['ai.proposal.approved', '批准提案'],
+  ['ai.proposal.executed', '执行提案'],
+  ['ai.proposal.exec_failed', '提案执行失败'],
+  ['ai.proposal.rejected', '拒绝提案'],
+  ['ai.proposal.cancelled', '取消提案'],
+  ['ai.capability.updated', '更新能力设置'],
+  ['ai.retention.cleaned', '清理工作台过期数据'],
+  ['ai.config.updated', '更新工作台配置'],
+  ['ai.conversation.deleted', '删除对话'],
+];
+
+async function assertAuditLabelsAndTones(table: Locator): Promise<void> {
+  for (const [, label] of AUDIT_LABEL_EXPECTATIONS) {
     await expect(table).toContainText(label);
   }
-  await expect(table.locator('tbody tr')).toHaveCount(10);
-  await expect(table.getByText('停用产出', { exact: true }).first()).toHaveClass(/text-warn/);
-  await expect(table.getByText('删除产出', { exact: true }).first()).toHaveClass(/text-warn/);
-  await expect(table.getByText('产出生成失败', { exact: true }).first()).toHaveClass(/text-danger/);
-  await expect(table.getByText('停用存量产出', { exact: true }).first()).toHaveClass(/text-warn/);
+  await expect(table.locator('tbody tr')).toHaveCount(33);
+  const tones: Array<[string, RegExp]> = [
+    ['停用产出', /text-warn/],
+    ['删除产出', /text-warn/],
+    ['产出生成失败', /text-danger/],
+    ['停用存量产出', /text-warn/],
+    ['删除触发器', /text-warn/],
+    ['运行失败', /text-danger/],
+    ['运行超预算', /text-warn/],
+    ['拒绝提案', /text-warn/],
+    ['删除对话', /text-warn/],
+  ];
+  for (const [label, tone] of tones) {
+    await expect(table.getByText(label, { exact: true }).first()).toHaveClass(tone);
+  }
+}
+
+async function assertAuditDetails(page: Page, table: Locator): Promise<void> {
   const firstId = seeded!.auditIds[0];
   await table.getByRole('button', { name: `查看操作日志 #${firstId}` }).click();
   const sheet = page.getByTestId('sheet-audit-log');
@@ -1903,10 +2092,37 @@ test('审计日志：十个产出动作中文标签、原始动作名与 detail 
   await expect(sheet.locator('code', { hasText: 'ai.output.created' })).toBeVisible();
   const detail = page.getByTestId('audit-output-detail');
   await expect(detail).toBeVisible();
-  await expect(detail).toContainText('产出编号');
-  await expect(detail).toContainText('标题');
-  await expect(detail).toContainText('类型');
-  await expect(detail).toContainText('9000');
+  for (const text of ['产出编号', '标题', '类型', '9000']) {
+    await expect(detail).toContainText(text);
+  }
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  const runRow = table.locator('tbody tr').filter({ hasText: '运行超预算' });
+  await runRow.getByRole('button').click();
+  const aiDetail = page.getByTestId('sheet-audit-log').getByTestId('audit-ai-detail');
+  await expect(aiDetail).toBeVisible();
+  for (const text of [
+    '原因',
+    '超出项',
+    'rounds、toolCalls',
+    '预算',
+    '{"exceeded":["rounds","toolCalls"],"rounds":12,"toolCalls":30}',
+  ]) {
+    await expect(aiDetail).toContainText(text);
+  }
+}
+
+test('审计日志：产出十动作与既有工作台二十三动作中文标签、tone 与键值明细', async ({ page }) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginApi(page.request);
+  const search = encodeURIComponent(`${TITLE_PREFIX}审计-`);
+  await gotoHash(page, `#/logs?tab=audit&auditQ=${search}`);
+  await expect(page.getByTestId('page-logs')).toBeVisible({ timeout: 15_000 });
+  const table = page.getByTestId('audit-logs-table');
+  await expect(table).toBeVisible({ timeout: 15_000 });
+  await assertAuditLabelsAndTones(table);
+  await assertAuditDetails(page, table);
 });
 
 test('设置页：自动运行面板四段新文案与开关两态', async ({ page }) => {

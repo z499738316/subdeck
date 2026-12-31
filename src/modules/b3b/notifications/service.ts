@@ -10,6 +10,7 @@ import {
   EVENT_LABELS,
   channelAuditState,
   isSupportedType,
+  listChannelSummaries as narrowChannelSummaries,
   normalizeChannelInput,
   parseConfig,
   parseEvents,
@@ -338,6 +339,10 @@ export function createNotificationsServices({
     listChannels() {
       // 只展示受支持类型；旧类型残余行不进入列表、不触发解密。
       return supportedRows(repo).map((row) => publicChannel(crypto, row));
+    },
+    /** 只读窄投影（Phase 4 批 6）：六键条目，按编号升序；工作台经端口消费。 */
+    listChannelSummaries() {
+      return narrowChannelSummaries(crypto, supportedRows(repo));
     },
     createChannel: channels.create,
     updateChannel: channels.update,

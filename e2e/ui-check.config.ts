@@ -89,7 +89,8 @@ process.env.E2E_ADMIN_PASSWORD = password;
 export default defineConfig({
   testDir: path.join(import.meta.dirname, 'ui-check'),
   testMatch: '**/*.uicheck.ts',
-  timeout: 120_000,
+  // #/ai 含 18 个交互状态（含批 6 计划卡 / 整体确认弹窗 / 采用草稿入口），跨 3 视口 × 2 主题且对话页含长连接需更长超时。
+  timeout: 300_000,
   expect: { timeout: 15_000 },
   fullyParallel: true,
   workers: 2,

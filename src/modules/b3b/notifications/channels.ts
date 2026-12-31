@@ -17,6 +17,9 @@ import type {
   NormalizeDeps,
   NormalizeResult,
 } from './normalize/index.js';
+import { cleanFeedbackField } from '../../ai-workbench/export/export-clean.js';
+import { stripControlChars } from '../../../shared/version-redaction.js';
+import { scanSensitive } from '../../ai-workbench/tools/projection.js';
 
 export type Clock = () => number;
 
@@ -301,3 +304,80 @@ export function channelAuditState(
 }
 
 export { NEW_CHANNEL_TYPES, SIGNING_SECRET_MAX, SIGNING_SECRET_MIN };
+
+/*
+ * 通知渠道只读窄投影（Phase 4 批 6，R-72…R-76）：
+ * 供 AI 工作台 `list_notification_channels` 与 HTTP 取证路由共用；解密封装在通知模块内
+ * （调用 publicChannel 后只留六键），工作台不直接引用解密函数、密文列与公开投影。
+ * 名称清洗链：单行化（CR / LF / U+2028 / U+2029 / TAB → 空格）→ 去控制字符 → 既有导出
+ * 清洗同一函数（cleanFeedbackField）→ 超过 60 码点截断；清洗抛错 / 结果为空 / 仍有敏感
+ * 样式 → 占位「（已清洗）」，绝不回退原文。
+ */
+export const CHANNEL_NAME_PLACEHOLDER = '（已清洗）';
+
+export interface ChannelSummaryView {
+  id: number;
+  name: string;
+  channelType: string;
+  typeLabel: string;
+  enabled: boolean;
+  sendable: boolean;
+}
+
+function singleLineName(raw: unknown): string {
+  let out = '';
+  for (const ch of String(raw ?? '')) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code === 0x0d || code === 0x0a || code === 0x2028 || code === 0x2029 || code === 0x09) {
+      out += ' ';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** 渠道展示名清洗（失败关闭：抛错 / 空 / 敏感样式 → 占位，绝不回退原文）。 */
+export function cleanChannelDisplayName(raw: unknown): string {
+  try {
+    const prepared = stripControlChars(singleLineName(raw));
+    const cleaned = cleanFeedbackField(prepared, 60);
+    const capped = Array.from(cleaned);
+    const name = capped.length > 60 ? capped.slice(0, 60).join('') : cleaned;
+    if (name.trim() === '') return CHANNEL_NAME_PLACEHOLDER;
+    if (scanSensitive({ name }).length > 0) return CHANNEL_NAME_PLACEHOLDER;
+    return name;
+  } catch {
+    return CHANNEL_NAME_PLACEHOLDER;
+  }
+}
+
+/** 单行窄投影：调用公开投影（同一次解密）后只保留六键。 */
+export function channelSummaryView(
+  crypto: ChannelCrypto,
+  row: ChannelRow | null | undefined,
+): ChannelSummaryView | null {
+  const view = publicChannel(crypto, row);
+  if (!view) return null;
+  return {
+    id: view.id,
+    name: cleanChannelDisplayName(view.name),
+    channelType: view.type,
+    typeLabel: view.typeLabel,
+    enabled: view.enabled,
+    sendable: view.sendable,
+  };
+}
+
+/** 全部受支持渠道（旧类型行跳过、零解密），按编号升序。 */
+export function listChannelSummaries(
+  crypto: ChannelCrypto,
+  rows: readonly ChannelRow[],
+): ChannelSummaryView[] {
+  const items: ChannelSummaryView[] = [];
+  for (const row of rows) {
+    const summary = channelSummaryView(crypto, row);
+    if (summary) items.push(summary);
+  }
+  return items.sort((a, b) => a.id - b.id);
+}

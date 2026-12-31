@@ -167,7 +167,7 @@ test('扫描集合覆盖 src/shared 顶层 35 + protocol 18 + holidays 4 + prici
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   const groups = [
     ['src/infra', 12],
-    ['src/composition', 13],
+    ['src/composition', 14],
     ['src/entry', 1],
   ] as Array<[string, number]>;
   for (const [dir, expected] of groups) {

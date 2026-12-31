@@ -340,7 +340,7 @@ export type AiWorkbenchToolCallListResponse = { data: Array<AiWorkbenchToolCallV
 export type AiWorkbenchRunStopResponse = { data: { status: 'stopped' } };
 export type AiWorkbenchConversationCreateRequest = { title?: string };
 export type AiWorkbenchMessageCreateRequest = { content: string; agent?: string; references?: Array<{ type: string; id: string }> };
-export type AiWorkbenchConversationListQuery = { limit?: number; cursor?: number };
+export type AiWorkbenchConversationListQuery = { limit?: number; cursor?: number; q?: string };
 export type AiWorkbenchRunListQuery = { conversationId?: number; status?: 'running' | 'completed' | 'failed' | 'aborted' | 'budget_exceeded'; triggerId?: number; limit?: number; cursor?: number };
 export type AiWorkbenchRunEventsQuery = { after?: number };
 export type AiWorkbenchToolCallListQuery = { cursor?: number; limit?: number };
@@ -361,6 +361,9 @@ export type AiWorkbenchForensicAiFailuresQuery = { range?: '1h' | '24h' | '7d' |
 export type AiWorkbenchForensicMcpChecksQuery = { serverId?: number; aggregationId?: number };
 export type AiWorkbenchForensicObjectHistoryQuery = { range?: '1h' | '24h' | '7d' | '30d'; objectType: 'resource' | 'aggregate' | 'subscription' | 'monitor' | 'host' | 'mcp_server'; objectId?: number; subscriptionId?: string };
 export type AiWorkbenchForensicStatusEventQuery = { eventId: number };
+export type AiWorkbenchForensicConfigChangesQuery = { range?: '1h' | '24h' | '7d' | '30d'; objectType?: 'resource' | 'aggregate' | 'subscription' | 'monitor' | 'host' | 'mcp_server' | 'trigger' | 'output' | 'notification_channel' | 'mcp_aggregation' | 'status_event' | 'maintenance_window' | 'settings' | 'plugin' | 'ai_capability'; objectId?: number; subscriptionId?: string };
+export type AiWorkbenchForensicConfigDiffQuery = { objectType: 'resource' | 'aggregate'; id: number; fromVersionNo: number; toVersionNo: number };
+export type AiWorkbenchForensicConfigImpactQuery = { objectType: 'resource' | 'aggregate'; id: number };
 export type AiWorkbenchForensicDiagnoseResponse = { data: { range: string; window: { from: number; to: number }; timeline: Array<{ at: number; source: string; description: string; mark: string; evidence: string }>; findings: Array<{ id: string; type: string; typeLabel: string; status: string; confidence: string; evidence: string; summary: string }>; rootCause: { status: string; findingId: string; candidates: Array<{ type: string; typeLabel: string; status: string; confidence: string }> }; fixSteps: Array<{ id: string; mode: string; text: string; proposalHint: string }>; coverage: { faces: Array<{ face: string; status: string; note: string }>; retentionNote: string }; truncated: boolean } };
 export type AiWorkbenchForensicAccessErrorsResponse = { data: { range: string; window: { from: number; to: number }; totalRequests: number; totalErrors: number; byStatusClass: Array<{ statusClass: string; count: number }>; byRoute: Array<{ route: string; method: string; statusClass: string; count: number; errors: number; lastErrorAt: number }>; targets: Array<{ kind: string; targetType: string; targetId: number; targetName: string; errors: number; lastErrorAt: number }>; fallbackHits: number; fallbackByTarget: Array<{ targetType: string; targetId: number; targetName: string; hits: number }>; truncated: boolean; retentionNote: string } };
 export type AiWorkbenchForensicSubscriptionChecksResponse = { data: { range: string; window: { from: number; to: number }; items: Array<{ subscriptionName: string; displayName: string; trigger: string; status: string; httpStatus: number; errorKind: string; checkedAt: string }>; total: number; truncated: boolean; retentionNote: string } };
@@ -368,9 +371,35 @@ export type AiWorkbenchForensicAiFailuresResponse = { data: { range: string; win
 export type AiWorkbenchForensicMcpChecksResponse = { data: { servers: Array<{ serverId: number; name: string; kind: string; enabled: boolean; status: string; checkedAt: string; errorCode: string }>; historyAvailable: boolean; history: Array<{ serverId: number; status: string; checkedAt: string }>; historyNote: string; truncated: boolean } };
 export type AiWorkbenchForensicObjectHistoryResponse = { data: { objectType: string; objectId: number; subscriptionId: string; found: boolean; name: string; versions: Array<{ versionNo: number; createdAt: string; source: string; actor: string; contentBytes: number }>; auditEvents: Array<{ at: string; action: string; targetType: string; targetId: number; targetName: string }>; truncated: boolean; retentionNote: string } };
 export type AiWorkbenchForensicStatusEventResponse = { data: { found: boolean; event: { id: number; title: string; status: string; scopeType: string; scopeLabel: string; createdAt: string; updatedAt: string; resolvedAt: string } | null; updates: Array<{ status: string; note: string; createdAt: string }>; monitorChanges: Array<{ monitorId: number; monitorName: string; fromStatus: string; toStatus: string; at: string }>; truncated: boolean } };
+export type AiWorkbenchForensicConfigChangesResponse = { data: { range: string; window: { from: number; to: number }; events: Array<{ at: string; action: string; targetType: string; targetId: number; targetName: string; username: string; source: string; proposal: string }>; total: number; truncated: boolean; empty: boolean; retentionNote: string } };
+export type AiWorkbenchForensicConfigDiffResponse = { data: { found: boolean; error: string; message: string; objectType: string; objectId: number; objectKind: string; from: { versionNo: number; createdAt: string; actor: string; source: string; contentBytes: number } | null; to: { versionNo: number; createdAt: string; actor: string; source: string; contentBytes: number } | null; identical: boolean; counts: { added: number; removed: number; changedFields: number; fromBytes: number; toBytes: number; truncated: boolean; redacted: boolean }; lines: Array<{ type: string; text: string; sensitive: boolean }>; fields: Array<{ field: string; label: string; fromBytes: number; toBytes: number }>; note: string } };
+export type AiWorkbenchForensicConfigImpactResponse = { data: { found: boolean; error: string; message: string; objectType: string; objectId: number; objectKind: string; targetName: string; publicLinkExists: boolean; aggregates: number; publicLinks: number; hiddenLinks: number; cacheEntries: number; boundTokens: number; aiMappings: number; subscriptions: number; impactAggregates: Array<{ id: number; name: string; kind: string; hidden: boolean; note: string }>; truncated: boolean; notes: Array<string> } };
+export type AiWorkbenchForensicsNotificationChannelsResponse = { data: { items: Array<{ id: number; name: string; channelType: string; typeLabel: string; enabled: boolean; sendable: boolean }> } };
+export type AiWorkbenchClientMihomoQuery = { aggregateId: number };
+export type AiWorkbenchClientTvboxQuery = { aggregateId: number };
+export type AiWorkbenchClientLegadoQuery = { aggregateId: number };
+export type AiWorkbenchClientAiGatewayQuery = { aggregateId: number };
+export type AiWorkbenchClientMcpQuery = { targetType: 'builtin' | 'server' | 'aggregation'; targetId?: number };
+export type AiWorkbenchClientMihomoResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; status: number; contentTypeOk: boolean; bytes: number; counts: { nodes: number; nodeProviders: number; groups: number; rules: number; ruleProviders: number } } };
+export type AiWorkbenchClientTvboxResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; variants: Array<{ variant: string; status: number; contentTypeOk: boolean; bytes: number; latencyMs: number; stale: boolean; partial: boolean; countsConsistent: boolean; counts: { sources: number; sites: number; parses: number; lives: number } }> } };
+export type AiWorkbenchClientLegadoResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; status: number; contentTypeOk: boolean; bytes: number; counts: { bookSources: number; skipped: number }; countsConsistent: boolean } };
+export type AiWorkbenchClientAiGatewayResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; protocols: Array<{ protocol: string; status: number; latencyMs: number; bytes: number; modelCount: number; structureOk: boolean }> } };
+export type AiWorkbenchClientMcpResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; virtualIdentity: boolean; profile: string; scopeLimited: boolean; anonymousProbe: { status: number; rejected: boolean }; initialize: { status: number; latencyMs: number; ok: boolean; protocolVersionOk: boolean }; toolsList: { status: number; latencyMs: number; ok: boolean; toolCount: number; truncated: boolean } } };
+export type AiWorkbenchChaosSubscriptionQuery = { aggregateId: number };
+export type AiWorkbenchChaosAiFailoverQuery = { aggregateId: number };
+export type AiWorkbenchChaosNotificationRetryQuery = { channelId: number };
+export type AiWorkbenchChaosSubscriptionResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; improvements: Array<{ improvementCode: string; message: string }>; notes: Array<string>; snapshotPresent: boolean; recentFailure: boolean; memberCount: number; enabledMemberCount: number; scenarios: Array<{ scene: string; passed: boolean; cacheState: string; engineCalls: number; fallbackUsed: boolean }> } };
+export type AiWorkbenchChaosAiFailoverResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; improvements: Array<{ improvementCode: string; message: string }>; notes: Array<string>; placeholderMode: boolean; candidateCount: number; usableCandidateCount: number; backupCandidate: boolean; backupSlot: boolean; scenarios: Array<{ scene: string; passed: boolean; attempts: number; failoverCount: number; slotFailures: number; cooldowns: number }> } };
+export type AiWorkbenchChaosNotificationRetryResponse = { data: { ok: boolean; summary: string; target: { type: string; id: number; name: string }; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; improvements: Array<{ improvementCode: string; message: string }>; notes: Array<string>; channelType: string; enabled: boolean; scenarios: Array<{ scene: string; passed: boolean; attempts: number; result: string }> } };
+export type AiWorkbenchBudgetUsageAnalysisQuery = { days?: 7 | 30 | 90; aggregateId?: number };
+export type AiWorkbenchBudgetSpendAnomalyQuery = { days?: 7 | 30 | 90 };
+export type AiWorkbenchBudgetStatusQuery = { scope?: 'all' | 'aggregate' | 'model' | 'key' | 'workbench' };
+export type AiWorkbenchBudgetUsageAnalysisResponse = { data: { ok: boolean; summary: string; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; window: { days: number; startAt: string; endAt: string; timezone: string }; coverage: { countersDays: number; logRetentionDays: number; notes: Array<string> }; overview: { requests: number; billableRequests: number; tokensIn: number; tokensOut: number; cost: number; costUnknownRequests: number; estimatedRequests: number }; costNote: string; trend: Array<{ day: string; requests: number; tokensIn: number; tokensOut: number; cost: number }>; byModel: Array<{ name: string; requests: number; tokens: number; cost: number }>; byAggregate: Array<{ id: number; name: string; requests: number; tokens: number; cost: number }>; byRole: Array<{ id: number; name: string; requests: number; tokensIn: number; tokensOut: number }>; quality: { qualitySource: string; successRate: number | null; errorRate: number | null; latencyAvgMs: number | null; latencyP95Ms: number | null; retryShare: number | null; estimatedShare: number | null; errorCategories: Array<{ category: string; count: number }> }; recommendations: Array<{ recommendationCode: string; message: string }> } };
+export type AiWorkbenchBudgetSpendAnomalyResponse = { data: { ok: boolean; summary: string; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; window: { days: number; baselineStartAt: string; baselineEndAt: string; timezone: string }; coverage: { countersDays: number; logRetentionDays: number; noBaselineCount: number }; hasAnomaly: boolean; anomalies: Array<{ anomalyCode: string; window: string; scope: string; scopeId: number; scopeName: string; metric: string; observed: number; baselineAvg: number; ratio: number; message: string }>; thresholds: { ratio: number; minRequests: number; minTokens: number; minCost: number; errorRateRatio: number; minErrorRate: number; minRequestsForErrorRate: number; maxAnomalies: number }; rules: Array<{ rule: string; evaluated: boolean; reason: string }> } };
+export type AiWorkbenchBudgetStatusResponse = { data: { ok: boolean; summary: string; checkedAt: string; latencyMs: number; errors: Array<{ step: string; errorCode: string; httpStatus: number; message: string }>; notes: Array<string>; scope: string; enforcement: boolean; periods: { day: { label: string; startAt: string; resetAt: string }; month: { label: string; startAt: string; resetAt: string } }; aggregates: Array<{ id: number; name: string; enabled: boolean; budgetActive: boolean; routing: { mode: string; targets: Array<{ resourceId: number; model: string; targetType: string; mapping: string; priority: number; weight: number }> }; day: { limitTokens: number | null; limitCost: number | null; usedTokens: number; usedCost: number; percent: number | null; status: string; prediction: { status: string; percent: number | null; limitAt: string } }; month: { limitTokens: number | null; limitCost: number | null; usedTokens: number; usedCost: number; percent: number | null; status: string; prediction: { status: string; percent: number | null; limitAt: string } } }>; accessKeys: { withLimits: number; overLimit: number; warned: number }; models: { budgetsConfigured: number; executed: boolean; note: string }; workbenchRoles: Array<{ id: number; name: string; enabled: boolean; budgetConfigured: boolean; day: { limitTokens: number | null; limitCost: number | null; usedTokens: number; usedCost: number; percent: number | null; status: string; prediction: { status: string; percent: number | null; limitAt: string } }; month: { limitTokens: number | null; limitCost: number | null; usedTokens: number; usedCost: number; percent: number | null; status: string; prediction: { status: string; percent: number | null; limitAt: string } } }> } };
 export type AiWorkbenchProposalListQuery = { status?: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; conversationId?: number; runId?: number; limit?: number; cursor?: number };
-export type AiWorkbenchProposalResponse = { data: { id: number; number: string; runId?: number | null; conversationId?: number | null; toolName: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; targetType: string; targetId?: string | null; title: string; payload?: { id?: number | string; body?: Record<string, unknown>; enabled?: boolean; expectedRevision?: number | null } | null; diff?: { before?: Record<string, unknown>; after?: Record<string, unknown>; willCreate?: Record<string, unknown>; willDelete?: Record<string, unknown> } | null; summary: string; origin?: Array<{ tool: string; seq: number; objectTypes?: Array<string> }>; risk: 'read' | 'write' | 'delete'; elevated: boolean; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; proposalRevision: number; failureKind?: string | null; retryable?: boolean; attempts?: number; requiresConfirm: boolean; snapshotReserved: boolean; snapshotSize?: number | null; snapshotTakenAt?: number | null; decidedBy?: string | null; decidedAt?: number | null; executedAt?: number | null; execResult?: { ok?: boolean; engineSyncPending?: boolean; warnings?: Array<string>; durationMs?: number; failureKind?: string | null; message?: string | null; observed?: string | null; reason?: string | null } | null; createdBy?: string; createdAt?: number; updatedAt?: number } };
-export type AiWorkbenchProposalListResponse = { data: Array<{ id: number; number: string; runId?: number | null; conversationId?: number | null; toolName: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; targetType: string; targetId?: string | null; title: string; payload?: { id?: number | string; body?: Record<string, unknown>; enabled?: boolean; expectedRevision?: number | null } | null; diff?: { before?: Record<string, unknown>; after?: Record<string, unknown>; willCreate?: Record<string, unknown>; willDelete?: Record<string, unknown> } | null; summary: string; origin?: Array<{ tool: string; seq: number; objectTypes?: Array<string> }>; risk: 'read' | 'write' | 'delete'; elevated: boolean; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; proposalRevision: number; failureKind?: string | null; retryable?: boolean; attempts?: number; requiresConfirm: boolean; snapshotReserved: boolean; snapshotSize?: number | null; snapshotTakenAt?: number | null; decidedBy?: string | null; decidedAt?: number | null; executedAt?: number | null; execResult?: { ok?: boolean; engineSyncPending?: boolean; warnings?: Array<string>; durationMs?: number; failureKind?: string | null; message?: string | null; observed?: string | null; reason?: string | null } | null; createdBy?: string; createdAt?: number; updatedAt?: number }>; nextCursor?: number | null };
+export type AiWorkbenchProposalResponse = { data: { id: number; number: string; runId?: number | null; conversationId?: number | null; toolName: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; targetType: string; targetId?: string | null; title: string; payload?: { id?: number | string; resourceId?: number; aggregateId?: number; accessId?: number; agentId?: number; versionNo?: number; body?: Record<string, unknown>; enabled?: boolean; expectedRevision?: number | null } | null; diff?: { before?: Record<string, unknown>; after?: Record<string, unknown>; willCreate?: Record<string, unknown>; willDelete?: Record<string, unknown> } | null; summary: string; origin?: Array<{ tool: string; seq: number; objectTypes?: Array<string> }>; risk: 'read' | 'write' | 'delete'; elevated: boolean; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; proposalRevision: number; failureKind?: string | null; retryable?: boolean; attempts?: number; requiresConfirm: boolean; snapshotReserved: boolean; snapshotSize?: number | null; snapshotTakenAt?: number | null; decidedBy?: string | null; decidedAt?: number | null; executedAt?: number | null; execResult?: { ok?: boolean; engineSyncPending?: boolean; warnings?: Array<string>; durationMs?: number; failureKind?: string | null; message?: string | null; observed?: string | null; reason?: string | null } | null; createdBy?: string; createdAt?: number; updatedAt?: number } };
+export type AiWorkbenchProposalListResponse = { data: Array<{ id: number; number: string; runId?: number | null; conversationId?: number | null; toolName: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; targetType: string; targetId?: string | null; title: string; payload?: { id?: number | string; resourceId?: number; aggregateId?: number; accessId?: number; agentId?: number; versionNo?: number; body?: Record<string, unknown>; enabled?: boolean; expectedRevision?: number | null } | null; diff?: { before?: Record<string, unknown>; after?: Record<string, unknown>; willCreate?: Record<string, unknown>; willDelete?: Record<string, unknown> } | null; summary: string; origin?: Array<{ tool: string; seq: number; objectTypes?: Array<string> }>; risk: 'read' | 'write' | 'delete'; elevated: boolean; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; proposalRevision: number; failureKind?: string | null; retryable?: boolean; attempts?: number; requiresConfirm: boolean; snapshotReserved: boolean; snapshotSize?: number | null; snapshotTakenAt?: number | null; decidedBy?: string | null; decidedAt?: number | null; executedAt?: number | null; execResult?: { ok?: boolean; engineSyncPending?: boolean; warnings?: Array<string>; durationMs?: number; failureKind?: string | null; message?: string | null; observed?: string | null; reason?: string | null } | null; createdBy?: string; createdAt?: number; updatedAt?: number }>; nextCursor?: number | null };
 export type AiWorkbenchProposalApproveRequest = { proposalRevision: number; confirm?: boolean };
 export type AiWorkbenchProposalDecideRequest = { proposalRevision: number };
 export type AiWorkbenchToolNameParams = { toolName: string };
@@ -378,11 +407,29 @@ export type AiWorkbenchCapabilityOverrideRequest = { enabled?: boolean; descript
 export type AiWorkbenchCapabilityOverrideResponse = { data: { toolName: string; enabled: boolean; stale?: boolean; roleVisibility?: Array<string> } };
 export type AiWorkbenchKnowledgeSearchQuery = { q: string };
 export type AiWorkbenchKnowledgeSearchResponse = { data: { ready: boolean; message: string; hits: Array<{ docPath: string; title: string; snippet: string; version: string }> } };
+export type AiWorkbenchPlanStepView = { stepNo: number; proposalId: number; number: string; toolName: string; title: string; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; risk: 'read' | 'write' | 'delete'; elevated: boolean; requiresConfirm: boolean; hasRefs: boolean; dependsOnStep: number | null; dryRunDeferred: boolean; retryable: boolean; summary: string };
+export type AiWorkbenchPlanView = { runId: number; seq: number; status: 'pending' | 'partial' | 'executing' | 'stopped' | 'completed' | 'cancelled'; statusLabel: string; stepCount: number; executedCount: number; steps: Array<{ stepNo: number; proposalId: number; number: string; toolName: string; title: string; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; risk: 'read' | 'write' | 'delete'; elevated: boolean; requiresConfirm: boolean; hasRefs: boolean; dependsOnStep: number | null; dryRunDeferred: boolean; retryable: boolean; summary: string }>; canApproveAll: boolean; blockedReason?: string | null; retryableStep?: number | null };
+export type AiWorkbenchPlanResponse = { data: { runId: number; seq: number; status: 'pending' | 'partial' | 'executing' | 'stopped' | 'completed' | 'cancelled'; statusLabel: string; stepCount: number; executedCount: number; steps: Array<{ stepNo: number; proposalId: number; number: string; toolName: string; title: string; status: 'pending' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'rejected' | 'cancelled'; statusLabel: string; kind: 'create' | 'update' | 'delete' | 'toggle' | 'merge' | 'batch' | 'config'; risk: 'read' | 'write' | 'delete'; elevated: boolean; requiresConfirm: boolean; hasRefs: boolean; dependsOnStep: number | null; dryRunDeferred: boolean; retryable: boolean; summary: string }>; canApproveAll: boolean; blockedReason?: string | null; retryableStep?: number | null } };
+export type AiWorkbenchPlanApproveRequest = { confirm?: unknown };
 export type AiTestResponse = { data: { ok: true; model: string; latencyMs: number } };
 export type AiWorkbenchConfigResponse = { data: { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string } };
 export type AiWorkbenchConfigUpdateRequest = { aiBaseUrl?: string; aiModel?: string; apiKey?: string; clearKey?: boolean; confirmClear?: boolean };
 export type AiWorkbenchConfigUpdateResponse = { data: { aiBaseUrl: string; aiModel: string; aiApiKeySet: boolean; aiApiKeyMask: string } };
-export type AiWorkbenchRolesResponse = { data: { roles: Array<{ name: string; description?: string }> } };
+export type AiWorkbenchRoleItem = { id: number; name: string; builtin: boolean; enabled: boolean; modelOverride: string | null; systemPrompt: string; toolPolicy: Array<string>; budgetPolicy: Record<string, unknown>; revision: number; createdAt: number; updatedAt: number };
+export type AiWorkbenchRolesResponse = { data: { roles: Array<{ id: number; name: string; builtin: boolean; enabled: boolean; modelOverride: string | null; systemPrompt: string; toolPolicy: Array<string>; budgetPolicy: Record<string, unknown>; revision: number; createdAt: number; updatedAt: number }> } };
+export type AiWorkbenchRoleCreateRequest = { name: string; systemPrompt: string; modelOverride?: string | null; toolPolicy?: Array<string>; budgetPolicy?: Record<string, unknown>; enabled?: boolean };
+export type AiWorkbenchRoleUpdateRequest = { expectedRevision: number; name?: string; systemPrompt?: string; modelOverride?: string | null; toolPolicy?: Array<string>; budgetPolicy?: Record<string, unknown>; enabled?: boolean };
+export type AiWorkbenchRoleResponse = { data: { id: number; name: string; builtin: boolean; enabled: boolean; modelOverride: string | null; systemPrompt: string; toolPolicy: Array<string>; budgetPolicy: Record<string, unknown>; revision: number; createdAt: number; updatedAt: number } };
+export type AiWorkbenchExternalToolsQuery = { agentId: number; serverId?: number; cursor?: string; limit?: number };
+export type AiWorkbenchExternalToolsResponse = { data: { agent: { id: number; name: string; enabled: boolean }; servers: Array<{ serverId: number; name: string; transport: string; enabled: boolean; cacheState: 'ready' | 'missing' | 'empty' }>; items: Array<{ serverId: number; toolName: string; workbenchName: string | null; title: string; description: string; granted: boolean; available: boolean; unavailableReason: string | null }>; nextCursor: string | null; truncatedServers: boolean } };
+export type AiWorkbenchExternalToolsGrantsUpdateRequest = { agentId: number; grants: Array<{ serverId: number; toolName: string }> };
+export type AiWorkbenchExternalToolsGrantsUpdateResponse = { data: { agentId: number; count: number; added: number; removed: number } };
+export type AiWorkbenchFeedbackItem = { messageId: number; conversationId: number; conversationTitle: string; runId: number | null; rating: 'up' | 'down'; reasons: Array<'inaccurate' | 'incomplete' | 'irrelevant' | 'too_slow' | 'unsafe' | 'tool_error' | 'other'>; note: string; createdAt: number; questionExcerpt: string; answerExcerpt: string; agent: { id: number | null; name: string }; model: string };
+export type AiWorkbenchFeedbackSummary = { totals: { up: number; down: number }; byRole: Array<{ agentId: number | null; agentName: string; up: number; down: number }>; byModel: Array<{ model: string; up: number; down: number }> };
+export type AiWorkbenchFeedbackResponse = { data: { messageId: number; conversationId: number; conversationTitle: string; runId: number | null; rating: 'up' | 'down'; reasons: Array<'inaccurate' | 'incomplete' | 'irrelevant' | 'too_slow' | 'unsafe' | 'tool_error' | 'other'>; note: string; createdAt: number; questionExcerpt: string; answerExcerpt: string; agent: { id: number | null; name: string }; model: string } };
+export type AiWorkbenchFeedbackListResponse = { data: Array<{ messageId: number; conversationId: number; conversationTitle: string; runId: number | null; rating: 'up' | 'down'; reasons: Array<'inaccurate' | 'incomplete' | 'irrelevant' | 'too_slow' | 'unsafe' | 'tool_error' | 'other'>; note: string; createdAt: number; questionExcerpt: string; answerExcerpt: string; agent: { id: number | null; name: string }; model: string }>; nextCursor: number | null; summary: { totals: { up: number; down: number }; byRole: Array<{ agentId: number | null; agentName: string; up: number; down: number }>; byModel: Array<{ model: string; up: number; down: number }> } };
+export type AiWorkbenchFeedbackListQuery = { rating?: 'up' | 'down'; agentId?: number; limit?: number; cursor?: number };
+export type AiWorkbenchMessageFeedbackSetRequest = { rating: 'up' | 'down'; reasons?: Array<'inaccurate' | 'incomplete' | 'irrelevant' | 'too_slow' | 'unsafe' | 'tool_error' | 'other'>; note?: string };
 export type AiWorkbenchCapabilityListResponse = { data: Array<{ toolName: string; operationId: string; method: string; path: string; description: string; descriptionOverride: string | null; risk: 'read' | 'write' | 'delete'; elevated: boolean; enabled: boolean; stale: boolean; source: 'route' | 'tool'; roleVisibility: Array<string>; updatedAt: number }> };
 export type SetupRequest = { username: string; password: string };
 export type LoginRequest = { username: string; password: string };
@@ -391,7 +438,7 @@ export type AuthLoginResponse = { data?: { user?: { username: string }; mfaRequi
 export type LoginTwoFactorRequest = { challenge: string; code: string };
 export type LoginTwoFactorResponse = { data: { user: { username: string } } };
 export type MeResponse = { data: { initialized: boolean; authenticated: boolean; username: string | null; version: string; icpNumber: string; policeNumber: string; csrfToken: string } };
-export type ApiError = { error: { code: string; message: string; fieldErrors: Array<FieldError>; requestId: string; details?: { parameter?: string; index?: number; length?: number; missing?: Array<string>; status?: 'queued' | 'running' | 'finished' | 'failed' | 'cancelled'; activeRunId?: string; type?: string; reasons?: Array<string>; reason?: string; nextAllowedAt?: string; tool?: string; rolledBack?: boolean; requiresDataLossConfirm?: boolean; requiresPermissionConfirm?: boolean; requiresConfirmation?: boolean; previousVersion?: string; currentVersion?: string; fromVersion?: string; toVersion?: string; action?: 'install' | 'upgrade' } } };
+export type ApiError = { error: { code: string; message: string; fieldErrors: Array<FieldError>; requestId: string; details?: { parameter?: string; index?: number; length?: number; missing?: Array<string>; status?: 'queued' | 'running' | 'finished' | 'failed' | 'cancelled'; activeRunId?: string; type?: string; reasons?: Array<string>; reason?: string; nextAllowedAt?: string; period?: 'day' | 'month'; limit?: number; used?: number; resetAt?: string; tool?: string; rolledBack?: boolean; requiresDataLossConfirm?: boolean; requiresPermissionConfirm?: boolean; requiresConfirmation?: boolean; previousVersion?: string; currentVersion?: string; fromVersion?: string; toVersion?: string; action?: 'install' | 'upgrade' } } };
 export type FieldError = { path: string; message: string };
 export type Pagination = { page: number; pageSize: number; total: number; totalPages: number; hasMore: boolean };
 export type PublicBaseView = { baseUrl: string; urlSource: 'configured' | 'request' | 'relative'; publicUrlAvailable: boolean; warning: { code: string; message: string } | null; configuredInvalid: boolean };
@@ -482,24 +529,45 @@ export const API_PATHS = {
   aiUsage: '/api/v1/ai/usage',
   aiUsageExport: '/api/v1/ai/usage/export',
   aiUsageKeys: '/api/v1/ai/usage/keys',
+  aiWorkbenchBudgetSpendAnomaly: '/api/v1/ai-workbench/forensics/ai-spend-anomaly',
+  aiWorkbenchBudgetStatus: '/api/v1/ai-workbench/forensics/ai-budget-status',
+  aiWorkbenchBudgetUsageAnalysis: '/api/v1/ai-workbench/forensics/ai-usage-analysis',
   aiWorkbenchCapabilities: '/api/v1/ai-workbench/capabilities',
   aiWorkbenchCapabilityOverride: '/api/v1/ai-workbench/capabilities/{toolName}',
+  aiWorkbenchChaosAiFailover: '/api/v1/ai-workbench/forensics/chaos-ai-failover',
+  aiWorkbenchChaosNotificationRetry: '/api/v1/ai-workbench/forensics/chaos-notification-retry',
+  aiWorkbenchChaosSubscription: '/api/v1/ai-workbench/forensics/chaos-subscription',
+  aiWorkbenchClientAiGateway: '/api/v1/ai-workbench/forensics/client-ai-gateway',
+  aiWorkbenchClientLegado: '/api/v1/ai-workbench/forensics/client-legado',
+  aiWorkbenchClientMcp: '/api/v1/ai-workbench/forensics/client-mcp',
+  aiWorkbenchClientMihomo: '/api/v1/ai-workbench/forensics/client-mihomo',
+  aiWorkbenchClientTvbox: '/api/v1/ai-workbench/forensics/client-tvbox',
   aiWorkbenchConfigGet: '/api/v1/ai-workbench/config',
   aiWorkbenchConfigTest: '/api/v1/ai-workbench/config/test',
   aiWorkbenchConfigUpdate: '/api/v1/ai-workbench/config',
   aiWorkbenchConversationCreate: '/api/v1/ai-workbench/conversations',
   aiWorkbenchConversationDelete: '/api/v1/ai-workbench/conversations/{id}',
+  aiWorkbenchConversationExport: '/api/v1/ai-workbench/conversations/{id}/export',
   aiWorkbenchConversationGet: '/api/v1/ai-workbench/conversations/{id}',
   aiWorkbenchConversationList: '/api/v1/ai-workbench/conversations',
+  aiWorkbenchExternalToolsGrantsUpdate: '/api/v1/ai-workbench/external-tools/grants',
+  aiWorkbenchExternalToolsList: '/api/v1/ai-workbench/external-tools',
+  aiWorkbenchFeedbackList: '/api/v1/ai-workbench/feedback',
   aiWorkbenchForensicAccessErrors: '/api/v1/ai-workbench/forensics/access-errors',
   aiWorkbenchForensicAiFailures: '/api/v1/ai-workbench/forensics/ai-failures',
+  aiWorkbenchForensicConfigChanges: '/api/v1/ai-workbench/forensics/config-changes',
+  aiWorkbenchForensicConfigDiff: '/api/v1/ai-workbench/forensics/config-diff',
+  aiWorkbenchForensicConfigImpact: '/api/v1/ai-workbench/forensics/config-impact',
   aiWorkbenchForensicDiagnose: '/api/v1/ai-workbench/forensics/diagnose',
   aiWorkbenchForensicMcpChecks: '/api/v1/ai-workbench/forensics/mcp-checks',
   aiWorkbenchForensicObjectHistory: '/api/v1/ai-workbench/forensics/object-history',
+  aiWorkbenchForensicsNotificationChannels: '/api/v1/ai-workbench/forensics/notification-channels',
   aiWorkbenchForensicStatusEvent: '/api/v1/ai-workbench/forensics/status-event',
   aiWorkbenchForensicSubscriptionChecks: '/api/v1/ai-workbench/forensics/subscription-checks',
   aiWorkbenchKnowledgeSearch: '/api/v1/ai-workbench/knowledge/search',
   aiWorkbenchMessageCreate: '/api/v1/ai-workbench/conversations/{id}/messages',
+  aiWorkbenchMessageFeedbackClear: '/api/v1/ai-workbench/messages/{id}/feedback',
+  aiWorkbenchMessageFeedbackSet: '/api/v1/ai-workbench/messages/{id}/feedback',
   aiWorkbenchOutputGet: '/api/v1/ai-workbench/outputs/{id}',
   aiWorkbenchOutputList: '/api/v1/ai-workbench/outputs',
   aiWorkbenchOutputReadings: '/api/v1/ai-workbench/outputs/{id}/readings',
@@ -508,10 +576,15 @@ export const API_PATHS = {
   aiWorkbenchProposalGet: '/api/v1/ai-workbench/proposals/{id}',
   aiWorkbenchProposalList: '/api/v1/ai-workbench/proposals',
   aiWorkbenchProposalReject: '/api/v1/ai-workbench/proposals/{id}/reject',
+  aiWorkbenchRoleCreate: '/api/v1/ai-workbench/roles',
+  aiWorkbenchRoleDelete: '/api/v1/ai-workbench/roles/{id}',
   aiWorkbenchRoleList: '/api/v1/ai-workbench/roles',
+  aiWorkbenchRoleUpdate: '/api/v1/ai-workbench/roles/{id}',
   aiWorkbenchRunEvents: '/api/v1/ai-workbench/runs/{id}/events',
   aiWorkbenchRunGet: '/api/v1/ai-workbench/runs/{id}',
   aiWorkbenchRunList: '/api/v1/ai-workbench/runs',
+  aiWorkbenchRunPlanApprove: '/api/v1/ai-workbench/runs/{id}/plan/approve',
+  aiWorkbenchRunPlanGet: '/api/v1/ai-workbench/runs/{id}/plan',
   aiWorkbenchRunStop: '/api/v1/ai-workbench/runs/{id}/stop',
   aiWorkbenchToolCallList: '/api/v1/ai-workbench/runs/{id}/tool-calls',
   aiWorkbenchTriggerGet: '/api/v1/ai-workbench/triggers/{id}',
@@ -744,24 +817,45 @@ export const API_OPERATIONS = {
   aiUsage: { method: 'GET', path: '/api/v1/ai/usage' },
   aiUsageExport: { method: 'GET', path: '/api/v1/ai/usage/export' },
   aiUsageKeys: { method: 'GET', path: '/api/v1/ai/usage/keys' },
+  aiWorkbenchBudgetSpendAnomaly: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-spend-anomaly' },
+  aiWorkbenchBudgetStatus: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-budget-status' },
+  aiWorkbenchBudgetUsageAnalysis: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-usage-analysis' },
   aiWorkbenchCapabilities: { method: 'GET', path: '/api/v1/ai-workbench/capabilities' },
   aiWorkbenchCapabilityOverride: { method: 'PATCH', path: '/api/v1/ai-workbench/capabilities/{toolName}' },
+  aiWorkbenchChaosAiFailover: { method: 'GET', path: '/api/v1/ai-workbench/forensics/chaos-ai-failover' },
+  aiWorkbenchChaosNotificationRetry: { method: 'GET', path: '/api/v1/ai-workbench/forensics/chaos-notification-retry' },
+  aiWorkbenchChaosSubscription: { method: 'GET', path: '/api/v1/ai-workbench/forensics/chaos-subscription' },
+  aiWorkbenchClientAiGateway: { method: 'GET', path: '/api/v1/ai-workbench/forensics/client-ai-gateway' },
+  aiWorkbenchClientLegado: { method: 'GET', path: '/api/v1/ai-workbench/forensics/client-legado' },
+  aiWorkbenchClientMcp: { method: 'GET', path: '/api/v1/ai-workbench/forensics/client-mcp' },
+  aiWorkbenchClientMihomo: { method: 'GET', path: '/api/v1/ai-workbench/forensics/client-mihomo' },
+  aiWorkbenchClientTvbox: { method: 'GET', path: '/api/v1/ai-workbench/forensics/client-tvbox' },
   aiWorkbenchConfigGet: { method: 'GET', path: '/api/v1/ai-workbench/config' },
   aiWorkbenchConfigTest: { method: 'POST', path: '/api/v1/ai-workbench/config/test' },
   aiWorkbenchConfigUpdate: { method: 'PUT', path: '/api/v1/ai-workbench/config' },
   aiWorkbenchConversationCreate: { method: 'POST', path: '/api/v1/ai-workbench/conversations' },
   aiWorkbenchConversationDelete: { method: 'DELETE', path: '/api/v1/ai-workbench/conversations/{id}' },
+  aiWorkbenchConversationExport: { method: 'GET', path: '/api/v1/ai-workbench/conversations/{id}/export' },
   aiWorkbenchConversationGet: { method: 'GET', path: '/api/v1/ai-workbench/conversations/{id}' },
   aiWorkbenchConversationList: { method: 'GET', path: '/api/v1/ai-workbench/conversations' },
+  aiWorkbenchExternalToolsGrantsUpdate: { method: 'PUT', path: '/api/v1/ai-workbench/external-tools/grants' },
+  aiWorkbenchExternalToolsList: { method: 'GET', path: '/api/v1/ai-workbench/external-tools' },
+  aiWorkbenchFeedbackList: { method: 'GET', path: '/api/v1/ai-workbench/feedback' },
   aiWorkbenchForensicAccessErrors: { method: 'GET', path: '/api/v1/ai-workbench/forensics/access-errors' },
   aiWorkbenchForensicAiFailures: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-failures' },
+  aiWorkbenchForensicConfigChanges: { method: 'GET', path: '/api/v1/ai-workbench/forensics/config-changes' },
+  aiWorkbenchForensicConfigDiff: { method: 'GET', path: '/api/v1/ai-workbench/forensics/config-diff' },
+  aiWorkbenchForensicConfigImpact: { method: 'GET', path: '/api/v1/ai-workbench/forensics/config-impact' },
   aiWorkbenchForensicDiagnose: { method: 'GET', path: '/api/v1/ai-workbench/forensics/diagnose' },
   aiWorkbenchForensicMcpChecks: { method: 'GET', path: '/api/v1/ai-workbench/forensics/mcp-checks' },
   aiWorkbenchForensicObjectHistory: { method: 'GET', path: '/api/v1/ai-workbench/forensics/object-history' },
+  aiWorkbenchForensicsNotificationChannels: { method: 'GET', path: '/api/v1/ai-workbench/forensics/notification-channels' },
   aiWorkbenchForensicStatusEvent: { method: 'GET', path: '/api/v1/ai-workbench/forensics/status-event' },
   aiWorkbenchForensicSubscriptionChecks: { method: 'GET', path: '/api/v1/ai-workbench/forensics/subscription-checks' },
   aiWorkbenchKnowledgeSearch: { method: 'GET', path: '/api/v1/ai-workbench/knowledge/search' },
   aiWorkbenchMessageCreate: { method: 'POST', path: '/api/v1/ai-workbench/conversations/{id}/messages' },
+  aiWorkbenchMessageFeedbackClear: { method: 'DELETE', path: '/api/v1/ai-workbench/messages/{id}/feedback' },
+  aiWorkbenchMessageFeedbackSet: { method: 'PUT', path: '/api/v1/ai-workbench/messages/{id}/feedback' },
   aiWorkbenchOutputGet: { method: 'GET', path: '/api/v1/ai-workbench/outputs/{id}' },
   aiWorkbenchOutputList: { method: 'GET', path: '/api/v1/ai-workbench/outputs' },
   aiWorkbenchOutputReadings: { method: 'GET', path: '/api/v1/ai-workbench/outputs/{id}/readings' },
@@ -770,10 +864,15 @@ export const API_OPERATIONS = {
   aiWorkbenchProposalGet: { method: 'GET', path: '/api/v1/ai-workbench/proposals/{id}' },
   aiWorkbenchProposalList: { method: 'GET', path: '/api/v1/ai-workbench/proposals' },
   aiWorkbenchProposalReject: { method: 'POST', path: '/api/v1/ai-workbench/proposals/{id}/reject' },
+  aiWorkbenchRoleCreate: { method: 'POST', path: '/api/v1/ai-workbench/roles' },
+  aiWorkbenchRoleDelete: { method: 'DELETE', path: '/api/v1/ai-workbench/roles/{id}' },
   aiWorkbenchRoleList: { method: 'GET', path: '/api/v1/ai-workbench/roles' },
+  aiWorkbenchRoleUpdate: { method: 'PATCH', path: '/api/v1/ai-workbench/roles/{id}' },
   aiWorkbenchRunEvents: { method: 'GET', path: '/api/v1/ai-workbench/runs/{id}/events' },
   aiWorkbenchRunGet: { method: 'GET', path: '/api/v1/ai-workbench/runs/{id}' },
   aiWorkbenchRunList: { method: 'GET', path: '/api/v1/ai-workbench/runs' },
+  aiWorkbenchRunPlanApprove: { method: 'POST', path: '/api/v1/ai-workbench/runs/{id}/plan/approve' },
+  aiWorkbenchRunPlanGet: { method: 'GET', path: '/api/v1/ai-workbench/runs/{id}/plan' },
   aiWorkbenchRunStop: { method: 'POST', path: '/api/v1/ai-workbench/runs/{id}/stop' },
   aiWorkbenchToolCallList: { method: 'GET', path: '/api/v1/ai-workbench/runs/{id}/tool-calls' },
   aiWorkbenchTriggerGet: { method: 'GET', path: '/api/v1/ai-workbench/triggers/{id}' },

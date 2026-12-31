@@ -175,9 +175,12 @@ const SHARED_HOLIDAY_FILES = listTsFiles('src/shared/ai/holidays');
 const SHARED_PRICING_FILES = listTsFiles('src/shared/ai/pricing');
 // 批次 3c：src/shared/ai 顶层 6 个文件已迁 .ts 并全部纳入检查。
 const SHARED_AI_TOP_LEVEL_FILES = listTsFiles('src/shared/ai', { top: true });
+// Phase 4 批 7：src/shared/external-mcp 8 个 .ts（外部 MCP 纯函数与端口契约）。
+const SHARED_EXTERNAL_MCP_FILES = listTsFiles('src/shared/external-mcp');
 const SHARED_FILES = [
   ...PILOT_FILES,
   ...SHARED_TOP_LEVEL_FILES,
+  ...SHARED_EXTERNAL_MCP_FILES,
   ...SHARED_PROTOCOL_FILES,
   ...SHARED_HOLIDAY_FILES,
   ...SHARED_PRICING_FILES,
@@ -322,8 +325,12 @@ const listSharedSourceFiles = () =>
     .filter((rel) => rel.endsWith('.js') || rel.endsWith('.ts'))
     .map((rel) => `src/shared/${rel}`)
     .sort();
+const listSharedExternalMcpFiles = () =>
+  listSharedSourceFiles().filter((rel) => rel.startsWith('src/shared/external-mcp/'));
 const listSharedTopLevelFiles = () =>
-  listSharedSourceFiles().filter((rel) => !rel.startsWith('src/shared/ai/'));
+  listSharedSourceFiles().filter(
+    (rel) => !rel.startsWith('src/shared/ai/') && !rel.startsWith('src/shared/external-mcp/'),
+  );
 const listSharedProtocolFiles = () =>
   listSharedSourceFiles().filter((rel) => rel.startsWith('src/shared/ai/protocol/'));
 const listSharedHolidayFiles = () =>
@@ -684,14 +691,14 @@ function assertInfraCompositionEntryCoverage() {
   assert.equal(
     COMPOSITION_FILES.length,
     dirTs('src/composition'),
-    'composition 受检 TS 必须恰为 13',
+    'composition 受检 TS 必须恰为 14',
   );
   assert.equal(ENTRY_FILES.length, dirTs('src/entry'), 'entry 受检 TS 必须恰为 1');
   assert.deepEqual(listInfraTsFiles(), [...INFRA_FILES].sort(), 'infra 12 个 .ts 必须与磁盘一致');
   assert.deepEqual(
     listCompositionTsFiles(),
     [...COMPOSITION_FILES].sort(),
-    'composition 13 个 .ts 必须与磁盘一致',
+    'composition 14 个 .ts 必须与磁盘一致',
   );
   assert.deepEqual(listEntryTsFiles(), [...ENTRY_FILES].sort(), 'entry 1 个 .ts 必须与磁盘一致');
   assert.deepEqual(listInfraJsFiles(), [...INFRA_REMAINING_JS].sort(), 'infra 不得残留 .js');
@@ -708,7 +715,7 @@ function assertInfraCompositionEntryCoverage() {
   assert.equal(
     INFRA_COMPOSITION_ENTRY_FILES.length,
     dirTs('src/infra') + dirTs('src/composition') + dirTs('src/entry'),
-    'infra/composition/entry 必须恰为 26（12 + 13 + 1），不得并入 modules 710 或 http 129',
+    'infra/composition/entry 必须恰为 27（12 + 14 + 1），不得并入 modules 或 http',
   );
 }
 
@@ -941,14 +948,14 @@ function assertB5bMigratedDirs() {
   assert.deepEqual(
     listB5bMigratedFiles(),
     [...B5B_FILES].sort(),
-    'b5b/mcp 递归 53 个 .ts 必须与受检集合一致',
+    'b5b/mcp 递归 57 个 .ts 必须与受检集合一致',
   );
   assertTsOnly(listB5bMigratedFiles(), dirTs('src/modules/b5b/mcp'), 'src/modules/b5b/mcp');
   const topLevel = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp'), { withFileTypes: true });
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    27,
-    'b5b/mcp 顶层必须恰为 27 个 .ts（批次 5 tool-data 迁入）',
+    28,
+    'b5b/mcp 顶层必须恰为 28 个 .ts（批次 7 增 external-port）',
   );
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
@@ -956,7 +963,7 @@ function assertB5bMigratedDirs() {
     'b5b/mcp 顶层不得残留 .js（批次 6b 后全 .ts）',
   );
   for (const [dir, expectedTs] of [
-    ['gateway', 15],
+    ['gateway', 18],
     ['upstream', 11],
   ] as const) {
     const files = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp', dir), {
@@ -1172,12 +1179,12 @@ test('受检计数冻结：963 受检 TS = 根入口 server.ts + 76 shared + 21 
   );
 });
 
-test('src/shared 范围冻结：76 个 .ts 全部纳入（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层），排除 0 个 ai .js', () => {
+test('src/shared 范围冻结：84 个 .ts 全部纳入（35 顶层 + 8 external-mcp + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层），排除 0 个 ai .js', () => {
   const config = readJson('tsconfig.backend.json');
   assert.equal(
     SHARED_FILES.length,
     dirTs('src/shared'),
-    'src/shared 已纳入 76 个 .ts（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）',
+    'src/shared 已纳入 84 个 .ts（35 顶层 + 8 external-mcp + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）',
   );
   assert.equal(
     EXCLUDED_SHARED_AI_FILE_COUNT,
@@ -1189,12 +1196,13 @@ test('src/shared 范围冻结：76 个 .ts 全部纳入（35 顶层 + 18 protoco
     [...SHARED_FILES].sort(),
     [
       ...listSharedTopLevelFiles(),
+      ...listSharedExternalMcpFiles(),
       ...listSharedProtocolFiles(),
       ...listSharedHolidayFiles(),
       ...listSharedPricingFiles(),
       ...listSharedAiTopLevelFiles(),
     ].sort(),
-    'src/shared 已纳入的 76 个 TS 必须与磁盘一致（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）',
+    'src/shared 已纳入的 84 个 TS 必须与磁盘一致（35 顶层 + 8 external-mcp + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）',
   );
   for (const rel of SHARED_FILES) {
     assert.ok(config.include.includes(rel), `${rel} 必须在 include 内`);
@@ -1343,8 +1351,8 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   assert.equal(
     fs.readdirSync(path.join(ROOT, 'src/modules/b3b')).filter((name) => name.endsWith('.ts'))
       .length,
-    8,
-    'b3b 顶层必须恰为 8 个 .ts',
+    9,
+    'b3b 顶层必须恰为 9 个 .ts（Phase 4 批 1 增 resource-references）',
   );
   assert.deepEqual(
     listMigratedModuleSourceFiles().filter((rel) => rel.startsWith('__probe')),
@@ -1470,7 +1478,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  // test/**/*.ts 当前总数：592 = 536 用例 + 52 helpers + 4 fixtures（Phase 3 批次 3 新增 1 个测试文件后实测）。
+  // test/**/*.ts 当前总数：625 = 568 用例 + 53 helpers + 4 fixtures（Phase 4 批 6 新增 6 个测试后实测）。
   // 旧「逐批累计链」（…=552）已删除：新增用例后直接更新本注释的三段式总数，不再维护逐批加法链。
   if (!PUBLIC_TREE) assert.equal(diskTs.length, dirTs('test'));
   const listedTestTs = [...listed].filter(

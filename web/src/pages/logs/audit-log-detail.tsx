@@ -8,14 +8,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { formatBytes, formatDateTime } from '@/lib/format';
-import {
-  auditActionLabel,
-  FIELD_LABELS,
-  fieldLabel,
-  outputDetailFieldLabel,
-  secretMaskText,
-  targetTypeLabel,
-} from './logs-labels';
+import { auditActionLabel, fieldLabel, secretMaskText, targetTypeLabel } from './logs-labels';
+import { AuditAiDetail } from './audit-ai-detail';
 import type { AuditChange, AuditContent, AuditLog } from './log-model';
 
 function auditValueText(entry: AuditChange, value: unknown): string {
@@ -140,10 +134,7 @@ function AuditContentBlock({ content }: { content: AuditContent }) {
   if (content.hash) rows.push(['哈希', `${content.hash.slice(0, 12)}…`]);
   if (content.sourceHost) rows.push(['来源主机', content.sourceHost]);
   if (content.changedFields.length) {
-    rows.push([
-      '变更字段',
-      content.changedFields.map((field) => FIELD_LABELS[field] || field).join('、'),
-    ]);
+    rows.push(['变更字段', content.changedFields.map((field) => fieldLabel({ field })).join('、')]);
   }
   if (content.added) rows.push(['新增', `${content.added} 项`]);
   if (content.removed) rows.push(['移除', `${content.removed} 项`]);
@@ -244,7 +235,12 @@ function AuditChanges({ log }: { log: AuditLog }) {
 function AuditDenied({ log }: { log: AuditLog }) {
   if (log.action !== 'pat.write_denied') return null;
   const rows: [string, React.ReactNode][] = [];
-  if (log.reason) rows.push(['原因', DENIED_REASON_LABELS[log.reason] || log.reason]);
+  if (log.reason) {
+    const reasonLabel = Object.hasOwn(DENIED_REASON_LABELS, log.reason)
+      ? DENIED_REASON_LABELS[log.reason]
+      : log.reason;
+    rows.push(['原因', reasonLabel]);
+  }
   if (log.method) rows.push(['方法', log.method]);
   if (log.path)
     rows.push([
@@ -278,29 +274,6 @@ function AuditLegacy({ log }: { log: AuditLog }) {
   );
 }
 
-/** 产出审计 detail 字段（Phase 3 批 3；纯文本原值，键名中文标签、无标签显示原键名）。 */
-function AuditOutputDetail({ log }: { log: AuditLog }) {
-  const rows = Object.entries(log.detail ?? {}).filter(
-    ([, value]) => value === null || typeof value !== 'object',
-  );
-  if (rows.length === 0) return null;
-  return (
-    <section className="mt-3" data-testid="audit-output-detail">
-      <h3 className="mb-1 text-title-sm font-semibold text-text">操作详情</h3>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-meta">
-        {rows.map(([key, value]) => (
-          <div key={key} className="contents">
-            <dt className="text-muted">{outputDetailFieldLabel(key)}</dt>
-            <dd className="min-w-0 break-words font-mono text-text-soft">
-              {value === null || value === undefined || value === '' ? '—' : String(value)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-    </section>
-  );
-}
-
 export function AuditLogDetail({
   log,
   onOpenChange,
@@ -330,8 +303,10 @@ export function AuditLogDetail({
               <AuditDenied log={log} />
               {log.structured ? (
                 <AuditChanges log={log} />
-              ) : log.action.startsWith('ai.output.') ? (
-                <AuditOutputDetail log={log} />
+              ) : log.action.startsWith('ai.') ||
+                log.action === 'resource.tvbox_merge' ||
+                log.action === 'resource.tvbox_sites_remove' ? (
+                <AuditAiDetail log={log} />
               ) : log.action.startsWith('pat.') ? null : (
                 <AuditLegacy log={log} />
               )}

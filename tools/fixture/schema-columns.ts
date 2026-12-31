@@ -929,4 +929,14 @@ export const EXPECTED_COLUMNS: Record<string, string[]> = {
     'created_at',
     'updated_at',
   ],
+  ai_workbench_external_mcp_grants: [
+    'id',
+    'agent_id',
+    'server_id',
+    'tool_name',
+    'tool_fingerprint',
+    'state_fingerprint',
+    'created_by',
+    'created_at',
+  ],
 };

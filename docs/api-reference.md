@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.38.0`（跟随 `package.json`）
+- 契约版本：`4.39.0`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 206 条路径、260 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 229 条路径、286 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -823,7 +823,7 @@ supersedes: []
 #### `GET /api/v1/ai-workbench/conversations` — `aiWorkbenchConversationList`
 
 - 摘要：工作台会话列表（游标分页）
-- 参数：`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
+- 参数：`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）；`query` 参数 `q`（string，可选）
 - 请求体：无
 - 响应：
   - `200`：`AiWorkbenchConversationListResponse`（成功）
@@ -876,6 +876,22 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
+#### `GET /api/v1/ai-workbench/conversations/{id}/export` — `aiWorkbenchConversationExport`
+
+- 摘要：导出会话为脱敏 Markdown（服务端清洗链、1 MiB 上限、成功写审计）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：string（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
 #### `POST /api/v1/ai-workbench/conversations/{id}/messages` — `aiWorkbenchMessageCreate`
 
 - 摘要：发送消息并创建运行（202 返回运行视图）
@@ -894,6 +910,50 @@ supersedes: []
   - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
   - `500`：`ApiError`（服务器内部错误）
 
+#### `GET /api/v1/ai-workbench/external-tools` — `aiWorkbenchExternalToolsList`
+
+- 摘要：列出外部 MCP 工具候选与角色授权状态（安全窄投影、零外呼/零解密/零写库）
+- 参数：`query` 参数 `agentId`（integer，必填）；`query` 参数 `serverId`（integer，可选）；`query` 参数 `cursor`（string，可选）；`query` 参数 `limit`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchExternalToolsResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PUT /api/v1/ai-workbench/external-tools/grants` — `aiWorkbenchExternalToolsGrantsUpdate`
+
+- 摘要：全量替换角色的外部 MCP 工具授权（封闭体、单事务原子、幂等、写审计）
+- 参数：无
+- 请求体：`AiWorkbenchExternalToolsGrantsUpdateRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchExternalToolsGrantsUpdateResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/feedback` — `aiWorkbenchFeedbackList`
+
+- 摘要：反馈列表（按消息编号倒序游标分页）与全局汇总
+- 参数：`query` 参数 `rating`（string，可选）；`query` 参数 `agentId`（integer，可选）；`query` 参数 `limit`（integer，可选）；`query` 参数 `cursor`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchFeedbackListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
 #### `GET /api/v1/ai-workbench/forensics/access-errors` — `aiWorkbenchForensicAccessErrors`
 
 - 摘要：访问错误与回退命中取证（按时间窗）
@@ -907,6 +967,19 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
+#### `GET /api/v1/ai-workbench/forensics/ai-budget-status` — `aiWorkbenchBudgetStatus`
+
+- 摘要：按角色与用途的预算状态（聚合 / 密钥计数 / 模型 / 角色）
+- 参数：`query` 参数 `scope`（enum，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchBudgetStatusResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
 #### `GET /api/v1/ai-workbench/forensics/ai-failures` — `aiWorkbenchForensicAiFailures`
 
 - 摘要：AI 网关失败序列与聚合×模型熔断状态取证
@@ -914,6 +987,175 @@ supersedes: []
 - 请求体：无
 - 响应：
   - `200`：`AiWorkbenchForensicAiFailuresResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/ai-spend-anomaly` — `aiWorkbenchBudgetSpendAnomaly`
+
+- 摘要：异常消费探测（基线对比 / 固定阈值 / 只读）
+- 参数：`query` 参数 `days`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchBudgetSpendAnomalyResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/ai-usage-analysis` — `aiWorkbenchBudgetUsageAnalysis`
+
+- 摘要：AI 用量趋势与调用质量分析（窗口 / 构成 / 质量 / 固定码建议）
+- 参数：`query` 参数 `days`（integer，可选）；`query` 参数 `aggregateId`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchBudgetUsageAnalysisResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/chaos-ai-failover` — `aiWorkbenchChaosAiFailover`
+
+- 摘要：AI 故障转移混沌自检（4 场景沙箱演练 / 只读评估）
+- 参数：`query` 参数 `aggregateId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchChaosAiFailoverResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/chaos-notification-retry` — `aiWorkbenchChaosNotificationRetry`
+
+- 摘要：通知重试混沌自检（4 场景沙箱演练 / 只读评估）
+- 参数：`query` 参数 `channelId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchChaosNotificationRetryResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/chaos-subscription` — `aiWorkbenchChaosSubscription`
+
+- 摘要：订阅快照回退混沌自检（5 场景沙箱演练 / 只读评估）
+- 参数：`query` 参数 `aggregateId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchChaosSubscriptionResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/client-ai-gateway` — `aiWorkbenchClientAiGateway`
+
+- 摘要：AI 网关兼容客户端视角模拟（OpenAI / Anthropic 模型清单）
+- 参数：`query` 参数 `aggregateId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchClientAiGatewayResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/client-legado` — `aiWorkbenchClientLegado`
+
+- 摘要：Legado 书源客户端视角模拟（状态 / 格式 / 书源计数与响应头核对）
+- 参数：`query` 参数 `aggregateId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchClientLegadoResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/client-mcp` — `aiWorkbenchClientMcp`
+
+- 摘要：MCP 客户端视角模拟（匿名探针 / 初始化 / 工具清单分页计数）
+- 参数：`query` 参数 `targetType`（enum，必填）；`query` 参数 `targetId`（integer，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchClientMcpResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/client-mihomo` — `aiWorkbenchClientMihomo`
+
+- 摘要：mihomo 客户端视角模拟（profile 整包状态 / 格式 / 计数）
+- 参数：`query` 参数 `aggregateId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchClientMihomoResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/client-tvbox` — `aiWorkbenchClientTvbox`
+
+- 摘要：TVBox 客户端视角模拟（多仓与单仓状态 / 格式 / 计数 / 快照提示）
+- 参数：`query` 参数 `aggregateId`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchClientTvboxResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/config-changes` — `aiWorkbenchForensicConfigChanges`
+
+- 摘要：配置变更时间线（按时间窗，含对象 / 动作 / 操作者 / 来源）
+- 参数：`query` 参数 `range`（enum，可选）；`query` 参数 `objectType`（enum，可选）；`query` 参数 `objectId`（integer，可选）；`query` 参数 `subscriptionId`（string，可选）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchForensicConfigChangesResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/config-diff` — `aiWorkbenchForensicConfigDiff`
+
+- 摘要：配置版本对比（资源行级差异 / 聚合字段类别与前后字节数）
+- 参数：`query` 参数 `objectType`（enum，必填）；`query` 参数 `id`（integer，必填）；`query` 参数 `fromVersionNo`（integer，必填）；`query` 参数 `toVersionNo`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchForensicConfigDiffResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/config-impact` — `aiWorkbenchForensicConfigImpact`
+
+- 摘要：配置影响分析（引用聚合 / 公开链接 / 缓存 / 绑定令牌计数）
+- 参数：`query` 参数 `objectType`（enum，必填）；`query` 参数 `id`（integer，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchForensicConfigImpactResponse`（成功）
   - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
@@ -940,6 +1182,19 @@ supersedes: []
 - 请求体：无
 - 响应：
   - `200`：`AiWorkbenchForensicMcpChecksResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/forensics/notification-channels` — `aiWorkbenchForensicsNotificationChannels`
+
+- 摘要：通知渠道只读窄投影（编号 / 名称 / 类型 / 启用 / 可发送）
+- 参数：无
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchForensicsNotificationChannelsResponse`（成功）
   - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
@@ -994,6 +1249,37 @@ supersedes: []
   - `200`：`AiWorkbenchKnowledgeSearchResponse`（成功）
   - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PUT /api/v1/ai-workbench/messages/{id}/feedback` — `aiWorkbenchMessageFeedbackSet`
+
+- 摘要：提交或覆盖助手回答反馈（赞 / 踩 + 原因码 + 备注）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchMessageFeedbackSetRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchFeedbackResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `DELETE /api/v1/ai-workbench/messages/{id}/feedback` — `aiWorkbenchMessageFeedbackClear`
+
+- 摘要：清除助手回答反馈（无反馈仍 204）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `204`：无响应体（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
@@ -1118,7 +1404,7 @@ supersedes: []
 
 #### `GET /api/v1/ai-workbench/roles` — `aiWorkbenchRoleList`
 
-- 摘要：工作台角色名单（能力开关角色可见性取自此名单）
+- 摘要：角色管理列表（全字段、含停用角色、按 id 升序）
 - 参数：无
 - 请求体：无
 - 响应：
@@ -1127,6 +1413,57 @@ supersedes: []
   - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/roles` — `aiWorkbenchRoleCreate`
+
+- 摘要：创建自定义角色（字段校验、可见性残留检查与审计）
+- 参数：无
+- 请求体：`AiWorkbenchRoleCreateRequest`（`application/json`，必填）
+- 响应：
+  - `201`：`AiWorkbenchRoleResponse`（已创建）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PATCH /api/v1/ai-workbench/roles/{id}` — `aiWorkbenchRoleUpdate`
+
+- 摘要：更新角色（部分更新、改名级联可见性、expectedRevision 乐观锁）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchRoleUpdateRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchRoleResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `DELETE /api/v1/ai-workbench/roles/{id}` — `aiWorkbenchRoleDelete`
+
+- 摘要：删除自定义角色（内置保护、被触发器引用拒绝、不触碰可见性名单）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `204`：无响应体（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
   - `500`：`ApiError`（服务器内部错误）
 
 #### `GET /api/v1/ai-workbench/runs` — `aiWorkbenchRunList`
@@ -1168,6 +1505,38 @@ supersedes: []
   - `404`：`ApiError`（错误响应）
   - `405`：`ApiError`（方法不被允许（响应带 Allow））
   - `409`：`ApiError`（状态冲突）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/ai-workbench/runs/{id}/plan` — `aiWorkbenchRunPlanGet`
+
+- 摘要：运行的计划视图（有序步骤、派生状态与可否整体确认）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`AiWorkbenchPlanResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/ai-workbench/runs/{id}/plan/approve` — `aiWorkbenchRunPlanApprove`
+
+- 摘要：整体确认计划并同步按顺序执行待处理步骤（confirm 严格布尔）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`AiWorkbenchPlanApproveRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`AiWorkbenchPlanResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
   - `500`：`ApiError`（服务器内部错误）
@@ -4260,7 +4629,7 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 428 个组件 schema（`*` 表示必填字段）：
+共 475 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
@@ -4337,22 +4706,59 @@ supersedes: []
 - `AiUsageKeysResponse`（object{data, meta, pagination}）：`data*`: array<object{aggregateId, aggregateName, audioSeconds, billableRequests, cacheReadTokens, cacheWriteTokens, characters, cost, …}>；`meta*`: object{attributedRequests, range, since, totalRequests, unattributedRequests}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `AiUsageQuery`（object{page, pageSize, period, scope}）：`page`: integer；`pageSize`: integer；`period`: enum("day" | "month")；`scope`: enum("aggregate" | "model" | "key" | "workbench")
 - `AiUsageResponse`（object{data, meta, pagination}）：`data*`: array<object{active, aggregateId, aggregateName, audioSeconds, billableRequests, characters, cost, costUnknown, …}>；`meta*`: object{enforcement, period, periodKey, resetAt, scope, workbenchTokens}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
+- `AiWorkbenchBudgetSpendAnomalyQuery`（object{days}）：`days`: enum(7 | 30 | 90)
+- `AiWorkbenchBudgetSpendAnomalyResponse`（object{data}）：`data*`: object{anomalies, checkedAt, coverage, errors, hasAnomaly, latencyMs, notes, ok, …}
+- `AiWorkbenchBudgetStatusQuery`（object{scope}）：`scope`: enum("all" | "aggregate" | "model" | "key" | "workbench")
+- `AiWorkbenchBudgetStatusResponse`（object{data}）：`data*`: object{accessKeys, aggregates, checkedAt, enforcement, errors, latencyMs, models, notes, …}
+- `AiWorkbenchBudgetUsageAnalysisQuery`（object{aggregateId, days}）：`aggregateId`: integer；`days`: enum(7 | 30 | 90)
+- `AiWorkbenchBudgetUsageAnalysisResponse`（object{data}）：`data*`: object{byAggregate, byModel, byRole, checkedAt, costNote, coverage, errors, latencyMs, …}
 - `AiWorkbenchCapabilityListResponse`（object{data}）：`data*`: array<object{description, descriptionOverride, elevated, enabled, method, operationId, path, risk, …}>
 - `AiWorkbenchCapabilityOverrideRequest`（object{descriptionOverride, enabled, roleVisibility}）：`descriptionOverride`: string；`enabled`: boolean；`roleVisibility`: array<string>
 - `AiWorkbenchCapabilityOverrideResponse`（object{data}）：`data*`: object{enabled, roleVisibility, stale, toolName}
+- `AiWorkbenchChaosAiFailoverQuery`（object{aggregateId}）：`aggregateId*`: integer
+- `AiWorkbenchChaosAiFailoverResponse`（object{data}）：`data*`: object{backupCandidate, backupSlot, candidateCount, checkedAt, errors, improvements, latencyMs, notes, …}
+- `AiWorkbenchChaosNotificationRetryQuery`（object{channelId}）：`channelId*`: integer
+- `AiWorkbenchChaosNotificationRetryResponse`（object{data}）：`data*`: object{channelType, checkedAt, enabled, errors, improvements, latencyMs, notes, ok, …}
+- `AiWorkbenchChaosSubscriptionQuery`（object{aggregateId}）：`aggregateId*`: integer
+- `AiWorkbenchChaosSubscriptionResponse`（object{data}）：`data*`: object{checkedAt, enabledMemberCount, errors, improvements, latencyMs, memberCount, notes, ok, …}
+- `AiWorkbenchClientAiGatewayQuery`（object{aggregateId}）：`aggregateId*`: integer
+- `AiWorkbenchClientAiGatewayResponse`（object{data}）：`data*`: object{checkedAt, errors, latencyMs, notes, ok, protocols, summary, target}
+- `AiWorkbenchClientLegadoQuery`（object{aggregateId}）：`aggregateId*`: integer
+- `AiWorkbenchClientLegadoResponse`（object{data}）：`data*`: object{bytes, checkedAt, contentTypeOk, counts, countsConsistent, errors, latencyMs, notes, …}
+- `AiWorkbenchClientMcpQuery`（object{targetId, targetType}）：`targetId`: integer；`targetType*`: enum("builtin" | "server" | "aggregation")
+- `AiWorkbenchClientMcpResponse`（object{data}）：`data*`: object{anonymousProbe, checkedAt, errors, initialize, latencyMs, notes, ok, profile, …}
+- `AiWorkbenchClientMihomoQuery`（object{aggregateId}）：`aggregateId*`: integer
+- `AiWorkbenchClientMihomoResponse`（object{data}）：`data*`: object{bytes, checkedAt, contentTypeOk, counts, errors, latencyMs, notes, ok, …}
+- `AiWorkbenchClientTvboxQuery`（object{aggregateId}）：`aggregateId*`: integer
+- `AiWorkbenchClientTvboxResponse`（object{data}）：`data*`: object{checkedAt, errors, latencyMs, notes, ok, summary, target, variants}
 - `AiWorkbenchConfigResponse`（object{data}）：`data*`: object{aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiModel}
 - `AiWorkbenchConfigUpdateRequest`（object{aiBaseUrl, aiModel, apiKey, clearKey, confirmClear}）：`aiBaseUrl`: string；`aiModel`: string；`apiKey`: string；`clearKey`: boolean；`confirmClear`: boolean
 - `AiWorkbenchConfigUpdateResponse`（object{data}）：`data*`: object{aiApiKeyMask, aiApiKeySet, aiBaseUrl, aiModel}
 - `AiWorkbenchConversationCreateRequest`（object{title}）：`title`: string
 - `AiWorkbenchConversationDetailResponse`（object{data}）：`data*`: object{conversation, messages}
-- `AiWorkbenchConversationListQuery`（object{cursor, limit}）：`cursor`: integer；`limit`: integer
+- `AiWorkbenchConversationListQuery`（object{cursor, limit, q}）：`cursor`: integer；`limit`: integer；`q`: string
 - `AiWorkbenchConversationListResponse`（object{data, nextCursor}）：`data*`: array<`AiWorkbenchConversationView`>；`nextCursor*`: integer
 - `AiWorkbenchConversationResponse`（object{data}）：`data*`: `AiWorkbenchConversationView`
 - `AiWorkbenchConversationView`（object{createdAt, id, lastMessageAt, status, title, updatedAt}）：`createdAt*`: integer；`id*`: integer；`lastMessageAt*`: integer；`status*`: string；`title*`: string；`updatedAt*`: integer
+- `AiWorkbenchExternalToolsGrantsUpdateRequest`（object{agentId, grants}）：`agentId*`: integer；`grants*`: array<object{serverId, toolName}>
+- `AiWorkbenchExternalToolsGrantsUpdateResponse`（object{data}）：`data*`: object{added, agentId, count, removed}
+- `AiWorkbenchExternalToolsQuery`（object{agentId, cursor, limit, serverId}）：`agentId*`: integer；`cursor`: string；`limit`: integer；`serverId`: integer
+- `AiWorkbenchExternalToolsResponse`（object{data}）：`data*`: object{agent, items, nextCursor, servers, truncatedServers}
+- `AiWorkbenchFeedbackItem`（object{agent, answerExcerpt, conversationId, conversationTitle, createdAt, messageId, model, note, …}）：`agent*`: object{id, name}；`answerExcerpt*`: string；`conversationId*`: integer；`conversationTitle*`: string；`createdAt*`: integer；`messageId*`: integer；`model*`: string；`note*`: string；`questionExcerpt*`: string；`rating*`: enum("up" | "down")；`reasons*`: array<enum("inaccurate" | "incomplete" | "irrelevant" | "too_slow" | "unsafe" | "tool_error" | "other")>；`runId*`: integer
+- `AiWorkbenchFeedbackListQuery`（object{agentId, cursor, limit, rating}）：`agentId`: integer；`cursor`: integer；`limit`: integer；`rating`: enum("up" | "down")
+- `AiWorkbenchFeedbackListResponse`（object{data, nextCursor, summary}）：`data*`: array<object{agent, answerExcerpt, conversationId, conversationTitle, createdAt, messageId, model, note, …}>；`nextCursor*`: integer；`summary*`: object{byModel, byRole, totals}
+- `AiWorkbenchFeedbackResponse`（object{data}）：`data*`: object{agent, answerExcerpt, conversationId, conversationTitle, createdAt, messageId, model, note, …}
+- `AiWorkbenchFeedbackSummary`（object{byModel, byRole, totals}）：`byModel*`: array<object{down, model, up}>；`byRole*`: array<object{agentId, agentName, down, up}>；`totals*`: object{down, up}
 - `AiWorkbenchForensicAccessErrorsQuery`（object{range}）：`range`: enum("1h" | "24h" | "7d" | "30d")
 - `AiWorkbenchForensicAccessErrorsResponse`（object{data}）：`data*`: object{byRoute, byStatusClass, fallbackByTarget, fallbackHits, range, retentionNote, targets, totalErrors, …}
 - `AiWorkbenchForensicAiFailuresQuery`（object{aggregateId, model, range}）：`aggregateId`: integer；`model`: string；`range`: enum("1h" | "24h" | "7d" | "30d")
 - `AiWorkbenchForensicAiFailuresResponse`（object{data}）：`data*`: object{circuits, failures, range, retentionNote, total, truncated, window}
+- `AiWorkbenchForensicConfigChangesQuery`（object{objectId, objectType, range, subscriptionId}）：`objectId`: integer；`objectType`: enum("resource" | "aggregate" | "subscription" | "monitor" | "host" | "mcp_server" | "trigger" | "output" | "notification_channel" | "mcp_aggregation" | "status_event" | "maintenance_window" | "settings" | "plugin" | "ai_capability")；`range`: enum("1h" | "24h" | "7d" | "30d")；`subscriptionId`: string
+- `AiWorkbenchForensicConfigChangesResponse`（object{data}）：`data*`: object{empty, events, range, retentionNote, total, truncated, window}
+- `AiWorkbenchForensicConfigDiffQuery`（object{fromVersionNo, id, objectType, toVersionNo}）：`fromVersionNo*`: integer；`id*`: integer；`objectType*`: enum("resource" | "aggregate")；`toVersionNo*`: integer
+- `AiWorkbenchForensicConfigDiffResponse`（object{data}）：`data*`: object{counts, error, fields, found, from, identical, lines, message, …}
+- `AiWorkbenchForensicConfigImpactQuery`（object{id, objectType}）：`id*`: integer；`objectType*`: enum("resource" | "aggregate")
+- `AiWorkbenchForensicConfigImpactResponse`（object{data}）：`data*`: object{aggregates, aiMappings, boundTokens, cacheEntries, error, found, hiddenLinks, impactAggregates, …}
 - `AiWorkbenchForensicDiagnoseQuery`（object{hint, objectId, objectType, range, subscriptionId}）：`hint`: enum("subscription_source_fallback" | "member_disabled" | "rule_error" | "ai_upstream_failure" | "mcp_check_failed")；`objectId`: integer；`objectType`: enum("resource" | "aggregate" | "subscription" | "monitor" | "host" | "mcp_server")；`range*`: enum("1h" | "24h" | "7d" | "30d")；`subscriptionId`: string
 - `AiWorkbenchForensicDiagnoseResponse`（object{data}）：`data*`: object{coverage, findings, fixSteps, range, rootCause, timeline, truncated, window}
 - `AiWorkbenchForensicMcpChecksQuery`（object{aggregationId, serverId}）：`aggregationId`: integer；`serverId`: integer
@@ -4363,10 +4769,12 @@ supersedes: []
 - `AiWorkbenchForensicStatusEventResponse`（object{data}）：`data*`: object{event, found, monitorChanges, truncated, updates}
 - `AiWorkbenchForensicSubscriptionChecksQuery`（object{range, subscriptionId}）：`range`: enum("1h" | "24h" | "7d" | "30d")；`subscriptionId`: string
 - `AiWorkbenchForensicSubscriptionChecksResponse`（object{data}）：`data*`: object{items, range, retentionNote, total, truncated, window}
+- `AiWorkbenchForensicsNotificationChannelsResponse`（object{data}）：`data*`: object{items}
 - `AiWorkbenchIdParams`（object{id}）：`id*`: string
 - `AiWorkbenchKnowledgeSearchQuery`（object{q}）：`q*`: string
 - `AiWorkbenchKnowledgeSearchResponse`（object{data}）：`data*`: object{hits, message, ready}
 - `AiWorkbenchMessageCreateRequest`（object{agent, content, references}）：`agent`: string；`content*`: string；`references`: array<object{id, type}>
+- `AiWorkbenchMessageFeedbackSetRequest`（object{note, rating, reasons}）：`note`: string；`rating*`: enum("up" | "down")；`reasons`: array<enum("inaccurate" | "incomplete" | "irrelevant" | "too_slow" | "unsafe" | "tool_error" | "other")>
 - `AiWorkbenchMessageView`（object{content, createdAt, id, interrupted, meta, role, runId}）：`content*`: string；`createdAt*`: integer；`id*`: integer；`interrupted*`: boolean；`meta*`: object；`role*`: string；`runId*`: integer
 - `AiWorkbenchOutputDetail`（object{channelNames, content, createdAt, definition, delivery, enabled, id, lastGeneratedAt, …}）：`channelNames*`: array<string>；`content*`: string；`createdAt*`: integer；`definition*`: object{display, markdown, metrics, period, range, reportKind, sourceEventId}；`delivery*`: object{channelIds, deepLink}；`enabled*`: boolean；`id*`: integer；`lastGeneratedAt*`: integer；`schedule*`: string；`scheduleDescription*`: string；`sourceEventLabel*`: string；`title*`: string；…共 14 个字段
 - `AiWorkbenchOutputDetailResponse`（object{data}）：`data*`: `AiWorkbenchOutputDetail`
@@ -4374,11 +4782,19 @@ supersedes: []
 - `AiWorkbenchOutputListResponse`（object{data}）：`data*`: array<`AiWorkbenchOutputListItem`>
 - `AiWorkbenchOutputReadings`（object{coverageNote, coverageStart, empty, generatedAt, granularityMs, metrics, outputId, range, …}）：`coverageNote*`: string；`coverageStart*`: integer；`empty*`: boolean；`generatedAt*`: integer；`granularityMs*`: integer；`metrics*`: array<object{key, missing, points, summary}>；`outputId*`: integer；`range*`: enum("1h" | "24h" | "7d" | "30d")；`windowEnd*`: integer；`windowStart*`: integer
 - `AiWorkbenchOutputReadingsResponse`（object{data}）：`data*`: `AiWorkbenchOutputReadings`
+- `AiWorkbenchPlanApproveRequest`（object{confirm}）：`confirm`: unknown
+- `AiWorkbenchPlanResponse`（object{data}）：`data*`: object{blockedReason, canApproveAll, executedCount, retryableStep, runId, seq, status, statusLabel, …}
+- `AiWorkbenchPlanStepView`（object{dependsOnStep, dryRunDeferred, elevated, hasRefs, kind, number, proposalId, requiresConfirm, …}）：`dependsOnStep*`: integer；`dryRunDeferred*`: boolean；`elevated*`: boolean；`hasRefs*`: boolean；`kind*`: enum("create" | "update" | "delete" | "toggle" | "merge" | "batch" | "config")；`number*`: string；`proposalId*`: integer；`requiresConfirm*`: boolean；`retryable*`: boolean；`risk*`: enum("read" | "write" | "delete")；`status*`: enum("pending" | "awaiting_approval" | "executing" | "completed" | "failed" | "rejected" | "cancelled")；`statusLabel*`: string；…共 16 个字段
+- `AiWorkbenchPlanView`（object{blockedReason, canApproveAll, executedCount, retryableStep, runId, seq, status, statusLabel, …}）：`blockedReason`: string；`canApproveAll*`: boolean；`executedCount*`: integer；`retryableStep`: integer；`runId*`: integer；`seq*`: integer；`status*`: enum("pending" | "partial" | "executing" | "stopped" | "completed" | "cancelled")；`statusLabel*`: string；`stepCount*`: integer；`steps*`: array<object{dependsOnStep, dryRunDeferred, elevated, hasRefs, kind, number, proposalId, requiresConfirm, …}>
 - `AiWorkbenchProposalApproveRequest`（object{confirm, proposalRevision}）：`confirm`: boolean；`proposalRevision*`: integer
 - `AiWorkbenchProposalDecideRequest`（object{proposalRevision}）：`proposalRevision*`: integer
 - `AiWorkbenchProposalListQuery`（object{conversationId, cursor, limit, runId, status}）：`conversationId`: integer；`cursor`: integer；`limit`: integer；`runId`: integer；`status`: enum("pending" | "awaiting_approval" | "executing" | "completed" | "failed" | "rejected" | "cancelled")
 - `AiWorkbenchProposalListResponse`（object{data, nextCursor}）：`data*`: array<object{attempts, conversationId, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, …}>；`nextCursor`: integer
 - `AiWorkbenchProposalResponse`（object{data}）：`data*`: object{attempts, conversationId, createdAt, createdBy, decidedAt, decidedBy, diff, elevated, …}
+- `AiWorkbenchRoleCreateRequest`（object{budgetPolicy, enabled, modelOverride, name, systemPrompt, toolPolicy}）：`budgetPolicy`: object；`enabled`: boolean；`modelOverride`: string；`name*`: string；`systemPrompt*`: string；`toolPolicy`: array<string>
+- `AiWorkbenchRoleItem`（object{budgetPolicy, builtin, createdAt, enabled, id, modelOverride, name, revision, …}）：`budgetPolicy*`: object；`builtin*`: boolean；`createdAt*`: integer；`enabled*`: boolean；`id*`: integer；`modelOverride*`: string；`name*`: string；`revision*`: integer；`systemPrompt*`: string；`toolPolicy*`: array<string>；`updatedAt*`: integer
+- `AiWorkbenchRoleResponse`（object{data}）：`data*`: object{budgetPolicy, builtin, createdAt, enabled, id, modelOverride, name, revision, …}
+- `AiWorkbenchRoleUpdateRequest`（object{budgetPolicy, enabled, expectedRevision, modelOverride, name, systemPrompt, toolPolicy}）：`budgetPolicy`: object；`enabled`: boolean；`expectedRevision*`: integer；`modelOverride`: string；`name`: string；`systemPrompt`: string；`toolPolicy`: array<string>
 - `AiWorkbenchRolesResponse`（object{data}）：`data*`: object{roles}
 - `AiWorkbenchRunDetail`（object{agent, budgetUsage, conversationId, createdAt, delivery, diagnosis, error, eventCursor, …}）：`agent*`: object{id, name, reason}；`budgetUsage*`: object；`conversationId*`: integer；`createdAt*`: integer；`delivery*`: object{failed, skipped, total}；`diagnosis*`: object；`error*`: string；`eventCursor*`: integer；`finishedAt*`: integer；`id*`: integer；`input*`: string；`interrupted*`: boolean；…共 23 个字段
 - `AiWorkbenchRunDetailResponse`（object{data}）：`data*`: `AiWorkbenchRunDetail`

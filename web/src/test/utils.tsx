@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderOptions } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 
 function createTestQueryClient(): QueryClient {
   return new QueryClient({
@@ -18,9 +18,12 @@ export function renderWithProviders(
 ) {
   const { route = '/', queryClient = createTestQueryClient(), ...rest } = options;
   function Wrapper({ children }: { children: ReactNode }) {
+    const router = createMemoryRouter([{ path: '*', element: children as ReactElement }], {
+      initialEntries: [route],
+    });
     return (
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     );
   }

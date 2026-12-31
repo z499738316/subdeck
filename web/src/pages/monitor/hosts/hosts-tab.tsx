@@ -7,6 +7,7 @@ import { HostsActionLayer, HostsFormLayer } from './hosts-dialogs';
 import { HostsRefreshBanner } from './hosts-refresh-banner';
 import { HostsSummaryCards, type HostsSummaryState } from './hosts-summary-cards';
 import { HostsToolbar } from './hosts-toolbar';
+import { MonitorWidgets } from '../widgets/monitor-widgets';
 import type { HostCardActions } from './host-card';
 import { hostGroupOptions } from './hosts-model';
 import { hasHostFilters, useHostsUrlState } from './hosts-url-state';
@@ -68,6 +69,7 @@ function usePageRecovery(data: HostsDataState, url: ReturnType<typeof useHostsUr
 }
 
 interface HostsTabTopProps {
+  active: boolean;
   data: HostsDataState;
   url: ReturnType<typeof useHostsUrlState>;
   groups: string[];
@@ -78,6 +80,7 @@ interface HostsTabTopProps {
 }
 
 function HostsTabTop({
+  active,
   data,
   url,
   groups,
@@ -96,6 +99,7 @@ function HostsTabTop({
         />
       ) : null}
       <HostsSummaryCards state={summaryStateOf(data)} summary={data.summary} />
+      <MonitorWidgets active={active} />
       <HostsToolbar
         query={url.state.q}
         group={url.state.group}
@@ -127,6 +131,7 @@ function HostsTabTop({
 }
 
 interface HostsTabViewProps {
+  active: boolean;
   data: HostsDataState;
   url: ReturnType<typeof useHostsUrlState>;
   groups: string[];
@@ -147,6 +152,7 @@ function HostsTabView(props: HostsTabViewProps) {
   return (
     <div data-testid="hosts-tab" className="flex min-w-0 flex-col gap-4">
       <HostsTabTop
+        active={props.active}
         data={data}
         url={url}
         groups={props.groups}
@@ -239,6 +245,7 @@ export default function HostsTab({ active }: { active: boolean }) {
   return (
     <>
       <HostsTabView
+        active={active}
         data={data}
         url={url}
         groups={groups}

@@ -2,7 +2,7 @@
  * 工作台发消息路由辅助（Phase 1 批次 2，从 ai-workbench-routes.ts 拆出满足文件行数上限）：
  * 端口错误到标准 HTTP 错误的映射（错误码登记见 03-dev；details 白名单见 error-details）与引用投影。
  */
-import { createApiError } from '../errors.js';
+import { createApiError, ERROR_MESSAGES } from '../errors.js';
 
 export const MESSAGE_ERROR_STATUS: Record<string, [number, string]> = {
   conversation_missing: [404, 'not_found'],
@@ -13,21 +13,38 @@ export const MESSAGE_ERROR_STATUS: Record<string, [number, string]> = {
   invalid_reference: [422, 'invalid_reference'],
   rate_limited: [429, 'rate_limited'],
   run_concurrency_exceeded: [429, 'run_concurrency_exceeded'],
+  agent_budget_exceeded: [429, 'agent_budget_exceeded'],
   session_active: [409, 'conversation_run_active'],
   conflict: [409, 'conflict'],
 };
 
-export function sendMessageError(result: {
+interface MessageErrorResult {
   error: string;
   current?: number;
   limit?: number;
-}): never {
+  budget?: { period: 'day' | 'month'; limit: number; used: number; resetAt: string };
+}
+
+function messageErrorDetails(result: MessageErrorResult): Record<string, unknown> | undefined {
+  if (result.error === 'run_concurrency_exceeded') {
+    return { current: Number(result.current ?? 0), limit: Number(result.limit ?? 0) };
+  }
+  if (result.error === 'agent_budget_exceeded' && result.budget) {
+    return { ...result.budget };
+  }
+  return undefined;
+}
+
+export function sendMessageError(result: MessageErrorResult): never {
   const [status, code] = MESSAGE_ERROR_STATUS[result.error] ?? [409, 'conflict'];
-  const details =
-    result.error === 'run_concurrency_exceeded'
-      ? { current: Number(result.current ?? 0), limit: Number(result.limit ?? 0) }
-      : undefined;
-  throw createApiError(status, code, undefined, details ? { details } : undefined);
+  const details = messageErrorDetails(result);
+  const message =
+    result.error === 'agent_budget_exceeded'
+      ? ERROR_MESSAGES.agent_budget_exceeded
+      : result.error === 'agent_missing'
+        ? ERROR_MESSAGES.agent_not_found
+        : undefined;
+  throw createApiError(status, code, message, details ? { details } : undefined);
 }
 
 export function referencesOf(raw: unknown[]): Array<{ type: string; id: string }> {

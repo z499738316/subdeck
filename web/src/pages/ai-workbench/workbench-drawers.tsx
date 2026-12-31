@@ -92,14 +92,14 @@ function HistoryDrawerSection({
         openConversation(id);
         announce(`打开对话「${id}」`);
       }}
-      onDelete={(id) => {
-        void aiWorkbenchApi.conversationDelete(id).then(() => {
+      onDelete={(id) =>
+        aiWorkbenchApi.conversationDelete(id).then(() => {
           if (conversationId === id) openConversation(null);
           pending.refresh();
           announce('对话删除');
           inputRef.current?.focus();
-        });
-      }}
+        })
+      }
     />
   );
 }

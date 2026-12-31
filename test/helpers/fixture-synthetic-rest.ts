@@ -824,6 +824,20 @@ function insertWorkbenchOutput(db: Database, epoch: number): void {
   });
 }
 
+// 外部 MCP 授权（023，Phase 4 批 7）：工具名/双指纹/创建者为自由文本（哨兵供映射）。
+function insertWorkbenchExternalGrant(db: Database, epoch: number): void {
+  insert(db, 'ai_workbench_external_mcp_grants', {
+    id: 1,
+    agent_id: 7,
+    server_id: 1,
+    tool_name: 'real_external_tool',
+    tool_fingerprint: 'REAL_EXTERNAL_TOOL_FP',
+    state_fingerprint: 'REAL_EXTERNAL_STATE_FP',
+    created_by: 'realadmin',
+    created_at: epoch,
+  });
+}
+
 function insertAiWorkbench(db: Database): void {
   const epoch = Date.parse(NOW);
   insertWorkbenchCapabilityAndAgents(db, epoch);
@@ -832,6 +846,7 @@ function insertAiWorkbench(db: Database): void {
   insertWorkbenchKnowledgeChunk(db, epoch);
   insertWorkbenchTrigger(db, epoch);
   insertWorkbenchOutput(db, epoch);
+  insertWorkbenchExternalGrant(db, epoch);
 }
 
 function insertPatToken(db: Database): void {

@@ -70,6 +70,7 @@ import {
   maskAiTriggerDeliveryRecord,
   maskAiWorkbenchRun,
   maskAiWorkbenchRunEvent,
+  maskAiWorkbenchExternalGrant,
 } from './mask-ai-workbench.ts';
 import { maskAiRequestSample } from './mask-ai-samples.ts';
 import { maskHostPlugin, maskHostPluginConfig, maskHostPluginVersion } from './mask-plugins.ts';
@@ -127,6 +128,7 @@ export const MASKERS: Record<string, Masker> = {
   ai_workbench_triggers: maskAiWorkbenchTrigger,
   ai_trigger_delivery_records: maskAiTriggerDeliveryRecord,
   ai_workbench_outputs: maskAiWorkbenchOutput,
+  ai_workbench_external_mcp_grants: maskAiWorkbenchExternalGrant,
   settings: maskSettings,
   app_meta: maskAppMeta,
   auth_sessions: maskAuthSession,

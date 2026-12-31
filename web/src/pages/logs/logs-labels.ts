@@ -1,5 +1,17 @@
 import type { AuditChange } from './log-model';
 import { text } from './logs-util';
+import {
+  AI_TARGET_TYPE_LABELS,
+  WORKBENCH_ACTION_TONES,
+  WORKBENCH_DETAIL_LABELS,
+} from './logs-workbench-labels';
+
+export { WORKBENCH_DETAIL_LABELS } from './logs-workbench-labels';
+
+/** 自有键查找（m1）：原型键（constructor / __proto__ / toString 等）不命中，回退原文。 */
+function ownLookup(table: Readonly<Record<string, string>>, key: string): string | null {
+  return Object.hasOwn(table, key) ? table[key] : null;
+}
 
 export const LOG_TABS = ['traffic', 'ai', 'sampling', 'access', 'audit', 'notify'] as const;
 export type LogTab = (typeof LOG_TABS)[number];
@@ -25,7 +37,8 @@ const RANGE_LABELS: Record<string, string> = {
 };
 
 export function rangeLabel(range: string): string {
-  return RANGE_LABELS[range] || range || '—';
+  const key = text(range);
+  return ownLookup(RANGE_LABELS, key) ?? (key || '—');
 }
 
 const ACCESS_KIND_LABELS: Record<string, string> = {
@@ -79,16 +92,17 @@ const TARGET_TYPE_LABELS: Record<string, string> = {
   pat_token: '访问令牌',
   backup: '备份',
   ai: 'AI 用量',
+  ...AI_TARGET_TYPE_LABELS,
 };
 
 export function targetTypeLabel(value: unknown): string {
   const key = text(value);
-  return TARGET_TYPE_LABELS[key] || key || '—';
+  return ownLookup(TARGET_TYPE_LABELS, key) ?? (key || '—');
 }
 
 export function accessKindLabel(value: unknown): string {
   const key = text(value);
-  return ACCESS_KIND_LABELS[key] || key || '未知';
+  return ownLookup(ACCESS_KIND_LABELS, key) ?? (key || '未知');
 }
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -104,6 +118,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'resource.import': '导入资源内容',
   'ai.key_reveal': '查看 AI 密钥',
   // 批次 5：写入点随旧助手下线删除；标签保留供历史记录显示（AC-11/T24-04）。
+  'ai.external_mcp.called': '调用外部 MCP 工具',
+  'ai.external_mcp.denied': '拒绝外部 MCP 工具调用',
+  'ai.external_mcp.rate_limited': '外部 MCP 工具限流',
+  'ai.external_mcp.grant_updated': '更新外部 MCP 授权',
   'ai.chat': '旧版 AI 对话',
   'resource.ai_budget_update': '更新 AI 预算',
   'resource.ai_upstream_key_create': '新增上游密钥',
@@ -161,15 +179,53 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'ai.output.delivered': '投递产出',
   'ai.output.deliver_failed': '产出投递失败',
   'ai.output.bootstrap_disabled': '停用存量产出',
+  // 4.38.0 遗留清尾（D）：既有 23 个工作台审计动作中文标签（产出十动作与 ai.chat / ai.key_reveal 不变）。
+  'ai.trigger.created': '新建触发器',
+  'ai.trigger.updated': '更新触发器',
+  'ai.trigger.deleted': '删除触发器',
+  'ai.trigger.enabled': '启用触发器',
+  'ai.trigger.disabled': '停用触发器',
+  'ai.trigger.fired': '触发器运行',
+  'ai.trigger.limit_notice': '触发器限额提醒',
+  'ai.trigger.bootstrap_disabled': '停用存量触发器',
+  'ai.run.started': '运行开始',
+  'ai.run.completed': '运行完成',
+  'ai.run.failed': '运行失败',
+  'ai.run.budget_exceeded': '运行超预算',
+  'ai.run.aborted': '运行中止',
+  'ai.proposal.created': '新建提案',
+  'ai.proposal.approved': '批准提案',
+  'ai.proposal.executed': '执行提案',
+  'ai.proposal.exec_failed': '提案执行失败',
+  'ai.proposal.rejected': '拒绝提案',
+  'ai.proposal.cancelled': '取消提案',
+  'ai.capability.updated': '更新能力设置',
+  'ai.retention.cleaned': '清理工作台过期数据',
+  'ai.config.updated': '更新工作台配置',
+  'ai.conversation.deleted': '删除对话',
+  // Phase 4 批 4：角色预算更新审计动作中文标签。
+  'ai.agent.budget_update': '更新角色预算',
+  // Phase 4 批 5：角色管理三动作与会话导出。
+  'ai.agent.created': '新建角色',
+  'ai.agent.updated': '更新角色',
+  'ai.agent.deleted': '删除角色',
+  'ai.conversation.exported': '导出对话',
+  // Phase 4 批 6：TVBox 批量与整体确认计划。
+  'resource.tvbox_merge': '合并 TVBox 站点',
+  'resource.tvbox_sites_remove': '删除 TVBox 站点',
+  'ai.plan.approved': '整体确认计划',
 };
 
 export function auditActionLabel(action: string): string {
-  return AUDIT_ACTION_LABELS[action] || action || '操作';
+  const key = text(action);
+  return ownLookup(AUDIT_ACTION_LABELS, key) ?? (key || '操作');
 }
 
 export type ActionTone = 'success' | 'warn' | 'danger' | 'neutral';
 
 export function auditActionTone(action: string): ActionTone {
+  // D：23 个既有工作台动作显式 tone 表（`.deleted` / `.disabled` / `_disabled` / `.failed` 后缀陷阱不走推断）。
+  if (Object.hasOwn(WORKBENCH_ACTION_TONES, action)) return WORKBENCH_ACTION_TONES[action];
   if (action === 'pat.write_denied') return 'danger';
   if (action === 'pat.purge') return 'danger';
   if (action.endsWith('_failed')) return 'danger';
@@ -182,6 +238,8 @@ export function auditActionTone(action: string): ActionTone {
   ) {
     return 'warn';
   }
+  if (action === 'resource.tvbox_merge') return 'neutral';
+  if (action === 'resource.tvbox_sites_remove') return 'warn';
   if (action === 'pat.revoke') return 'warn';
   if (action.endsWith('.delete') || action.endsWith('.disable')) return 'warn';
   if (action === 'auth.login' || action === 'auth.setup') return 'success';
@@ -268,15 +326,45 @@ export const OUTPUT_DETAIL_LABELS: Readonly<Record<string, string>> = {
   errorKind: '错误类别',
   disabledCount: '停用条数',
   reason: '原因',
+  draftAdopted: '采用草稿',
+  draftChars: '草稿字数',
+  previousChars: '原正文字数',
+  previousHash: '原正文指纹',
 };
 
+/** TVBox 域审计 detail 字段中文标签（Phase 4 批 6；kind/revision 按 UI 补充）。 */
+export const TVBOX_DETAIL_LABELS: Readonly<Record<string, string>> = {
+  kind: '资源类型',
+  revision: '资源版本',
+  versionRecorded: '版本记录',
+  addedSites: '新增站点',
+  addedLives: '新增直播源',
+  skippedSites: '跳过站点',
+  skippedLives: '跳过直播源',
+  removedSites: '删除站点',
+  remainingSites: '剩余站点',
+  nameOnly: '仅按名称',
+};
+
+export function tvboxDetailFieldLabel(field: string): string {
+  const key = text(field);
+  return ownLookup(TVBOX_DETAIL_LABELS, key) ?? (key || '字段');
+}
+
+/** 非 ai.output.* 的工作台 detail 键标签：WORKBENCH_DETAIL_LABELS → FIELD_LABELS → 原键名。 */
+export function workbenchDetailFieldLabel(field: string): string {
+  const key = text(field);
+  return ownLookup(WORKBENCH_DETAIL_LABELS, key) ?? fieldLabel({ field: key });
+}
+
 export function outputDetailFieldLabel(field: string): string {
-  if (Object.hasOwn(OUTPUT_DETAIL_LABELS, field)) return OUTPUT_DETAIL_LABELS[field];
-  return fieldLabel({ field });
+  const key = text(field);
+  return ownLookup(OUTPUT_DETAIL_LABELS, key) ?? fieldLabel({ field: key });
 }
 
 export function fieldLabel(entry: AuditChange): string {
-  return text(entry.label) || FIELD_LABELS[text(entry.field)] || text(entry.field) || '字段';
+  const field = text(entry.field);
+  return text(entry.label) || ownLookup(FIELD_LABELS, field) || field || '字段';
 }
 
 const SECRET_LABELS: Record<string, string> = {
@@ -292,7 +380,7 @@ export function secretMaskText(change?: string, field?: string): string {
     if (change === 'set') return '请求头值已设置';
     if (change === 'cleared') return '请求头值已清除';
   }
-  return SECRET_LABELS[change || ''] || '状态已记录';
+  return ownLookup(SECRET_LABELS, change || '') ?? '状态已记录';
 }
 
 export const BUDGET_STATUS_LABELS: Record<string, string> = {

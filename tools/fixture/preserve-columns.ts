@@ -830,6 +830,11 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
     reason:
       '产出主键/类型枚举/启停/最近生成时间/时间戳保留；标题/计划/正文/创建者按敏感矩阵映射，definition/delivery 结构化清洗',
   },
+  ai_workbench_external_mcp_grants: {
+    columns: ['id', 'agent_id', 'server_id', 'created_at'],
+    reason:
+      '授权主键/角色与服务器编号/时间戳保留；工具名与双指纹按敏感矩阵映射，创建者映射为 admin',
+  },
 };
 
 export function preservedColumnSet(table: string): Set<string> {

@@ -37,7 +37,11 @@ import {
   outputInFlightDelete,
   outputInFlightHas,
   outputInFlightSize,
-  outputPrecheckFirstSeen,
+  outputPrecheckClear,
+  outputPrecheckMarkFailed,
+  outputPrecheckMarkRecorded,
+  outputPrecheckReady,
+  outputPrecheckRetainRows,
   outputWarnOnce,
   setOutputCursor,
   setOutputGlobalLastGenerateAt,
@@ -47,7 +51,9 @@ import {
   contentProblem,
   deliverPlan,
   failOutput,
+  failureKindOfBuild,
   generateReport,
+  isOutputSourceEventId,
   listEnabledRows,
   parseJsonObject,
   runtimeRowErrors,
@@ -65,17 +71,20 @@ function skipRowPrecheck(
   deps: OutputEngineDeps,
   row: EngineRow,
   failureKind: 'invalid_definition' | 'schedule_invalid' | 'event_missing',
+  now: number,
 ): void {
   // 行级预检失败（非法 cron / 非法定义 / 关联事件不存在）：不进入生成尝试、不占任何预算；
-  // 每进程启动每行每类别至多 1 条 generate_failed 审计与告警（01 §4.1「每次启动至多一次」）。
-  if (!outputPrecheckFirstSeen(`${row.id}:${failureKind}`)) return;
+  // 每段连续失效期内每进程至多 1 条 generate_failed 审计与告警（r5：审计成功才占键，
+  // 失败不占并按 1 小时限频重试；键不做容量淘汰）。
+  const key = `${row.id}:${failureKind}`;
+  if (!outputPrecheckReady(key, now)) return;
   deps.warn(
     failureKind === 'schedule_invalid'
       ? '产出时间表达式非法（不生成；本次启动仅记录一次）'
       : '产出行级预检未通过（已跳过；本次启动仅记录一次）',
     { outputId: row.id, failureKind },
   );
-  writeAudit(
+  const written = writeAudit(
     deps,
     OUTPUT_AUDIT_ACTIONS.generateFailed,
     outputGenerateFailedAuditDetail({
@@ -87,6 +96,8 @@ function skipRowPrecheck(
     row.id,
     row.title,
   );
+  if (written) outputPrecheckMarkRecorded(key);
+  else outputPrecheckMarkFailed(key, now);
 }
 
 function canAttempt(
@@ -177,12 +188,7 @@ async function finishPostmortem(
   now: number,
 ): Promise<DeliveryPlan | null> {
   if (!build.ok || typeof build.content !== 'string') {
-    failOutput(
-      deps,
-      row,
-      build.failureKind === 'event_missing' ? 'event_missing' : 'internal_error',
-      now,
-    );
+    failOutput(deps, row, failureKindOfBuild(build.failureKind), now);
     return null;
   }
   const content = build.content;
@@ -231,19 +237,24 @@ async function handleReport(
   }
   const schedule = row.schedule;
   if (typeof schedule !== 'string' || !validateCronSchedule(schedule).ok) {
-    skipRowPrecheck(deps, row, 'schedule_invalid');
+    skipRowPrecheck(deps, row, 'schedule_invalid', now);
     setOutputCursor(row.id, Math.max(lastEval, now));
     result.skipped += 1;
     return;
   }
+  // r5（I5）：cron 合法 = schedule_invalid 明确通过，清该键供下一次失效重新记录。
+  outputPrecheckClear(`${row.id}:schedule_invalid`);
   // r2：行级预检在 canAttempt/beginAttempt 之前（且每次评估都执行）；不占最小间隔 / 日上限 / 在途名额。
   const rowErrors = runtimeRowErrors(deps.db, row);
   if (rowErrors.length > 0) {
-    skipRowPrecheck(deps, row, classificationOf(rowErrors));
+    skipRowPrecheck(deps, row, classificationOf(rowErrors), now);
     setOutputCursor(row.id, Math.max(lastEval, now));
     result.skipped += 1;
     return;
   }
+  // r5（I5）：报表路径定义校验明确通过（runtimeRowErrors 为空）→ 清定义 / 事件键。
+  outputPrecheckClear(`${row.id}:invalid_definition`);
+  outputPrecheckClear(`${row.id}:event_missing`);
   const fireMs = nextCronFireMs(schedule, lastEval, now);
   setOutputCursor(row.id, Math.max(lastEval, now));
   if (fireMs === null) return;
@@ -273,7 +284,7 @@ function attemptPostmortemFailure(
   result: OutputEngineResult,
 ): void {
   // r2：预检跳过语义——不进入 canAttempt/beginAttempt，不占全局最小间隔 / 日预算 / 在途名额。
-  skipRowPrecheck(deps, row, kind);
+  skipRowPrecheck(deps, row, kind, now);
   result.skipped += 1;
 }
 
@@ -287,7 +298,7 @@ async function handlePostmortem(
   if (!engineOn) return;
   const definition = parseJsonObject(row.definition);
   const eventId = definition.sourceEventId;
-  if (typeof eventId !== 'number' || !Number.isInteger(eventId) || eventId < 1) {
+  if (!isOutputSourceEventId(eventId)) {
     if (deps.focusEventId === undefined) {
       attemptPostmortemFailure(deps, row, 'invalid_definition', now, result);
     }
@@ -301,6 +312,8 @@ async function handlePostmortem(
     }
     return;
   }
+  // r5（I5）：事件存在 = event_missing 明确通过（无论是否恢复 / 到期），清该键。
+  outputPrecheckClear(`${row.id}:event_missing`);
   if (event.status !== 'resolved') return;
   const eventUpdated = Math.max(
     Date.parse(event.updatedAt) || 0,
@@ -313,11 +326,14 @@ async function handlePostmortem(
     attemptPostmortemFailure(deps, row, classificationOf(rowErrors), now, result);
     return;
   }
+  // r5（I5）：形状合法且 runtimeRowErrors 为空 → invalid_definition 明确通过，清该键。
+  outputPrecheckClear(`${row.id}:invalid_definition`);
   if (!canAttempt(deps, row, now, result)) return;
   beginAttempt(row, now);
   let plan: DeliveryPlan | null = null;
   try {
-    const build = buildPostmortemDraft(deps.db, eventId, row.title, now);
+    const builder = deps.buildPostmortem ?? buildPostmortemDraft;
+    const build = builder(deps.db, eventId, row.title, now);
     plan = await finishPostmortem(deps, row, build, now);
   } catch (error) {
     failOutput(deps, row, 'internal_error', now, error instanceof Error ? error.name : 'Error');
@@ -339,6 +355,8 @@ export async function evaluateOutputs(deps: OutputEngineDeps): Promise<OutputEng
   const now = deps.clock();
   const engineOn = isOutputSchedulerEnabled(deps.db);
   const rows = listEnabledRows(deps.db);
+  // r5（R-01）：按启用行快照清理已停用 / 删除行的预检键（内存上界 = 启用行数 × 3）。
+  outputPrecheckRetainRows(new Set(rows.map((row) => row.id)));
   for (const row of rows) {
     try {
       if (row.type === 'widget') continue;

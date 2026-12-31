@@ -28,6 +28,8 @@ import {
   writeSystemCancelAudit,
 } from './proposal-audit-helpers.js';
 import { viewOf, type ProposalView } from './proposal-view.js';
+import { checkPlanStepOrder } from '../plans/plan-model.js';
+import { PLAN_MESSAGES } from '../plans/constants.js';
 
 // 视图投影（viewOf / 状态中文标签 / JSON 解析）拆至 proposal-view.ts；导出面保持不变。
 export { PROPOSAL_STATUS_LABELS } from './proposal-view.js';
@@ -231,6 +233,38 @@ function transitionAndAudit(
   return fresh;
 }
 
+/** 计划停点取消（R-26）：pending / awaiting_approval → cancelled，actor=管理员，写取消审计（带封闭 extra）。 */
+export function cancelProposalForPlanStop(
+  deps: ProposalAdminDeps,
+  id: number,
+  actor: ProposalActor,
+  stoppedAtStep: number,
+): boolean {
+  const row = getProposal(deps.db, id);
+  if (!row) return false;
+  if (row.status !== 'pending' && row.status !== 'awaiting_approval') return false;
+  const applied = transitionProposal(deps.db, id, {
+    from: ['pending', 'awaiting_approval'],
+    to: 'cancelled',
+    expectRevision: row.proposal_revision,
+    actor: actor.username,
+    now: deps.now(),
+    decided: true,
+  });
+  if (!applied.ok) return false;
+  const fresh = getProposal(deps.db, id);
+  if (!fresh) return false;
+  writeAudit(
+    deps,
+    PROPOSAL_AUDIT_ACTIONS.cancelled,
+    fresh,
+    proposalNumber(id),
+    { reason: 'plan_stopped', stoppedAtStep },
+    { ip: actor.ip ?? '', requestId: actor.requestId ?? '' },
+  );
+  return true;
+}
+
 /** 单张提案批准：confirm → claim → 执行链 → 终态视图（T11-02 / T11-04）。 */
 async function approveOne(
   deps: ProposalAdminDeps,
@@ -240,6 +274,15 @@ async function approveOne(
 ): Promise<{ data: ProposalView }> {
   const row = getProposal(deps.db, id);
   if (!row) throw new HttpError(404, '提案不存在', { code: 'not_found' });
+  // 计划内步骤的服务端顺序与停点校验（claimExecuting 之前、同一段同步代码）：
+  // 第 k 步可批准 ⇔ 第 1…k−1 步全部 completed ∧ 计划内无 failed / rejected / cancelled。
+  const order = checkPlanStepOrder(deps.db, row);
+  if (order === 'plan_stopped') {
+    throw new HttpError(409, PLAN_MESSAGES.stopped, { code: 'plan_stopped' });
+  }
+  if (order === 'plan_step_blocked') {
+    throw new HttpError(409, PLAN_MESSAGES.stepBlocked, { code: 'plan_step_blocked' });
+  }
   assertConfirmAllowed(row, input.confirm);
   assertRetryable(row);
   const claim = claimExecuting(
@@ -298,7 +341,7 @@ function listQuery(
     .all(...params, input.limit + 1) as Array<{ id: number }>;
   const page = rows.slice(0, input.limit);
   return {
-    data: page.map((row) => viewOf(getProposal(deps.db, row.id) as ProposalRow, false)),
+    data: page.map((row) => viewOf(getProposal(deps.db, row.id) as ProposalRow, true)),
     nextCursor: rows.length > input.limit ? page[page.length - 1].id : null,
   };
 }

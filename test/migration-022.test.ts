@@ -102,16 +102,21 @@ function assertBusinessUnchanged(db: Db, snapshot: Record<string, unknown[]>): v
   }
 }
 
-test('迁移 022：空库全链首启——只新增产出表与一个索引、表 71、0 行、外键检查空', (t) => {
+test('迁移 022：空库全链首启——产出表与索引存在、全链表 72、0 行、外键检查空', (t) => {
   const first = initDb({ dataDir: tempDataDir(t) });
   try {
     assert.equal(first.applied.at(-1)?.version, MIGRATION_LATEST);
-    assert.equal(MIGRATION_LATEST, '022', '开工时最大迁移号 +1 = 022');
+    assert.equal(MIGRATION_LATEST, '023', '当前最新迁移为 023（批 7）');
     assert.equal(first.applied.length, MIGRATION_COUNT);
+    assert.equal(
+      first.applied.filter((item) => String(item.version) === '022').length,
+      1,
+      '022 应用一次',
+    );
     const tables = tableNames(first.db);
     assert.ok(tables.includes(NEW_TABLE), '产出表存在');
     assert.equal(tables.length, FULL_CHAIN_TABLE_COUNT, '全链表数（基线读取）');
-    assert.equal(FULL_CHAIN_TABLE_COUNT, 71, '迁移 022 后全链路 71 表');
+    assert.equal(FULL_CHAIN_TABLE_COUNT, 72, '当前全链路 72 表（021 的 71 + 022 + 023）');
     assert.equal(tablesAt('022') - tablesAt('021'), 1, '021 → 022 差集恰 1 表');
     assert.ok(FULL_CHAIN_TABLES.includes(NEW_TABLE));
     assert.equal(
@@ -245,7 +250,7 @@ test('迁移 022：001–021 存量库增量——既有表逐行保真、能力
     assert.deepEqual(
       upgraded.applied.map((item) => String(item.version)),
       ['022'],
-      '只应用迁移 022',
+      '只重放被撤回的 022（023 仍已应用）',
     );
     assert.equal(upgraded.skipped.length, MIGRATION_COUNT - 1);
     assertUpgradedFrom021(upgraded.db, snapshot);
@@ -306,6 +311,31 @@ test('迁移 022：回退重放（字面量逆序）差集恰 022 对象，重�
   }
 });
 
+function assertMigrationDirectoryFiles(migrationFile: URL): void {
+  const dir = path.dirname(fileURLToPath(migrationFile));
+  const files = fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数');
+  assert.equal(
+    files.at(-1),
+    '023_ai_workbench_external_mcp_grants.sql',
+    '迁移目录末位 023（批 7）',
+  );
+  for (const name of [
+    '016_ai_workbench_capabilities.sql',
+    '017_ai_workbench_runtime.sql',
+    '018_ai_workbench_proposals_knowledge.sql',
+    '019_ai_workbench_triggers.sql',
+    '020_ai_trigger_delivery_records.sql',
+    '021_ai_trigger_digest_preset.sql',
+    '022_ai_workbench_outputs.sql',
+  ]) {
+    assert.ok(fs.statSync(path.join(dir, name)).isFile(), `${name} 存在且未被改动`);
+  }
+}
+
 test('迁移 022：文件卫生——注释三要素与回滚口径、无 IF NOT EXISTS / 额外语句、迁移目录末位 022', () => {
   const sql = fs.readFileSync(MIGRATION_FILE, 'utf8');
   for (const needle of [
@@ -345,23 +375,7 @@ test('迁移 022：文件卫生——注释三要素与回滚口径、无 IF NOT
     sql,
     /CREATE INDEX idx_ai_workbench_outputs_type\s+ON ai_workbench_outputs\(type, enabled\)/,
   );
-  const dir = path.dirname(fileURLToPath(MIGRATION_FILE));
-  const files = fs
-    .readdirSync(dir)
-    .filter((name) => name.endsWith('.sql'))
-    .sort();
-  assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数');
-  assert.equal(files.at(-1), '022_ai_workbench_outputs.sql', '迁移目录末位 022');
-  for (const name of [
-    '016_ai_workbench_capabilities.sql',
-    '017_ai_workbench_runtime.sql',
-    '018_ai_workbench_proposals_knowledge.sql',
-    '019_ai_workbench_triggers.sql',
-    '020_ai_trigger_delivery_records.sql',
-    '021_ai_trigger_digest_preset.sql',
-  ]) {
-    assert.ok(fs.statSync(path.join(dir, name)).isFile(), `${name} 存在且未被改动`);
-  }
+  assertMigrationDirectoryFiles(MIGRATION_FILE);
 });
 
 test('迁移 022：列级 CHECK 反例（type/title/enabled/长度/时间戳）、默认值与 12 列完整性', (t) => {
@@ -440,7 +454,7 @@ test('迁移 022：CLI 演练（dist/scripts/db-migrate.js apply）空库全链�
     const row = db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as {
       v: string;
     };
-    assert.equal(row.v, '022');
+    assert.equal(row.v, '023');
     const count = db
       .prepare(
         "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",

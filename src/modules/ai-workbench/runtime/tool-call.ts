@@ -16,22 +16,16 @@ import {
 } from './types.js';
 import type { RuntimeContext } from './types.js';
 import { emit, summarizeArgs, summarizeShape, type LiveRun } from './run-state.js';
+import { FAILURE_TEXT } from './failure-text.js';
+import { executeExternalToolCall } from './external-tool-call.js';
+import { isExternalPrefixed } from '../../../shared/external-mcp/naming.js';
+
+export { FAILURE_TEXT };
 
 export interface ToolCallOutcome {
   toolCallId: string;
   content: string;
 }
-
-const FAILURE_TEXT: Record<string, string> = {
-  unknown_tool: '工具未注册，不可用',
-  not_dispatchable: '工具停用或声明逾期，不可用',
-  not_in_policy: '工具不在当前角色可用范围内',
-  invalid_args: '参数不符合工具入参要求',
-  shape_mismatch: '参数不符合路径形状要求',
-  execution_failed: '工具执行出错',
-  timeout: '工具执行超时',
-  closed: '结果未通过安全复扫，已丢弃',
-};
 
 function parseArgs(argsRaw: string): unknown {
   try {
@@ -83,7 +77,7 @@ interface DispatchOutcome {
   content: string;
   failure: string;
   shape: Record<string, unknown> | null;
-  proposal?: ProposalEventPayload | null;
+  proposals: ProposalEventPayload[];
 }
 
 /** 分发 + 信封：成功结果包裹（复扫失败即 closed）；失败结果也以信封交还模型。中止信号原样上抛。 */
@@ -109,6 +103,8 @@ async function dispatchAndWrap(
             // 会话归属随运行进入工具上下文（复验轮 ①）：写提案落库 conversation_id 用。
             conversationId: live.conversationId,
           },
+          // Phase 4 批 6：向提案创建传入真实工具调用序号（计划步骤归组 origin[].seq；非计划提案同步由 0 变真实序号）。
+          origin: { seq: startedSeq, objectTypes: [] },
         }),
       ),
       TOOL_CALL_TIMEOUT_MS,
@@ -119,7 +115,7 @@ async function dispatchAndWrap(
       content: envelope.content,
       failure: '',
       shape: summarizeShape(result),
-      proposal: proposalEventOf(result),
+      proposals: proposalEventsOf(result),
     };
   } catch (err) {
     if (live.controller.signal.aborted || isAbortSignalError(err)) throw err;
@@ -129,7 +125,12 @@ async function dispatchAndWrap(
         : err instanceof ToolTimeoutError
           ? 'timeout'
           : 'execution_failed';
-    return { content: failureEnvelope(startedSeq, tool, failure), failure, shape: null };
+    return {
+      content: failureEnvelope(startedSeq, tool, failure),
+      failure,
+      shape: null,
+      proposals: [],
+    };
   }
 }
 
@@ -157,6 +158,8 @@ export async function executeToolCall(
   call: { name: string; argsRaw: string; toolCallId: string; allowedTools: readonly string[] },
 ): Promise<ToolCallOutcome> {
   const tool = String(call.name ?? '');
+  // 外部 MCP 工具（ext_ 前缀）走独立运行时路径（最小事件载荷 / 20k 预截断 / called 审计）。
+  if (isExternalPrefixed(tool)) return executeExternalToolCall(ctx, live, call);
   const args = parseArgs(call.argsRaw);
   const argsObject = (
     args && typeof args === 'object' && !Array.isArray(args) ? args : {}
@@ -168,9 +171,9 @@ export async function executeToolCall(
   }).seq;
   const startedAt = ctx.now();
   const outcome = await dispatchAndWrap(ctx, live, call, tool, startedSeq, argsObject);
-  if (outcome.proposal) {
+  for (const proposal of outcome.proposals) {
     // 写工具只提案不执行：预检通过落库后发 proposal.created（只含编号/状态/动作/风险/标题，不含 payload，T16-05）。
-    emit(ctx, live, 'proposal.created', outcome.proposal);
+    emit(ctx, live, 'proposal.created', proposal);
   }
   // 迟到结果复查（T8-02-3）：await 期间若已被中止 / 收尾 / 删除会话，不得再追加事件（避免 run.done 之后的孤儿行）。
   if (live.finished || live.controller.signal.aborted) throw new RunAbortedError();
@@ -194,6 +197,21 @@ function rememberObject(live: LiveRun, tool: string, args: Record<string, unknow
   if ((typeof id === 'number' || typeof id === 'string') && String(id).length <= 64) {
     live.relatedObjects.add(`${tool}:${String(id)}`);
   }
+}
+
+/** 写工具结果里提取提案事件载荷（单提案或计划步骤【steps[].proposal】；其余返回空）。 */
+function proposalEventsOf(result: unknown): ProposalEventPayload[] {
+  const single = proposalEventOf(result);
+  if (single) return [single];
+  if (!result || typeof result !== 'object') return [];
+  const steps = (result as { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) return [];
+  const out: ProposalEventPayload[] = [];
+  for (const step of steps) {
+    const event = proposalEventOf(step);
+    if (event) out.push(event);
+  }
+  return out;
 }
 
 /** 写工具结果里提取提案事件载荷（仅 proposal 形状；其余工具返回 null）。 */

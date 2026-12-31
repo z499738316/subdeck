@@ -9,10 +9,16 @@ import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { useWorkbenchUrlProbe } from './use-workbench-url.test-helper';
+import { useWorkbenchUrlProbe, useWorkbenchUrlSearchProbe } from './use-workbench-url.test-helper';
 import { applyPrefill, useComposerDraft } from './use-composer-draft';
 import { useTriggerPrefillBridge } from './use-trigger-views';
-import { deliverySummaryText, formatRunTime, nextFireText, targetRoute } from './workbench-model';
+import {
+  deliverySummaryText,
+  formatRunTime,
+  nextFireText,
+  resultTarget,
+  targetRoute,
+} from './workbench-model';
 
 const NOW = new Date('2026-12-28T10:00:00').getTime();
 const at = (iso: string): number => new Date(iso).getTime();
@@ -152,6 +158,9 @@ describe('深链 output 参数解析（Phase 3 批 3）', () => {
     ['?output=abc', null],
     ['?output=0', null],
     ['?output=1e3', null],
+    ['?output=007', null],
+    ['?output=0000000000007', null],
+    ['?output=1234567890123', null],
   ])('%s → %s', (query, expected) => {
     const harness = renderUrlProbe(`/ai${query}`);
     expect(harness.result.current.outputId).toBe(expected);
@@ -312,5 +321,106 @@ describe('预填桥：先关抽屉再预填（S1，Phase 3 批 3）', () => {
     expect(composer.prefill).not.toHaveBeenCalled();
     expect(announce).not.toHaveBeenCalled();
     expect(focusSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('m7 前导零五键统一拒绝（Phase 4 遗留清尾）', () => {
+  it.each([
+    ['?output=007', 'outputId'],
+    ['?trigger=01', 'triggerId'],
+    ['?run=00', 'runId'],
+    ['?proposal=0', 'proposalId'],
+    ['?conversation=01', 'conversationId'],
+    ['?conversation=1e3', 'conversationId'],
+  ])('%s 静默剔除（%s 为 null）', (query, key) => {
+    const harness = renderUrlProbe(`/ai${query}`);
+    expect((harness.result.current as unknown as Record<string, unknown>)[key]).toBeNull();
+  });
+
+  it('组合参数：非法 output 剔除，合法 trigger 照常打开', () => {
+    const harness = renderUrlProbe('/ai?output=007&trigger=5');
+    expect(harness.result.current.outputId).toBeNull();
+    expect(harness.result.current.triggerId).toBe(5);
+  });
+
+  it('合法值（无前导零 1–12 位）零回归', () => {
+    const harness = renderUrlProbe('/ai?conversation=4&run=3&trigger=1&proposal=2&output=9');
+    expect(harness.result.current).toMatchObject({
+      conversationId: 4,
+      runId: 3,
+      triggerId: 1,
+      proposalId: 2,
+      outputId: 9,
+    });
+  });
+
+  it('targetRoute 前导零回退：output / trigger → /ai；resource / subscription 回退列表', () => {
+    expect(targetRoute('output', '007')).toBe('#/ai');
+    expect(targetRoute('trigger', '01')).toBe('#/ai');
+    expect(targetRoute('resource', '007')).toBe('#/rules');
+    expect(targetRoute('subscription', '06')).toBe('#/subscriptions');
+    expect(targetRoute('output', '123456789012')).toBe('#/ai?output=123456789012');
+  });
+
+  it('resultTarget：同页 trigger / output、空非法 id 回退 null、跨页路由、原型键不渲染', () => {
+    expect(resultTarget('output', '5')).toEqual({ kind: 'same', key: 'output', id: 5 });
+    expect(resultTarget('trigger', '12')).toEqual({ kind: 'same', key: 'trigger', id: 12 });
+    expect(resultTarget('output', '007')).toEqual({ kind: 'same', key: 'output', id: null });
+    expect(resultTarget('output', null)).toEqual({ kind: 'same', key: 'output', id: null });
+    expect(resultTarget('output', '5&x=1')).toEqual({ kind: 'same', key: 'output', id: null });
+    expect(resultTarget('resource', '7')).toEqual({ kind: 'route', route: '#/r/7' });
+    expect(resultTarget('aggregate', '1')).toEqual({ kind: 'route', route: '#/aggregates' });
+    expect(resultTarget('monitor', '1')).toEqual({ kind: 'route', route: '#/monitor' });
+    for (const key of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      expect(() => resultTarget(key, '7')).not.toThrow();
+      expect(resultTarget(key, '7')).toBeNull();
+    }
+    expect(resultTarget('unknown', '1')).toBeNull();
+    expect(resultTarget('proposal', '7')).toBeNull();
+  });
+});
+
+describe('U5 openResult 同页 replace（S3 保留 conversation）', () => {
+  function renderSearchProbe(initialEntry: string) {
+    return renderHook(() => useWorkbenchUrlSearchProbe(), {
+      wrapper: ({ children }) => (
+        <MemoryRouter initialEntries={[initialEntry]}>{children as React.ReactNode}</MemoryRouter>
+      ),
+    });
+  }
+
+  it('output：清 run/proposal/trigger，保留 conversation，只写 output（replace）', async () => {
+    const harness = renderSearchProbe('/ai?conversation=4&run=3&trigger=1&proposal=2');
+    act(() => harness.result.current.openResult('output', 9));
+    await waitFor(() => expect(harness.result.current.outputId).toBe(9));
+    const search = harness.result.current.search;
+    expect(search).toContain('conversation=4');
+    expect(search).toContain('output=9');
+    expect(search).not.toContain('run=');
+    expect(search).not.toContain('trigger=');
+    expect(search).not.toContain('proposal=');
+    expect(harness.result.current.conversationId).toBe(4);
+    expect(harness.result.current.runId).toBeNull();
+    expect(harness.result.current.triggerId).toBeNull();
+    expect(harness.result.current.proposalId).toBeNull();
+  });
+
+  it('trigger：清 run/proposal/output，保留 conversation，只写 trigger', async () => {
+    const harness = renderSearchProbe('/ai?conversation=4&run=3&output=9&proposal=2');
+    act(() => harness.result.current.openResult('trigger', 5));
+    await waitFor(() => expect(harness.result.current.triggerId).toBe(5));
+    const search = harness.result.current.search;
+    expect(search).toContain('conversation=4');
+    expect(search).toContain('trigger=5');
+    expect(search).not.toContain('output=');
+    expect(search).not.toContain('run=');
+    expect(search).not.toContain('proposal=');
+  });
+
+  it('无 conversation 时不额外添加；id 为 null 时清目标键', async () => {
+    const harness = renderSearchProbe('/ai?run=3&output=9');
+    act(() => harness.result.current.openResult('output', null));
+    await waitFor(() => expect(harness.result.current.search).toBe(''));
+    expect(harness.result.current.search).not.toContain('conversation');
   });
 });

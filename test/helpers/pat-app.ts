@@ -190,6 +190,7 @@ function appOptionsOf(
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.substoreBaseUrl ? { substoreBaseUrl: options.substoreBaseUrl } : {}),
     ...(options.b5bSpawnImpl ? { b5bSpawnImpl: options.b5bSpawnImpl } : {}),
+    ...(options.b5bDnsLookup ? { b5bDnsLookup: options.b5bDnsLookup } : {}),
     ...(options.speedtestProbeDeps ? { speedtestProbeDeps: options.speedtestProbeDeps } : {}),
     ...(options.backupAutoDeps ? { backupAutoDeps: options.backupAutoDeps } : {}),
   };

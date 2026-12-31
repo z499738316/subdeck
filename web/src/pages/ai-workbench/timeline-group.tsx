@@ -9,6 +9,7 @@ import { TimelineMessages, StreamingBlock } from './timeline-messages';
 import { ClarificationGroup } from './clarification-group';
 import type { ClarificationCandidate } from './clarification-group';
 import { RunCard, parseDiagnosis } from './run-card';
+import { RunPlanSection } from './plan-card';
 import { ProposalCard, ProposalContent } from './proposal-card';
 import { ProposalActions } from './proposal-actions';
 import type { ConversationBundle } from './use-conversation';
@@ -29,10 +30,13 @@ function ProposalWithActions({
   proposal,
   actions,
   onPrefill,
+  onOpenResult,
 }: {
   proposal: ConversationBundle['proposals'][number];
   actions: ProposalActionsApi;
   onPrefill: PrefillFn;
+  onOpenResult?: (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void;
+  announce?: (text: string, urgent?: boolean) => void;
 }): React.ReactElement {
   const view = {
     ...proposal,
@@ -67,6 +71,7 @@ function ProposalWithActions({
           onPrefill={onPrefill}
           contentOpen={contentOpen}
           onToggleContent={() => setContentOpen((previous) => !previous)}
+          onOpenResult={onOpenResult}
         />
       </ProposalCard>
     </div>
@@ -87,8 +92,122 @@ interface MessageGroupProps {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   actions: ProposalActionsApi;
   onPrefill: PrefillFn;
+  onOpenResult?: (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void;
+  announce?: (text: string, urgent?: boolean) => void;
   /** 重试运行：按运行 id 回填该运行对应用户消息原文（由 items 层提供 data.messages）。 */
   onRetryRun(runId: number): void;
+}
+
+/** 运行首条消息下的提案列表（透传「查看结果」回调）。 */
+function RunProposalList({
+  proposals,
+  actions,
+  onPrefill,
+  onOpenResult,
+}: {
+  proposals: ConversationBundle['proposals'];
+  actions: ProposalActionsApi;
+  onPrefill: PrefillFn;
+  onOpenResult?: (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void;
+  announce?: (text: string, urgent?: boolean) => void;
+}): React.ReactElement {
+  return (
+    <>
+      {proposals.map((proposal) => (
+        <ProposalWithActions
+          key={proposal.id}
+          proposal={proposal}
+          actions={actions}
+          onPrefill={onPrefill}
+          onOpenResult={onOpenResult}
+        />
+      ))}
+    </>
+  );
+}
+
+function withoutPlanProposals(
+  proposals: ConversationBundle['proposals'],
+  run: AiWorkbenchRunView | null,
+): ConversationBundle['proposals'] {
+  if (run === null || run.status === 'running') return proposals;
+  return proposals.filter((item) => {
+    const origin = item.origin;
+    if (!Array.isArray(origin) || origin.length === 0) return true;
+    return origin[0]?.tool !== 'propose_plan' || !(origin[0]?.seq > 0);
+  });
+}
+
+function RunWithPlan({
+  run,
+  live,
+  diagnosis,
+  highlighted,
+  onRetryRun,
+  proposals,
+  actions,
+  onPrefill,
+  onOpenResult,
+  announce,
+}: {
+  run: AiWorkbenchRunView;
+  live: LiveRunState | null;
+  diagnosis: ReturnType<typeof parseDiagnosis>;
+  highlighted: boolean;
+  onRetryRun(): void;
+  proposals: ConversationBundle['proposals'];
+  actions: ProposalActionsApi;
+  onPrefill: PrefillFn;
+  onOpenResult?: (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void;
+  announce?: (text: string, urgent?: boolean) => void;
+}): React.ReactElement {
+  return (
+    <RunCard
+      run={run}
+      live={live}
+      diagnosis={diagnosis}
+      highlighted={highlighted}
+      onRetryRun={onRetryRun}
+      onOpenSettings={() =>
+        window.location.assign('#/settings?section=ai-workbench&panel=capabilities')
+      }
+    >
+      <RunPlanSection
+        run={run}
+        proposals={proposals}
+        actions={actions}
+        onPrefill={onPrefill}
+        onOpenResult={onOpenResult}
+        announce={announce ?? (() => undefined)}
+      />
+    </RunCard>
+  );
+}
+
+function ClarificationTail({
+  message,
+  isLast,
+  composer,
+  inputRef,
+}: {
+  message: AiWorkbenchMessageView;
+  isLast: boolean;
+  composer: ComposerApi;
+  inputRef: React.RefObject<HTMLTextAreaElement | null>;
+}): React.ReactElement | null {
+  if (message.role !== 'clarification' || !isLast) return null;
+  return (
+    <ClarificationGroup
+      question={message.content}
+      candidates={readCandidates(message.meta)}
+      chosenId={null}
+      onPick={(candidate) => {
+        // 裁决 2：候选名称按纯文本插入输入框（可编辑、用户为发送者）。
+        composer.setDraft(candidate.name);
+        inputRef.current?.focus();
+      }}
+    />
+  );
 }
 
 /** 单条消息的分组子项：消息气泡 →（首条消息）运行卡片 → 提案 → 澄清 → 流式中块。 */
@@ -105,44 +224,44 @@ function MessageGroup({
   inputRef,
   actions,
   onPrefill,
+  onOpenResult,
+  announce,
   onRetryRun,
 }: MessageGroupProps): React.ReactElement {
   const runStatus = run !== null ? (run.status as RunStatusValue) : null;
   const showRun = run !== null && ownsRun;
+  const nonPlanProposals = withoutPlanProposals(proposals, run);
   return (
     <React.Fragment key={message.id}>
       <TimelineMessages message={message} runStatus={runStatus} />
-      {showRun ? (
-        <RunCard
+      {showRun && run !== null ? (
+        <RunWithPlan
           run={run}
           live={live !== null && live.runId === run.id ? live : null}
           diagnosis={parseDiagnosis(message.meta)}
           highlighted={urlRunId === run.id || highlightRunId === run.id}
           onRetryRun={() => onRetryRun(run.id)}
-          onOpenSettings={() =>
-            window.location.assign('#/settings?section=ai-workbench&panel=capabilities')
-          }
+          proposals={proposals}
+          actions={actions}
+          onPrefill={onPrefill}
+          onOpenResult={onOpenResult}
+          announce={announce}
         />
       ) : null}
-      {showRun
-        ? proposals.map((proposal) => (
-            <React.Fragment key={proposal.id}>
-              <ProposalWithActions proposal={proposal} actions={actions} onPrefill={onPrefill} />
-            </React.Fragment>
-          ))
-        : null}
-      {message.role === 'clarification' && isLast ? (
-        <ClarificationGroup
-          question={message.content}
-          candidates={readCandidates(message.meta)}
-          chosenId={null}
-          onPick={(candidate) => {
-            // 裁决 2：候选名称按纯文本插入输入框（可编辑、用户为发送者）。
-            composer.setDraft(candidate.name);
-            inputRef.current?.focus();
-          }}
+      {showRun ? (
+        <RunProposalList
+          proposals={nonPlanProposals}
+          actions={actions}
+          onPrefill={onPrefill}
+          onOpenResult={onOpenResult}
         />
       ) : null}
+      <ClarificationTail
+        message={message}
+        isLast={isLast}
+        composer={composer}
+        inputRef={inputRef}
+      />
       {isLast && live !== null && live.text !== '' && run !== null ? (
         <StreamingBlock text={live.text} />
       ) : null}
@@ -161,6 +280,8 @@ export interface WorkbenchTimelineItemsProps {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   actions: ProposalActionsApi;
   onPrefill: PrefillFn;
+  onOpenResult?: (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void;
+  announce?: (text: string, urgent?: boolean) => void;
 }
 
 /** 按运行分组的时间线子项列表（原 children map 的组件化）。 */
@@ -174,6 +295,8 @@ export function WorkbenchTimelineItems({
   inputRef,
   actions,
   onPrefill,
+  onOpenResult,
+  announce,
 }: WorkbenchTimelineItemsProps): React.ReactElement {
   // 复验轮 ③：user 与 assistant 消息共享 runId——运行卡片与提案只挂运行首条消息，
   // 否则同一运行/提案在时间线重复渲染（02-ui §4.1 按运行分组）。
@@ -205,6 +328,8 @@ export function WorkbenchTimelineItems({
             inputRef={inputRef}
             actions={actions}
             onPrefill={onPrefill}
+            onOpenResult={onOpenResult}
+            announce={announce}
             onRetryRun={(runId) => {
               const original = data.messages.find(
                 (item) => item.runId === runId && item.role === 'user',
@@ -228,12 +353,26 @@ export function WorkbenchTimelineItems({
  * 已剥同族字符（`src/shared/version-redaction.ts` 的 INVISIBLE_CODE_RANGES，两处必须
  * 同步），前端再兜一层；剥离后名称为空的候选直接丢弃。
  */
-export function stripCandidateChars(value: string): string {
+export interface StripCandidateCharOptions {
+  /** 导出正文：保留 LF（U+000A）与 TAB（U+0009），其余 Cc 仍剥除。 */
+  keepLfTab?: boolean;
+  /** 导出文件名：同时剥除 Zl / Zp（U+2028 / U+2029）行 / 段分隔符。 */
+  stripLineSeparators?: boolean;
+}
+
+export function stripCandidateChars(
+  value: string,
+  options: StripCandidateCharOptions = {},
+): string {
   let out = '';
   for (const ch of value) {
     const code = ch.codePointAt(0) ?? 0;
+    const lfTab = options.keepLfTab === true && (code === 0x0a || code === 0x09);
+    const lineSeparator =
+      options.stripLineSeparators === true && (code === 0x2028 || code === 0x2029);
     const stripped =
-      code <= 0x1f ||
+      (!lfTab && code <= 0x1f) ||
+      lineSeparator ||
       (code >= 0x7f && code <= 0x9f) ||
       code === 0xad ||
       (code >= 0x600 && code <= 0x605) ||

@@ -13,6 +13,7 @@ import { TRIGGER_RUN_CONCURRENCY } from './limits.js';
 import { renderTemplate, renderDataBlock, validateTemplatePlaceholders } from './render.js';
 import { TRIGGER_AUDIT_ACTIONS } from './audit.js';
 import { firedAuditDetail } from './trigger-launch-helpers.js';
+import { checkTriggerAgentBudget } from './agent-budget-gate.js';
 import { DIGEST_PROMPT_TEMPLATES, digestPeriodOf } from './digest.js';
 import { isKnownEventKey } from './events.js';
 import { getAgent } from '../runtime/conversations.js';
@@ -135,6 +136,10 @@ function launchGates(deps: TriggerLaunchDeps, input: TriggerLaunchInput): string
       return 'digest_template_mismatch';
   }
   if (!agentUsable(deps.db, input.agentId)) return 'agent_invalid';
+  if (input.agentId !== null) {
+    const budgetGate = checkTriggerAgentBudget(deps, input.agentId, input.triggerId);
+    if (budgetGate) return budgetGate;
+  }
   if (deps.convergenceDirty?.() === true) return 'convergence_incomplete';
   // X4（模型未配置 → 不触发、零运行行、告警一次）：AI 配置进闸门（返工四-1）。
   let ai: { apiKey: string; model: string };

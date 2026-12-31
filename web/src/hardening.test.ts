@@ -44,12 +44,41 @@ describe('仓库级原生 HTML 注入锁定（T22-02 / M-R9）', () => {
   });
 });
 
+/** 渲染器导入匹配（m2）：覆盖静态 import / export from、动态 import（空白 / 注释）、子路径与扩展名；不误伤 safe-markdown-helpers 与注释文字。 */
+const SAFE_MARKDOWN_IMPORT =
+  /(?:\bfrom\s*|\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)?|\bimport\s+)['"]([^'"]*?)\/?safe-markdown(?:\.(?:tsx?|jsx?))?(?:\/[^'"]*)?['"]/;
+
 describe('渲染器调用点唯一（T17-05）', () => {
+  it('m2 自证：旧正则漏动态 import；新正则命中静态 / 导出 / 动态 / 注释 / 扩展名，不误伤相似名', () => {
+    // 旧正则（修复前）：只认静态 from — 动态样本红灯（先红后绿记录见 03）。
+    const legacy = /from ['"].*safe-markdown(\/[^'"]*)?['"]/;
+    const hits = [
+      "import { ModelText } from '@/components/common/safe-markdown/blocks';",
+      "export { a } from './safe-markdown';",
+      "const m = await import('@/components/common/safe-markdown/blocks');",
+      "const m = await import( './safe-markdown/link' );",
+      "const m = await import(/* webpackChunkName: x */ '@/components/common/safe-markdown');",
+      "import x from '../safe-markdown.tsx';",
+      "import '../safe-markdown';",
+    ];
+    const misses = [
+      "import x from './safe-markdown-helpers';",
+      "import { foo } from './other';",
+      '// safe-markdown usage comment',
+      "const s = 'safe-markdown';",
+    ];
+    for (const sample of hits) expect(SAFE_MARKDOWN_IMPORT.test(sample), sample).toBe(true);
+    for (const sample of misses) expect(SAFE_MARKDOWN_IMPORT.test(sample), sample).toBe(false);
+    expect(legacy.test(hits[2])).toBe(false);
+    expect(legacy.test(hits[3])).toBe(false);
+    expect(legacy.test(hits[4])).toBe(false);
+  });
+
   it('SafeMarkdown 只在助手正文组件引用（含子路径收紧；渲染器自身除外）', () => {
     const callers = files.filter(
       (file) =>
         rel(file) !== posix.join('components', 'common', 'safe-markdown.tsx') &&
-        /from ['"].*safe-markdown(\/[^'"]*)?['"]/.test(readFileSync(file, 'utf8')),
+        SAFE_MARKDOWN_IMPORT.test(readFileSync(file, 'utf8')),
     );
     expect(callers.map(rel)).toEqual(['pages/ai-workbench/timeline-messages.tsx']);
   });

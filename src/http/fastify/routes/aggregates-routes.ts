@@ -191,7 +191,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/versions',
     {
-      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+      config: { ai: false, aiReason: '管理端专用：版本清单含完整历史元信息，仅在管理台使用' },
       schema: {
         querystring: S.AggregatePageQuery,
         params: S.AggregateIdParams,
@@ -203,7 +203,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/versions/diff',
     {
-      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+      config: { ai: false, aiReason: '管理端专用：回传完整版本内容，仅在管理台使用' },
       schema: {
         querystring: S.AggregateDiffQuery,
         params: S.AggregateIdParams,
@@ -215,7 +215,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/versions/:versionId',
     {
-      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+      config: { ai: false, aiReason: '管理端专用：回传完整版本配置文本，仅在管理台使用' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateVersionParams,
@@ -227,7 +227,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.post(
     '/api/v1/aggregates/:id/versions/:versionId/actions/restore',
     {
-      config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+      config: { ai: false, aiReason: '管理端专用：写操作只经审批提案执行，恢复入口仅管理台使用' },
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateVersionParams,

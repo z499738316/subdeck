@@ -24,6 +24,8 @@ export interface OutputDetailDrawerProps {
   /** 深链进入：数据到达后播报「打开{类型}「{名称}」」一次；不存在播报警告。 */
   deepLink: boolean;
   onEditInChat(item: OutputDetail): void;
+  onAdoptDraft?(item: OutputDetail): void;
+  initialTab?: 'body' | 'draft';
   announce(text: string, urgent?: boolean): void;
 }
 
@@ -81,6 +83,8 @@ function DrawerBody({
   isError,
   onRetry,
   schedulerEnabled,
+  initialTab,
+  onAdoptDraft,
 }: {
   data: OutputDetail | undefined;
   isLoading: boolean;
@@ -88,6 +92,8 @@ function DrawerBody({
   isError: boolean;
   onRetry(): void;
   schedulerEnabled: boolean | null;
+  initialTab?: 'body' | 'draft';
+  onAdoptDraft?(item: OutputDetail): void;
 }): React.ReactElement {
   if (isMissing) {
     return (
@@ -107,7 +113,13 @@ function DrawerBody({
       {data.type === 'widget' ? (
         <OutputReadings outputId={data.id} enabled={data.enabled} definition={data.definition} />
       ) : (
-        <OutputContentSection key={data.id} detail={data} schedulerEnabled={schedulerEnabled} />
+        <OutputContentSection
+          key={`${data.id}-${initialTab ?? 'body'}`}
+          detail={data}
+          schedulerEnabled={schedulerEnabled}
+          initialTab={initialTab}
+          onAdoptDraft={onAdoptDraft}
+        />
       )}
     </div>
   );
@@ -121,6 +133,8 @@ export function OutputDetailDrawer({
   schedulerEnabled,
   deepLink,
   onEditInChat,
+  onAdoptDraft,
+  initialTab,
   announce,
 }: OutputDetailDrawerProps): React.ReactElement {
   const { data, isLoading, isMissing, isError, refetch } = useOutputDetail(open ? outputId : null);
@@ -163,6 +177,8 @@ export function OutputDetailDrawer({
         isError={isError}
         onRetry={() => refetch()}
         schedulerEnabled={schedulerEnabled}
+        initialTab={initialTab}
+        onAdoptDraft={onAdoptDraft}
       />
     </SideDrawer>
   );

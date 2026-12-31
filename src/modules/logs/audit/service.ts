@@ -31,8 +31,8 @@ export function createAuditWriter({ db }: { db: PlatformDatabase }) {
     ip = '',
     userAgent = '',
     requestId = '',
-  }: AuditWriteInput = {}) {
-    insertAuditLog(
+  }: AuditWriteInput = {}): boolean {
+    return insertAuditLog(
       db,
       { action, targetType, targetId, targetName, detail, username, ip, userAgent },
       { requestId: requestId ?? '' },

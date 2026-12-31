@@ -9,6 +9,7 @@ import * as aiTools from '../modules/ai-tools/core.js';
 import { createMcpCrypto } from '../modules/b5b/mcp/crypto.js';
 import { createAdminService } from '../modules/b5b/mcp/admin-service.js';
 import { createMcpGateway } from '../modules/b5b/mcp/gateway/index.js';
+import { createMcpSimulation } from '../modules/b5b/mcp/gateway/simulation.js';
 import { createMcpUpstream } from '../modules/b5b/mcp/upstream/index.js';
 import { outboundFetch } from '../infra/outbound-http.js';
 import type { PlatformDatabase } from '../types/db.js';
@@ -243,6 +244,8 @@ interface CreateUpstreamPortOptions {
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
   shutdownSignal?: AbortSignal | null;
+  /** 测试/组合根 DNS 解析 seam（缺省由既有出站口径解析，语义不变）。 */
+  dnsLookup?: unknown;
 }
 
 function createUpstreamPort({
@@ -252,6 +255,7 @@ function createUpstreamPort({
   WebSocketImpl,
   spawnImpl,
   shutdownSignal = null,
+  dnsLookup = undefined,
 }: CreateUpstreamPortOptions) {
   return createMcpUpstream({
     fetchImpl,
@@ -259,6 +263,7 @@ function createUpstreamPort({
     now: clock,
     ...(WebSocketImpl ? { WebSocketImpl } : {}),
     ...(spawnImpl ? { spawnImpl } : {}),
+    ...(dnsLookup ? { dnsLookup } : {}),
     shutdownSignal,
   });
 }
@@ -288,6 +293,7 @@ interface CreateB5bOptions {
   publicUrl?: PublicUrlPort | null;
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
+  dnsLookup?: unknown;
   heartbeatMs?: number;
   streamLimits?: unknown;
 }
@@ -314,6 +320,7 @@ function createB5bUpstreamPort(
   WebSocketImpl: CreateB5bOptions['WebSocketImpl'],
   spawnImpl: CreateB5bOptions['spawnImpl'],
   shutdownSignal: AbortSignal,
+  dnsLookup?: unknown,
 ) {
   return createUpstreamPort({
     fetchImpl,
@@ -322,6 +329,7 @@ function createB5bUpstreamPort(
     WebSocketImpl,
     spawnImpl,
     shutdownSignal,
+    dnsLookup,
   });
 }
 
@@ -350,6 +358,39 @@ function createB5bAdmin(
   });
 }
 
+function buildB5bUpstreamFor(
+  fetchImpl: UpstreamFetchImpl,
+  dataDir: string,
+  clock: () => number,
+  WebSocketImpl: CreateB5bOptions['WebSocketImpl'],
+  spawnImpl: CreateB5bOptions['spawnImpl'],
+  signal: AbortSignal,
+  dnsLookup: CreateB5bOptions['dnsLookup'],
+) {
+  return createB5bUpstreamPort(
+    fetchImpl,
+    dataDir,
+    clock,
+    WebSocketImpl,
+    spawnImpl,
+    signal,
+    dnsLookup,
+  );
+}
+
+function buildB5bNotifyOptions(
+  notification: CreateB5bOptions['notification'],
+  notificationsEnabled: boolean,
+): {
+  notify: ReturnType<typeof createB5bNotificationAdapter>;
+  clearEventState: ReturnType<typeof buildClearEventState>;
+} {
+  return {
+    notify: notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {},
+    clearEventState: buildClearEventState(notification, notificationsEnabled),
+  };
+}
+
 // prettier-ignore
 export function createB5bServices({
   db,
@@ -366,15 +407,17 @@ export function createB5bServices({
   publicUrl = null,
   WebSocketImpl = null,
   spawnImpl = null,
+  dnsLookup = undefined,
   heartbeatMs = undefined,
   streamLimits = null,
 }: CreateB5bOptions) {
   const database = requireB5bDb(db);
   const mcpCrypto = createMcpCrypto(requireB5bCrypto(crypto));
   const shutdown = new AbortController();
-  const upstream = createB5bUpstreamPort(fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl, shutdown.signal);
-  const notify = notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {};
-  const clearEventState = buildClearEventState(notification, notificationsEnabled);
+  const upstream = buildB5bUpstreamFor(
+    fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl, shutdown.signal, dnsLookup,
+  );
+  const { notify, clearEventState } = buildB5bNotifyOptions(notification, notificationsEnabled);
   const admin = createB5bAdmin(database, mcpCrypto, upstream, {
     clock,
     dataDir,
@@ -394,9 +437,11 @@ export function createB5bServices({
     ...(heartbeatMs === undefined ? {} : { heartbeatMs }),
     ...(streamLimits === null || streamLimits === undefined ? {} : { streamLimits }),
   });
+  const simulation = createMcpSimulation({ admin, clock });
   return {
     admin,
     gateway,
+    simulation,
     upstream,
     crypto: mcpCrypto,
     publicUrl: publicUrl || defaultPublicUrl(),
@@ -423,6 +468,7 @@ interface BuildB5bRuntimeOptions {
   publicUrl?: PublicUrlPort | null;
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
+  dnsLookup?: unknown;
   heartbeatMs?: number;
   streamLimits?: unknown;
 }
@@ -442,6 +488,7 @@ export function buildB5bRuntime({
   publicUrl = null,
   WebSocketImpl = null,
   spawnImpl = null,
+  dnsLookup = undefined,
   heartbeatMs = undefined,
   streamLimits = null,
 }: BuildB5bRuntimeOptions) {
@@ -462,6 +509,7 @@ export function buildB5bRuntime({
     publicUrl,
     WebSocketImpl,
     spawnImpl,
+    dnsLookup,
     heartbeatMs,
     streamLimits,
   });

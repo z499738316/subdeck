@@ -1216,3 +1216,33 @@ test('R1：审批服务 listQuery 支持 runId 筛选、与 conversationId 组�
   assert.equal(page2.nextCursor, null, '筛选结果耗尽后游标为 null');
   assert.notEqual(page2.data[0].id, page1.data[0].id, '两页不重叠');
 });
+
+test('F5 P2-2：域执行抛未知异常 → exec_result 固定「执行出错」，原样异常文本不透出', async (t) => {
+  const f = makeFixture(t);
+  const created = draft(f, { risk: 'write', elevated: false });
+  const domain = f.executor.domains.toggle_aggregate;
+  const original = domain.execute;
+  domain.execute = () => {
+    throw new Error('原样异常文本-RAW-XYZ internal.example.test');
+  };
+  t.after(() => {
+    domain.execute = original;
+  });
+  const rev = getProposal(f.db, created.proposal.id)?.proposal_revision ?? 1;
+  const result = await f.service.approve(
+    created.proposal.id,
+    { proposalRevision: rev, confirm: true },
+    { username: 'admin' },
+  );
+  assert.equal((result as { data: { status: string } }).data.status, 'failed');
+  const row = getProposal(f.db, created.proposal.id);
+  assert.equal(row?.status, 'failed');
+  assert.equal(row?.failure_kind, 'validation_failed');
+  const exec = JSON.parse(String(row?.exec_result)) as Record<string, unknown>;
+  assert.equal(exec.ok, false);
+  assert.equal(exec.message, '执行出错');
+  const serialized = JSON.stringify(row?.exec_result);
+  assert.equal(serialized.includes('RAW-XYZ'), false, '原样异常文本不得进入 exec_result');
+  assert.equal(serialized.includes('internal.example.test'), false);
+  assert.equal(JSON.stringify(f.audit).includes('RAW-XYZ'), false, '审计不含原样异常文本');
+});

@@ -19,6 +19,8 @@ export interface OutputReadingsProps {
   /** 产出是否启用：停用的看板组件不请求读数。 */
   enabled: boolean;
   definition: unknown;
+  /** 外部标题 id（看板卡 h3）：传入时不渲染内部 h3「读数」。 */
+  labelledBy?: string;
 }
 
 type ChartKind = 'line' | 'bar' | 'stat';
@@ -40,12 +42,22 @@ function readChartConfig(definition: unknown): { chart: ChartKind; unit: string 
   return { chart, unit };
 }
 
-function ReadingsHeader({ updatedAt }: { updatedAt: number | null }): React.ReactElement {
+function ReadingsHeader({
+  updatedAt,
+  titleId,
+  labelledBy,
+}: {
+  updatedAt: number | null;
+  titleId: string;
+  labelledBy?: string;
+}): React.ReactElement {
   return (
     <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-      <h3 id="output-readings-title" className="text-sm font-medium text-text">
-        读数
-      </h3>
+      {labelledBy === undefined ? (
+        <h3 id={titleId} className="text-sm font-medium text-text">
+          读数
+        </h3>
+      ) : null}
       {updatedAt === null ? null : (
         <span className="text-hint text-dim">
           更新于 {formatRelative(new Date(updatedAt).toISOString())}
@@ -123,7 +135,13 @@ function MetricsBody(props: MetricsBodyProps): React.ReactElement {
         <div className="space-y-4">{blocks}</div>
       </TabsContent>
       <TabsContent value="table">
-        <OutputReadingsTable metrics={metrics} windowLabel={windowLabel} unit={unit} />
+        <OutputReadingsTable
+          metrics={metrics}
+          windowLabel={windowLabel}
+          unit={unit}
+          granularityMs={granularityMs}
+          coverageNote={coverageNote}
+        />
       </TabsContent>
     </Tabs>
   );
@@ -157,7 +175,9 @@ export function OutputReadings({
   outputId,
   enabled,
   definition,
+  labelledBy,
 }: OutputReadingsProps): React.ReactElement {
+  const titleId = React.useId();
   const { chart, unit } = readChartConfig(definition);
   const readings = useOutputReadings(outputId, enabled);
   let body: React.ReactElement;
@@ -185,8 +205,12 @@ export function OutputReadings({
     body = <ReadingsData data={readings.data} chart={chart} unit={unit} />;
   }
   return (
-    <section aria-labelledby="output-readings-title" data-testid="output-readings">
-      <ReadingsHeader updatedAt={enabled && readings.data ? readings.data.generatedAt : null} />
+    <section aria-labelledby={labelledBy ?? titleId} data-testid="output-readings">
+      <ReadingsHeader
+        updatedAt={enabled && readings.data ? readings.data.generatedAt : null}
+        titleId={titleId}
+        labelledBy={labelledBy}
+      />
       {body}
     </section>
   );

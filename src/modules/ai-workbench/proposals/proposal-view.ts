@@ -3,8 +3,9 @@
  * 契约 AiWorkbenchProposalView 是 camelCase 封闭形状，且 payload/diff/origin/exec_result
  * 落库为 JSON 文本——响应必须显式投影并解析，不能展开原始行（required 字段缺失会让
  * 响应序列化抛错 → 500）。与 proposals/service.ts 的 viewOf 同一形状；
- * detail=false（列表）execResult 恒 null。
+ * Phase 4 批 1（通道 A）：列表投影同样带回 execResult（终态结果说明，已脱敏）。
  */
+import { displayRedactionText } from '../../../shared/version-redaction.js';
 import { proposalNumber, requiresConfirm, type ProposalRow } from './state.js';
 
 export const PROPOSAL_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -28,7 +29,8 @@ export interface ProposalView {
 function parseJsonOrNull(text: string | null): unknown {
   if (!text) return null;
   try {
-    return JSON.parse(text) as unknown;
+    // 展示层把内部脱敏标记映射为可读占位（••••），不向 HTTP 响应暴露内部标记。
+    return JSON.parse(displayRedactionText(text)) as unknown;
   } catch {
     return null;
   }

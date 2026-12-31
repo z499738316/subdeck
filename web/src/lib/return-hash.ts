@@ -16,9 +16,9 @@ const AI_DEEP_LINK_KEYS: ReadonlySet<string> = new Set([
   'output',
 ]);
 
-/** 正整数校验（与前端 use-workbench-url 的 parsePositiveInt 同口径：1–12 位十进制）。 */
+/** 正整数校验（m7：与 use-workbench-url 同口径：1–12 位且不含前导零；拒绝而非规范化）。 */
 function isPositiveInt(value: string | null): value is string {
-  return value !== null && /^\d{1,12}$/.test(value) && Number(value) >= 1;
+  return value !== null && /^[1-9][0-9]{0,11}$/.test(value);
 }
 
 /** `/ai` 白名单保留：只保留五键、值过正整数、重新序列化；其余 query 与 fragment 剥离。 */

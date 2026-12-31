@@ -1,4 +1,4 @@
-// 真实规模性能回归：合成源为迁移全链 68 表矩阵，覆盖生成→自检→C1。
+// 真实规模性能回归：合成源为迁移全链 72 表矩阵，覆盖生成→自检→C1。
 // 默认跳过；运行：FIXTURE_PERF=1 npm test
 import assert from 'node:assert/strict';
 import path from 'node:path';

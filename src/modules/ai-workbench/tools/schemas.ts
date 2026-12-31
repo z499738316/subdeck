@@ -8,6 +8,12 @@
  * 本文件是纯常量，不 import db/http/环境；tools/dispatcher 与 http 契约/路由声明共同引用。
  */
 
+import {
+  NOTIFICATION_CHANNEL_TOOL_DESCRIPTION,
+  NOTIFICATION_CHANNEL_TOOL_INPUT_SCHEMA,
+  NOTIFICATION_CHANNEL_TOOL_OPERATION,
+} from './notification-tool-schema.js';
+
 export const TOOL_NAMES = [
   'list_resources',
   'get_resource',
@@ -38,6 +44,25 @@ export const TOOL_NAMES = [
   'get_mcp_check_status',
   'get_object_history',
   'get_status_event',
+  // Phase 4 批 1：配置时光机与影响分析 3 个只读能力（工作台前缀精确例外登记）。
+  'get_config_changes',
+  'diff_config_version',
+  'analyze_config_impact',
+  // Phase 4 批 2：虚拟客户端模拟器 5 个只读能力（工作台前缀精确例外登记）。
+  'simulate_mihomo_client',
+  'simulate_tvbox_client',
+  'simulate_legado_client',
+  'simulate_ai_gateway_client',
+  'simulate_mcp_client',
+  // Phase 4 批 3：混沌自检 3 个只读能力（工作台前缀精确例外登记）。
+  'drill_subscription_fallback',
+  'drill_ai_failover',
+  'drill_notification_retry',
+  // Phase 4 批 4：AI 预算管家 3 个只读能力（工作台前缀精确例外登记）。
+  'analyze_ai_usage',
+  'detect_ai_spend_anomaly',
+  'get_ai_budget_status',
+  'list_notification_channels',
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
 
@@ -120,16 +145,10 @@ export const TOOL_OPERATIONS: Readonly<Record<ToolName, ToolOperation>> = Object
     operationId: 'aiWorkbenchToolOutputList',
   },
   // Phase 3 批次 2：取证 / 诊断只读能力（工作台前缀精确例外登记；全部 GET + read）。
-  diagnose_issue: {
-    method: 'GET',
-    path: '/api/v1/ai-workbench/forensics/diagnose',
-    operationId: 'aiWorkbenchForensicDiagnose',
-  },
-  get_access_errors: {
-    method: 'GET',
-    path: '/api/v1/ai-workbench/forensics/access-errors',
-    operationId: 'aiWorkbenchForensicAccessErrors',
-  },
+  // prettier-ignore
+  diagnose_issue: { method: 'GET', path: '/api/v1/ai-workbench/forensics/diagnose', operationId: 'aiWorkbenchForensicDiagnose' },
+  // prettier-ignore
+  get_access_errors: { method: 'GET', path: '/api/v1/ai-workbench/forensics/access-errors', operationId: 'aiWorkbenchForensicAccessErrors' },
   get_subscription_checks: {
     method: 'GET',
     path: '/api/v1/ai-workbench/forensics/subscription-checks',
@@ -145,16 +164,79 @@ export const TOOL_OPERATIONS: Readonly<Record<ToolName, ToolOperation>> = Object
     path: '/api/v1/ai-workbench/forensics/mcp-checks',
     operationId: 'aiWorkbenchForensicMcpChecks',
   },
-  get_object_history: {
+  // prettier-ignore
+  get_object_history: { method: 'GET', path: '/api/v1/ai-workbench/forensics/object-history', operationId: 'aiWorkbenchForensicObjectHistory' },
+  // prettier-ignore
+  get_status_event: { method: 'GET', path: '/api/v1/ai-workbench/forensics/status-event', operationId: 'aiWorkbenchForensicStatusEvent' },
+  // Phase 4 批 1：配置时光机与影响分析（工作台前缀精确例外；GET + read）。
+  get_config_changes: {
     method: 'GET',
-    path: '/api/v1/ai-workbench/forensics/object-history',
-    operationId: 'aiWorkbenchForensicObjectHistory',
+    path: '/api/v1/ai-workbench/forensics/config-changes',
+    operationId: 'aiWorkbenchForensicConfigChanges',
   },
-  get_status_event: {
+  diff_config_version: {
     method: 'GET',
-    path: '/api/v1/ai-workbench/forensics/status-event',
-    operationId: 'aiWorkbenchForensicStatusEvent',
+    path: '/api/v1/ai-workbench/forensics/config-diff',
+    operationId: 'aiWorkbenchForensicConfigDiff',
   },
+  analyze_config_impact: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/config-impact',
+    operationId: 'aiWorkbenchForensicConfigImpact',
+  },
+  // Phase 4 批 2：虚拟客户端模拟器（工作台前缀精确例外；GET + read）。
+  simulate_mihomo_client: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-mihomo',
+    operationId: 'aiWorkbenchClientMihomo',
+  },
+  simulate_tvbox_client: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-tvbox',
+    operationId: 'aiWorkbenchClientTvbox',
+  },
+  simulate_legado_client: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-legado',
+    operationId: 'aiWorkbenchClientLegado',
+  },
+  simulate_ai_gateway_client: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-ai-gateway',
+    operationId: 'aiWorkbenchClientAiGateway',
+  },
+  simulate_mcp_client: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-mcp',
+    operationId: 'aiWorkbenchClientMcp',
+  },
+  // Phase 4 批 3：混沌自检（工作台前缀精确例外；GET + read）。
+  drill_subscription_fallback: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/chaos-subscription',
+    operationId: 'aiWorkbenchChaosSubscription',
+  },
+  drill_ai_failover: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/chaos-ai-failover',
+    operationId: 'aiWorkbenchChaosAiFailover',
+  },
+  drill_notification_retry: {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/chaos-notification-retry',
+    operationId: 'aiWorkbenchChaosNotificationRetry',
+  },
+  // Phase 4 批 4：AI 预算管家（工作台前缀精确例外；GET + read）。
+  // prettier-ignore
+  analyze_ai_usage: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-usage-analysis', operationId: 'aiWorkbenchBudgetUsageAnalysis' },
+  // prettier-ignore
+  detect_ai_spend_anomaly: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-spend-anomaly', operationId: 'aiWorkbenchBudgetSpendAnomaly' },
+  // prettier-ignore
+  get_ai_budget_status: { method: 'GET', path: '/api/v1/ai-workbench/forensics/ai-budget-status', operationId: 'aiWorkbenchBudgetStatus' },
+  // Phase 4 批 6：通知渠道只读窄投影（工作台前缀精确例外第 23 条；GET + read）。
+  // prettier-ignore
+  // prettier-ignore
+  list_notification_channels: NOTIFICATION_CHANNEL_TOOL_OPERATION,
 });
 
 /** 能力描述（进入模型上下文的工具说明；不含路径与敏感词）。 */
@@ -208,6 +290,35 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName, string>> = Object.free
     '按对象读取变更历史：资源或聚合的版本记录与按对象精确过滤的审计轨迹（动作、时间、目标名）；不含版本正文与审计详情原文',
   get_status_event:
     '读取单个状态页事件详情：事件字段、全部状态更新与关联监控在事件窗口内的状态变化区间；用于复盘与时间线取证',
+  get_config_changes:
+    '按时间窗读取配置变更时间线：对象、动作、操作者用户名与是否来自审批提案；不含审计详情原文、来源地址与客户端信息；审计记录保留 365 天',
+  diff_config_version:
+    '按对象与版本号对比两个历史版本的配置差异：资源返回差异行，聚合返回变更字段类别与前后字节数；不含版本正文，地址类内容脱敏显示',
+  analyze_config_impact:
+    '分析资源或聚合被哪些聚合引用、受影响公开链接条数、缓存条数、绑定令牌计数与关联 AI 映射；纯本地只读，不含公开路径、令牌值、地址与缓存内容',
+  simulate_mihomo_client:
+    '以 mihomo / Nikki 客户端视角检查整包配置聚合：在进程内请求本机公开入口，校验状态码、格式、节点、策略组与规则计数并输出脱敏报告；不携带管理员凭据，不访问外部网络，不返回节点名与地址',
+  simulate_tvbox_client:
+    '以 TVBox 客户端视角检查 TVBox 聚合：在进程内请求本机公开入口的多仓与单仓输出，校验状态码、格式与站点计数，并标注过期快照与部分成员失败；不携带管理员凭据，不访问外部网络，不返回站点名与地址',
+  simulate_legado_client:
+    '以 Legado / 阅读客户端视角检查书源聚合：在进程内请求本机公开入口，校验状态码、格式与书源计数，并核对响应头计数；不携带管理员凭据，不访问外部网络，不返回书源名与站点地址',
+  simulate_ai_gateway_client:
+    '以 OpenAI / Anthropic 兼容客户端视角检查 AI 网关聚合：在进程内分别以两种协议凭据形态请求模型清单，校验鉴权、结构与模型数量；不发起推理，不调用上游，不消耗额度，不返回模型名与地址',
+  simulate_mcp_client:
+    '以 MCP 客户端视角检查内置、资源服务器或聚合端点：在进程内请求真实处理器做匿名鉴权探针，并以虚拟令牌上下文执行初始化与工具清单分页计数；不调用工具，不触发上游刷新，不携带管理员凭据，不返回工具名与端点地址',
+  drill_subscription_fallback:
+    '在进程内合成沙箱演练订阅聚合的快照回退机制：用桩注入引擎超时与失败，验证快照回退、冷却窗口、刷新后再失败与全停用预检；不读取真实配置与快照正文，不调用订阅引擎，不修改任何配置，不代表当前订阅源可用性',
+  drill_ai_failover:
+    '在进程内合成沙箱演练 AI 聚合的故障转移机制：用占位凭据与桩注入超时、认证失败与全失败，验证候选切换、凭据切换与不可重试停止；不解密真实密钥，不调用真实上游，不写冷却与额度，不代表当前上游可用性',
+  drill_notification_retry:
+    '在进程内合成沙箱演练通知渠道的重试机制：压缩重试间隔并用桩注入可重试与不可重试失败，验证重试次数、终态与渠道类型差异；不读取渠道配置，不真实投递，不写投递记录，不代表渠道当前可用性',
+  analyze_ai_usage:
+    '分析 AI 用量趋势、构成与调用质量：返回窗口总览、按天趋势、模型与聚合及角色构成、访问日志质量摘要与固定码建议；纯本地只读，不含凭据、公开链接与上游地址，建议不自动修改配置',
+  detect_ai_spend_anomaly:
+    '按固定阈值探测异常消费：对比基线写出请求数、用量、估算费用与错误率突增；纯本地只读，不自动通知、不生成提案、不修改任何配置，阈值不可通过入参调整',
+  get_ai_budget_status:
+    '读取当前周期预算状态：聚合预算与路由目标、密钥限额计数、模型预算与工作台角色预算；纯本地只读，密钥维度只出计数，不输出密钥名称、掩码与编号',
+  list_notification_channels: NOTIFICATION_CHANNEL_TOOL_DESCRIPTION,
 });
 
 type Schema = Record<string, unknown>;
@@ -295,6 +406,40 @@ const FORENSICS_RANGE = d(
   enumOf(['1h', '24h', '7d', '30d']),
   '时间范围：最近 1 小时、24 小时、7 天或 30 天，默认 24 小时',
 );
+const CONFIG_CHANGE_OBJECT_TYPE = d(
+  enumOf([
+    'resource',
+    'aggregate',
+    'subscription',
+    'monitor',
+    'host',
+    'mcp_server',
+    'trigger',
+    'output',
+    'notification_channel',
+    'mcp_aggregation',
+    'status_event',
+    'maintenance_window',
+    'settings',
+    'plugin',
+    'ai_capability',
+  ]),
+  '对象类型筛选枚举',
+);
+const CONFIG_VERSION_OBJECT_TYPE = d(
+  enumOf(['resource', 'aggregate']),
+  '对象类型：resource 资源、aggregate 聚合',
+);
+const VERSION_NO = d(NUMERIC_ID, '版本号，正整数');
+const AGGREGATE_ID_INPUT = d(NUMERIC_ID, '聚合编号，正整数');
+const BUDGET_DAYS = d({ type: 'integer', enum: [7, 30, 90] }, '统计窗口天数：7、30 或 90，默认 30');
+// prettier-ignore
+const BUDGET_REPORT_SCOPE = d(enumOf(['all', 'aggregate', 'model', 'key', 'workbench']), '查询范围：all 全部、aggregate 聚合、model 模型、key 密钥、workbench 工作台角色，默认 all');
+const CLIENT_MCP_TARGET_TYPE = d(
+  enumOf(['builtin', 'server', 'aggregation']),
+  'MCP 端点类型：builtin 内置、server 资源服务器、aggregation 聚合',
+);
+const CLIENT_MCP_TARGET_ID = d(NUMERIC_ID, '端点编号，正整数（内置端点不传）');
 
 export const TOOL_INPUT_SCHEMAS: Readonly<Record<ToolName, Schema>> = Object.freeze({
   list_resources: obj({
@@ -384,6 +529,45 @@ export const TOOL_INPUT_SCHEMAS: Readonly<Record<ToolName, Schema>> = Object.fre
     ['objectType'],
   ),
   get_status_event: obj({ eventId: d(NUMERIC_ID, '状态页事件编号，正整数') }, ['eventId']),
+  get_config_changes: obj({
+    range: FORENSICS_RANGE,
+    objectType: CONFIG_CHANGE_OBJECT_TYPE,
+    objectId: FORENSICS_OBJECT_ID,
+    subscriptionId: d(SUBSCRIPTION_ID, '订阅标识（对象类型为订阅时使用）'),
+  }),
+  diff_config_version: obj(
+    {
+      objectType: CONFIG_VERSION_OBJECT_TYPE,
+      id: d(NUMERIC_ID, '对象编号，正整数'),
+      fromVersionNo: VERSION_NO,
+      toVersionNo: VERSION_NO,
+    },
+    ['objectType', 'id', 'fromVersionNo', 'toVersionNo'],
+  ),
+  analyze_config_impact: obj(
+    {
+      objectType: CONFIG_VERSION_OBJECT_TYPE,
+      id: d(NUMERIC_ID, '对象编号，正整数'),
+    },
+    ['objectType', 'id'],
+  ),
+  simulate_mihomo_client: obj({ aggregateId: AGGREGATE_ID_INPUT }, ['aggregateId']),
+  simulate_tvbox_client: obj({ aggregateId: AGGREGATE_ID_INPUT }, ['aggregateId']),
+  simulate_legado_client: obj({ aggregateId: AGGREGATE_ID_INPUT }, ['aggregateId']),
+  simulate_ai_gateway_client: obj({ aggregateId: AGGREGATE_ID_INPUT }, ['aggregateId']),
+  simulate_mcp_client: obj({ targetType: CLIENT_MCP_TARGET_TYPE, targetId: CLIENT_MCP_TARGET_ID }, [
+    'targetType',
+  ]),
+  drill_subscription_fallback: obj({ aggregateId: AGGREGATE_ID_INPUT }, ['aggregateId']),
+  drill_ai_failover: obj({ aggregateId: AGGREGATE_ID_INPUT }, ['aggregateId']),
+  drill_notification_retry: obj({ channelId: d(NUMERIC_ID, '渠道编号，正整数') }, ['channelId']),
+  analyze_ai_usage: obj({
+    days: BUDGET_DAYS,
+    aggregateId: d(NUMERIC_ID, '聚合编号，正整数（可选）'),
+  }),
+  detect_ai_spend_anomaly: obj({ days: BUDGET_DAYS }),
+  get_ai_budget_status: obj({ scope: BUDGET_REPORT_SCOPE }),
+  list_notification_channels: NOTIFICATION_CHANNEL_TOOL_INPUT_SCHEMA,
 });
 
 /** 展开全部工具定义里的属性名（含描述），供 MIN-2 / 卫生测试与分发器校验复用。 */

@@ -4,7 +4,7 @@ import type { MonitorStatus } from '../monitor-types';
 import type { MonitorSort } from './services-model';
 import { MONITOR_SORTS } from './services-model';
 
-/** 服务 tab URL 状态：q / group / status / sort（02-ui §6.4）。 */
+/** 服务 tab URL 状态：q / group / status / sort + 状态页事件定位 event（4.38.0 遗留清尾 U3）。 */
 
 export interface ServicesFilters {
   q: string;
@@ -16,6 +16,13 @@ export interface ServicesFilters {
 export type ServicesPatch = Record<string, string | null | undefined>;
 
 const STATUS_VALUES: readonly MonitorStatus[] = ['up', 'down', 'pending', 'paused', 'unsupported'];
+/** 事件定位编号规则：与 #/ai 五键同一严格正整数（1–12 位、不含前导零；非法静默剔除）。 */
+const EVENT_ID_PATTERN = /^[1-9][0-9]{0,11}$/;
+
+export function parseServicesEventId(params: URLSearchParams): number | null {
+  const raw = params.get('event');
+  return raw !== null && EVENT_ID_PATTERN.test(raw) ? Number(raw) : null;
+}
 
 export function parseServicesFilters(params: URLSearchParams): ServicesFilters {
   const statusRaw = params.get('status') ?? '';
@@ -35,11 +42,15 @@ export function parseServicesFilters(params: URLSearchParams): ServicesFilters {
   };
 }
 
-/** 非法 status/sort 静默归一：返回需要 replace 的补丁；已合法返回 null。 */
+/** 非法 status/sort/event 静默归一：返回需要 replace 的补丁；已合法返回 null。 */
 export function canonicalServicesPatch(params: URLSearchParams): ServicesPatch | null {
   const statusRaw = params.get('status');
   const sortRaw = params.get('sort');
+  const eventRaw = params.get('event');
   const patch: ServicesPatch = {};
+  if (eventRaw !== null && !EVENT_ID_PATTERN.test(eventRaw)) {
+    patch.event = null;
+  }
   if (statusRaw !== null && !(STATUS_VALUES as readonly string[]).includes(statusRaw)) {
     patch.status = null;
   }
@@ -78,6 +89,8 @@ export function queryPatch(value: string): ServicesPatch {
 
 export interface ServicesSearch {
   filters: ServicesFilters;
+  /** 状态页事件定位编号（地址参数 event，严格正整数；非法 / 缺省为 null）。 */
+  eventId: number | null;
   patch: (changes: ServicesPatch, options?: { replace?: boolean }) => void;
   clearFilters: () => void;
 }
@@ -107,7 +120,8 @@ export function useServicesSearch(): ServicesSearch {
   }, [params, patch]);
 
   const filters = useMemo(() => parseServicesFilters(params), [params]);
+  const eventId = useMemo(() => parseServicesEventId(params), [params]);
   const clearFilters = useCallback(() => patch(clearFiltersPatch()), [patch]);
 
-  return { filters, patch, clearFilters };
+  return { filters, eventId, patch, clearFilters };
 }

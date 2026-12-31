@@ -1,4 +1,4 @@
-// 合成源库 → 脱敏夹具：全链 68 表矩阵、扫描、一致性与幂等（不接触真实数据）。
+// 合成源库 → 脱敏夹具：全链 72 表矩阵、扫描、一致性与幂等（不接触真实数据）。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

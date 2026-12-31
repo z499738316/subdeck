@@ -112,6 +112,8 @@ export interface AccessKeyRepository {
   deleteRow(id: unknown): number;
   deleteForAggregate(aggregateId: unknown): number;
   firstEnabledRow(aggregateId: unknown): AccessKeyRow | null;
+  /** 启用密钥中编号最大者（Phase 4 批 2 虚拟客户端模拟确定性选择；只读）。 */
+  maxEnabledRow(aggregateId: unknown): AccessKeyRow | null;
   clearLegacyToken(aggregateId: unknown): void;
   clearMigratedLegacyTokens(): number;
   setMigrated(aggregateId: unknown, migrated: unknown): void;
@@ -336,6 +338,18 @@ function firstEnabledRow(db: PlatformDatabase, aggregateId: unknown): AccessKeyR
   );
 }
 
+function maxEnabledRow(db: PlatformDatabase, aggregateId: unknown): AccessKeyRow | null {
+  return (
+    (db
+      .prepare(
+        `SELECT ${KEY_COLUMNS} FROM aggregate_access_keys
+          WHERE aggregate_id = ? AND enabled = 1
+          ORDER BY id DESC LIMIT 1`,
+      )
+      .get(Number(aggregateId)) as AccessKeyRow) || null
+  );
+}
+
 function clearLegacyToken(db: PlatformDatabase, aggregateId: unknown): void {
   db.prepare(
     'UPDATE aggregates SET access_token = NULL WHERE id = ? AND access_token IS NOT NULL',
@@ -444,6 +458,7 @@ export function createAccessKeyRepository(db: PlatformDatabase): AccessKeyReposi
     deleteRow: (id) => deleteRow(db, id),
     deleteForAggregate: (aggregateId) => deleteForAggregate(db, aggregateId),
     firstEnabledRow: (aggregateId) => firstEnabledRow(db, aggregateId),
+    maxEnabledRow: (aggregateId) => maxEnabledRow(db, aggregateId),
     clearLegacyToken: (aggregateId) => clearLegacyToken(db, aggregateId),
     clearMigratedLegacyTokens: () => clearMigratedLegacyTokens(db),
     setMigrated: (aggregateId, migrated) => setMigrated(db, aggregateId, migrated),

@@ -9,6 +9,7 @@
 import type { PlatformDatabase } from '../../../types/db.js';
 import { listAgents, type CapabilityRow } from './conversations.js';
 import { BUDGET_DEFAULTS, BUDGET_HARD_LIMITS, type BudgetSnapshot } from './constants.js';
+import { parseSpecifiedAgent } from './agent-specify.js';
 
 export interface AgentRow {
   id: number;
@@ -23,7 +24,7 @@ export interface AgentRow {
 
 const GENERIC_AGENT_NAME = '通用助手';
 
-/** 自动匹配关键词（命中即选；顺序即优先级）。诊断类最常见，故置首。 */
+/** 自动匹配关键词（命中即选；顺序即优先级）。诊断类最常见，故置首；知识问答归通用助手（配置师前）。 */
 const AUTO_MATCH_RULES: ReadonlyArray<{ name: string; keywords: readonly string[] }> = [
   {
     name: '值班诊断员',
@@ -43,15 +44,127 @@ const AUTO_MATCH_RULES: ReadonlyArray<{ name: string; keywords: readonly string[
       '异常',
       '坏了',
       '不通',
+      // Phase 4 批 5 新增
+      '故障',
+      '挂了',
+      '崩了',
+      '连不上',
+      '无法访问',
+      '打不开',
+      '错误码',
+      '错误率',
+      '429',
+      '500',
+      '503',
+      '504',
+      '延迟高',
+      '根因',
     ],
   },
   {
     name: '预算管家',
-    keywords: ['费用', '花费', '多少钱', '用量', '预算', '账单', 'token', '消耗'],
+    keywords: [
+      '费用',
+      '花费',
+      '多少钱',
+      '用量',
+      '预算',
+      '账单',
+      'token',
+      '消耗',
+      // Phase 4 批 5 新增（含「花了多少」口径补充）
+      '成本',
+      '超支',
+      '额度',
+      '省钱',
+      '异常消费',
+      '价格',
+      '定价',
+      '降级到',
+      '切到备用',
+      '花了多少',
+    ],
   },
-  { name: '事故复盘员', keywords: ['复盘', '事故', '回顾', '时间线', '经过'] },
-  { name: '安全审计员', keywords: ['审计', '谁改', '谁动', '安全', '合规', '变更记录'] },
-  { name: '配置师', keywords: ['配置', '结构', '成员', '引用', '哪些聚合', '哪些资源', '怎么看'] },
+  {
+    name: '事故复盘员',
+    keywords: [
+      '复盘',
+      '事故',
+      '回顾',
+      '时间线',
+      '经过',
+      // Phase 4 批 5 新增
+      '影响范围',
+      '恢复用时',
+      '事后',
+      '复盘报告',
+      '什么时候恢复',
+      '持续了多久',
+    ],
+  },
+  {
+    name: '安全审计员',
+    keywords: [
+      '审计',
+      '谁改',
+      '谁动',
+      '安全',
+      '合规',
+      '变更记录',
+      // Phase 4 批 5 新增
+      '谁创建',
+      '谁删除',
+      '谁改过',
+      '谁动的',
+      '操作记录',
+      '改过什么',
+      '被谁',
+      '何时被',
+      '登录记录',
+    ],
+  },
+  {
+    // 知识问答 → 通用助手（Phase 4 批 5 新规则，置于配置师之前、诊断 / 预算 / 复盘 / 审计之后）
+    name: '通用助手',
+    keywords: [
+      '文档',
+      '口径',
+      '怎么配置',
+      '如何配置',
+      '怎么设置',
+      '如何设置',
+      '使用说明',
+      '什么是',
+      '是什么意思',
+      '有什么用',
+      '在哪里找',
+      '去哪里看',
+    ],
+  },
+  {
+    name: '配置师',
+    keywords: [
+      '配置',
+      '结构',
+      '成员',
+      '引用',
+      '哪些聚合',
+      '哪些资源',
+      '怎么看',
+      // Phase 4 批 5 新增
+      '版本',
+      '回滚',
+      '差异',
+      '对比',
+      '影响哪些',
+      '引用关系',
+      '依赖',
+      '改了会',
+      '会不会影响',
+      '字段是什么意思',
+      '成员有哪些',
+    ],
+  },
 ];
 
 /** 工具策略解析：非数组或含非字符串项 → 视为非法，按空（无工具）处理，不解释为「全部」。 */
@@ -69,7 +182,10 @@ function loadAgents(db: PlatformDatabase): AgentRow[] {
   return listAgents(db) as unknown as AgentRow[];
 }
 
-/** 角色解析：点名用编号或精确名称；点名不存在返回 error（不静默换角色）。 */
+/**
+ * 角色解析：请求体点名（编号 / 精确名称）→ 自然语言指定（仅当前用户消息正文）→
+ * 关键词自动匹配 → 通用助手 → 首个启用角色；点名不存在 / 已停用均返回 error（不静默换角色）。
+ */
 export function resolveAgent(
   db: PlatformDatabase,
   requested: unknown,
@@ -83,6 +199,18 @@ export function resolveAgent(
       (/^[1-9][0-9]{0,11}$/.test(wanted)
         ? agents.find((item) => item.id === Number(wanted))
         : undefined);
+    return agent ? { agent, reason: 'specified' } : { error: 'agent_missing' };
+  }
+  const allRoles = db
+    .prepare('SELECT id, name, enabled FROM ai_workbench_agents ORDER BY id')
+    .all() as Array<{ id: number; name: string; enabled: number }>;
+  const specified = parseSpecifiedAgent(
+    input,
+    allRoles.map((row) => ({ name: String(row.name ?? ''), enabled: Number(row.enabled) === 1 })),
+  );
+  if (specified.kind === 'role') {
+    if (!specified.enabled) return { error: 'agent_missing' };
+    const agent = agents.find((item) => item.name === specified.name);
     return agent ? { agent, reason: 'specified' } : { error: 'agent_missing' };
   }
   const text = input.toLowerCase();

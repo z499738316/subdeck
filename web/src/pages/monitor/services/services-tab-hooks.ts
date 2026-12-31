@@ -18,7 +18,7 @@ import { useServicesSearch } from './services-url-state';
 import { useInvalidateMonitors, useMonitors } from './use-monitor-data';
 
 export function useServicesQuery(active: boolean) {
-  const { filters, patch, clearFilters } = useServicesSearch();
+  const { filters, eventId, patch, clearFilters } = useServicesSearch();
   const monitorsQuery = useMonitors(active);
   const invalidateMonitors = useInvalidateMonitors();
   const monitors = monitorsQuery.monitors;
@@ -32,6 +32,7 @@ export function useServicesQuery(active: boolean) {
   const now = Date.now();
   return {
     filters,
+    eventId,
     patch,
     clearFilters,
     monitorsQuery,
@@ -45,13 +46,17 @@ export function useServicesQuery(active: boolean) {
   };
 }
 
-export function useServicesDialogs() {
+export function useServicesDialogs(locateEventId: number | null = null) {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<MonitorItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MonitorItem | null>(null);
   const [statusOpen, setStatusOpen] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // U3：地址带合法 event 进入（含前进 / 后退改参数）→ 打开既有「事件与维护」弹窗并定位。
+  useEffect(() => {
+    if (locateEventId !== null) setEventsOpen(true);
+  }, [locateEventId]);
   const createButtonRef = useRef<HTMLButtonElement>(null);
   // 历史对话框挂在展开详情内，必须与其它对话框一起屏蔽 Esc 收起详情，
   // 否则同一 Esc 会先收起详情，再让对话框的焦点归还目标被卸载。

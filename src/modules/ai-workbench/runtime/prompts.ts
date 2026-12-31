@@ -11,6 +11,7 @@ import { hasSensitiveResidue, sanitizeValue } from '../../../shared/version-reda
 import {
   RESERVED_ENVELOPE_KEYS,
   SYSTEM_HISTORY_NOTE,
+  SYSTEM_KNOWLEDGE_CITATION_NOTE,
   SYSTEM_OUTPUT_CONVENTION,
   SYSTEM_PROPOSAL_BRIDGE,
   TOOL_RESULT_LEAF_MIN_CHARS,
@@ -22,6 +23,7 @@ import {
   safetyText,
   type ToolRiskMix,
 } from './constants.js';
+import { SYSTEM_EXTERNAL_MCP_NOTE } from '../../../shared/external-mcp/constants.js';
 
 export interface UpstreamMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
@@ -38,12 +40,22 @@ export interface UpstreamMessage {
  */
 export function buildSystemPrompt(
   agentPrompt: string,
-  options: { hasHistory?: boolean; toolRiskMix?: ToolRiskMix } = { hasHistory: false },
+  options: {
+    hasHistory?: boolean;
+    toolRiskMix?: ToolRiskMix;
+    hasKnowledgeTool?: boolean;
+    hasExternalTools?: boolean;
+  } = {
+    hasHistory: false,
+  },
 ): string {
   const mix: ToolRiskMix = options.toolRiskMix ?? { read: 0, write: 0 };
   const { preamble, epilogue } = safetyText(mix);
   const parts = [preamble, agentPrompt];
   if (safetyBranchOf(mix) === 'with-proposals') parts.push(SYSTEM_PROPOSAL_BRIDGE);
+  if (options.hasKnowledgeTool === true) parts.push(SYSTEM_KNOWLEDGE_CITATION_NOTE);
+  // 仅当可见工具集合含 ≥1 个外部 MCP 工具时注入固定不可信提示（内置-only system 逐字节不变）。
+  if (options.hasExternalTools === true) parts.push(SYSTEM_EXTERNAL_MCP_NOTE);
   parts.push(SYSTEM_OUTPUT_CONVENTION);
   if (options.hasHistory) parts.push(SYSTEM_HISTORY_NOTE);
   parts.push(epilogue);
@@ -118,6 +130,10 @@ export interface ToolResultEnvelopeInput {
   result: unknown;
   /** 分隔符（默认每次随机；测试可注入固定值做对抗用例）。 */
   delimiter?: string;
+  /** 显式来源（外部 MCP 调用传 'external-mcp'；内置不传，按常量表/默认值）。 */
+  source?: string;
+  /** 外部结果已按 20,000 字符预截断时置 true，与按字段截断结果合并为 truncated。 */
+  preTruncated?: boolean;
 }
 
 /**
@@ -132,13 +148,15 @@ export function breakDelimiter(text: string, delimiter: string): string {
 export function buildToolResultEnvelope(
   input: ToolResultEnvelopeInput,
 ): { envelope: Record<string, unknown>; content: string } | undefined {
-  const source = TOOL_SOURCE_BY_NAME[input.tool] ?? 'internal-data';
+  const source = input.source ?? TOOL_SOURCE_BY_NAME[input.tool] ?? 'internal-data';
   // 投影后剔除保留键（T6-02-4）。
   const stripped = stripReservedKeys(input.result);
   const clean = sanitizeValue(stripped);
   const serialized = JSON.stringify(clean);
   if (envelopeBlocked(serialized)) return undefined;
-  const { value, truncated } = truncateByField(clean);
+  const byField = truncateByField(clean);
+  const value = byField.value;
+  const truncated = byField.truncated || input.preTruncated === true;
   const finalSerialized = JSON.stringify(value);
   if (envelopeBlocked(finalSerialized)) return undefined;
   const delimiter = input.delimiter ?? randomBytes(12).toString('hex');

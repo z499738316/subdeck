@@ -42,6 +42,16 @@ export interface RuntimeContext {
   now: () => number;
   /** 审计写入失败等不得无声的告警通道（不含正文）。 */
   warn: (message: string, fields?: Record<string, unknown>) => void;
+  /** 外部 MCP 独立解析器（Phase 4 批 7，Q-11）：仅 planStart 会话运行合入外部只读工具。 */
+  resolveExternalTools?: (input: {
+    agentId: number;
+    agentEnabled: boolean;
+    existingNames: ReadonlySet<string>;
+  }) => {
+    allowedTools: string[];
+    toolDefinitions: Array<Record<string, unknown>>;
+    readCount: number;
+  };
 }
 
 /** 原因类别（事件 / 审计用，固定枚举；用户可见文案由 ERROR_MESSAGES 映射）。 */
@@ -149,6 +159,7 @@ export type StartRunError =
   | 'agent_missing'
   | 'rate_limited'
   | 'run_concurrency_exceeded'
+  | 'agent_budget_exceeded'
   | 'session_active'
   | 'conflict';
 
@@ -161,7 +172,14 @@ export interface StartRunInput {
 }
 
 export type StartRunResult =
-  { run: RunRow } | { error: StartRunError; current?: number; limit?: number; detail?: string };
+  | { run: RunRow }
+  | {
+      error: StartRunError;
+      current?: number;
+      limit?: number;
+      detail?: string;
+      budget?: { period: 'day' | 'month'; limit: number; used: number; resetAt: string };
+    };
 
 /** 收尾单入口（条件更新 → 终态事件 → 消息 → 审计 → 关流 → 释放 → 取消在途）。 */
 export type Finalize = (run: RunRow, live: LiveRun | null, outcome: Outcome) => boolean;

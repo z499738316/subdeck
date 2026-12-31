@@ -4,6 +4,7 @@
  */
 import * as React from 'react';
 import { InlineError } from '@/components/common/inline-error';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { AiWorkbenchRunView } from '@/lib/contracts/generated';
@@ -15,6 +16,12 @@ import {
 import type { ToolRow } from './use-run-stream';
 import { formatTime } from './timeline-messages';
 import type { ToolRow as ReducerToolRow } from './use-timeline-reducer';
+import {
+  externalRowSummary,
+  externalRowSummaryTone,
+  isExternalToolRow,
+} from './external-tool-row-model';
+import { EXTERNAL_SOURCE_LABEL } from '@/lib/ai-workbench-external-labels';
 
 export type AnyToolRow = ToolRow | ReducerToolRow;
 
@@ -58,10 +65,15 @@ export function ToolCallList({
   );
 }
 
-function ToolCallRowView({ row }: { row: AnyToolRow }): React.ReactElement {
+interface ToolRowViewProps {
+  row: AnyToolRow;
+  external: boolean;
+}
+
+function ToolRowIdentity({ row, external }: ToolRowViewProps): React.ReactElement {
   const stateText = row.ok === null ? '进行中' : row.ok ? '成功' : '失败';
   return (
-    <li className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-meta md:grid-cols-[auto_auto_auto_1fr_auto_auto] md:items-baseline">
+    <>
       <time className="font-mono text-dim">
         {formatTime('at' in row && typeof row.at === 'number' ? (row.at as number) : 0)}
       </time>
@@ -76,13 +88,72 @@ function ToolCallRowView({ row }: { row: AnyToolRow }): React.ReactElement {
       >
         ● {stateText}
       </span>
-      <code className="font-mono text-text">{row.tool}</code>
+      <span className="flex min-w-0 flex-wrap items-center gap-1">
+        {external ? (
+          <Badge tone="info" data-testid="tool-call-external-badge">
+            {EXTERNAL_SOURCE_LABEL}
+          </Badge>
+        ) : null}
+        <code
+          className={external ? 'min-w-0 break-all font-mono text-text' : 'font-mono text-text'}
+          title={external ? row.tool : undefined}
+        >
+          {row.tool}
+        </code>
+      </span>
+    </>
+  );
+}
+
+function ToolRowSummary({ row, external }: ToolRowViewProps): React.ReactElement {
+  if (external) {
+    const shape = 'shape' in row ? (row.shape ?? null) : null;
+    const text = externalRowSummary({
+      tool: row.tool,
+      source: row.source ?? null,
+      failure: row.failure,
+      resultSummary: row.resultSummary,
+      shape,
+    });
+    const tone = externalRowSummaryTone({ failure: row.failure });
+    return (
+      <>
+        <span className="truncate text-muted" />
+        <span
+          className={tone === 'danger' ? 'truncate text-danger' : 'truncate text-muted'}
+          title={text}
+          data-testid="tool-call-result"
+        >
+          {text}
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
       <span className="truncate text-muted" title={row.argSummary}>
         {row.argSummary}
       </span>
-      <span className="truncate text-muted" title={row.resultSummary}>
+      <span
+        className="truncate text-muted"
+        title={row.resultSummary}
+        data-testid="tool-call-result"
+      >
         {row.resultSummary}
       </span>
+    </>
+  );
+}
+
+function ToolCallRowView({ row }: { row: AnyToolRow }): React.ReactElement {
+  const external = isExternalToolRow({
+    tool: row.tool,
+    source: 'source' in row ? (row.source ?? null) : null,
+  });
+  return (
+    <li className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-meta md:grid-cols-[auto_auto_auto_1fr_auto_auto] md:items-baseline">
+      <ToolRowIdentity row={row} external={external} />
+      <ToolRowSummary row={row} external={external} />
       <span className="text-dim">{row.durationMs > 0 ? `${row.durationMs}ms` : ''}</span>
     </li>
   );
@@ -303,7 +374,7 @@ export function RunDetailDialog({
   if (run === null) return <Dialog open={false} onOpenChange={onOpenChange} />;
   const rows: Array<[string, string]> = [
     ['编号', `#${run.id}`],
-    ['角色', run.agent.name === '' ? '未分配' : run.agent.name],
+    ['角色', run.agent.name.trim() === '' ? '已删除角色' : run.agent.name],
     ['模型', run.model === '' ? '未配置' : run.model],
     ['状态', run.statusLabel],
     [

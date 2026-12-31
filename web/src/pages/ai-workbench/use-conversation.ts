@@ -3,9 +3,20 @@
  * （01 AC-10-4：一处失败不拖住另两处）；查询键统一挂在 ai-workbench 名下。
  */
 import * as React from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from '@tanstack/react-query';
 import { aiWorkbenchApi } from '@/lib/api/ai-workbench';
-import type { AiWorkbenchMessageView, AiWorkbenchRunView } from '@/lib/contracts/generated';
+import { ApiError } from '@/lib/errors';
+import type {
+  AiWorkbenchConversationListResponse,
+  AiWorkbenchMessageView,
+  AiWorkbenchRunView,
+} from '@/lib/contracts/generated';
 
 export const WORKBENCH_KEY_ROOT = 'ai-workbench';
 
@@ -15,6 +26,8 @@ export interface ConversationBundle {
   messages: AiWorkbenchMessageView[];
   conversation: { id: number; title: string } | null;
   messagesFailed: boolean;
+  /** 会话详情（消息）读取中：导出按钮禁用原因「对话还没有消息」优先于可用态。 */
+  messagesLoading: boolean;
   runs: AiWorkbenchRunView[];
   runsFailed: boolean;
   proposals: Array<{
@@ -38,7 +51,14 @@ export interface ConversationBundle {
     payload: Record<string, unknown> | null;
     diff: Record<string, unknown> | null;
     decidedBy: string | null;
+    origin?: Array<{ tool: string; seq: number; objectTypes?: string[] }>;
     updatedAt: number;
+    execResult: {
+      ok?: boolean;
+      warnings?: string[];
+      message?: string | null;
+      failureKind?: string | null;
+    } | null;
   }>;
   proposalsFailed: boolean;
   isLoading: boolean;
@@ -70,7 +90,9 @@ function toProposalRow(
     payload: row.payload ?? null,
     diff: row.diff ?? null,
     decidedBy: row.decidedBy ?? null,
+    origin: row.origin ?? [],
     updatedAt: row.updatedAt ?? 0,
+    execResult: row.execResult ?? null,
   };
 }
 
@@ -109,6 +131,7 @@ export function useConversationData(conversationId: number | null): Conversation
     conversation: conversation === null ? null : { id: conversation.id, title: conversation.title },
     messages: detailQuery.data?.data.messages ?? [],
     messagesFailed: detailQuery.isError,
+    messagesLoading: detailQuery.isLoading,
     runs: [...(runsQuery.data?.data ?? [])].sort((a, b) => a.createdAt - b.createdAt),
     runsFailed: runsQuery.isError,
     proposals: (proposalsQuery.data?.data ?? []).map((row) => toProposalRow(row)),
@@ -118,11 +141,89 @@ export function useConversationData(conversationId: number | null): Conversation
   };
 }
 
-/** 历史抽屉的会话列表（打开时取，游标分页 20 条）。 */
-export function useConversationHistoryPage(cursor: number | null) {
-  return useQuery({
-    queryKey: [WORKBENCH_KEY_ROOT, 'history', cursor],
-    queryFn: () => aiWorkbenchApi.conversationList({ limit: 20, cursor: cursor ?? undefined }),
+/** 历史列表每页条数。 */
+const HISTORY_PAGE_SIZE = 20;
+
+export type HistoryPage = AiWorkbenchConversationListResponse;
+export type HistoryInfiniteData = InfiniteData<HistoryPage, number | null>;
+
+export function historyQueryKey(q: string): readonly ['ai-workbench', 'history', string] {
+  return [WORKBENCH_KEY_ROOT, 'history', q] as const;
+}
+
+/** 历史搜索错误文案分流（02-ui §4.4 / §13 #7）。 */
+export function historyErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 422) return error.message || '历史对话读取失败';
+    if (error.status === 429) return '搜索太频繁，稍后再试';
+  }
+  return '历史对话读取失败';
+}
+
+/** 关闭抽屉时只保留第一页（重开只重取第一页，避免逐页重取触发限流）。 */
+function trimHistoryPagesToFirst(queryClient: QueryClient, q: string): boolean {
+  const key = historyQueryKey(q);
+  const existing = queryClient.getQueryData<HistoryInfiniteData>(key);
+  if (existing === undefined) return false;
+  if (existing.pages.length > 1) {
+    queryClient.setQueryData<HistoryInfiniteData>(key, {
+      pages: existing.pages.slice(0, 1),
+      pageParams: existing.pageParams.slice(0, 1),
+    });
+  }
+  return true;
+}
+
+/**
+ * 历史抽屉会话列表（Phase 4 批 5，02-ui §3.2 / §4.4）：
+ * 关键词 q 变化即新查询键（游标重置、从第一页重取）；「加载更早」追加下一页；
+ * 关闭抽屉保留关键词、清空已加载更早页，重开只重取第一页。
+ */
+export function useConversationHistory(q: string, open: boolean) {
+  const queryClient = useQueryClient();
+  const query = useInfiniteQuery({
+    queryKey: historyQueryKey(q),
+    queryFn: ({ pageParam }) => {
+      const params: { limit: number; q?: string; cursor?: number } = { limit: HISTORY_PAGE_SIZE };
+      if (q !== '') params.q = q;
+      if (pageParam !== null) params.cursor = pageParam;
+      return aiWorkbenchApi.conversationList(params);
+    },
+    initialPageParam: null as number | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
     retry: false,
+    // 显示缓存只用于首屏；重取一律由关键词变化 / 重开 / 删除失效显式触发（避免多页重复请求）。
+    staleTime: Infinity,
   });
+  const wasOpenRef = React.useRef(open);
+  const previousQRef = React.useRef(q);
+  React.useEffect(() => {
+    if (previousQRef.current === q) return;
+    previousQRef.current = q;
+    if (queryClient.getQueryData<HistoryInfiniteData>(historyQueryKey(q)) === undefined) return;
+    trimHistoryPagesToFirst(queryClient, q);
+    void queryClient.invalidateQueries({ queryKey: historyQueryKey(q), exact: true });
+  }, [q, queryClient]);
+  React.useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open) {
+      if (wasOpen) trimHistoryPagesToFirst(queryClient, q);
+      return;
+    }
+    if (wasOpen) return;
+    if (queryClient.getQueryData<HistoryInfiniteData>(historyQueryKey(q)) === undefined) return;
+    trimHistoryPagesToFirst(queryClient, q);
+    void queryClient.invalidateQueries({ queryKey: historyQueryKey(q), exact: true });
+  }, [open, q, queryClient]);
+  return query;
+}
+
+/** 删除对话后使历史列表失效（搜索态与全量态同步；02-ui §3.2 / 01 F-2）。 */
+export function useInvalidateConversationHistory(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return React.useCallback(
+    () => queryClient.invalidateQueries({ queryKey: [WORKBENCH_KEY_ROOT, 'history'] }),
+    [queryClient],
+  );
 }

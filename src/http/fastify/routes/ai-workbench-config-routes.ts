@@ -12,8 +12,10 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { normalizePublicBaseUrl } from '../../../infra/public-url.js';
+import { resolveClientIp } from '../../../infra/client-ip.js';
 import { settingsUpdateAudit } from '../../../modules/audit-detail/core/settings-only.js';
-import { adminUsername, sendData, writeAudit } from './b3b-helpers.js';
+import { adminUsername, sendCreated, sendData, sendNoContent, writeAudit } from './b3b-helpers.js';
+import { createApiError } from '../errors.js';
 import { registerContractRoutes } from './b4-route-utils.js';
 import {
   AI_WORKBENCH_CONFIG_REASONS,
@@ -45,9 +47,31 @@ interface AiTestServiceLike {
   testConnection(): Promise<unknown>;
 }
 
+interface RolePortLike {
+  listRoles(): unknown[];
+  createRole(input: unknown, actor: RoleActor): RoleResultLike;
+  updateRole(id: number, input: unknown, actor: RoleActor): RoleResultLike;
+  deleteRole(id: number, actor: RoleActor): RoleResultLike;
+}
+
+interface RoleActor {
+  username: string;
+  ip?: string;
+  requestId?: string;
+}
+
+interface RoleResultLike {
+  ok: boolean;
+  role?: unknown;
+  fieldErrors?: Array<{ path: string; message: string }>;
+  status?: number;
+  code?: string;
+  message?: string;
+}
+
 interface RouteContext {
   services?: {
-    aiWorkbench?: { listRoles(): Array<{ name: string }> };
+    aiWorkbench?: RolePortLike;
     settingsService?: SettingsServiceLike;
     aiTestService?: AiTestServiceLike;
   };
@@ -58,6 +82,7 @@ interface RouteContext {
 /** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
 interface RouteRequest {
   body?: Record<string, unknown>;
+  params?: Record<string, string>;
   id?: unknown;
   raw: {
     url?: string;
@@ -99,6 +124,8 @@ interface RouteApp {
 /** 保存限流（独立于连通测试：每 subject 每分钟 10 次）与测试限流（继承旧口径 5 次/IP/分钟）。 */
 const RATE_SAVE = { max: 10, windowMs: 60_000, key: 'subject' as const };
 const RATE_TEST = { max: 5, windowMs: 60_000, key: 'ip' as const };
+/** 角色管理写操作限流（Phase 4 批 5，01 §4.2-a）：每 subject 每分钟 30 次。 */
+const RATE_ROLE_WRITE = { max: 30, windowMs: 60_000, key: 'subject' as const };
 
 /** 读取投影：只回四字段，零明文零密钥（T23-02）。 */
 function configViewOf(service: SettingsServiceLike) {
@@ -225,11 +252,68 @@ async function handleConfigTest(context: RouteContext, request: RouteRequest, re
   return sendData(reply, await test.testConnection());
 }
 
+async function roleActorOf(context: RouteContext, request: RouteRequest): Promise<RoleActor> {
+  return {
+    username: String((await adminUsername(context)) ?? ''),
+    ip: resolveClientIp(request.raw),
+    requestId: String(request.id ?? ''),
+  };
+}
+
+function roleErrorOf(result: RoleResultLike) {
+  return createApiError(
+    Number(result.status) || 500,
+    String(result.code || 'internal_error'),
+    result.message,
+    result.fieldErrors ? { fieldErrors: result.fieldErrors } : undefined,
+  );
+}
+
+function roleIdOf(request: RouteRequest): number {
+  const id = Number(request.params?.id);
+  if (!Number.isInteger(id) || id < 1 || String(id) !== request.params?.id) {
+    throw createApiError(422, 'validation_failed', '格式不正确', {
+      fieldErrors: [{ path: 'params.id', message: '格式不正确' }],
+    });
+  }
+  return id;
+}
+
 async function handleRoleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   void request;
   const workbench = context.services?.aiWorkbench;
   if (!workbench) throw new HttpError(503, 'AI 工作台服务暂不可用', { code: 'unavailable' });
   return sendData(reply, { roles: workbench.listRoles() });
+}
+
+async function handleRoleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const workbench = context.services?.aiWorkbench;
+  if (!workbench) throw new HttpError(503, 'AI 工作台服务暂不可用', { code: 'unavailable' });
+  const actor = await roleActorOf(context, request);
+  const result = workbench.createRole(request.body ?? {}, actor);
+  if (!result.ok) throw roleErrorOf(result);
+  const role = result.role as { id: number };
+  return sendCreated(reply, request, `/api/v1/ai-workbench/roles/${role.id}`, result.role);
+}
+
+async function handleRoleUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const workbench = context.services?.aiWorkbench;
+  if (!workbench) throw new HttpError(503, 'AI 工作台服务暂不可用', { code: 'unavailable' });
+  const id = roleIdOf(request);
+  const actor = await roleActorOf(context, request);
+  const result = workbench.updateRole(id, request.body ?? {}, actor);
+  if (!result.ok) throw roleErrorOf(result);
+  return sendData(reply, result.role);
+}
+
+async function handleRoleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const workbench = context.services?.aiWorkbench;
+  if (!workbench) throw new HttpError(503, 'AI 工作台服务暂不可用', { code: 'unavailable' });
+  const id = roleIdOf(request);
+  const actor = await roleActorOf(context, request);
+  const result = workbench.deleteRole(id, actor);
+  if (!result.ok) throw roleErrorOf(result);
+  return sendNoContent(reply);
 }
 
 const OPERATIONS: Record<string, OperationLike> = {
@@ -248,6 +332,30 @@ const OPERATIONS: Record<string, OperationLike> = {
   aiWorkbenchRoleList: {
     handler: handleRoleList,
     config: { ai: false, aiReason: AI_WORKBENCH_CONFIG_REASONS.roles },
+  },
+  aiWorkbenchRoleCreate: {
+    handler: handleRoleCreate,
+    config: {
+      ai: false,
+      aiReason: AI_WORKBENCH_CONFIG_REASONS.rolesWrite,
+      rateLimit: RATE_ROLE_WRITE,
+    },
+  },
+  aiWorkbenchRoleUpdate: {
+    handler: handleRoleUpdate,
+    config: {
+      ai: false,
+      aiReason: AI_WORKBENCH_CONFIG_REASONS.rolesWrite,
+      rateLimit: RATE_ROLE_WRITE,
+    },
+  },
+  aiWorkbenchRoleDelete: {
+    handler: handleRoleDelete,
+    config: {
+      ai: false,
+      aiReason: AI_WORKBENCH_CONFIG_REASONS.rolesWrite,
+      rateLimit: RATE_ROLE_WRITE,
+    },
   },
 };
 

@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-18
+updated: 2026-12-30
 canonical_for: ["schema-3.0"]
 supersedes: []
 ---
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`022` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/archive/migrations/3.0-upgrade.md`（迁移 CLI 已随大版本清理移除，仅存档）。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`023` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/archive/migrations/3.0-upgrade.md`（迁移 CLI 已随大版本清理移除，仅存档）。
 
 ## 1. 约定
 
@@ -25,6 +25,8 @@ supersedes: []
 | 表 | 领域 | 2.10.2 迁移 | 说明 |
 | --- | --- | --- | --- |
 | `access_logs` | derived | reset | 访问日志（重置） |
+| `aggregate_access_keys` | asset | copy | 聚合公开访问密钥（多密钥密文 + 掩码 + HMAC 摘要，不存明文；4.6.0 密钥回填后旧 `access_token` 清空；003 新增） |
+| `aggregate_expiry_notice_state` | config | copy | 聚合到期提醒去重状态（4.5.0 新增，002 迁移） |
 | `aggregate_tvbox_cache` | derived | reset | 聚合 TVBox 缓存（重置） |
 | `aggregate_versions` | asset | copy | 聚合版本历史 |
 | `aggregates` | asset | copy | 聚合资产（公开链接只属于聚合） |
@@ -41,6 +43,7 @@ supersedes: []
 | `ai_workbench_triggers` | runtime | — | AI 工作台触发器（定时 / 事件两类，名称唯一；批 2 起接调度执行，`webhook_token` 列恒空；019 新增，重置） |
 | `ai_trigger_delivery_records` | runtime | — | 触发器通知投递记录（运行 / 触发器 / 渠道 / 结果 / 尝试次数 / 错误类别；不含标题正文与提示词；020 新增，运行行删除级联清除） |
 | `ai_workbench_outputs` | runtime | — | AI 工作台产出（看板组件 / 报表订阅 / 事故复盘，标题全库唯一；只存定义、投递渠道编号与引擎生成的 `content`（≤128 KiB，报表全文/复盘取证草稿），不含凭据；可创建/修改/删除/启停，启用后受总开关控制由执行引擎生成与投递，批 3 前端展示；022 新增，重置） |
+| `ai_workbench_external_mcp_grants` | runtime | — | AI 工作台外部 MCP 工具按角色授权（`agent_id` 级联删除、`server_id` 弱引用无外键、`tool_name` + 双指纹，不存地址/header/凭据；023 新增，重置） |
 | `ai_usage_counters` | config | copy | AI 用量计数 |
 | `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据；含订阅待清理键与插件宿主订阅本地元数据键（哈希键，不含名称明文/内容） |
 | `audit_logs` | history | copy | 审计历史（默认复制） |
@@ -49,12 +52,14 @@ supersedes: []
 | `book_source_checks` | derived | reset | 书源体检（重置） |
 | `holiday_cache` | derived | reset | 节假日缓存（重置） |
 | `holiday_fetch_state` | derived | reset | 节假日抓取状态（重置） |
+| `host_alert_state` | config | copy | 主机资源阈值告警冷却/去重状态（4.5.0 新增，002 迁移） |
 | `host_install_links` | derived | reset | 一次性安装短链（重置） |
 | `host_plugin_configs` | asset | — | L2 插件加密配置（整份配置 AES-256-GCM 密文，011 新增） |
 | `host_plugin_versions` | asset | — | L2 插件版本记录（011 新增） |
 | `host_plugins` | asset | — | L2 受控插件元数据与运行意图（011 新增） |
 | `host_samples` | derived | reset | 主机采样（重置） |
 | `hosts` | asset | copy | 主机资产（token 密文） |
+| `mcp_aggregate_expiry_notice_state` | config | copy | MCP 聚合到期提醒去重状态（4.5.0 新增，002 迁移） |
 | `mcp_aggregation_servers` | asset | copy | MCP 聚合成员（密文配置） |
 | `mcp_aggregation_tools` | asset | copy | MCP 聚合工具开关 |
 | `mcp_aggregation_versions` | asset | copy | MCP 聚合版本历史（009 新增） |
@@ -74,6 +79,8 @@ supersedes: []
 | `resource_change_notify_state` | config | copy | 资源变更摘要冷却状态（4.10.0 新增） |
 | `resource_versions` | asset | copy | 资源版本历史（密文 payload） |
 | `resources` | asset | copy | 资源资产 |
+| `schema_migrations` | metadata | metadata | 迁移版本记录（runner 创建，version/name/checksum/applied_at） |
+| `service_cert_notice_state` | config | copy | 服务证书到期提醒档位去重状态（4.5.0 新增，002 迁移） |
 | `service_heartbeats` | derived | reset | 服务心跳（重置） |
 | `service_monitors` | asset | copy | 服务监控资产（目标密文） |
 | `settings` | metadata | settings | 键值设置；密文只在登记键 |
@@ -442,6 +449,35 @@ supersedes: []
 外键：无（`delivery.channelIds` 与 `definition.sourceEventId` 只在 JSON 内按编号存在；创建 / 修改 / 启用与生成前复核校验存在性；只读详情派生 `channelNames` 与 `sourceEventLabel`，悬空显示「编号 N 渠道」/「关联事件不存在」，不返回事件正文）。
 注：三类 definition 的封闭形状与指标键枚举见 `docs/ai-workbench-mcp.md`；删除类提案需二次确认，执行前保存脱敏快照（不含 `content`）；审计动作为 `ai.output.created` / `updated` / `deleted` / `enabled` / `disabled` / `generated` / `generate_failed` / `delivered` / `deliver_failed` / `bootstrap_disabled`。
 
+### ai_workbench_external_mcp_grants
+
+> 领域：runtime；2.10.2 迁移：—（023 新增，重置）
+> AI 工作台外部 MCP 工具按角色授权（Phase 4 批 7）：由设置页「AI 工作台 → 外部 MCP 工具」
+> 经 `GET /api/v1/ai-workbench/external-tools` 与 `PUT /api/v1/ai-workbench/external-tools/grants`
+> 全量替换写入（上限 100/角色），运行时独立解析器按行复核授权。
+> 隐私口径：**不存服务器地址、header、配置密文、凭据、工具入参或结果**，只存工具名与两枚
+> 指纹；不建 `server_id` 外键（弱引用，服务器删除不级联，服务层读取过滤并清理孤儿行）。
+> 指纹：`tool_fingerprint` = 规范 JSON `{name, callName: originalName||name, inputSchema,
+> annotations:{readOnlyHint,destructiveHint}}` 的 SHA-256（64 hex）；`state_fingerprint` =
+> `{server:{transport, config_cipher_hash(sha256), enabled, updated_at}, pref:{enabled,
+> updated_at}}` 的 SHA-256。服务器配置轮换/停用或工具偏好变更都会改变状态指纹，运行时实时
+> 复核不匹配即拒绝并同次删除授权行；工具变更（名称/hash/只读声明）同理。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | INTEGER | 否 | — | PK |
+| agent_id | INTEGER | 是 | — | FK → ai_workbench_agents(id) ON DELETE CASCADE |
+| server_id | INTEGER | 是 | — | 弱引用 mcp_servers(id)（无外键）；CHECK (server_id > 0) |
+| tool_name | TEXT | 是 | — | 外部 MCP 服务器工具原名；1–200 字 CHECK |
+| tool_fingerprint | TEXT | 是 | '' | 工具指纹（服务层写 SHA-256 64 hex；CHECK length ≤ 64，DDL 宽松兼容迁移器探针） |
+| state_fingerprint | TEXT | 是 | '' | 服务器/偏好状态指纹（服务层写 64 hex；CHECK length ≤ 64） |
+| created_by | TEXT | 是 | '' | 创建者（管理员用户名/系统；CHECK length ≤ 128） |
+| created_at | INTEGER | 是 | — | epoch 毫秒；无 DEFAULT 由服务层写入；CHECK (created_at >= 0) |
+
+索引：`uq_ai_workbench_external_mcp_grants` (agent_id, server_id, tool_name)（唯一）、`idx_ai_workbench_external_mcp_grants_server` (server_id, tool_name)
+外键：`agent_id` → `ai_workbench_agents`(id) ON DELETE CASCADE；`server_id` 无外键（弱引用；服务器/授权生命周期解耦，回滚不连带删除 MCP 服务器）。
+注：授权行不保存任何服务器配置或凭据；运行时调用经 MCP 窄端口（`src/modules/b5b/mcp/external-port.ts`）复核双指纹、只读声明（`annotations` 对象 ∧ `readOnlyHint===true` ∧ `destructiveHint!==true`）与缓存 schema 后才发起调用；审计动作为 `ai.external_mcp.grant_updated` / `called` / `denied` / `rate_limited`。
+
 ### ai_workbench_messages
 
 > 领域：runtime；2.10.2 迁移：—（017 新增，重置）
@@ -453,7 +489,7 @@ supersedes: []
 | run_id | INTEGER | 否 | — | FK → ai_workbench_runs(id) ON DELETE SET NULL |
 | role | TEXT | 是 | 'user' | CHECK (user/assistant/clarification/system_note) |
 | content | TEXT | 是 | — | — |
-| meta | TEXT | 否 | — | 澄清候选 / 诊断结构 / 中断原因 JSON |
+| meta | TEXT | 否 | — | 澄清候选 / 诊断结构 / 中断原因 / 用户反馈（feedback）JSON |
 | parent_id | INTEGER | 否 | — | — |
 | interrupted | INTEGER | 是 | 0 | CHECK (0/1) |
 | created_at | INTEGER | 是 | 0 | — |
@@ -1795,7 +1831,7 @@ supersedes: []
 
 ### 启动幂等清理清单（不新增 SQL 迁移，计数保持迁移清单最新号）
 
-- Phase 3 批 2 采用零迁移等价方案：内置角色「值班诊断员」「事故复盘员」的 7 个新取证工具策略与提示词约束由启动期 `syncForensicsBuiltinRoles` 幂等同步（只匹配已知旧值，不覆盖管理员自定义，不触碰 enabled / model_override / budget_policy；回滚旧镜像忽略未知工具名）；产出存量一次性处置标记 `ai_output_bootstrap_disabled_done` 写 settings，无表结构变更；迁移清单与表数保持 001–022 / 71 表。
+- Phase 3 批 2 采用零迁移等价方案：内置角色「值班诊断员」「事故复盘员」的 7 个新取证工具策略与提示词约束由启动期 `syncForensicsBuiltinRoles` 幂等同步（只匹配已知旧值，不覆盖管理员自定义，不触碰 enabled / model_override / budget_policy；回滚旧镜像忽略未知工具名）；产出存量一次性处置标记 `ai_output_bootstrap_disabled_done` 写 settings，无表结构变更；迁移清单与表数当时保持 001–022 / 71 表（Phase 4 批 7 迁移 023 后为 001–023 / 72 表）。
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1805,7 +1841,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–022）
+### 迁移清单（001–023）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1831,3 +1867,4 @@ supersedes: []
 | 020 | `ai_trigger_delivery_records`（`020_ai_trigger_delivery_records.sql`） | 触发器通知投递记录：新表 `ai_trigger_delivery_records`（`run_id` FK `ai_workbench_runs` ON DELETE CASCADE、`trigger_id`/`channel_id` NOT NULL、status CHECK（success/failed/skipped）、attempts CHECK 1–3、`error_kind` 固定短语；run 与 trigger 两索引）；隐私口径：不保存通知标题/正文/诊断摘要/提示词，只存错误类别固定短语；保留期独立于既有 `notification_deliveries` 200 行窗口（本批不自动裁剪）；回滚口径：成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像，手工 drop 仅限演练并按表/索引名字面量 |
 | 021 | `ai_trigger_digest_preset`（`021_ai_trigger_digest_preset.sql`） | 值班总结预设标记（Phase 2 批 3）：`ai_workbench_triggers` ADD COLUMN `preset_key`（可空默认 NULL；CHECK 限长 1–32；升级后全部行 NULL，不预置值班总结）与部分唯一索引 `uq_ai_workbench_triggers_preset`（`ON ai_workbench_triggers(preset_key) WHERE preset_key IS NOT NULL`——同周期至多一行，数据库最终仲裁）；只加列不改既有列；回滚口径：成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像（本批有加列），手工回退仅限演练并按列 / 索引名字面量 |
 | 022 | `ai_workbench_outputs`（`022_ai_workbench_outputs.sql`） | AI 工作台产出数据模型（Phase 3 批 1）：新表 `ai_workbench_outputs`（12 列：type CHECK 三值、title UNIQUE 1–64 字、definition/delivery 长度 CHECK、schedule/content/last_generated_at 可空、enabled CHECK 0/1 DEFAULT 1，时间戳非负 CHECK）与索引 `idx_ai_workbench_outputs_type(type, enabled)`；隐私口径：只存标题/类型/定义（含复盘正文）/计划与投递渠道编号，不含凭据、渠道地址或密钥；只增不改，无外键；回滚口径为建表类：生产按成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像（「仅退镜像技术上安全」如实登记，由 4.38.0 发版单裁决），手工回退仅限演练并按表/索引名字面量（先删索引再删表，删 022 记录后重放） |
+| 023 | `ai_workbench_external_mcp_grants`（`023_ai_workbench_external_mcp_grants.sql`） | AI 工作台外部 MCP 工具授权（Phase 4 批 7）：新表 `ai_workbench_external_mcp_grants`（8 列：`agent_id` FK→`ai_workbench_agents`(id) ON DELETE CASCADE；`server_id` 正整数弱引用 `mcp_servers` 无外键；`tool_name` 1–200、`tool_fingerprint`/`state_fingerprint` 双指纹（≤64 CHECK）；`uq(agent_id, server_id, tool_name)` 与 `idx(server_id, tool_name)`）；只增不改、不动既有表；隐私口径：不存地址/header/配置密文/凭据/入参/结果，备份随库敏感管理；回滚口径为建表类：生产按成对恢复发布前备份 + 迁移必跑 + 禁止只退镜像（「仅退镜像技术上安全」如实登记），手工回退仅限演练并按表/索引名字面量（先删索引再删表，删 023 记录后重放） |

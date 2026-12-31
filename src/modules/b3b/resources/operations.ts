@@ -40,6 +40,7 @@ import {
 import { queryAvailability } from './availability.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 import type { ResourcesContext } from './service.js';
+import type { VersionRestoreOptions } from './versions.js';
 import type { NormalizeResult } from './normalize.js';
 import type { KeyChangePlan } from './key-change.js';
 import type { ResourceRow } from './repository.js';
@@ -382,8 +383,9 @@ export function versionsRestore(
   id: unknown,
   versionId: unknown,
   revision: unknown,
+  options?: VersionRestoreOptions,
 ) {
-  return ctx.versions.restore(id, versionId, { revision, actor: 'admin' });
+  return ctx.versions.restore(id, versionId, { revision, actor: 'admin', ...(options ?? {}) });
 }
 
 export function aiResource(ctx: ResourcesContext, id: unknown): ResourceRow {

@@ -69,7 +69,7 @@ function ServicesTabView({
 
 export default function ServicesTab({ active }: { active: boolean }) {
   const query = useServicesQuery(active);
-  const dialogs = useServicesDialogs();
+  const dialogs = useServicesDialogs(query.eventId);
   const expanded = useExpandedRow(
     query.monitors,
     Boolean(query.monitorsQuery.data),

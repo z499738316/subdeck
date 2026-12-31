@@ -514,7 +514,7 @@ function trafficPort(calls: Calls): ToolDispatcherDeps['traffic'] {
 /** 端口替身集合：计数调用并可注入抛错；返回形状与真实服务一致的记录。 */
 function stubPorts(): Pick<
   ToolDispatcherDeps,
-  'aggregates' | 'hosts' | 'monitors' | 'checkRuns' | 'logs' | 'traffic'
+  'aggregates' | 'hosts' | 'monitors' | 'checkRuns' | 'logs' | 'traffic' | 'notificationChannels'
 > & { calls: Calls } {
   const calls: Calls = {};
   return {
@@ -525,6 +525,7 @@ function stubPorts(): Pick<
     checkRuns: checkRunsPort(calls),
     logs: logsPort(calls),
     traffic: trafficPort(calls),
+    notificationChannels: () => [],
   };
 }
 
@@ -929,6 +930,21 @@ const TOOL_ARGS: Record<ToolName, Record<string, unknown>> = {
   get_mcp_check_status: {},
   get_object_history: { objectType: 'resource', objectId: 11 },
   get_status_event: { eventId: 1 },
+  get_config_changes: { range: '24h' },
+  diff_config_version: { objectType: 'resource', id: 11, fromVersionNo: 1, toVersionNo: 2 },
+  analyze_config_impact: { objectType: 'resource', id: 11 },
+  simulate_mihomo_client: { aggregateId: 1 },
+  simulate_tvbox_client: { aggregateId: 1 },
+  simulate_legado_client: { aggregateId: 1 },
+  simulate_ai_gateway_client: { aggregateId: 1 },
+  simulate_mcp_client: { targetType: 'builtin' },
+  drill_subscription_fallback: { aggregateId: 1 },
+  drill_ai_failover: { aggregateId: 1 },
+  drill_notification_retry: { channelId: 1 },
+  analyze_ai_usage: { days: 30 },
+  detect_ai_spend_anomaly: { days: 30 },
+  get_ai_budget_status: { scope: 'all' },
+  list_notification_channels: {},
 };
 
 async function assertAiResourceShape(fixture: Fixture): Promise<void> {

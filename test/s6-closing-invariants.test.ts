@@ -60,11 +60,11 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['holidays', 14],
     ['b4', 21],
     // 批次 6：新增 rules-audit.ts（+1）。
-    ['b3b', 151],
+    ['b3b', 153],
     ['b3c', 53],
     ['b5a', 8],
     // 批次 5：tool-data 自 b5a/ai-chat 迁入 b5b/mcp（52 → 53）；ai-assistant 目录删除。
-    ['b5b/mcp', 53],
+    ['b5b/mcp', 57],
     // 终审返工五：+tasks-runtime.ts（停止链基础设施拆分）。
     // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
     ['b6a', 32],
@@ -101,7 +101,7 @@ function assertModules4aScanned(scannedRels: Set<string>) {
 function assertInfraCompositionEntryScanned(scannedRels: Set<string>) {
   for (const [dir, expected] of [
     ['src/infra', 12],
-    ['src/composition', 13],
+    ['src/composition', 14],
     ['src/entry', 1],
   ] as Array<[string, number]>) {
     const ts = fs

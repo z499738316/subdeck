@@ -74,7 +74,7 @@ export function gatherReportContext(
     kind === 'traffic'
       ? { kind, data: trafficReport(db, window, coverage) }
       : kind === 'ai_cost'
-        ? { kind, data: aiCostReport(db, window, coverage) }
+        ? { kind, data: aiCostReport(db, window, coverage, now) }
         : kind === 'subscription_status'
           ? { kind, data: subscriptionReport(db, window, coverage, now) }
           : kind === 'health'

@@ -70,9 +70,17 @@ export function nameTokens(name: string): string[] {
     .filter(Boolean);
 }
 
+function destructiveHintIsTrue(annotations: unknown): boolean {
+  if (!annotations || typeof annotations !== 'object' || Array.isArray(annotations)) return false;
+  return (annotations as Record<string, unknown>).destructiveHint === true;
+}
+
 export function readOnlyState(tool: ToolEntry): ReadOnlyState {
   const hint = readOnlyHintOf(tool.annotations);
-  if (typeof hint === 'boolean') return hint ? 'declared' : 'none';
+  // Phase 4 批 7（R-3）：严格双条件——readOnlyHint===true 且 destructiveHint!==true 才「上游只读」；
+  // readOnlyHint===true 且 destructiveHint===true 降为无声明（不回退名称推断）；非布尔行为不变。
+  if (hint === true) return destructiveHintIsTrue(tool.annotations) ? 'none' : 'declared';
+  if (hint === false) return 'none';
   if (tool.riskKind === 'read') return 'declared';
   if (tool.riskKind === 'network' || tool.riskKind === 'write') return 'none';
   const tokens = nameTokens(tool.toolName || tool.name);

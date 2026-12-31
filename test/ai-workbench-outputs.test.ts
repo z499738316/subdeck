@@ -729,7 +729,7 @@ test('AC-07 工具入参 schema 快照：无自由文本查询键、受控枚举
   assert.deepEqual(definition.properties.period.enum as string[], [...OUTPUT_REPORT_PERIODS]);
 });
 
-test('AC-07 N1/属性名稳定性：schema 无换行注解、路径允许清单恰两项、属性名不命中敏感键', () => {
+test('AC-07 N1/属性名稳定性：schema 无换行注解、路径允许清单恰四项、属性名不命中敏感键', () => {
   const allSchemas = outputToolSchemas();
   for (const schema of Object.values(allSchemas)) {
     const text = JSON.stringify(schema);
@@ -742,8 +742,13 @@ test('AC-07 N1/属性名稳定性：schema 无换行注解、路径允许清单�
   }
   assert.deepEqual(
     [...ALLOW_LF_FIELD_PATHS].sort(),
-    ['create_output:body.definition.markdown', 'update_output:body.definition.markdown'].sort(),
-    'N1 显式允许清单恰两项（工具名 + 点分字段路径）',
+    [
+      'create_output:body.definition.markdown',
+      'update_output:body.definition.markdown',
+      'create_trigger:body.promptTemplate',
+      'update_trigger:body.promptTemplate',
+    ].sort(),
+    'N1 显式允许清单恰四项（工具名 + 点分字段路径）',
   );
   assert.equal(hasControlChars('\n'), true, 'hasControlChars 本体口径未改（仍拒 LF）');
   assert.equal(hasControlCharsExceptLf('\n'), false, '仅显式清单字段放行 LF');
@@ -1236,13 +1241,13 @@ function assertOutputCapabilityRows(
 
 test('AC-04a 能力登记：真实构建实例新增五件、默认停用、身份/描述/schema 齐备', async (t) => {
   const fixture = await setupCapabilityFixture(t);
-  assert.equal(fixture.rows.length, fixture.total, '能力表行数 = 只读 28 + 写/删除 23');
+  assert.equal(fixture.rows.length, fixture.total, '能力表行数 = 只读 43 + 写/删除 33');
   assert.equal(
     TOOL_NAMES.length,
-    28,
-    '只读能力 28（含 list_triggers / list_outputs + 7 取证工具）',
+    43,
+    '只读能力 43（含 list_triggers / list_outputs + 7 取证工具 + 3 配置只读工具 + 5 虚拟客户端模拟工具 + 3 混沌自检工具 + 3 预算管家只读工具 + 通知渠道清单）',
   );
-  assert.equal(WRITE_TOOL_NAMES.length, 23, '写/删除能力 23');
+  assert.equal(WRITE_TOOL_NAMES.length, 33, '写/删除能力 33');
   assert.deepEqual(
     READONLY_LIST_TOOL_NAMES.slice().sort(),
     ['list_outputs', 'list_triggers'],
@@ -1607,7 +1612,7 @@ function seedN1Capabilities(db: PlatformDatabase): void {
   ).run(JSON.stringify(WRITE_TOOL_INPUT_SCHEMAS.create_resource));
   syncCapabilityRegistry(db, n1ToolRows() as never, FIXED_NOW);
   db.prepare(
-    "UPDATE ai_workbench_capabilities SET enabled = 1, stale = 0, role_visibility = ? WHERE tool_name IN ('create_resource','create_output','update_output','create_trigger','create_digest_trigger')",
+    "UPDATE ai_workbench_capabilities SET enabled = 1, stale = 0, role_visibility = ? WHERE tool_name IN ('create_resource','create_output','update_output','create_trigger','update_trigger','create_digest_trigger')",
   ).run(JSON.stringify([ROLE]));
   db.prepare(
     "INSERT INTO ai_workbench_conversations (id, title, created_at, updated_at) VALUES (1, 'N1 会话', 0, 0)",
@@ -1659,13 +1664,37 @@ const N1_REJECT_CASES: Array<{
     tool: 'create_trigger',
     args: {
       body: {
+        name: `${PREFIX}触发器\n换行`,
+        type: 'cron',
+        schedule: '0 8 * * *',
+        promptTemplate: '第一行',
+      },
+    },
+    label: 'create_trigger body.name 仍拒 LF',
+  },
+  {
+    tool: 'create_trigger',
+    args: {
+      body: {
         name: `${PREFIX}触发器`,
         type: 'cron',
         schedule: '0 8 * * *',
-        promptTemplate: '第一行\n第二行',
+        promptTemplate: '第一行\r第二行',
       },
     },
-    label: '既有写工具 create_trigger promptTemplate 仍拒 LF',
+    label: 'create_trigger promptTemplate 含 CR 仍拒',
+  },
+  {
+    tool: 'create_trigger',
+    args: {
+      body: {
+        name: `${PREFIX}触发器`,
+        type: 'cron',
+        schedule: '0 8 * * *',
+        promptTemplate: '第一行\t第二行',
+      },
+    },
+    label: 'create_trigger promptTemplate 含 TAB 仍拒',
   },
   {
     tool: 'create_digest_trigger',
@@ -1708,7 +1737,7 @@ const N1_REJECT_CASES: Array<{
   },
 ];
 
-test('N1 换行放行仅限显式路径清单字段：产出 markdown 放行 LF，既有写/只读工具仍拒', async (t) => {
+test('N1 换行放行仅限显式路径清单字段：产出 markdown 与触发器 promptTemplate 放行 LF，其它字段/工具仍拒', async (t) => {
   const db = makeDb(t);
   seedN1Capabilities(db);
   const { dispatch, proposals } = makeN1Dispatch(db);
@@ -1721,6 +1750,7 @@ test('N1 换行放行仅限显式路径清单字段：产出 markdown 放行 LF�
   }
   assert.equal(proposals.length, 0, '被拒调用不进入写提案路径');
   const multiline = '# 标题\n\n- 09:00 正常';
+  const prompt = '第一行\n第二行 / 100% 正常';
   await dispatch('create_output', {
     body: { ...CREATE_POSTMORTEM().body, definition: { markdown: multiline } },
   });
@@ -1728,7 +1758,18 @@ test('N1 换行放行仅限显式路径清单字段：产出 markdown 放行 LF�
     id: 1,
     body: { definition: { markdown: multiline } },
   });
-  assert.equal(proposals.length, 2, 'create_output / update_output 的 markdown 经分发器放行 LF');
+  await dispatch('create_trigger', {
+    body: {
+      name: `${PREFIX}多行模板`,
+      type: 'cron',
+      schedule: '0 8 * * *',
+      promptTemplate: prompt,
+    },
+  });
+  await dispatch('update_trigger', { id: 1, body: { promptTemplate: prompt } });
+  assert.equal(proposals.length, 4, '四项显式路径字段经分发器放行 LF');
   const second = proposals[1] as { args: { body: { definition: { markdown: string } } } };
   assert.equal(second.args.body.definition.markdown, multiline, '换行逐字节原样到达提案路径');
+  const fourth = proposals[3] as { args: { body: { promptTemplate: string } } };
+  assert.equal(fourth.args.body.promptTemplate, prompt, '模板多行逐字节到达提案路径');
 });

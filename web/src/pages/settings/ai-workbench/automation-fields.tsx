@@ -57,7 +57,7 @@ function LimitActions({
         max={MAX_DAILY_LIMIT}
         step={1}
         value={draft}
-        aria-label="单触发器日上限"
+        aria-label="单触发器 / 单产出日上限"
         onChange={(event) => onDraftChange(event.target.value)}
         className="lg:w-24"
         data-testid="automation-daily-limit"
@@ -93,13 +93,13 @@ export function AutomationFields({
       return;
     }
     onSaved(result.value);
-    setStatus('单触发器日上限保存成功');
+    setStatus('日上限保存成功');
   }, [dailyLimit, draft, onSaved]);
   return (
     <div className="flex flex-col gap-3 pt-4 lg:flex-row lg:items-end lg:justify-between">
       <div className="lg:flex-1">
         <label htmlFor="automation-daily-limit" className="text-body text-text">
-          单触发器日上限
+          单触发器 / 单产出日上限
         </label>
         <p className="mt-0.5 text-hint text-dim">
           1–200 的整数，默认

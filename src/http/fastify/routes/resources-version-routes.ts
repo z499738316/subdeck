@@ -165,7 +165,7 @@ async function handleRestore(context: RouteContext, request: RouteRequest, reply
 
 const VERSION_ROUTES: VersionRoute[] = [
   {
-    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+    config: { ai: false, aiReason: '管理端专用：版本清单含完整历史元信息，仅在管理台使用' },
     method: 'get',
     path: '/api/v1/resources/:id/versions',
     schema: {
@@ -176,7 +176,7 @@ const VERSION_ROUTES: VersionRoute[] = [
     handler: handleVersions,
   },
   {
-    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+    config: { ai: false, aiReason: '管理端专用：回传完整版本内容，仅在管理台使用' },
     method: 'get',
     path: '/api/v1/resources/:id/versions/diff',
     schema: {
@@ -187,7 +187,7 @@ const VERSION_ROUTES: VersionRoute[] = [
     handler: handleDiff,
   },
   {
-    config: { ai: false, aiReason: '业务接口：是否开放给 AI 工作台另行评估' },
+    config: { ai: false, aiReason: '管理端专用：写操作只经审批提案执行，恢复入口仅管理台使用' },
     method: 'post',
     path: '/api/v1/resources/:id/versions/:versionId/actions/restore',
     schema: {

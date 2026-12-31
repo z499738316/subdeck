@@ -35,6 +35,8 @@ supersedes: []
 
 非目标：不改变内置 Sub-Store 引擎的缓存/TTL；不改 TVBox/书源兜底；不做跨聚合/跨格式共享；不引入外部存储；不加密快照（与 `resources`、`aggregate_tvbox_cache` 同级的本地明文策略）。
 
+> AI 工作台可在进程内合成沙箱演练本快照回退机制（`drill_subscription_fallback`），只读聚合的成员计数、快照存在性与最近失败时间，不读写本表、不改本机制行为；演练使用的是沙箱内存库中的合成快照，不代表当前聚合的快照内容。
+
 ## 数据表
 
 ```sql

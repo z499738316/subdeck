@@ -13,6 +13,7 @@ import {
   type SqlNum,
 } from './report-data-shared.js';
 import type { OutputReportPeriod } from './report-types.js';
+import { gatherAiCostExtras, type AiCostExtras } from './report-budget.js';
 
 // ---------------------------------------------------------------------------
 // traffic
@@ -193,6 +194,7 @@ export interface AiCostReportData {
   byModel: Array<{ name: string; requests: number; errors: number; cost: number }>;
   byChannel: Array<{ name: string; requests: number; errors: number; cost: number }>;
   byAggregate: Array<{ name: string; requests: number; errors: number; cost: number }>;
+  extras: AiCostExtras;
 }
 
 function aiCostTotals(
@@ -298,6 +300,7 @@ function aiCostReport(
   db: PlatformDatabase,
   window: ReportWindow,
   coverage: CoverageInfo,
+  now: number,
 ): AiCostReportData {
   const fromIso = iso(coverage.effectiveStartMs);
   const toIso = iso(window.endMs);
@@ -318,6 +321,7 @@ function aiCostReport(
     byModel: coverage.noData ? [] : aiCostByModel(db, fromIso, toIso),
     byChannel: coverage.noData ? [] : aiCostByChannel(db, fromIso, toIso),
     byAggregate: coverage.noData ? [] : aiCostByAggregate(db, fromIso, toIso),
+    extras: gatherAiCostExtras(db, window, coverage, now),
   };
 }
 

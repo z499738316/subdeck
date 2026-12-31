@@ -47,8 +47,9 @@ export function insertAuditLog(
     userAgent = '',
   }: AuditLogInput = {},
   { requestId = null, logger = logsLogger }: AuditLogOptions = {},
-): void {
-  if (!action) return;
+): boolean {
+  // 返回值表示是否实际写入成功（r5 I4：仅新增返回值，吞错 / 日志 / 截断行为零变化）。
+  if (!action) return false;
   const values: Array<string | number | null> = [
     createdAt,
     truncate(action, 60),
@@ -73,11 +74,13 @@ export function insertAuditLog(
              username, ip, user_agent, request_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(...values);
+    return true;
   } catch (err) {
     const detail = err as { message?: unknown } | null | undefined;
     moduleLogger(LOG_MODULE, logger).error('写入操作日志失败', {
       action: truncate(action, 60),
       error: errText(detail),
     });
+    return false;
   }
 }

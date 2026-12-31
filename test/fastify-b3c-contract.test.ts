@@ -194,6 +194,46 @@ test('Location 指向 /api/v1 当前前缀', async (t) => {
   await ctx.request('POST', `/api/v1/check-runs/${json(root).data.id}/actions/cancel`);
 });
 
+function assertApiErrorDetailKeys(doc: {
+  components: {
+    schemas: {
+      ApiError: {
+        properties: { error: { properties: { details: { properties: Record<string, unknown> } } } };
+      };
+    };
+  };
+}): void {
+  const componentDetails = Object.keys(
+    doc.components.schemas.ApiError.properties.error.properties.details.properties,
+  ).sort();
+  assert.deepEqual(componentDetails, [
+    'action',
+    'activeRunId',
+    'currentVersion',
+    'fromVersion',
+    'index',
+    'length',
+    'limit',
+    'missing',
+    'nextAllowedAt',
+    'parameter',
+    'period',
+    'previousVersion',
+    'reason',
+    'reasons',
+    'requiresConfirmation',
+    'requiresDataLossConfirm',
+    'requiresPermissionConfirm',
+    'resetAt',
+    'rolledBack',
+    'status',
+    'toVersion',
+    'tool',
+    'type',
+    'used',
+  ]);
+}
+
 test('OpenAPI：175 路径/226 操作（B3c 18 路径/19 操作）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
@@ -222,31 +262,7 @@ test('OpenAPI：175 路径/226 操作（B3c 18 路径/19 操作）、无 /deck�
   assert.equal(b3cPaths.length, routeSubset('b3c').paths);
   const exportResponse = doc.paths['/api/v1/check-runs/{id}/export'].get.responses['200'];
   assert.ok(exportResponse.content['text/csv']);
-  const componentDetails = Object.keys(
-    doc.components.schemas.ApiError.properties.error.properties.details.properties,
-  ).sort();
-  assert.deepEqual(componentDetails, [
-    'action',
-    'activeRunId',
-    'currentVersion',
-    'fromVersion',
-    'index',
-    'length',
-    'missing',
-    'nextAllowedAt',
-    'parameter',
-    'previousVersion',
-    'reason',
-    'reasons',
-    'requiresConfirmation',
-    'requiresDataLossConfirm',
-    'requiresPermissionConfirm',
-    'rolledBack',
-    'status',
-    'toVersion',
-    'tool',
-    'type',
-  ]);
+  assertApiErrorDetailKeys(doc);
   const pricing = API_ROUTES.filter((route) => route.path === '/api/v1/ai/pricing/preview');
   assert.equal(pricing.length, 1);
   assert.ok(doc.paths['/api/v1/ai/pricing/preview'].post);

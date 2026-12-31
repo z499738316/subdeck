@@ -20,6 +20,14 @@ const AGGREGATE_KIND_LABELS: Record<string, string> = {
   profile: '整包配置',
 };
 
+/** 纯查找函数：类型代码 → 中文类型名；未知代码显示原值，空值显示「—」。 */
+export function typeLabelOf(code?: string): string {
+  if (!code) return '—';
+  if (Object.hasOwn(RESOURCE_KIND_LABELS, code)) return RESOURCE_KIND_LABELS[code] as string;
+  if (Object.hasOwn(AGGREGATE_KIND_LABELS, code)) return AGGREGATE_KIND_LABELS[code] as string;
+  return code;
+}
+
 export function TypeBadge({
   code,
   label,
@@ -38,8 +46,7 @@ export function TypeBadge({
   /** 图标含义：读屏文本 + 徽标 title 后缀（`代理订阅 · 受保护`）。 */
   iconLabel?: string;
 }) {
-  const text =
-    label || (code ? RESOURCE_KIND_LABELS[code] || AGGREGATE_KIND_LABELS[code] || code : '—');
+  const text = label || typeLabelOf(code);
   const title = iconLabel ? `${text} · ${iconLabel}` : code;
   return (
     <span

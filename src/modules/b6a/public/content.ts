@@ -96,6 +96,11 @@ export interface PublicContent {
   tvboxBuilder: ReturnType<typeof createTvboxBuilder>;
 }
 
+/** 可选日志端口（Phase 4 批 3）：缺省保持既有 moduleLogger；仅函数参数注入，不经环境变量/设置控制。 */
+export interface PublicContentLog {
+  warn(message: string, fields?: Record<string, unknown>): void;
+}
+
 export interface PublicContentDeps {
   db: CacheDb;
   aggregates: PublicAggregates;
@@ -107,6 +112,7 @@ export interface PublicContentDeps {
       options?: { headers?: Record<string, string>; timeout?: number },
     ) => Promise<unknown>;
   };
+  log?: PublicContentLog;
 }
 
 export interface FetchSubOptions {
@@ -139,6 +145,7 @@ interface PublicContentContext {
   findResourceById: (id: unknown) => PublicResource | null;
   links: ReturnType<typeof createResourceAggregateLinks>;
   nodeStats: PublicAggregates['nodeStats'];
+  log: PublicContentLog;
 }
 
 function buildRules(ctx: PublicContentContext, aggregate: PublicAggregate) {
@@ -408,7 +415,7 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
       if (partial) {
         persistSubContent(ctx, cache, format, partial.body, new Date(now).toISOString());
         scheduleNodeStats(ctx, aggregate, format, partial.body, true);
-        moduleLogger('aggregate-public').warn('聚合订阅严格生成失败，已忽略失效成员生成', {
+        ctx.log.warn('聚合订阅严格生成失败，已忽略失效成员生成', {
           slug: String(aggregate.slug || ''),
           status: Number(errorLike(err)?.status) || 0,
         });
@@ -417,7 +424,7 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
       throw err;
     }
     // 失败日志带 slug 与状态码，不含上游 URL/凭据/正文。
-    moduleLogger('aggregate-public').warn('聚合订阅生成失败，已回退快照', {
+    ctx.log.warn('聚合订阅生成失败，已回退快照', {
       slug: String(aggregate.slug || ''),
       status: Number(errorLike(err)?.status) || 0,
     });
@@ -464,6 +471,7 @@ export function createPublicContent({
   resources,
   tvboxBuilder,
   publicSubstore,
+  log,
 }: PublicContentDeps) {
   const findResourceById = (id: unknown) => aggregates.findPublicResource(id);
   const links = createResourceAggregateLinks({
@@ -484,6 +492,7 @@ export function createPublicContent({
     findResourceById,
     links,
     nodeStats: aggregates.nodeStats,
+    log: log ?? moduleLogger('aggregate-public'),
   };
   return {
     buildRules: (aggregate: PublicAggregate) => buildRules(ctx, aggregate),

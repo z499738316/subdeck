@@ -59,18 +59,61 @@ test('AI 工作台/MCP 文档：MCP 数量与注册表代码一致', () => {
   assert.ok(doc.includes('**12** 个本地只读工具'), '文档须写明 readonly Profile 12');
 });
 
-test('AI 工作台/MCP 文档：工作台能力数与登记一致（18 只读 + 14 写/删除）', () => {
+function readToolNamesFrom(fileName: string, pattern: RegExp, label: string): string[] {
+  const source = fs.readFileSync(
+    new URL(`../src/modules/ai-workbench/tools/${fileName}`, import.meta.url),
+    'utf8',
+  );
+  const match = pattern.exec(source);
+  assert.ok(match, label);
+  return [...match[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]);
+}
+
+function readExtraWriteNames(): string[] {
+  const groups: Array<[string, RegExp, string]> = [
+    [
+      'trigger-write-schemas.ts',
+      /TRIGGER_WRITE_TOOL_NAMES: readonly TriggerToolName\[\] = Object.freeze\(\[([\s\S]*?)\]\)/,
+      'trigger-write-schemas.ts 缺 TRIGGER_WRITE_TOOL_NAMES',
+    ],
+    [
+      'output-write-schemas.ts',
+      /OUTPUT_WRITE_TOOL_NAMES: readonly OutputToolName\[\] = Object\.freeze\(\[([\s\S]*?)\]\)/,
+      'output-write-schemas.ts 缺 OUTPUT_WRITE_TOOL_NAMES',
+    ],
+    [
+      'config-write-schemas.ts',
+      /CONFIG_WRITE_TOOL_NAMES = Object\.freeze\(\[([\s\S]*?)\] as const\)/,
+      'config-write-schemas.ts 缺 CONFIG_WRITE_TOOL_NAMES',
+    ],
+    [
+      'budget-write-schemas.ts',
+      /BUDGET_WRITE_TOOL_NAMES = Object\.freeze\(\[([\s\S]*?)\] as const\)/,
+      'budget-write-schemas.ts 缺 BUDGET_WRITE_TOOL_NAMES',
+    ],
+    [
+      'tvbox-write-schemas.ts',
+      /TVBOX_WRITE_TOOL_NAMES: readonly TvboxWriteToolName\[\] = Object\.freeze\(\[([\s\S]*?)\]\)/,
+      'tvbox-write-schemas.ts 缺 TVBOX_WRITE_TOOL_NAMES',
+    ],
+    [
+      'adopt-write-schemas.ts',
+      /ADOPT_DRAFT_TOOL_NAMES: readonly AdoptDraftToolName\[\] = Object\.freeze\(\[([\s\S]*?)\]\)/,
+      'adopt-write-schemas.ts 缺 ADOPT_DRAFT_TOOL_NAMES',
+    ],
+    [
+      'plan-write-schemas.ts',
+      /PLAN_WRITE_TOOL_NAMES: readonly PlanWriteToolName\[\] = Object\.freeze\(\[([\s\S]*?)\]\)/,
+      'plan-write-schemas.ts 缺 PLAN_WRITE_TOOL_NAMES',
+    ],
+  ];
+  return groups.flatMap(([file, pattern, label]) => readToolNamesFrom(file, pattern, label));
+}
+
+test('AI 工作台/MCP 文档：工作台能力数与登记一致（43 只读 + 33 写/删除）', () => {
   const doc = fs.readFileSync(docPath, 'utf8');
   const tools = fs.readFileSync(toolsSchemasPath, 'utf8');
   const writeTools = fs.readFileSync(writeSchemasPath, 'utf8');
-  const countOf = (source: string, anchor: string) => {
-    const block = /export const TOOL_NAMES = \[([\s\S]*?)\] as const/.exec(source);
-    void block;
-    void anchor;
-    const names = source.match(/'([a-z][a-z0-9_]*)',/g) ?? [];
-    return names.length;
-  };
-  void countOf;
   const readCount = /export const TOOL_NAMES = \[([\s\S]*?)\] as const/.exec(tools);
   assert.ok(readCount, 'schemas.ts 缺 TOOL_NAMES');
   const readNames = [...readCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]);
@@ -78,33 +121,12 @@ test('AI 工作台/MCP 文档：工作台能力数与登记一致（18 只读 + 
   //（TRIGGER_WRITE_TOOL_NAMES）分开读取，合并断言恰 18（数量从源码清单统计，不写死）。
   const routingCount = /const ROUTING_WRITE_TOOL_NAMES = \[([\s\S]*?)\] as const/.exec(writeTools);
   assert.ok(routingCount, 'write-schemas.ts 缺 ROUTING_WRITE_TOOL_NAMES');
-  const triggerSource = fs.readFileSync(
-    new URL('../src/modules/ai-workbench/tools/trigger-write-schemas.ts', import.meta.url),
-    'utf8',
-  );
-  const triggerCount =
-    /TRIGGER_WRITE_TOOL_NAMES: readonly TriggerToolName\[\] = Object.freeze\(\[([\s\S]*?)\]\)/.exec(
-      triggerSource,
-    );
-  assert.ok(triggerCount, 'trigger-write-schemas.ts 缺 TRIGGER_WRITE_TOOL_NAMES');
-  const outputSource = fs.readFileSync(
-    new URL('../src/modules/ai-workbench/tools/output-write-schemas.ts', import.meta.url),
-    'utf8',
-  );
-  const outputCount =
-    /OUTPUT_WRITE_TOOL_NAMES: readonly OutputToolName\[\] = Object\.freeze\(\[([\s\S]*?)\]\)/.exec(
-      outputSource,
-    );
-  assert.ok(outputCount, 'output-write-schemas.ts 缺 OUTPUT_WRITE_TOOL_NAMES');
-  const writeNames = [
-    ...[...routingCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
-    ...[...triggerCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
-    ...[...outputCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]),
-  ];
-  // Phase 3 批 2 翻转（原意图：批 1 只读 21 + 写/删除 23；新断言：+ 7 取证 / 诊断只读路由 →
-  // 只读 28；写/删除仍 23）。数字从源码清单统计。
-  assert.equal(readNames.length, 28, `只读能力恰 28（实际 ${readNames.length}）`);
-  assert.equal(writeNames.length, 23, `写/删除能力恰 23（实际 ${writeNames.length}）`);
+  const extraWriteNames = readExtraWriteNames();
+  const routingNames = [...routingCount[1].matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1]);
+  const writeNames = [...routingNames, ...extraWriteNames];
+  // Phase 4 批 6：+ TVBox 2 / adopt 1 / plan 1 与只读通知渠道 1 → 只读 43、写/删除 33。数字从源码清单统计。
+  assert.equal(readNames.length, 43, `只读能力恰 43（实际 ${readNames.length}）`);
+  assert.equal(writeNames.length, 33, `写/删除能力恰 33（实际 ${writeNames.length}）`);
   assert.ok(
     doc.includes(`只读能力 ${readNames.length} 项 + 写 / 删除提案能力 ${writeNames.length} 项`),
     '文档能力数与代码不一致',

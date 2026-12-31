@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 布局自检 ui:check 入口：npm run ui:check（= node --no-warnings scripts/ui-check.ts）。
-// 6 页 × 390/900/1440 × light/dark = 36 组合（每组合含默认态 + 登记的交互状态，如日志页数据表展开），
+// 7 页 × 390/900/1440 × light/dark = 42 组合（每组合含默认态 + 登记的交互状态，如日志页数据表展开；当前共 27 个交互状态），
 // 检测 overflow / touch / overlap / vertical 四类违规（touch、overlap 仅 390 宽）。
 // exit code：0 无违规；1 有违规；2 工具自身失败（服务没起来、登录失败、页面未渲染、报告不全）。
 // 工具失败时只打印“运行失败”与原因，绝不打印“违规数 0”。
@@ -13,13 +13,13 @@ import { OWNED_MARKER_FILE, removeOwnedTempDir } from './lib/secure-tmp.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CONFIG = path.join('e2e', 'ui-check.config.ts');
-const PAGES = ['#/rules', '#/aggregates', '#/mcp', '#/ai', '#/logs', '#/settings'];
+const PAGES = ['#/rules', '#/aggregates', '#/mcp', '#/ai', '#/logs', '#/settings', '#/monitor'];
 const WIDTHS = [390, 900, 1440];
 const THEMES = ['light', 'dark'];
 const EXPECTED_COMBOS = PAGES.length * WIDTHS.length * THEMES.length;
 // 每个组合必须复测的交互状态（与 e2e/ui-check/layout.uicheck.ts 的 states 保持一致）。
 const EXPECTED_STATES: Record<string, string[]> = {
-  '#/aggregates': ['访问密钥弹窗', '版本历史弹窗'],
+  '#/aggregates': ['访问密钥弹窗', '版本历史弹窗', '订阅链接弹窗（节点测速）'],
   '#/ai': [
     '产出空态',
     '产出段列表与启停说明弹窗',
@@ -28,9 +28,21 @@ const EXPECTED_STATES: Record<string, string[]> = {
     '产出详情抽屉（复盘·取证草稿）',
     '产出详情抽屉（看板）',
     '产出详情抽屉（看板·数据表）',
+    '触发器详情抽屉',
+    '触发器启停说明弹窗',
+    '运行视图',
+    '回滚提案卡',
+    '回滚提案差异展开',
+    '回滚二次确认弹窗',
+    '历史搜索',
+    '回答反馈',
+    '计划卡',
+    '整体确认弹窗',
+    '采用草稿入口',
   ],
   '#/logs': ['数据表展开'],
-  '#/settings': ['渠道编辑弹窗', '自动运行面板'],
+  '#/settings': ['渠道编辑弹窗', '自动运行面板', '角色管理面板', '外部 MCP 工具面板'],
+  '#/monitor': ['监控看板'],
 };
 
 interface OwnedDirs {
@@ -164,7 +176,7 @@ function runPlaywright(owned: OwnedDirs): Promise<PlaywrightResult> {
   });
 }
 
-/** 读取并校验 36 组合报告；不完整时抛错（由调用方按“运行失败”处理）。 */
+/** 读取并校验 42 组合报告；不完整时抛错（由调用方按“运行失败”处理）。 */
 function loadCombos(reportDir: string): Combo[] {
   const files = fs.readdirSync(reportDir).filter((name) => /^combo-.*\.json$/.test(name));
   const combos: Combo[] = files.map((name) =>

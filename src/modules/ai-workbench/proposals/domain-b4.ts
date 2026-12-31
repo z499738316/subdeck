@@ -60,6 +60,45 @@ export function maintenanceDomain(deps: ProposalDomainDeps): WriteDomainPort {
   };
 }
 
+async function executeStatusEvent(
+  deps: ProposalDomainDeps,
+  args: Record<string, unknown>,
+): Promise<ExecOutcome> {
+  const created = (await Promise.resolve(
+    deps.statusEvents.create((args.body ?? {}) as Record<string, unknown>),
+  )) as { view?: { id?: unknown; title?: unknown } } | undefined;
+  const createdId = Number(created?.view?.id);
+  const title = String(created?.view?.title ?? '').slice(0, 80);
+  return {
+    ok: true,
+    // Phase 4 批 6：执行成功回写提案 target_id（供计划跨步引用 create_output.sourceEventId）。
+    ...(Number.isInteger(createdId) && createdId > 0 ? { resolvedTargetId: createdId } : {}),
+    auditAction: 'status_event.create',
+    auditTargetId: Number.isInteger(createdId) && createdId > 0 ? createdId : null,
+    auditTargetName: title || '状态页事件',
+    auditDetail: {},
+  };
+}
+
+function statusEventAuditOf(_toolName: string, outcome: ExecOutcome) {
+  if (!outcome.auditAction) {
+    return {
+      action: 'status_event.create',
+      targetType: 'status_event',
+      targetId: null,
+      targetName: '状态页事件',
+      detail: {},
+    };
+  }
+  return {
+    action: outcome.auditAction,
+    targetType: 'status_event',
+    targetId: typeof outcome.auditTargetId === 'number' ? outcome.auditTargetId : null,
+    targetName: outcome.auditTargetName ?? '状态页事件',
+    detail: outcome.auditDetail ?? {},
+  };
+}
+
 /** 状态页事件（create）：创建后对外公开（elevated）。 */
 export function statusEventDomain(deps: ProposalDomainDeps): WriteDomainPort {
   return {
@@ -92,19 +131,8 @@ export function statusEventDomain(deps: ProposalDomainDeps): WriteDomainPort {
     checkTarget() {
       return { ok: true };
     },
-    async execute(args) {
-      await Promise.resolve(deps.statusEvents.create((args.body ?? {}) as Record<string, unknown>));
-      return { ok: true };
-    },
-    domainAudit() {
-      return {
-        action: 'status_event.create',
-        targetType: 'status_event',
-        targetId: null,
-        targetName: '状态页事件',
-        detail: {},
-      };
-    },
+    execute: (args) => executeStatusEvent(deps, args),
+    domainAudit: statusEventAuditOf,
   };
 }
 function monitorToggleDryRun(

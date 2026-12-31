@@ -25,13 +25,9 @@ import {
   WRITE_TOOL_INPUT_SCHEMAS,
   type WriteToolName,
 } from '../src/modules/ai-workbench/tools/write-schemas.js';
-import {
-  TRIGGER_WRITE_TOOL_DESCRIPTIONS,
-  TRIGGER_WRITE_TOOL_INPUT_SCHEMAS,
-  TRIGGER_WRITE_TOOL_NAMES,
-  TRIGGER_WRITE_TOOL_OPERATIONS,
-} from '../src/modules/ai-workbench/tools/trigger-write-schemas.js';
+import { TRIGGER_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/trigger-write-schemas.js';
 import { READONLY_LIST_TOOL_NAMES } from '../src/modules/ai-workbench/tools/schemas.js';
+import type { PlatformDatabase } from '../src/types/db.js';
 import { collectNonRouteCapabilityViolations } from '../src/modules/ai-workbench/rules.js';
 import { AI_WORKBENCH_CAPABILITY_EXCEPTIONS } from '../src/modules/ai-workbench/declaration-rules.js';
 import {
@@ -39,12 +35,12 @@ import {
   syncCapabilityRegistry,
 } from '../src/modules/ai-workbench/registry.js';
 import { nonRouteDeclaredCapabilities } from '../src/modules/ai-workbench/declaration-non-route.js';
-import {
-  OUTPUT_WRITE_TOOL_DESCRIPTIONS,
-  OUTPUT_WRITE_TOOL_INPUT_SCHEMAS,
-  OUTPUT_WRITE_TOOL_NAMES,
-  OUTPUT_WRITE_TOOL_OPERATIONS,
-} from '../src/modules/ai-workbench/tools/output-write-schemas.js';
+import { OUTPUT_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/output-write-schemas.js';
+import { CONFIG_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/config-write-schemas.js';
+import { BUDGET_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/budget-write-schemas.js';
+import { TVBOX_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/tvbox-write-schemas.js';
+import { ADOPT_DRAFT_TOOL_NAMES } from '../src/modules/ai-workbench/tools/adopt-write-schemas.js';
+import { PLAN_WRITE_TOOL_NAMES } from '../src/modules/ai-workbench/tools/plan-write-schemas.js';
 import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import os from 'node:os';
@@ -373,13 +369,18 @@ test('MIN-2：每条声明与 schemas 常量深度相等、tool 唯一、方法�
 });
 
 function assertPayloadCarrier(payloadSchema: SchemaNode): void {
-  // 顶层：白名单与 maxProperties=8 保留；id 兼容订阅字符串 ID（sub_…）与数值 ID。
-  assert.equal(payloadSchema.maxProperties, 8);
+  // 顶层：白名单与 maxProperties=10 保留；id 兼容订阅字符串 ID（sub_…）与数值 ID。
+  assert.equal(payloadSchema.maxProperties, 10);
   assert.deepEqual(Object.keys(payloadSchema.properties ?? {}).sort(), [
+    'accessId',
+    'agentId',
+    'aggregateId',
     'body',
     'enabled',
     'expectedRevision',
     'id',
+    'resourceId',
+    'versionNo',
   ]);
   assert.deepEqual([...(payloadSchema.properties?.id?.type as string[])].sort(), [
     'integer',
@@ -790,54 +791,77 @@ const WRITE_TOOL_OPERATIONS_KEYS = Object.freeze(
 );
 
 const FROZEN_ROUTE_DECLARATION_HASHES: Record<string, string> = Object.freeze({
+  adopt_output_draft: 'f92277266d5f53346133fc1c59eb02c1c109143c7579d36a3f946ed74a5b5a49',
+  analyze_ai_usage: 'cb4c21324960e05aee23bb61092c82f300d5e032a0f1a0772c50a763bea723ad',
+  analyze_config_impact: '61e9df26e9cbaead0fe68733a21cb8cf516af1e7b63df4279782c891e9984a7b',
   analyze_mihomo_rules: 'e134f11ed41a179541a3140f38dc8d0c16010690235251568b5d8103c43111fd',
+  create_digest_trigger: 'b51c91378fcea596de5cd8b6bc348e15209f5bf269016bf5d2949aa5dc50a34d',
   create_maintenance_window: '1086b487438438756defe01f4864617e783bf77aab9ecd014f9f86772f600b18',
   create_monitor: '8b4d0a9e2723eb82c6e508f3e85065793b20b19ae2e57ebe5c92e51d1d708dff',
   create_resource: 'c594eccbbcef1de8e4230fdfe7b07b68794114073e3f49a2b9daed6c0a635f5b',
   create_status_event: '617780528bcdb48f0f5c57cc4c29ad0a7fea35f8473c3f69b29efda853ecd7c6',
+  create_trigger: '535497edcbb0a043209c1a15cc8aa53c13ce04059f6c47018ae72e9afc068262',
   delete_aggregate: 'a8b14148bbb866fe2c51c30481ce46eec52aa12a0ea46a232541170e41af559c',
   delete_resource: '26689e2c2851efe4050215e2a94d6e446318064982e22ce2f709c9f3e493e010',
   delete_subscription: 'fd9a781c52a50a86ca483e9731463954f962e99472d59eb812fc4c4fa73d70ca',
+  delete_trigger: 'a76a8443946d1f50d6c71ecb75ee73212deb658f8e8167499a4cbe056761f364',
+  detect_ai_spend_anomaly: '8c61ab0c88320dfb159cb610d04126844e4b2a67512c9285f0e0e91507168c51',
+  diagnose_issue: '37d29f11644c75c853ed2e3fe746069cc5a44ff493504c45fdc668631b313e1f',
+  diff_config_version: '7123491f841b60017d932da5f4ef72b731623c2d32f0d0e80c8f06b55e62f933',
+  drill_ai_failover: '809a6c50eafc3f48c6cefe381ff5f2e365cb7cb04b28592bce2571525d3a9bff',
+  drill_notification_retry: 'c73af9ceed38a93d085855fbe3d20072abff6c2f8b5b74bf40361e64bc947378',
+  drill_subscription_fallback: '60ffa45cd05026990c7944064dc5ddc9784587a56d6a24c48fbced29233840ff',
   get_access_attribution: '8078cff0dc8be3fbf393077b6b5bafdf5e43670c3fbe117ddbbbcb9fc68f7a4a',
+  get_access_errors: '3b540ea6aa2603773f0b8d08cdfd757954b4a2c5eecbd414e232d15d0d3a9de1',
   get_access_summary: '355b83619f595787a130a61fe68fdc46e595da365ade98b0c0e709d2cd8da0d8',
   get_aggregate: '9e5cf459dde4f9df0e67310ccc371682c7bce79cac3e3a0bea80fd71295d49e6',
+  get_ai_budget_status: '9e5a6d10236fd6cb8a0cceaf596f05a88f996323417a1b41d5ecd4cc195bafe4',
+  get_ai_failure_timeline: '9502b29542145192a328c523553cd5b066ae0ed0b0ffec56d6ed8df9037d25f0',
   get_ai_usage: '8f6aa65686e2ffccbded081a5e7f34f1067385c5031da771946e5de106c4a42d',
+  get_config_changes: '0a4b5094c4928150bda79eb89381728a10add7e5427ce985e20f824d596e22c5',
+  get_mcp_check_status: 'fb17cba25b7e67b2f63b1b2148f991697edf76ba2f3d161bd4740949ca39be8a',
+  get_object_history: '51aaef5116a58c168ea4ff5054ed32a3bef867e9f6ef21a76e879ad70d33e730',
   get_resource: '736180d201a238c037d7a3865c9cd22cf74faf1503c6c9ba2769eb7a1e5fb8bb',
+  get_status_event: 'd026413f596d16a24eb38f8ccb2269f5518daddfd21cd50007225f37a16961e4',
   get_subscription: '22b02d7bd210bc6114c9385ba970321dc3d8642ae8d8261d87a4344e51d4a72f',
+  get_subscription_checks: '37b107f6c6f2a21e3e21c50566bc77517464a00b38789e14c47b0f431e4771a1',
   get_traffic_stats: '046267378a9f9306979f9b5b7635f7c47691f55db67e3a89300d288091227b72',
   list_aggregates: '2a5e4ef79e2643ee3a79e52ec60aff8d56dda5c17bc3059341bd530151d919dc',
   list_check_runs: 'bd941cd4c7a9fcdfd2304a8c56d8b69add64e7af1e76a037688ae9e9912967f1',
   list_hosts: '4a9a931562615a5a4bbe30166166186263659bee1efb47851e62e22c0347e531',
   list_maintenance_windows: 'bc14ec6bf8d3331a73bdbfa77f51a2cf625009cc610052c3b700087c29e8ce13',
   list_monitors: 'b6f5be690a9eb1e69855bbce4efb98c24fc17227bc697a52c7b6d350c97d6473',
+  list_notification_channels: 'fee01c20c26c16d0146ede0fdfee5979b64bd7fc0b9284e380d2b80dd91fdd6e',
   list_resources: 'd78a1b77df06a9e7aa4b65c303b2184472ec882ad01822bcced8165f5d4ba6a8',
   list_status_events: 'dc52f39b85fc8f3749916fa806582a3c1038341f59523ff1a39af689dffa286d',
   list_subscriptions: '7df7f58fc3ef12e4eb26edbff81832bf63e0ffdbb52023a7874326a99904cd23',
+  list_triggers: '8f9b44c12a6252b148fada4ae94fa666ef89ce12158764e107c2a9a48836d61a',
+  merge_tvbox_sites: '5e22901ff2593d82590d114a5bd0dc3dc335ed6d18f51aaf9dbf4e0939935f10',
+  propose_plan: '60346e1b166ce5caa3ee375324679107a0ee4e0619a20bc8a0e5d38a4a63a52f',
   query_audit_logs: '246e41c9f2dc5384fc8ca4356d59d73407b7a03064ddf437c48540e473b83230',
+  remove_tvbox_sites: 'd6176a144f34071c75c379bfbae3e95db76fba5f93b99e7a66c151e5cc7cefb2',
+  restore_aggregate_version: '2e43db656518605f57955c7e6363cedb64cd3cf111e595b247963482c63777ce',
+  restore_resource_version: 'bb128ab750a2a15118d91fc76375c7ef81b0ecb6e79b1d91f9f56b75aeb7efc6',
   search_knowledge: 'f0385342c00ccedd45672dda3cad114414b3d6ed6ace79431aa02d5665e0db87',
+  simulate_ai_gateway_client: 'b4c782a4623d52a044a8e8cc994b28de18fe2f9ea5cd6da694bc95136fee73ef',
+  simulate_legado_client: 'da56155746215bf75397fad75624f712fa13729f1d6594e030a305714c258ff6',
+  simulate_mcp_client: 'a5628a4588f14fc92242afb606f276d61fee1c48c8152b3f65a2fbad7a12c0ff',
+  simulate_mihomo_client: '38014d5f35349185e5c69bdff1d6dff0a48eb23c4ef6650d947004a9ad6fde7c',
+  simulate_tvbox_client: 'f03c38709fe7fbef748ca18cc1cc94a54cf3608fdb2a370d4d16b92dce617400',
   toggle_aggregate: 'f5638c8773d511eb6ca43bb38ef67f5398bb9ca982a90edc1516854102523513',
+  toggle_aggregate_key: 'e45e519cd85529675f712860d25903d3bd359d02b3e3d6e55fc299bce4738ce5',
   toggle_monitor: 'e77655c025c64b71f9949052fc0f5b36a4c96618d427190a3213d8a380d7184e',
   toggle_subscription: 'b1d7e0a33316b57cc8734e814bbae7e77547d843edeccb4ddc79a4fcec91c86e',
+  toggle_trigger: '6dcdaddde44dea02cbd36f323f8b4f2e29960fbf7e545ff545c562715f48182b',
   update_aggregate_budget: '65b26e89fc552fcc63798f4ebbc64a669cc602faa01583e3385f3d513f218baa',
+  update_aggregate_key_limits: 'f1ef6ec6a446a31ff360453a7fa445f7954b5d055371892cbb41dd1230965f9d',
+  update_aggregate_routing: '034105f3d584cbf8143c65cda1f290ff40666296f97bcf61452fb8d8b04dd5e7',
   update_monitor: 'a5d3a905646cacc48356cbf79d7173b93aab9bdf76954a334464714c403dd34d',
   update_resource: '0f9e386c9f19ad31f442aa0bbeae04488740e7682c2db0cb938efdeb047260af',
-  validate_resource: '6f9d636c8039982d44f9604f98a93f7b33cb8e3e5a29a3a91f8040b4afdd8949',
+  update_role_budget: '198e8068838d416467992de69d37bd9317a7bbcc8272f2c49140cf1f48635b75',
   update_subscription: '39386099e60654451b29dbf7d1e4e80f3cb23452f57963e7c7d7ed5dd6c72a91',
-  // Phase 3 批 2：7 条取证 / 诊断只读路由（精确例外，全部 GET + read；冻结防漂移）。
-  diagnose_issue: '37d29f11644c75c853ed2e3fe746069cc5a44ff493504c45fdc668631b313e1f',
-  get_access_errors: '3b540ea6aa2603773f0b8d08cdfd757954b4a2c5eecbd414e232d15d0d3a9de1',
-  get_subscription_checks: '37b107f6c6f2a21e3e21c50566bc77517464a00b38789e14c47b0f431e4771a1',
-  get_ai_failure_timeline: '9502b29542145192a328c523553cd5b066ae0ed0b0ffec56d6ed8df9037d25f0',
-  get_mcp_check_status: 'fb17cba25b7e67b2f63b1b2148f991697edf76ba2f3d161bd4740949ca39be8a',
-  get_object_history: '51aaef5116a58c168ea4ff5054ed32a3bef867e9f6ef21a76e879ad70d33e730',
-  get_status_event: 'd026413f596d16a24eb38f8ccb2269f5518daddfd21cd50007225f37a16961e4',
-  // 存量非路由 6 条（Phase 2 批 1 / 批 3；Phase 3 批 1 扩展冻结，漂移即红）。
-  create_trigger: '535497edcbb0a043209c1a15cc8aa53c13ce04059f6c47018ae72e9afc068262',
   update_trigger: '6929807bfe75aec5edbe0ddacb2485e3dc5dd23ab90c91ae6c56b12e31897ae7',
-  delete_trigger: 'a76a8443946d1f50d6c71ecb75ee73212deb658f8e8167499a4cbe056761f364',
-  toggle_trigger: '6dcdaddde44dea02cbd36f323f8b4f2e29960fbf7e545ff545c562715f48182b',
-  create_digest_trigger: 'b51c91378fcea596de5cd8b6bc348e15209f5bf269016bf5d2949aa5dc50a34d',
-  list_triggers: '8f9b44c12a6252b148fada4ae94fa666ef89ce12158764e107c2a9a48836d61a',
+  validate_resource: '6f9d636c8039982d44f9604f98a93f7b33cb8e3e5a29a3a91f8040b4afdd8949',
 });
 
 function addRouteDeclarationHashes(computed: Map<string, string>): void {
@@ -871,20 +895,28 @@ function addRouteDeclarationHashes(computed: Map<string, string>): void {
 }
 
 function addLegacyNonRouteHashes(computed: Map<string, string>): void {
-  // 存量非路由 6 条（触发器五件 + list_triggers）纳入同一冻结表（R17）；
+  // 存量非路由 6 条（触发器五件 + list_triggers）+ Phase 4 批 1 回滚两件纳入同一冻结表；
   // m2：哈希直接取生产 nonRouteDeclaredCapabilities() 派生结果，不再测试侧自拼。
-  const legacyTools = new Set<string>([...TRIGGER_WRITE_TOOL_NAMES, 'list_triggers']);
+  const legacyTools = new Set<string>([
+    ...TRIGGER_WRITE_TOOL_NAMES,
+    'list_triggers',
+    ...CONFIG_WRITE_TOOL_NAMES,
+    ...BUDGET_WRITE_TOOL_NAMES,
+    ...TVBOX_WRITE_TOOL_NAMES,
+    ...ADOPT_DRAFT_TOOL_NAMES,
+    ...PLAN_WRITE_TOOL_NAMES,
+  ]);
   for (const row of nonRouteDeclaredCapabilities()) {
     if (legacyTools.has(row.toolName)) computed.set(row.toolName, row.schemaHash);
   }
 }
 
-test('MAJ-2/T1-07：46 条声明 schema_hash 冻结表逐条相等（40 路由 + 6 存量非路由；漂移即红）', () => {
+test('MAJ-2/T1-07：71 条声明 schema_hash 冻结表逐条相等（55 路由 + 16 非路由；漂移即红）', () => {
   const computed = new Map<string, string>();
   addRouteDeclarationHashes(computed);
-  assert.equal(computed.size, 40, '路由承载能力恰 40 条（26 只读 + 14 路由写/删除）');
+  assert.equal(computed.size, 55, '路由承载能力恰 55 条（41 只读 + 14 路由写/删除）');
   addLegacyNonRouteHashes(computed);
-  assert.equal(computed.size, 46, '存量声明恰 46 条（40 路由 + 6 非路由）');
+  assert.equal(computed.size, 71, '存量声明恰 71 条（55 路由 + 16 非路由）');
   assert.deepEqual(
     Object.keys(FROZEN_ROUTE_DECLARATION_HASHES).sort(),
     [...computed.keys()].sort(),
@@ -900,21 +932,17 @@ function elevatedToolMeta(tool: string): {
   description: string;
   schema: Record<string, unknown>;
 } {
-  const isTrigger = (TRIGGER_WRITE_TOOL_NAMES as readonly string[]).includes(tool);
-  if (isTrigger) {
-    return {
-      identity: TRIGGER_WRITE_TOOL_OPERATIONS[tool as keyof typeof TRIGGER_WRITE_TOOL_OPERATIONS],
-      description:
-        TRIGGER_WRITE_TOOL_DESCRIPTIONS[tool as keyof typeof TRIGGER_WRITE_TOOL_DESCRIPTIONS],
-      schema:
-        TRIGGER_WRITE_TOOL_INPUT_SCHEMAS[tool as keyof typeof TRIGGER_WRITE_TOOL_INPUT_SCHEMAS],
-    };
-  }
+  const row = nonRouteDeclaredCapabilities().find((item) => item.toolName === tool);
+  assert.ok(row, `${tool} 非路由声明存在`);
   return {
-    identity: OUTPUT_WRITE_TOOL_OPERATIONS[tool as keyof typeof OUTPUT_WRITE_TOOL_OPERATIONS],
-    description:
-      OUTPUT_WRITE_TOOL_DESCRIPTIONS[tool as keyof typeof OUTPUT_WRITE_TOOL_DESCRIPTIONS],
-    schema: OUTPUT_WRITE_TOOL_INPUT_SCHEMAS[tool as keyof typeof OUTPUT_WRITE_TOOL_INPUT_SCHEMAS],
+    identity: {
+      operationId: row.operationId,
+      method: row.method,
+      path: row.path,
+      risk: row.risk === 'delete' ? 'delete' : 'write',
+    },
+    description: row.description,
+    schema: JSON.parse(row.inputSchemaJson) as Record<string, unknown>,
   };
 }
 
@@ -928,7 +956,11 @@ test('R12 回归：预置不含 elevated 旧哈希行 → 同步后触发器四�
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const legacy = nonRouteDeclaredCapabilities().filter((row) => row.elevated);
-  assert.equal(legacy.length, 7, '含 elevated 的非路由写件恰 7 条（触发器四 + 产出三）');
+  assert.equal(
+    legacy.length,
+    16,
+    '含 elevated 的非路由写件恰 16 条（触发器四 + 产出三 + 回滚两件 + 预算四件 + 批 6 三件）',
+  );
   const insert = db.prepare(
     `INSERT INTO ai_workbench_capabilities
        (tool_name, operation_id, method, path, description, input_schema, risk, elevated,
@@ -956,8 +988,16 @@ test('R12 回归：预置不含 elevated 旧哈希行 → 同步后触发器四�
     );
   }
   const result = syncCapabilityRegistry(db, nonRouteDeclaredCapabilities(), 1000);
-  assert.equal(result.updated, 7, '7 条旧哈希行更新');
-  assert.equal(result.inserted, 4, '其余 4 条非路由声明首次落库');
+  assertR12AfterSync(db, legacy, result);
+});
+
+function assertR12AfterSync(
+  db: PlatformDatabase,
+  legacy: ReturnType<typeof nonRouteDeclaredCapabilities>,
+  result: ReturnType<typeof syncCapabilityRegistry>,
+): void {
+  assert.equal(result.updated, 16, '16 条旧哈希行更新');
+  assert.equal(result.inserted, 5, '其余 5 条非路由声明首次落库');
   assert.equal(result.staled, 0);
   const staleRows = db
     .prepare(
@@ -972,9 +1012,15 @@ test('R12 回归：预置不含 elevated 旧哈希行 → 同步后触发器四�
     assert.equal(after?.role_visibility, '["通用助手"]', `${row.toolName} role_visibility 保留`);
     assert.equal(after?.elevated, 1, `${row.toolName} elevated 派生更新`);
   }
-  for (const tool of ['delete_trigger', 'list_triggers', 'list_outputs', 'delete_output']) {
+  for (const tool of [
+    'delete_trigger',
+    'list_triggers',
+    'list_outputs',
+    'delete_output',
+    'remove_tvbox_sites',
+  ]) {
     assert.equal(byName.get(tool)?.stale, 0, `${tool} 不受影响`);
   }
-  assert.equal(byName.size, 11);
+  assert.equal(byName.size, 21);
   assert.equal(OUTPUT_WRITE_TOOL_NAMES.length, 4);
-});
+}

@@ -5,7 +5,7 @@
  * 404 / 422 / 其他错误与重试、畸形 summary 防御。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/utils';
 
@@ -310,7 +310,8 @@ describe('「图表｜数据表」分段', () => {
     expect(screen.getByTestId('output-readings-table')).toBeTruthy();
     const tableWrap = await screen.findByTestId('output-readings-table');
     expect(tableWrap).toHaveTextContent('单位：TB');
-    const table = screen.getByRole('table');
+    // 4.38.0 遗留清尾（S6）：同页新增逐桶明细表后按可访问名取汇总表，语义不变。
+    const table = screen.getByRole('table', { name: '近 24 小时 读数汇总' });
     expect(table.querySelector('caption')).toHaveTextContent('近 24 小时 读数汇总');
     expect(table.querySelectorAll('thead th')).toHaveLength(5);
     const rows = table.querySelectorAll('tbody tr');
@@ -352,5 +353,127 @@ describe('错误态', () => {
     await screen.findByRole('img');
     await waitFor(() => expect(readingsMock).toHaveBeenCalledTimes(2));
     expect(screen.queryByTestId('output-readings-error')).toBeNull();
+  });
+});
+
+const DETAIL_START = new Date(2026, 11, 22, 12, 0).getTime();
+const DETAIL_STEP = 6 * HOUR;
+
+function detailReadings(): Readings {
+  return readings({
+    range: '7d',
+    granularityMs: DETAIL_STEP,
+    metrics: [
+      metric({
+        key: 'traffic.requests',
+        points: [
+          { at: DETAIL_START, value: 1000 },
+          { at: DETAIL_START + DETAIL_STEP, value: null },
+          { at: DETAIL_START + 2 * DETAIL_STEP, value: 2500 },
+        ],
+        summary: { total: 3500, peak: 2500, trough: 1000 },
+        missing: true,
+      }),
+      metric({ key: 'traffic.bytes', points: [], summary: null, missing: true }),
+    ],
+  });
+}
+
+async function openDetailTables(data: Readings, chart = 'bar'): Promise<void> {
+  readingsMock.mockResolvedValue({ data });
+  renderReadings({ definition: { display: { chart, unit: 'TB' } } });
+  await screen.findAllByRole('img');
+  await userEvent.setup().click(screen.getByRole('tab', { name: '数据表' }));
+}
+
+describe('「数据表」逐桶明细（U4）：结构与缺数据', () => {
+  it('汇总表下每指标一张明细表：列、caption、null「— · 缺数据」、千分位 + 单位、整窗缺占位', async () => {
+    await openDetailTables(detailReadings());
+    const detail = screen.getByTestId('output-readings-detail');
+    expect(within(detail).getAllByRole('table')).toHaveLength(1);
+    const table = screen.getByTestId('output-readings-detail-table');
+    expect(table).toHaveAttribute('data-metric', 'traffic.requests');
+    expect(table.querySelector('caption')).toHaveTextContent('访问请求数 逐桶明细');
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((node) => node.textContent),
+    ).toEqual(['时段', '数值']);
+    const rows = table.querySelectorAll('tbody tr');
+    expect(rows).toHaveLength(3);
+    expect(
+      Array.from(rows).map((row) =>
+        Array.from(row.querySelectorAll('th, td')).map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ['12/22 12:00', '1,000 TB'],
+      ['12/22 18:00', '— · 缺数据'],
+      ['12/23 00:00', '2,500 TB'],
+    ]);
+    expect(within(detail).getByTestId('output-readings-missing')).toHaveTextContent('流量字节数');
+    expect(detail.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
+  });
+});
+
+describe('「数据表」逐桶明细（U4）：超 30 点与未知指标键', () => {
+  it('31 点样本：只显示前 30 行并标注；未知指标键 data-metric 用序号', async () => {
+    const base = new Date(2026, 11, 1, 0, 0).getTime();
+    const points = Array.from({ length: 31 }, (_, index) => ({
+      at: base + index * HOUR,
+      value: index * 10,
+    }));
+    await openDetailTables(
+      readings({
+        granularityMs: HOUR,
+        metrics: [metric({ key: 'custom.metric' as Metric['key'], points, missing: false })],
+      }),
+      'line',
+    );
+    const table = screen.getByTestId('output-readings-detail-table');
+    expect(table).toHaveAttribute('data-metric', '0');
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(30);
+    expect(screen.getByTestId('output-readings-detail-truncated')).toHaveTextContent(
+      '仅显示前 30 个时段',
+    );
+    const lastRow = table.querySelectorAll('tbody tr')[29];
+    expect(Array.from(lastRow.querySelectorAll('th, td')).map((cell) => cell.textContent)).toEqual([
+      '05:00',
+      '290 TB',
+    ]);
+  });
+});
+
+describe('「数据表」逐桶明细（U4）：无单位与空窗', () => {
+  it('无单位时数值不带后缀', async () => {
+    readingsMock.mockResolvedValue({
+      data: readings({
+        metrics: [
+          metric({ points: [{ at: NOW, value: 0 }], summary: { total: 0, peak: 0, trough: 0 } }),
+        ],
+      }),
+    });
+    renderReadings({ definition: { display: { chart: 'line' } } });
+    await screen.findAllByRole('img');
+    await userEvent.setup().click(screen.getByRole('tab', { name: '数据表' }));
+    const table = screen.getByTestId('output-readings-detail-table');
+    expect(table.querySelector('tbody td')?.textContent).toBe('0');
+    expect(screen.queryByText('单位：')).toBeNull();
+  });
+});
+
+describe('「数据表」逐桶明细（U4）：空窗与 stat', () => {
+  it('empty=true 不渲染页签与明细', async () => {
+    readingsMock.mockResolvedValue({ data: readings({ empty: true, metrics: [] }) });
+    renderReadings({ id: 8, definition: { display: { chart: 'line' } } });
+    expect(await screen.findByTestId('output-readings-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('output-readings-detail')).toBeNull();
+  });
+
+  it('stat 图表仍无页签、无明细表', async () => {
+    readingsMock.mockResolvedValue({ data: readings() });
+    renderReadings({ definition: { display: { chart: 'stat' } } });
+    expect(await screen.findByTestId('output-readings-stat')).toBeInTheDocument();
+    expect(screen.queryByTestId('output-readings-tabs')).toBeNull();
+    expect(screen.queryByTestId('output-readings-detail')).toBeNull();
   });
 });

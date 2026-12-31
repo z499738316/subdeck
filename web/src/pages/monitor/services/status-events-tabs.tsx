@@ -5,6 +5,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/di
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { B4MaintenanceWindowView, B4StatusEventView } from '@/lib/contracts/generated';
 import { StatusEventList } from './status-events-list';
+import { StatusEventLocate } from './status-event-locate';
 import { MaintenanceWindowList } from './maintenance-list';
 import { EVENTS_PAGE_SIZE } from './status-events-hooks';
 import type { useStatusEventsData } from './status-events-hooks';
@@ -57,10 +58,40 @@ export function DialogHeaderBar({
   );
 }
 
+function LocateSection({
+  locateEventId,
+  data,
+  onEdit,
+  onProgress,
+  onEnd,
+  onDelete,
+}: {
+  locateEventId?: number | null;
+  data: ReturnType<typeof useStatusEventsData>;
+  onEdit: (event: B4StatusEventView) => void;
+  onProgress: (event: B4StatusEventView) => void;
+  onEnd: (event: B4StatusEventView) => void;
+  onDelete: (event: B4StatusEventView) => void;
+}): React.ReactElement | null {
+  if (locateEventId === null || locateEventId === undefined) return null;
+  return (
+    <StatusEventLocate
+      key={locateEventId}
+      eventId={locateEventId}
+      query={data.locateQuery}
+      onEdit={onEdit}
+      onProgress={onProgress}
+      onEnd={onEnd}
+      onDelete={onDelete}
+    />
+  );
+}
+
 export function EventsTabContent({
   data,
   page,
   setPage,
+  locateEventId,
   onCreate,
   onEdit,
   onProgress,
@@ -70,6 +101,7 @@ export function EventsTabContent({
   data: ReturnType<typeof useStatusEventsData>;
   page: number;
   setPage: (page: number) => void;
+  locateEventId?: number | null;
   onCreate: () => void;
   onEdit: (event: B4StatusEventView) => void;
   onProgress: (event: B4StatusEventView) => void;
@@ -88,6 +120,14 @@ export function EventsTabContent({
         </Button>
       </div>
       <p className="text-hint text-dim">公开页最多 30 秒后更新。</p>
+      <LocateSection
+        locateEventId={locateEventId}
+        data={data}
+        onEdit={onEdit}
+        onProgress={onProgress}
+        onEnd={onEnd}
+        onDelete={onDelete}
+      />
       <StatusEventList
         events={data.events}
         total={total}
@@ -95,6 +135,7 @@ export function EventsTabContent({
         pageCount={pageCount}
         loading={data.eventsQuery.isPending}
         error={data.eventsQuery.isError}
+        pinnedId={locateEventId ?? null}
         onCreate={onCreate}
         onRetry={() => void data.eventsQuery.refetch()}
         onPageChange={setPage}

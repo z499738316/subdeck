@@ -77,6 +77,16 @@ function deliveryText(detail: OutputDetail): string {
   return `${names.join('、')}${deepLink ? ' · 附深链' : ' · 不附深链'}`;
 }
 
+/** 与后端契约 {id} / 引擎同口径：安全整数、≥ 1、≤ 12 位（不含前导零；m7/R-17）。 */
+function isValidEventId(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= 999_999_999_999
+  );
+}
+
 function EventRow({
   definition,
   detail,
@@ -85,14 +95,26 @@ function EventRow({
   detail: OutputDetail;
 }): React.ReactElement {
   const sourceEventId = definition.sourceEventId;
-  if (typeof sourceEventId !== 'number' || !Number.isInteger(sourceEventId) || sourceEventId < 1) {
+  if (!isValidEventId(sourceEventId)) {
     return <Row label="关联事件">未关联事件</Row>;
   }
   const label = typeof detail.sourceEventLabel === 'string' ? detail.sourceEventLabel : null;
   const dangling = label === '关联事件不存在';
+  const exists = label === '关联事件存在';
   return (
     <Row label="关联事件">
-      <span>事件 #{sourceEventId}</span>
+      {exists ? (
+        <a
+          href={`#/monitor/services?event=${sourceEventId}`}
+          aria-label={`查看状态页事件 #${sourceEventId}`}
+          data-testid="output-event-link"
+          className="text-text underline decoration-border underline-offset-2 max-lg:inline-flex max-lg:min-h-[var(--tap-min)] max-lg:items-center max-lg:-my-2"
+        >
+          事件 #{sourceEventId}
+        </a>
+      ) : (
+        <span>事件 #{sourceEventId}</span>
+      )}
       {label === null ? null : dangling ? (
         <>
           <span className="text-warn"> · {label}</span>

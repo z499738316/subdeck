@@ -22,6 +22,15 @@ import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
 import { createGatewayQuota } from '../modules/b5a/gateway/quota.js';
 import type { AiWorkbenchPort } from '../modules/ai-workbench/service.js';
 import { buildAiWorkbenchRuntime } from './ai-workbench-runtime.js';
+import { createExternalMcpPortFromAdmin } from '../modules/b5b/mcp/external-port.js';
+import { createChaosDrillPorts } from '../modules/ai-workbench/forensics/chaos-drills.js';
+import type { ChaosDrillPorts } from '../modules/ai-workbench/forensics/chaos-types.js';
+import {
+  buildAggregateCredentialPort,
+  buildMcpSimulationPort,
+  createClientSimulationPorts,
+} from './client-simulation-wiring.js';
+import type { ClientSimulationPorts } from '../modules/ai-workbench/forensics/client-simulation-types.js';
 import type { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
 import type { PlatformDatabase } from '../types/db.js';
 
@@ -83,6 +92,7 @@ const SERVICE_OPTION_KEYS = [
   'b5bClock',
   'b5bWebSocketImpl',
   'b5bSpawnImpl',
+  'b5bDnsLookup',
   'b5bEnv',
   'b5bToolAssertSafeUrl',
   'b5bHeartbeatMs',
@@ -141,6 +151,7 @@ export interface RuntimeServiceOptions {
   b5bClock?: (() => number) | null;
   b5bWebSocketImpl?: B5bWebSocketPort;
   b5bSpawnImpl?: B5bSpawnPort;
+  b5bDnsLookup?: unknown;
   b5bEnv?: EnvPort | null;
   b5bToolAssertSafeUrl?: unknown;
   b5bHeartbeatMs?: number | null;
@@ -357,6 +368,7 @@ interface B5RuntimeOptions {
   b5bClock: (() => number) | null;
   b5bWebSocketImpl: B5bWebSocketPort | null;
   b5bSpawnImpl: B5bSpawnPort;
+  b5bDnsLookup: unknown;
   b5bEnv: EnvPort | null;
   b5bToolAssertSafeUrl: unknown;
   b5bHeartbeatMs: number | null;
@@ -375,6 +387,7 @@ function b5RuntimeOptions(options: RuntimeServiceOptions): B5RuntimeOptions {
     b5bClock: options.b5bClock ?? null,
     b5bWebSocketImpl: options.b5bWebSocketImpl ?? null,
     b5bSpawnImpl: options.b5bSpawnImpl ?? null,
+    b5bDnsLookup: options.b5bDnsLookup ?? null,
     b5bEnv: options.b5bEnv ?? options.b4Env ?? null,
     b5bToolAssertSafeUrl: options.b5bToolAssertSafeUrl ?? null,
     b5bHeartbeatMs: options.b5bHeartbeatMs ?? null,
@@ -450,6 +463,7 @@ function buildB5bRuntimeFromOptions(
     publicUrl: buildB4PublicUrlSeam(runtime.b5bEnv ?? process.env),
     WebSocketImpl: runtime.b5bWebSocketImpl,
     spawnImpl: runtime.b5bSpawnImpl,
+    dnsLookup: runtime.b5bDnsLookup ?? undefined,
     heartbeatMs: runtime.b5bHeartbeatMs ?? undefined,
     streamLimits: runtime.b5bStreamLimits,
   });
@@ -465,6 +479,10 @@ export interface RuntimeServices extends B3aPort {
   b5b: B5bPort;
   b6a: { publicContent: ReturnType<typeof createPublicContent> };
   aiWorkbench: AiWorkbenchPort;
+  /** 虚拟客户端模拟端口（Phase 4 批 2）：request 在 fastify-app 路由注册后晚绑定。 */
+  clientSimulation: ClientSimulationPorts;
+  /** 混沌自检端口（Phase 4 批 3）：内置合成沙箱工厂，不晚绑定。 */
+  chaosDrill: ChaosDrillPorts;
   notificationDelivery: unknown;
 }
 
@@ -498,6 +516,25 @@ function buildPluginHostRuntime(
   });
 }
 
+function buildPublicContentService(db: PlatformDatabase, b3b: B3bPort, now: () => number) {
+  const tvboxBuilder = createTvboxBuilder({
+    db,
+    // 边界：公开构建器 seam 只接收公开资源视图，运行期复用 b3b 视图对象。
+    resolveResource: ((id: unknown) => b3b.aggregates.findPublicResource(id)) as Parameters<
+      typeof createTvboxBuilder
+    >[0]['resolveResource'],
+    now,
+  });
+  // 边界：SQLite 连接与最小 prepare seam 形参不同，运行期同一连接。
+  return createPublicContent({
+    db: db as Parameters<typeof createPublicContent>[0]['db'],
+    aggregates: b3b.aggregates as object as Parameters<typeof createPublicContent>[0]['aggregates'],
+    resources: b3b.resources as Parameters<typeof createPublicContent>[0]['resources'],
+    tvboxBuilder,
+    publicSubstore: b3b.aggregates.publicSubstore,
+  });
+}
+
 export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeServices | null {
   const runtime = createRuntimeOptions(options);
   if (!runtime.db) return null;
@@ -510,29 +547,28 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
   const b4 = buildB4Runtime(runtime.db, runtime);
   const b5a = buildB5aRuntime(runtime.db, runtime, b3a, b3b, quotaState);
   const b5b = buildB5bRuntimeFromOptions(runtime.db, runtime, b3a, b3b, b5a);
-  const tvboxBuilder = createTvboxBuilder({
-    db: runtime.db,
-    // 边界：公开构建器 seam 只接收公开资源视图，运行期复用 b3b 视图对象。
-    resolveResource: ((id: unknown) => b3b.aggregates.findPublicResource(id)) as Parameters<
-      typeof createTvboxBuilder
-    >[0]['resolveResource'],
-    now: runtime.b3bClock ?? Date.now,
-  });
   const b6a = {
-    publicContent: createPublicContent({
-      // 边界：SQLite 连接与公开内容域的最小 prepare seam 形参不同，运行期同一连接。
-      db: runtime.db as Parameters<typeof createPublicContent>[0]['db'],
-      aggregates: b3b.aggregates as object as Parameters<
-        typeof createPublicContent
-      >[0]['aggregates'],
-      resources: b3b.resources as Parameters<typeof createPublicContent>[0]['resources'],
-      tvboxBuilder,
-      publicSubstore: b3b.aggregates.publicSubstore,
-    }),
+    publicContent: buildPublicContentService(runtime.db, b3b, runtime.b3bClock ?? Date.now),
   };
   const b3c = buildB3cRuntime(runtime.db, runtime, () => b3b.subscriptions.reconcilePending());
   const pluginHost = buildPluginHostRuntime(runtime.db, runtime, b3a, b3b);
-  const aiWorkbench = buildAiWorkbenchRuntime(runtime.db, b3a, b3b, b3c, b4);
+  const clientSimulation = createClientSimulationPorts();
+  const chaosDrill = createChaosDrillPorts();
+  // Phase 4 批 7（R-02）：MCP 窄端口注入工作台（工作台零直读 MCP 表/零解密）。
+  const externalMcpPort = createExternalMcpPortFromAdmin(b5b.admin);
+  const aiWorkbench = buildAiWorkbenchRuntime(
+    runtime.db,
+    b3a,
+    b3b,
+    b3c,
+    b4,
+    clientSimulation,
+    chaosDrill,
+    () => b3b.notifications.listChannelSummaries(),
+    externalMcpPort,
+  );
+  clientSimulation.credential = buildAggregateCredentialPort(b3b.aggregates.accessKeys);
+  clientSimulation.mcp = buildMcpSimulationPort(b5b.simulation);
   return {
     ...b3a,
     pluginHost,
@@ -543,6 +579,8 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     b5b,
     b6a,
     aiWorkbench,
+    clientSimulation,
+    chaosDrill,
     // 供 b6a 后台任务（监控状态变化/来源同步）复用同一通知派发 seam。
     notificationDelivery: runtime.notificationDelivery,
   };

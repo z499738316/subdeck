@@ -44,6 +44,11 @@ export interface TrafficToolPort {
  * traffic ← b3a.trafficStatsService。
  */
 import type { WriteToolPort } from './dispatcher.js';
+import type { ToolDispatchInput } from './types.js';
+import type { ConfigHistoryPort } from '../forensics/config-types.js';
+import type { ClientSimulationPorts } from '../forensics/client-simulation-types.js';
+import type { ChaosDrillPorts } from '../forensics/chaos-types.js';
+import type { NotificationChannelsPort } from '../forensics/notification-channels.js';
 
 export interface ToolDispatcherDeps {
   db: PlatformDatabase;
@@ -59,4 +64,14 @@ export interface ToolDispatcherDeps {
   knowledgeSearch?: (query: string) => unknown;
   /** 写 / 删除能力的提案端口（批次 3）；未注入时写能力失败关闭（T11-01-2）。 */
   writeTools?: WriteToolPort;
+  /** 配置版本历史端口（Phase 4 批 1）：资源 diff 经 b3b 资源服务解密，工作台不读密文。 */
+  configHistory?: ConfigHistoryPort;
+  /** 虚拟客户端模拟端口（Phase 4 批 2）：组合根装配，请求端口晚绑定。 */
+  clientSimulation?: ClientSimulationPorts;
+  /** 混沌自检端口（Phase 4 批 3）：组合根装配；缺失时按 sandbox_unavailable 失败关闭。 */
+  chaosDrill?: ChaosDrillPorts;
+  /** 通知渠道窄投影端口（Phase 4 批 6）：解密封装在通知模块，组合根注入。 */
+  notificationChannels?: NotificationChannelsPort;
+  /** 外部 MCP 分发端口（Phase 4 批 7）：组合根注入外部服务；缺失时 ext_* 失败关闭。 */
+  externalMcp?: { dispatch(input: ToolDispatchInput): Promise<unknown> };
 }

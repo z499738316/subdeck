@@ -10,7 +10,7 @@
 import { HttpError } from '../../infra/errors.js';
 import { applyRequestIdHeader } from './request-id.js';
 import { applyPluginApiCors, applySecurityHeaders } from './security.js';
-import { normalizeDetails } from './error-details.js';
+import { AI_WORKBENCH_ERROR_MESSAGES, normalizeDetails } from './error-details.js';
 import { sanitizeText } from './text.js';
 import { decodePathname, isApiPath, isExternalPath, matchApiRoute } from './route-path.js';
 import { externalFrameworkKind, sendExternalFrameworkError } from './external-framework.js';
@@ -20,9 +20,7 @@ import {
   handlePluginHttpFallback,
   type PluginHttpFallbackService,
 } from './routes/plugin-host-surface-routes.js';
-export { logInternalError };
-
-export { sanitizeText };
+export { logInternalError, sanitizeText };
 export {
   MAX_PARAM_LENGTH,
   decodePathname,
@@ -66,7 +64,9 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   unsupported_media_type: '不支持的请求内容类型',
   validation_failed: '请求参数校验未通过',
   unknown_query_parameter: '包含未知的查询参数',
+  ...AI_WORKBENCH_ERROR_MESSAGES,
   rate_limited: '尝试次数过多，请稍后再试',
+  agent_budget_exceeded: '该角色的预算用尽，可调整预算后再试',
   internal_error: '服务器内部错误',
   upstream_error: '上游服务错误',
   unavailable: '服务不可用',

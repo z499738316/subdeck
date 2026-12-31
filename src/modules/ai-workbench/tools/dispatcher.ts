@@ -69,6 +69,7 @@ import {
   validateArgs,
 } from './validate.js';
 import { projectWhitelist, scanSensitive } from './projection.js';
+import { WRITE_RESULT_TEMPLATES } from './write-result-templates.js';
 import type { TemplateFields } from './templates.js';
 import {
   GET_AGGREGATE,
@@ -98,8 +99,14 @@ import {
 import { createDataExecutors, type ExecutorMap, type ToolExecutor } from './executors-data.js';
 import { createOpsExecutors } from './executors-ops.js';
 import { FORENSICS_TEMPLATES } from '../forensics/templates.js';
+import { CONFIG_TEMPLATES } from '../forensics/config-templates.js';
+import { CLIENT_TEMPLATES } from '../forensics/client-templates.js';
+import { CHAOS_TEMPLATES } from '../forensics/chaos-templates.js';
 import { createForensicsExecutors } from '../forensics/executors.js';
+import { BUDGET_TEMPLATES } from '../budget/templates.js';
+import { createBudgetExecutors } from '../budget/tools.js';
 import { isAbortError, throwIfAborted } from './support.js';
+import { isExternalPrefixed } from '../../../shared/external-mcp/naming.js';
 import type { ToolDispatcherDeps } from './ports.js';
 
 /** 工具 → 出参白名单模板（与 TOOL_NAMES 逐项对应，编译期校验齐全）；测试与运行时共用。 */
@@ -125,7 +132,12 @@ export const TOOL_TEMPLATES: Readonly<Record<ToolName, TemplateFields>> = Object
   search_knowledge: SEARCH_KNOWLEDGE,
   list_triggers: LIST_TRIGGERS,
   list_outputs: LIST_OUTPUTS,
+  list_notification_channels: FORENSICS_TEMPLATES.list_notification_channels,
   ...FORENSICS_TEMPLATES,
+  ...CONFIG_TEMPLATES,
+  ...CLIENT_TEMPLATES,
+  ...CHAOS_TEMPLATES,
+  ...BUDGET_TEMPLATES,
 } as Readonly<Record<ToolName, TemplateFields>>);
 
 interface CapabilityRow {
@@ -242,11 +254,19 @@ export interface WriteToolPort {
     /** 运行上下文：runId/actor 进提案溯源；conversationId 落库会话归属（复验轮 ①）。 */
     runContext: { runId: number; actor: string; conversationId?: number };
     origin?: { seq: number; objectTypes?: string[] };
+    /** 该角色实际可用工具（计划步骤门禁三重复核；非计划工具忽略）。 */
+    allowedTools: readonly string[];
   }): Promise<unknown>;
 }
 
-export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
-  const clock = deps.clock ?? Date.now;
+function attachKnowledgeSearch(
+  executors: ExecutorMap,
+  search: ((query: string) => unknown) | undefined,
+): void {
+  if (search) executors.search_knowledge = (args) => search(String(args.q ?? ''));
+}
+
+function buildToolExecutors(deps: ToolDispatcherDeps, clock: () => number): ExecutorMap {
   const executors: ExecutorMap = {
     ...createDataExecutors(deps.db, {
       aggregates: deps.aggregates,
@@ -258,14 +278,31 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
       traffic: deps.traffic,
       checkRuns: deps.checkRuns,
     }),
-    ...createForensicsExecutors(deps.db, clock),
+    ...createForensicsExecutors(deps.db, clock, deps),
+    ...createBudgetExecutors(deps.db, clock),
   };
-  if (deps.knowledgeSearch) {
-    const search = deps.knowledgeSearch;
-    executors.search_knowledge = (args) => search(String(args.q ?? ''));
+  attachKnowledgeSearch(executors, deps.knowledgeSearch);
+  return executors;
+}
+
+function externalDispatchOf(
+  deps: ToolDispatcherDeps,
+  input: ToolDispatchInput,
+): Promise<unknown> | null {
+  if (!isExternalPrefixed(input.toolName)) return null;
+  if (!deps.externalMcp) {
+    throw new ToolDispatchError('not_in_policy', '工具不在当前角色可用范围内');
   }
+  return deps.externalMcp.dispatch(input);
+}
+
+export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
+  const clock = deps.clock ?? Date.now;
+  const executors = buildToolExecutors(deps, clock);
   const writePort: WriteToolPort | null = deps.writeTools ?? null;
   return async (input: ToolDispatchInput) => {
+    const external = externalDispatchOf(deps, input);
+    if (external !== null) return external;
     const row = loadCapabilityRow(deps.db, input.toolName);
     // T6-01：强制点先于 assertInPolicy 与读 / 写分发——触发器（无人值守）来源按三条判据拒绝。
     if (!isPrivilegedRunSource(deps.db, input.context)) {
@@ -286,7 +323,7 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
         input.toolName,
       );
       assertPathShape(String(row.path ?? ''), args);
-      return writePort.createProposal({
+      const raw = await writePort.createProposal({
         toolName: input.toolName,
         capability: {
           risk: capability.risk === 'delete' ? 'delete' : 'write',
@@ -299,7 +336,9 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
         args,
         runContext: input.context,
         origin: input.origin,
+        allowedTools: input.allowedTools,
       });
+      return finishWriteResult(input.toolName, raw);
     }
     assertReadable(row);
     return dispatchTool(deps.db, executors, input, capability);
@@ -312,7 +351,7 @@ export function createToolDispatcher(deps: ToolDispatcherDeps): ToolDispatcher {
  * `body` 走递归对象校验，其余顶层字段（enabled / expectedRevision 等）按各自声明类型校验
  * 并原样进入归一化参数（执行时参数必须等于落库 payload）。
  */
-function validateWriteArgs(
+export function validateWriteArgs(
   inputSchemaJson: string,
   args: Record<string, unknown>,
   path: string,
@@ -479,6 +518,17 @@ function finishToolResult(toolName: ToolName, raw: unknown): unknown {
     skipValuePaths: skipContent ? (path) => path === 'content' : undefined,
   });
   if (hits.length > 0) {
+    throw new ToolDispatchError('closed', '结果未通过安全复扫');
+  }
+  return projected;
+}
+
+/** 写路径结果投影段（Phase 4 批 6）：新写工具经白名单投影 + 敏感复扫后交付模型；既有工具原样返回。 */
+function finishWriteResult(toolName: string, raw: unknown): unknown {
+  const template = WRITE_RESULT_TEMPLATES[toolName];
+  if (!template) return raw;
+  const projected = projectWhitelist(template, raw);
+  if (scanSensitive(projected).length > 0) {
     throw new ToolDispatchError('closed', '结果未通过安全复扫');
   }
   return projected;

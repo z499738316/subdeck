@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import type { B4MaintenanceWindowView } from '@/lib/contracts/generated';
@@ -19,6 +20,7 @@ function DialogListBody({
   setTab,
   page,
   setPage,
+  locateEventId,
   setView,
   setConfirm,
 }: {
@@ -27,6 +29,7 @@ function DialogListBody({
   setTab: (value: string) => void;
   page: number;
   setPage: (page: number) => void;
+  locateEventId: number | null;
   setView: (view: View) => void;
   setConfirm: (confirm: ConfirmState) => void;
 }) {
@@ -41,6 +44,7 @@ function DialogListBody({
         data={data}
         page={page}
         setPage={setPage}
+        locateEventId={locateEventId}
         onCreate={() => setView({ kind: 'event' })}
         onEdit={(event) => setView({ kind: 'event', event })}
         onProgress={(event) => setView({ kind: 'progress', event })}
@@ -67,6 +71,7 @@ function DialogBodyContent({
   monitors,
   groups,
   state,
+  locateEventId,
 }: {
   view: View;
   data: ReturnType<typeof useStatusEventsData>;
@@ -74,6 +79,7 @@ function DialogBodyContent({
   monitors: MonitorItem[];
   groups: string[];
   state: ReturnType<typeof useDialogViewState>;
+  locateEventId: number | null;
 }) {
   if (view.kind === 'list') {
     return (
@@ -83,6 +89,7 @@ function DialogBodyContent({
         setTab={state.setTab}
         page={state.page}
         setPage={state.setPage}
+        locateEventId={locateEventId}
         setView={state.setView}
         setConfirm={state.setConfirm}
       />
@@ -104,21 +111,31 @@ function DialogBodyContent({
   );
 }
 
+function useLocateEventTab(locateEventId: number | null, setTab: (value: string) => void): void {
+  useEffect(() => {
+    if (locateEventId !== null) setTab('events');
+  }, [locateEventId, setTab]);
+}
+
 export function StatusEventsDialog({
   open,
   onClose,
+  locateEventId = null,
   monitors,
   groups,
   statusPageEnabled,
 }: {
   open: boolean;
   onClose: () => void;
+  /** U3：地址 event 参数定位（合法正整数；null 无定位槽）。 */
+  locateEventId?: number | null;
   monitors: MonitorItem[];
   groups: string[];
   statusPageEnabled: boolean;
 }) {
   const state = useDialogViewState(onClose);
-  const data = useStatusEventsData(open, state.page);
+  useLocateEventTab(locateEventId, state.setTab);
+  const data = useStatusEventsData(open, state.page, locateEventId);
   const mutations = useDialogMutations(data);
   return (
     <>
@@ -137,6 +154,7 @@ export function StatusEventsDialog({
               monitors={monitors}
               groups={groups}
               state={state}
+              locateEventId={locateEventId}
             />
           </DialogBody>
           <DialogFooter>

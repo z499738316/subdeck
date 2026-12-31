@@ -94,6 +94,13 @@ export interface McpToolPrefRow extends SqlRow {
   enabled: number;
 }
 
+/** mcp_tool_prefs 带版本列投影（外部 MCP 状态指纹用，只读）。 */
+export interface McpToolPrefVersionRow extends SqlRow {
+  tool_name: string;
+  enabled: number;
+  updated_at: string;
+}
+
 /** mcp_aggregation_tools 行（聚合成员工具开关）。 */
 export interface McpAggregationToolRow extends SqlRow {
   aggregation_id: number;
@@ -259,6 +266,12 @@ function prefQueries(db: PlatformDatabase, all: AllQuery) {
     listResourceToolPrefs: (serverId: unknown) =>
       all<McpToolPrefRow>(
         'SELECT tool_name, enabled FROM mcp_tool_prefs WHERE server_id = ?',
+        Number(serverId),
+      ),
+    /** 外部 MCP 状态指纹只读投影：enabled + updated_at（不写库、不触碰其它列）。 */
+    listResourceToolPrefVersions: (serverId: unknown) =>
+      all<McpToolPrefVersionRow>(
+        'SELECT tool_name, enabled, updated_at FROM mcp_tool_prefs WHERE server_id = ?',
         Number(serverId),
       ),
     listAggregationToolPrefs: (aggregationId: unknown) =>

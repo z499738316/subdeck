@@ -25,6 +25,7 @@ import type { ResourceRow } from '../repository.js';
 import type { AiView, ResourceView } from '../view.js';
 import type { BuildVersionRowInput, VersionMeta, VersionRow } from '../versions.js';
 import type { AiPayloadFlags, PayloadAi, VersionPayload, VersionResource } from './payload.js';
+import { referencingAggregateIdsForResource } from '../../resource-references.js';
 
 type VersionInsertRow = {
   resource_id: number;
@@ -75,10 +76,17 @@ type RestoreResourceRow = {
 };
 
 /** 恢复参数（revision 用于 CAS；actor/now 记审计与行时间）。 */
+export interface ResourceRestoreEvidence {
+  contentCacheCleared: number;
+  affectedAggregates: number;
+  cacheCleanupFailed: boolean;
+}
+
 type RestoreOptions = {
   revision?: unknown;
   actor?: string;
   now?: string;
+  onConsistency?: (evidence: ResourceRestoreEvidence) => void;
 };
 
 /** prepareRestore 产物（资源视图、目标版本行、已校验 payload、revision）。 */
@@ -437,11 +445,77 @@ function finishRestore(
   };
 }
 
+/**
+ * 资源回滚后的引用方缓存一致性（R-26 / AC-16）：
+ * - 订阅输出缓存（subscription_content_cache）签名不含资源 revision，资源内容变化后
+ *   不会自动失效；补清动作落在被复用的恢复服务内（管理端与 AI 提案共用）；
+ * - 引用方聚合按统一反向引用判定收集；扫描超上限时保守清空全部订阅输出缓存；
+ * - 清理失败不阻断恢复结果，通过证据 cacheCleanupFailed 与告警日志如实记录。
+ */
+function cleanupReferencingCaches(
+  db: PlatformDatabase,
+  resourceId: number,
+  resourceKind: string,
+  deps: RestoreDeps,
+): { contentCacheCleared: number; affectedAggregates: number; cacheCleanupFailed: boolean } {
+  try {
+    const refs = referencingAggregateIdsForResource(db, resourceId, resourceKind);
+    let contentCacheCleared = 0;
+    if (refs.truncated) {
+      const result = db.prepare('DELETE FROM subscription_content_cache').run();
+      contentCacheCleared = Number(result.changes) || 0;
+    } else if (refs.ids.length > 0) {
+      const marks = refs.ids.map(() => '?').join(',');
+      const result = db
+        .prepare(`DELETE FROM subscription_content_cache WHERE aggregate_id IN (${marks})`)
+        .run(...refs.ids);
+      contentCacheCleared = Number(result.changes) || 0;
+    }
+    return {
+      contentCacheCleared,
+      affectedAggregates: refs.truncated ? refs.total : refs.ids.length,
+      cacheCleanupFailed: false,
+    };
+  } catch (err) {
+    deps.logVersionError('引用方缓存清理失败', resourceId, err);
+    return { contentCacheCleared: 0, affectedAggregates: 0, cacheCleanupFailed: true };
+  }
+}
+
+function finishRestoreCleanup(
+  deps: RestoreDeps,
+  restore: { resource: { id: number; kind?: unknown } },
+  onConsistency: RestoreOptions['onConsistency'],
+): void {
+  try {
+    deps.cleanupResourceVersions(restore.resource.id);
+  } catch (err) {
+    deps.logVersionError('清理失败', restore.resource.id, err);
+  }
+  const evidence = cleanupReferencingCaches(
+    deps.db,
+    restore.resource.id,
+    String((restore.resource as { kind?: unknown }).kind ?? ''),
+    deps,
+  );
+  if (!onConsistency) return;
+  try {
+    onConsistency(evidence);
+  } catch {
+    /* 证据回调异常不影响恢复结果 */
+  }
+}
+
 export function createRestoreResourceVersion(deps: RestoreDeps) {
   return function restoreResourceVersion(
     resourceId: unknown,
     versionId: unknown,
-    { revision, actor = 'admin', now = new Date().toISOString() }: RestoreOptions = {},
+    {
+      revision,
+      actor = 'admin',
+      now = new Date().toISOString(),
+      onConsistency,
+    }: RestoreOptions = {},
   ) {
     const restore = prepareRestore(resourceId, versionId, revision, deps);
     /*
@@ -464,12 +538,7 @@ export function createRestoreResourceVersion(deps: RestoreDeps) {
       throw deps.versionError(500, 'restore_failed', '恢复失败，当前内容未改变，请稍后重试');
     }
 
-    try {
-      deps.cleanupResourceVersions(restore.resource.id);
-    } catch (err) {
-      deps.logVersionError('清理失败', restore.resource.id, err);
-    }
-
+    finishRestoreCleanup(deps, restore, onConsistency);
     const { newVersion, updatedAt, warnings, newRevision } = result;
     return {
       resourceId: restore.resource.id,

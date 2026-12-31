@@ -3,6 +3,7 @@ import {
   buildServicesSearch,
   canonicalServicesPatch,
   clearFiltersPatch,
+  parseServicesEventId,
   parseServicesFilters,
   queryPatch,
 } from './services-url-state';
@@ -61,5 +62,29 @@ describe('服务 URL 状态', () => {
   it('写入同值不产生变更', () => {
     const result = buildServicesSearch(params('status=down'), { status: 'down' });
     expect(result.changed).toBe(false);
+  });
+});
+
+describe('服务 URL 状态 · 事件定位 event（U3）', () => {
+  it('严格正整数且不含前导零：合法解析、非法返回 null', () => {
+    expect(parseServicesEventId(params('event=521'))).toBe(521);
+    expect(parseServicesEventId(params('event=123456789012'))).toBe(123456789012);
+    for (const bad of ['0521', '0', 'abc', '1e3', '-5', '1234567890123', '']) {
+      expect(parseServicesEventId(params(`event=${bad}`))).toBeNull();
+    }
+    expect(parseServicesEventId(params('event=5%26x%3D1'))).toBeNull();
+    expect(parseServicesEventId(params(''))).toBeNull();
+  });
+
+  it('非法 event 并入 canonicalServicesPatch（replace 剔除），合法返回 null', () => {
+    expect(canonicalServicesPatch(params('event=0521'))).toEqual({ event: null });
+    expect(canonicalServicesPatch(params('event=0&q=nas'))).toEqual({ event: null });
+    expect(canonicalServicesPatch(params('event=521'))).toBeNull();
+    expect(canonicalServicesPatch(params('q=nas&event=521'))).toBeNull();
+  });
+
+  it('buildServicesSearch 可写入 / 清除 event 且不影响既有筛选', () => {
+    expect(buildServicesSearch(params('event=521'), { event: null }).search).toBe('');
+    expect(buildServicesSearch(params('q=nas'), { event: '521' }).search).toBe('q=nas&event=521');
   });
 });

@@ -9,20 +9,42 @@ import { createApiError } from '../errors.js';
 import { registerContractRoutes } from './b4-route-utils.js';
 import { proposalOperations } from './ai-workbench-proposal-routes.js';
 import { registerAiWorkbenchConfigRoutes } from './ai-workbench-config-routes.js';
+import { registerAiWorkbenchExternalRoutes } from './ai-workbench-external-routes.js';
+import { registerAiWorkbenchFeedbackRoutes } from './ai-workbench-feedback-routes.js';
+import { planAndNotificationOperations } from './ai-workbench-plan-routes.js';
 import { referencesOf, sendMessageError } from './ai-workbench-message-helpers.js';
+import { normalizeConversationSearch } from '../../../modules/ai-workbench/runtime/conversation-search.js';
 import { handleRunEvents } from './ai-workbench-run-events.js';
 import { adminUsername, sendCreated, sendData, sendNoContent } from './b3b-helpers.js';
 import { AI_WORKBENCH_ROUTES } from '../contracts/ai-workbench-contracts.js';
 import { AI_WORKBENCH_TRIGGER_ROUTES } from '../contracts/ai-workbench-triggers-contracts.js';
 import { AI_WORKBENCH_OUTPUT_ROUTES } from '../contracts/ai-workbench-outputs-contracts.js';
 import {
+  AI_WORKBENCH_CLIENT_ROUTES,
   AI_WORKBENCH_FORENSIC_ROUTES,
+  AI_WORKBENCH_NOTIFICATION_CHANNEL_ROUTES,
+  CLIENT_AI_REASON,
   FORENSIC_AI_REASON,
 } from '../contracts/ai-workbench-forensics-contracts.js';
+import { AI_WORKBENCH_PLAN_ROUTES } from '../contracts/ai-workbench-plan-contracts.js';
 import {
-  FORENSICS_TOOL_NAMES,
-  type ForensicsToolName,
-} from '../../../modules/ai-workbench/forensics/tool-names.js';
+  AI_WORKBENCH_CHAOS_ROUTES,
+  CHAOS_AI_REASON,
+} from '../contracts/ai-workbench-chaos-contracts.js';
+import {
+  AI_WORKBENCH_BUDGET_ROUTES,
+  BUDGET_AI_REASON,
+} from '../contracts/ai-workbench-budget-contracts.js';
+import { BUDGET_READ_TOOL_NAMES } from '../../../modules/ai-workbench/budget/tool-names.js';
+import { FORENSICS_AND_CONFIG_TOOL_NAMES } from '../../../modules/ai-workbench/forensics/config-tool-names.js';
+import {
+  CLIENT_TOOL_NAMES,
+  type ClientToolName,
+} from '../../../modules/ai-workbench/forensics/client-tool-names.js';
+import {
+  CHAOS_TOOL_NAMES,
+  type ChaosToolName,
+} from '../../../modules/ai-workbench/forensics/chaos-tool-names.js';
 import {
   TOOL_DESCRIPTIONS,
   TOOL_INPUT_SCHEMAS,
@@ -172,11 +194,53 @@ async function handleOutputReadings(
 }
 
 /** 取证 / 诊断只读路由处理器：与工具执行器共用同一只读函数与白名单投影。 */
-function forensicsHandler(toolName: ForensicsToolName): OperationLike['handler'] {
+function forensicsHandler(toolName: string): OperationLike['handler'] {
   return (context, request, reply) => {
     const query = request.query ?? {};
     try {
       const data = serviceOf(context).runForensicsTool(toolName, { ...query });
+      return sendData(reply, data);
+    } catch (error) {
+      if (error instanceof ToolDispatchError) {
+        if (error.code === 'invalid_args') {
+          throw createApiError(422, 'validation_failed', '查询参数校验未通过');
+        }
+        if (error.code === 'closed') {
+          throw createApiError(500, 'internal_error', '查询结果未通过安全检查');
+        }
+      }
+      throw error;
+    }
+  };
+}
+
+/** 虚拟客户端模拟只读路由处理器：与工具执行器共用同一执行函数、白名单投影与敏感复扫。 */
+function clientSimulationHandler(toolName: ClientToolName): OperationLike['handler'] {
+  return async (context, request, reply) => {
+    const query = request.query ?? {};
+    try {
+      const data = await serviceOf(context).runClientSimulationTool(toolName, { ...query });
+      return sendData(reply, data);
+    } catch (error) {
+      if (error instanceof ToolDispatchError) {
+        if (error.code === 'invalid_args') {
+          throw createApiError(422, 'validation_failed', '查询参数校验未通过');
+        }
+        if (error.code === 'closed') {
+          throw createApiError(500, 'internal_error', '查询结果未通过安全检查');
+        }
+      }
+      throw error;
+    }
+  };
+}
+
+/** 混沌自检只读路由处理器：与工具执行器共用同一执行函数、白名单投影与敏感复扫。 */
+function chaosDrillHandler(toolName: ChaosToolName): OperationLike['handler'] {
+  return async (context, request, reply) => {
+    const query = request.query ?? {};
+    try {
+      const data = await serviceOf(context).runChaosDrillTool(toolName, { ...query });
       return sendData(reply, data);
     } catch (error) {
       if (error instanceof ToolDispatchError) {
@@ -228,9 +292,12 @@ async function handleConversationList(
 ) {
   const query = request.query ?? {};
   const cursor = optionalNumber(query, 'cursor');
+  const checkedQ = normalizeConversationSearch(query.q);
+  if (!checkedQ.ok) throw createApiError(422, 'validation_failed', checkedQ.message);
   const page = serviceOf(context).listConversations({
     limit: optionalNumber(query, 'limit') ?? 20,
     ...(cursor === undefined ? {} : { cursor }),
+    ...(checkedQ.value === null ? {} : { q: checkedQ.value }),
   });
   return sendPage(reply, page);
 }
@@ -254,6 +321,26 @@ async function handleConversationDelete(
   const result = serviceOf(context).deleteConversation(idOf(request), actor);
   if (!result) throw createApiError(404, 'not_found', '会话不存在');
   return sendNoContent(reply);
+}
+
+async function handleConversationExport(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  const id = idOf(request);
+  if (!Number.isInteger(id) || id < 1 || String(id) !== request.params?.id) {
+    throw createApiError(422, 'validation_failed', '格式不正确');
+  }
+  const actor = await actorOf(context, request);
+  const result = serviceOf(context).exportConversation(id, actor);
+  if (!result.ok) throw createApiError(result.status, result.code, result.message);
+  return reply
+    .header('Cache-Control', 'no-store')
+    .header('Content-Disposition', `attachment; filename="${result.filename}"`)
+    .type('text/markdown; charset=utf-8')
+    .code(200)
+    .send(result.body);
 }
 
 async function handleMessageCreate(
@@ -315,8 +402,12 @@ async function handleRunStop(context: RouteContext, request: RouteRequest, reply
 }
 
 const RATE_MESSAGE = { max: 30, windowMs: 60_000, key: 'subject' as const };
+/** 会话列表（含搜索）路由级限流（Phase 4 批 5，01 §4.4）：每 subject 每分钟 60 次。 */
+const RATE_CONVERSATION_LIST = { max: 60, windowMs: 60_000, key: 'subject' as const };
 const RATE_EVENTS = { max: 60, windowMs: 60_000, key: 'subject' as const };
 const RATE_STOP = { max: 30, windowMs: 60_000, key: 'subject' as const };
+/** 会话导出限流（Phase 4 批 5，01 §4.5）：每 subject 每分钟 10 次。 */
+const RATE_EXPORT = { max: 10, windowMs: 60_000, key: 'subject' as const };
 
 const surface = (handler: OperationLike['handler']): OperationLike => ({
   handler,
@@ -339,18 +430,23 @@ const AI_WORKBENCH_OPERATIONS: Record<string, OperationLike> = {
   aiWorkbenchTriggerGet: triggerSurface(handleTriggerGet),
   aiWorkbenchOutputList: outputSurface(handleOutputList),
   aiWorkbenchOutputGet: outputSurface(handleOutputGet),
-  aiWorkbenchOutputReadings: {
-    handler: handleOutputReadings,
-    config: { ai: false, aiReason: AI_WORKBENCH_REASONS.outputReadings },
-  },
+  // prettier-ignore
+  aiWorkbenchOutputReadings: { handler: handleOutputReadings, config: { ai: false, aiReason: AI_WORKBENCH_REASONS.outputReadings } },
   aiWorkbenchConversationCreate: surface(handleConversationCreate),
-  aiWorkbenchConversationList: surface(handleConversationList),
+  aiWorkbenchConversationList: {
+    handler: handleConversationList,
+    config: {
+      ai: false,
+      aiReason: AI_WORKBENCH_REASONS.surface,
+      rateLimit: RATE_CONVERSATION_LIST,
+    },
+  },
   aiWorkbenchConversationGet: surface(handleConversationGet),
   aiWorkbenchConversationDelete: surface(handleConversationDelete),
-  aiWorkbenchMessageCreate: {
-    handler: handleMessageCreate,
-    config: { ai: false, aiReason: AI_WORKBENCH_REASONS.message, rateLimit: RATE_MESSAGE },
-  },
+  // prettier-ignore
+  aiWorkbenchConversationExport: { handler: handleConversationExport, config: { ai: false, aiReason: AI_WORKBENCH_REASONS.export, rateLimit: RATE_EXPORT } },
+  // prettier-ignore
+  aiWorkbenchMessageCreate: { handler: handleMessageCreate, config: { ai: false, aiReason: AI_WORKBENCH_REASONS.message, rateLimit: RATE_MESSAGE } },
   aiWorkbenchRunList: surface(handleRunList),
   aiWorkbenchRunGet: surface(handleRunGet),
   aiWorkbenchRunEvents: {
@@ -362,14 +458,23 @@ const AI_WORKBENCH_OPERATIONS: Record<string, OperationLike> = {
     handler: handleRunStop,
     config: { ai: false, aiReason: AI_WORKBENCH_REASONS.stop, rateLimit: RATE_STOP },
   },
+  ...planAndNotificationOperations({
+    serviceOf,
+    idOf,
+    actorOf,
+    forensicsHandler: (toolName) => forensicsHandler(toolName),
+  }),
   ...proposalOperations(),
   ...forensicsOperations(),
+  ...clientSimulationOperations(),
+  ...chaosDrillOperations(),
+  ...budgetReadOperations(),
 };
 
 /** 取证 / 诊断只读操作表（config.ai 与契约 registry 声明逐字段一致，等价性测试锁定）。 */
 function forensicsOperations(): Record<string, OperationLike> {
   const operations: Record<string, OperationLike> = {};
-  for (const tool of FORENSICS_TOOL_NAMES) {
+  for (const tool of FORENSICS_AND_CONFIG_TOOL_NAMES) {
     const operation = TOOL_OPERATIONS[tool as ToolName];
     operations[operation.operationId] = {
       handler: forensicsHandler(tool),
@@ -381,6 +486,69 @@ function forensicsOperations(): Record<string, OperationLike> {
           inputSchema: TOOL_INPUT_SCHEMAS[tool as ToolName],
         },
         aiReason: FORENSIC_AI_REASON,
+      },
+    };
+  }
+  return operations;
+}
+
+/** 3 条预算管家只读操作表（config.ai / aiReason 与契约 registry 逐字段一致）。 */
+function budgetReadOperations(): Record<string, OperationLike> {
+  const operations: Record<string, OperationLike> = {};
+  for (const tool of BUDGET_READ_TOOL_NAMES) {
+    const operation = TOOL_OPERATIONS[tool as ToolName];
+    operations[operation.operationId] = {
+      handler: forensicsHandler(tool),
+      config: {
+        ai: {
+          tool,
+          description: TOOL_DESCRIPTIONS[tool as ToolName],
+          risk: 'read' as const,
+          inputSchema: TOOL_INPUT_SCHEMAS[tool as ToolName],
+        },
+        aiReason: BUDGET_AI_REASON,
+      },
+    };
+  }
+  return operations;
+}
+
+/** 5 条虚拟客户端模拟只读操作表（config.ai / aiReason 与契约 registry 逐字段一致）。 */
+function clientSimulationOperations(): Record<string, OperationLike> {
+  const operations: Record<string, OperationLike> = {};
+  for (const tool of CLIENT_TOOL_NAMES) {
+    const operation = TOOL_OPERATIONS[tool as ToolName];
+    operations[operation.operationId] = {
+      handler: clientSimulationHandler(tool),
+      config: {
+        ai: {
+          tool,
+          description: TOOL_DESCRIPTIONS[tool as ToolName],
+          risk: 'read' as const,
+          inputSchema: TOOL_INPUT_SCHEMAS[tool as ToolName],
+        },
+        aiReason: CLIENT_AI_REASON,
+      },
+    };
+  }
+  return operations;
+}
+
+/** 3 条混沌自检只读操作表（config.ai / aiReason 与契约 registry 逐字段一致）。 */
+function chaosDrillOperations(): Record<string, OperationLike> {
+  const operations: Record<string, OperationLike> = {};
+  for (const tool of CHAOS_TOOL_NAMES) {
+    const operation = TOOL_OPERATIONS[tool as ToolName];
+    operations[operation.operationId] = {
+      handler: chaosDrillHandler(tool),
+      config: {
+        ai: {
+          tool,
+          description: TOOL_DESCRIPTIONS[tool as ToolName],
+          risk: 'read' as const,
+          inputSchema: TOOL_INPUT_SCHEMAS[tool as ToolName],
+        },
+        aiReason: CHAOS_AI_REASON,
       },
     };
   }
@@ -415,10 +583,18 @@ export function registerAiWorkbenchRoutes(app: RouteApp, context: RouteContext) 
       ...AI_WORKBENCH_TRIGGER_ROUTES,
       ...AI_WORKBENCH_OUTPUT_ROUTES,
       ...AI_WORKBENCH_FORENSIC_ROUTES,
+      ...AI_WORKBENCH_CLIENT_ROUTES,
+      ...AI_WORKBENCH_CHAOS_ROUTES,
+      ...AI_WORKBENCH_BUDGET_ROUTES,
+      ...AI_WORKBENCH_NOTIFICATION_CHANNEL_ROUTES,
+      ...AI_WORKBENCH_PLAN_ROUTES,
     ],
     operationsFor(context),
   );
-  // 配置读写 / 连通测试 / 角色名单（批次 4；同一 routeContext，服务 seam 见
+  // 配置读写 / 连通测试 / 角色管理（批次 4 起；同一 routeContext，服务 seam 见
   // ai-workbench-config-routes.ts）。
   registerAiWorkbenchConfigRoutes(app, context);
+  registerAiWorkbenchExternalRoutes(app, context as never);
+  // 用户反馈（Phase 4 批 5；服务 seam 见 ai-workbench-feedback-routes.ts）。
+  registerAiWorkbenchFeedbackRoutes(app, context);
 }

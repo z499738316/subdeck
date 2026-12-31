@@ -210,3 +210,13 @@ export function maskAiWorkbenchOutput(row: Row, ctx: WorkbenchContext): MaskOutp
   minimizeJson(row, out, ctx, 'delivery', 'ai_workbench_outputs');
   return out;
 }
+
+/** 外部 MCP 授权（Phase 4 批 7，迁移 023）：工具名/双指纹/创建者映射；编号与时间戳保留。 */
+export function maskAiWorkbenchExternalGrant(row: Row, ctx: WorkbenchContext): MaskOutput {
+  const out = newOutput();
+  mapNameColumn(row, out, 'tool_name', `wb-ext-tool:${row.id}`, ctx);
+  mapNameColumn(row, out, 'tool_fingerprint', `wb-ext-tool-fp:${row.id}`, ctx);
+  mapNameColumn(row, out, 'state_fingerprint', `wb-ext-state-fp:${row.id}`, ctx);
+  if (row.created_by) setColumn(row, out, 'created_by', 'admin', 'M');
+  return out;
+}

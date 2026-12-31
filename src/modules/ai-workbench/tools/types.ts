@@ -12,7 +12,10 @@
  * - shape_mismatch：参数填充后的路径形状与能力行不一致（路径注入）；
  * - execution_failed：服务层调用抛错；
  * - timeout：单次工具调用超时；
- * - closed：结果脱敏后复扫仍有敏感残留，失败关闭。
+ * - closed：结果脱敏后复扫仍有敏感残留，失败关闭；
+ * - rate_limited：外部 MCP 工具调用超过限流（Phase 4 批 7）；
+ * - external_unavailable：外部 MCP 工具当前不可用（服务器/开关/缓存/定义/指纹变化）；
+ * - external_not_readonly：外部 MCP 工具未声明为只读（严格双条件不满足）。
  */
 export type ToolFailureCode =
   | 'unknown_tool'
@@ -22,7 +25,10 @@ export type ToolFailureCode =
   | 'shape_mismatch'
   | 'execution_failed'
   | 'timeout'
-  | 'closed';
+  | 'closed'
+  | 'rate_limited'
+  | 'external_unavailable'
+  | 'external_not_readonly';
 
 export class ToolDispatchError extends Error {
   readonly code: ToolFailureCode;
@@ -54,6 +60,10 @@ export interface ToolDispatchInput {
   allowedTools: readonly string[];
   signal: AbortSignal;
   context: ToolRunContext;
+  /** 外部 MCP 调用预算（min(15s, 运行剩余时长) 毫秒）；内置工具忽略。 */
+  timeoutMs?: number;
+  /** 模型原始参数文本（外部审计 argumentBytes 用）；内置工具忽略。 */
+  rawArgsText?: string;
 }
 
 /**

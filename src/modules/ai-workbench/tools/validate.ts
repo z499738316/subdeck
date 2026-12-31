@@ -23,12 +23,14 @@ export function hasControlChars(value: string): boolean {
   return false;
 }
 
-/** N1（Phase 3 批 1）显式允许换行 LF 的字段路径清单（工具名 + 点分字段路径，恰两项）：
- * 只有 `definition.markdown` 放行 LF（0x0a），其余 C0 / DEL 仍拒；其他任何字段路径、
- * 任何其他工具（含既有 19 个写工具与全部只读工具）仍走 `hasControlChars` 原口径。 */
+/** N1（Phase 3 批 1）+ Phase 4 批 6：显式允许换行 LF 的字段路径清单（工具名 + 点分字段路径，恰四项）：
+ * `definition.markdown` 与触发器 `promptTemplate` 放行 LF（0x0a），其余 C0 / DEL 仍拒；
+ * 其他任何字段路径、任何其他工具（含 create_digest_trigger 与数组元素路径）仍走 `hasControlChars` 原口径。 */
 export const ALLOW_LF_FIELD_PATHS: readonly string[] = Object.freeze([
   'create_output:body.definition.markdown',
   'update_output:body.definition.markdown',
+  'create_trigger:body.promptTemplate',
+  'update_trigger:body.promptTemplate',
 ]);
 
 export function allowsLfAt(toolName: string, fieldPath: string): boolean {

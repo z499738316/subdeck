@@ -4,6 +4,32 @@
  */
 import { sanitizeText } from './text.js';
 
+/*
+ * AI 工作台管理与反馈固定错误文案（Phase 4 批 5，01 §4.9-a）：
+ * 并入统一 ERROR_MESSAGES；均不带 details（error-details 不登记）。
+ */
+export const AI_WORKBENCH_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  agent_not_found: '指定的角色不存在或已停用，可在设置的角色管理中查看',
+  revision_conflict: '角色在此期间被修改，请刷新后重试',
+  agent_name_conflict: '角色名称已被使用',
+  agent_builtin_protected: '内置角色不能删除',
+  agent_in_use: '有触发器正在使用该角色，请先修改触发器',
+  agent_last_enabled: '至少保留一个启用的角色',
+  agent_visibility_residue: '该名称仍有能力可见性残留，请先在能力面板清理',
+  export_too_large: '会话内容超过导出上限（1 MiB）',
+  export_blocked: '导出内容未通过安全检查',
+  // Phase 4 批 6：跨对象多步编排 6 个新错误码（固定文案，均不带 details）。
+  plan_not_found: '该运行没有计划',
+  plan_run_active: '运行结束后才能整体确认',
+  plan_not_pending: '计划没有待执行的步骤',
+  plan_stopped: '计划停在某个步骤，请先处理该步骤或取消剩余步骤',
+  plan_step_blocked: '前序步骤尚未执行完成，请按顺序确认',
+  plan_executing: '计划正在执行中，请稍后再试',
+  // Phase 4 批 7：外部 MCP 授权两错误码（固定文案，均不带 details）。
+  agent_disabled: '角色已停用，请先启用后再授权',
+  external_tool_not_eligible: '所选外部工具不可授权，请刷新后重试',
+});
+
 /** details 入参 seam：只按登记字段读取，未知 code 不输出。 */
 interface DetailBag {
   [key: string]: unknown;
@@ -102,6 +128,19 @@ function normalizeRunConcurrency(details: DetailBag): NormalizedDetails {
   return { current, limit };
 }
 
+/** AI 工作台：角色预算用尽 details 白名单（触达周期 / 上限 / 已用 / 周期重置时间）。 */
+function normalizeAgentBudget(details: DetailBag): NormalizedDetails {
+  const period = String(details?.period || '');
+  if (period !== 'day' && period !== 'month') return null;
+  const limit = Number(details?.limit);
+  const used = Number(details?.used);
+  if (!Number.isSafeInteger(limit) || limit < 0) return null;
+  if (!Number.isSafeInteger(used) || used < 0) return null;
+  const resetAt = String(details?.resetAt || '');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(resetAt)) return null;
+  return { period, limit, used, resetAt };
+}
+
 const PLUGIN_HOST_ERROR_CODES = new Set([
   'invalid_package',
   'manifest_invalid',
@@ -170,6 +209,7 @@ const DETAIL_NORMALIZERS: Record<string, (details: DetailBag) => NormalizedDetai
     conflict: normalizeConflict,
     links_not_prepared: normalizeLinksNotPrepared,
     run_concurrency_exceeded: normalizeRunConcurrency,
+    agent_budget_exceeded: normalizeAgentBudget,
   },
 );
 

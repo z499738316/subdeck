@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { B4MaintenanceWindowView, B4StatusEventView } from '@/lib/contracts/generated';
 import type { MonitorItem } from '../monitor-types';
@@ -102,6 +102,13 @@ function makeData(overrides: Record<string, unknown> = {}) {
   return {
     eventsQuery: { isPending: false, isError: false, refetch: vi.fn() },
     windowsQuery: { isPending: false, isError: false, refetch: vi.fn() },
+    locateQuery: {
+      isPending: false,
+      isError: false,
+      data: { data: event() },
+      error: null,
+      refetch: vi.fn(),
+    },
     events: [event()],
     eventsTotal: 1,
     windows: [window()],
@@ -724,4 +731,134 @@ it('M16 两次编辑：维护窗已保存不可用空范围显式勾选现存监
   await user.click(screen.getByTestId('action-save-maintenance'));
   expect(await screen.findByText('请选择至少一个服务')).toBeInTheDocument();
   expect(onSubmit).not.toHaveBeenCalled();
+});
+
+describe('事件与维护对话框 · 置顶定位块（U3 / N4）', () => {
+  it('合法 event：定位块默认展开、accent 高亮、列表去重（event-title 唯一）', () => {
+    const data = makeData({
+      events: [event({ id: 521, title: '定位事件' }), event({ id: 522, title: '其他事件' })],
+      eventsTotal: 2,
+      locateQuery: {
+        isPending: false,
+        isError: false,
+        data: { data: event({ id: 521, title: '定位事件' }) },
+        error: null,
+        refetch: vi.fn(),
+      },
+    });
+    mockedData.mockReturnValue(data as never);
+    render(
+      <StatusEventsDialog
+        open
+        onClose={vi.fn()}
+        locateEventId={521}
+        monitors={[]}
+        groups={[]}
+        statusPageEnabled
+      />,
+    );
+    expect(mockedData).toHaveBeenCalledWith(true, 1, 521);
+    const locate = screen.getByTestId('status-event-locate');
+    expect(locate).toHaveTextContent('定位到事件 #521');
+    const row = screen.getByTestId('status-event-locate-row');
+    expect(row).toHaveTextContent('定位事件');
+    // 默认展开进展记录（aria-expanded=true 且时间线可见）。
+    const expand = within(row).getByRole('button', { name: /进展记录/ });
+    expect(expand).toHaveAttribute('aria-expanded', 'true');
+    expect(row).toHaveTextContent('正在排查');
+    expect(row.querySelector('article')?.className).toContain('border-accent');
+    // 列表去重：同一事件只在定位块出现一次，DOM id 唯一。
+    expect(screen.getAllByText('定位事件')).toHaveLength(1);
+    expect(screen.getAllByText('其他事件')).toHaveLength(1);
+    expect(document.querySelectorAll('#event-title-521')).toHaveLength(1);
+  });
+
+  it('读取中：定位槽骨架', () => {
+    mockedData.mockReturnValue(
+      makeData({
+        locateQuery: { isPending: true, isError: false, data: undefined, refetch: vi.fn() },
+      }) as never,
+    );
+    render(
+      <StatusEventsDialog
+        open
+        onClose={vi.fn()}
+        locateEventId={521}
+        monitors={[]}
+        groups={[]}
+        statusPageEnabled
+      />,
+    );
+    expect(screen.getByTestId('status-event-locate-skeleton')).toHaveAttribute('aria-busy', 'true');
+  });
+});
+
+describe('事件与维护对话框 · 定位块 404 与错误态（U3）', () => {
+  it('404：显示「事件不存在或超出保留期」，列表照常', () => {
+    mockedData.mockReturnValue(
+      makeData({
+        locateQuery: {
+          isPending: false,
+          isError: true,
+          data: undefined,
+          error: { status: 404 },
+          refetch: vi.fn(),
+        },
+      }) as never,
+    );
+    render(
+      <StatusEventsDialog
+        open
+        onClose={vi.fn()}
+        locateEventId={521}
+        monitors={[]}
+        groups={[]}
+        statusPageEnabled
+      />,
+    );
+    expect(screen.getByTestId('status-event-locate-missing')).toHaveTextContent(
+      '事件不存在或超出保留期',
+    );
+    expect(screen.getByText('家庭网络中断')).toBeInTheDocument();
+  });
+
+  it('其他读取失败：InlineError「事件读取失败」+ 重试', async () => {
+    const user = userEvent.setup();
+    const refetch = vi.fn();
+    mockedData.mockReturnValue(
+      makeData({
+        locateQuery: {
+          isPending: false,
+          isError: true,
+          data: undefined,
+          error: { status: 500 },
+          refetch,
+        },
+      }) as never,
+    );
+    render(
+      <StatusEventsDialog
+        open
+        onClose={vi.fn()}
+        locateEventId={521}
+        monitors={[]}
+        groups={[]}
+        statusPageEnabled
+      />,
+    );
+    const error = screen.getByTestId('status-event-locate-error');
+    expect(error).toHaveTextContent('事件读取失败');
+    await user.click(within(error).getByRole('button', { name: '重试' }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('事件与维护对话框 · 无 event 参数（U3）', () => {
+  it('无 event 参数不渲染定位槽（既有弹窗原样）', () => {
+    mockedData.mockReturnValue(makeData() as never);
+    render(
+      <StatusEventsDialog open onClose={vi.fn()} monitors={[]} groups={[]} statusPageEnabled />,
+    );
+    expect(screen.queryByTestId('status-event-locate')).toBeNull();
+  });
 });

@@ -91,7 +91,18 @@ export interface ResourcesServices {
   previewRuleFormat(query: PreviewQuery): unknown;
   listVersions(id: unknown, query: PaginationQuery): unknown;
   diffVersions(id: unknown, from: unknown, to: unknown): unknown;
-  restoreVersion(id: unknown, versionId: unknown, revision: unknown): unknown;
+  restoreVersion(
+    id: unknown,
+    versionId: unknown,
+    revision: unknown,
+    options?: {
+      onConsistency?: (evidence: {
+        contentCacheCleared: number;
+        affectedAggregates: number;
+        cacheCleanupFailed: boolean;
+      }) => void;
+    },
+  ): unknown;
   revealKey(id: unknown): unknown;
   listKeys(id: unknown): unknown;
   createKey(id: unknown, input: AiKeyInput): unknown;
@@ -180,8 +191,8 @@ export function createResourcesServices({
     previewRuleFormat: (query: PreviewQuery) => ruleFormat(ctx, query),
     listVersions: (id: unknown, query: PaginationQuery) => versionsList(ctx, id, query),
     diffVersions: (id: unknown, from: unknown, to: unknown) => versionsDiff(ctx, id, from, to),
-    restoreVersion: (id: unknown, versionId: unknown, revision: unknown) =>
-      versionsRestore(ctx, id, versionId, revision),
+    restoreVersion: (id: unknown, versionId: unknown, revision: unknown, options) =>
+      versionsRestore(ctx, id, versionId, revision, options),
     revealKey: (id: unknown) => reveal(ctx, id),
     listKeys: (id: unknown) => keys(ctx, id),
     createKey: (id: unknown, input: AiKeyInput) => keyCreate(ctx, id, input),

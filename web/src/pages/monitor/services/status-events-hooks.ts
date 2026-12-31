@@ -7,7 +7,7 @@ import { queryKeys } from '@/lib/query-keys';
 
 const EVENTS_PAGE_SIZE = 20;
 
-function useStatusEventsQueries(open: boolean, page: number) {
+function useStatusEventsQueries(open: boolean, page: number, locateEventId: number | null) {
   const eventsQuery = useQuery({
     queryKey: queryKeys.statusEvents({ page }),
     queryFn: () => api.statusEvents({ page, pageSize: EVENTS_PAGE_SIZE }),
@@ -20,7 +20,14 @@ function useStatusEventsQueries(open: boolean, page: number) {
     enabled: open,
     staleTime: 15_000,
   });
-  return { eventsQuery, windowsQuery };
+  // U3：定位槽单条查询（既有 statusEventsGet；键挂在 ['monitor','status-events'] 前缀下随既有失效）。
+  const locateQuery = useQuery({
+    queryKey: ['monitor', 'status-events', 'get', locateEventId],
+    queryFn: ({ signal }) => api.statusEvent(locateEventId as number, signal),
+    enabled: open && locateEventId !== null,
+    staleTime: 15_000,
+  });
+  return { eventsQuery, windowsQuery, locateQuery };
 }
 
 function useInvalidateStatusEvents() {
@@ -98,14 +105,23 @@ function useMaintenanceMutations(invalidateAll: () => Promise<void>) {
   return { createWindow, updateWindow, endWindow, deleteWindow };
 }
 
-export function useStatusEventsData(open: boolean, page: number) {
-  const { eventsQuery, windowsQuery } = useStatusEventsQueries(open, page);
+export function useStatusEventsData(
+  open: boolean,
+  page: number,
+  locateEventId: number | null = null,
+) {
+  const { eventsQuery, windowsQuery, locateQuery } = useStatusEventsQueries(
+    open,
+    page,
+    locateEventId,
+  );
   const invalidateAll = useInvalidateStatusEvents();
   const eventMutations = useStatusEventMutations(invalidateAll);
   const windowMutations = useMaintenanceMutations(invalidateAll);
   return {
     eventsQuery,
     windowsQuery,
+    locateQuery,
     events: eventsQuery.data?.data ?? [],
     eventsTotal: eventsQuery.data?.pagination.total ?? 0,
     windows: windowsQuery.data ?? [],

@@ -67,7 +67,7 @@ export function ConversationTimeline({
 }: ConversationTimelineProps): React.ReactElement {
   const { scrollRef, onScroll, showBack, scrollToBottom } = useTimelineFollow();
   return (
-    <section className="flex min-h-0 flex-1 flex-col" data-testid="conversation-timeline">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="conversation-timeline">
       <div
         ref={scrollRef}
         onScroll={onScroll}

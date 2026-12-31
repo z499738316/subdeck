@@ -174,6 +174,14 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/ai-workbench/config', ALL_METHODS],
       ['/api/v1/ai-workbench/config/test', ALL_METHODS],
       ['/api/v1/ai-workbench/roles', ALL_METHODS],
+      // Phase 4 批 7：外部 MCP 工具授权管理面（Cookie-only，PAT 含 readwrite 一律 403）。
+      ['/api/v1/ai-workbench/external-tools', ALL_METHODS],
+      ['/api/v1/ai-workbench/external-tools/grants', ALL_METHODS],
+      // Phase 4 批 5：角色管理写入（改名/改提示词/工具/预算/启停）、会话导出、反馈读写。
+      ['/api/v1/ai-workbench/roles/:id', ALL_METHODS],
+      ['/api/v1/ai-workbench/conversations/:id/export', ALL_METHODS],
+      ['/api/v1/ai-workbench/messages/:id/feedback', ALL_METHODS],
+      ['/api/v1/ai-workbench/feedback', ALL_METHODS],
       // AI 工作台（Phase 2 批次 1）：触发器只读列表 / 详情（正文含提示词模板与投递配置，
       // 管理面数据），逐条登记，子路径不继承；触发器无独立写端点，写操作一律经提案。
       ['/api/v1/ai-workbench/triggers', ALL_METHODS],
@@ -190,6 +198,28 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/ai-workbench/forensics/mcp-checks', ALL_METHODS],
       ['/api/v1/ai-workbench/forensics/object-history', ALL_METHODS],
       ['/api/v1/ai-workbench/forensics/status-event', ALL_METHODS],
+      // Phase 4 批 1：配置时光机与影响分析 3 条只读路由（逐条登记，子路径不继承）。
+      ['/api/v1/ai-workbench/forensics/config-changes', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/config-diff', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/config-impact', ALL_METHODS],
+      // Phase 4 批 2：虚拟客户端模拟器 5 条只读路由（逐条登记，子路径不继承）。
+      ['/api/v1/ai-workbench/forensics/client-mihomo', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/client-tvbox', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/client-legado', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/client-ai-gateway', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/client-mcp', ALL_METHODS],
+      // Phase 4 批 3：混沌自检 3 条只读路由（逐条登记，子路径不继承）。
+      ['/api/v1/ai-workbench/forensics/chaos-subscription', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/chaos-ai-failover', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/chaos-notification-retry', ALL_METHODS],
+      // Phase 4 批 4：AI 预算管家 3 条只读路由（逐条登记，子路径不继承）。
+      ['/api/v1/ai-workbench/forensics/ai-usage-analysis', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/ai-spend-anomaly', ALL_METHODS],
+      ['/api/v1/ai-workbench/forensics/ai-budget-status', ALL_METHODS],
+      // Phase 4 批 6：通知渠道只读窄投影与计划查询 / 整体确认（逐条登记，子路径不继承）。
+      ['/api/v1/ai-workbench/forensics/notification-channels', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs/:id/plan', ALL_METHODS],
+      ['/api/v1/ai-workbench/runs/:id/plan/approve', ALL_METHODS],
       // 自动运行面板（批次 3，N1 / T-S-01）：无人值守高危控制只对 Cookie 会话开放
       // （读写 PAT 不可开关自动运行 / 调日上限，与启用能力、建触发器、审批同口径）。
       ['/api/v1/settings/automation', new Set(['PUT'])],

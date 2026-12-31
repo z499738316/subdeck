@@ -57,7 +57,28 @@ export interface WorkbenchConversationProps {
   submitError: { message: string; action?: 'settings' | 'clear-reference' } | null;
   highlightRunId: number | null;
   actions: ProposalActionsApi;
+  onOpenResult?: (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void;
+  announce: (text: string, urgent?: boolean) => void;
   onSend(): void;
+}
+
+function makeTimelineHandlers(
+  composer: ComposerApi,
+  inputRef: React.RefObject<HTMLTextAreaElement | null>,
+): {
+  prefill: (prefix: string, reference: { type: string; id: string; label: string } | null) => void;
+  onExample: (text: string) => void;
+} {
+  return {
+    prefill: (prefix, reference) => {
+      composer.prefill({ prefix, reference });
+      inputRef.current?.focus();
+    },
+    onExample: (text) => {
+      if (composer.draft.trim() === '') composer.setDraft(text);
+      inputRef.current?.focus();
+    },
+  };
 }
 
 export function WorkbenchConversation({
@@ -72,20 +93,12 @@ export function WorkbenchConversation({
   submitError,
   highlightRunId,
   actions,
+  onOpenResult,
+  announce,
   onSend,
 }: WorkbenchConversationProps): React.ReactElement {
   const isEmpty = conversationId === null || (data.messages.length === 0 && data.runs.length === 0);
-  const prefill = (
-    prefix: string,
-    reference: { type: string; id: string; label: string } | null,
-  ): void => {
-    composer.prefill({ prefix, reference });
-    inputRef.current?.focus();
-  };
-  const onExample = (text: string): void => {
-    if (composer.draft.trim() === '') composer.setDraft(text);
-    inputRef.current?.focus();
-  };
+  const { prefill, onExample } = makeTimelineHandlers(composer, inputRef);
   const runById = new Map(data.runs.map((run) => [run.id, run]));
   return (
     <ConversationTimeline
@@ -116,6 +129,8 @@ export function WorkbenchConversation({
         inputRef={inputRef}
         actions={actions}
         onPrefill={prefill}
+        onOpenResult={onOpenResult}
+        announce={announce}
       />
     </ConversationTimeline>
   );

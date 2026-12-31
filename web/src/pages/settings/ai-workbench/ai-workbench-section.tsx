@@ -1,6 +1,7 @@
 /**
- * 设置页「AI 工作台」分区（批次 4，01 N1 / 02-ui §8）：模型配置、写能力开关、
- * 对话保留期三个模块；panel 深链定位后清参（替换方式）。
+ * 设置页「AI 工作台」分区（批次 4，01 N1 / 02-ui §8；Phase 4 批 5 末位新增角色管理）：
+ * 模型配置、写能力开关、自动运行、对话保留期、网关推理全局覆盖、角色管理；
+ * panel 深链定位后清参（替换方式）。
  */
 import * as React from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -9,8 +10,18 @@ import { CapabilityPanel } from './capability-panel';
 import { AutomationPanel } from './automation-panel';
 import { RetentionPanel } from './retention-panel';
 import { ReasoningOverridePanel } from './reasoning-override-panel';
+import { RolesPanel } from './roles-panel';
+import { ExternalMcpPanel } from './external-mcp-panel';
 
-const PANELS = ['model', 'capabilities', 'automation', 'retention'] as const;
+const PANELS = [
+  'model',
+  'capabilities',
+  'automation',
+  'retention',
+  'reasoning',
+  'roles',
+  'external-mcp',
+] as const;
 export type AiWorkbenchPanel = (typeof PANELS)[number];
 
 export function AiWorkbenchSection(): React.ReactElement {
@@ -43,6 +54,8 @@ export function AiWorkbenchSection(): React.ReactElement {
       <AutomationPanel />
       <RetentionPanel />
       <ReasoningOverridePanel />
+      <RolesPanel />
+      <ExternalMcpPanel />
     </div>
   );
 }

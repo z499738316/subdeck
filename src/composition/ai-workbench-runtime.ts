@@ -11,9 +11,141 @@ import { loadKnowledgeDocs } from '../modules/ai-workbench/knowledge/builder.js'
 import { listMonitorRows } from '../modules/b4/monitors/store.js';
 import { listGroups } from '../modules/b4/maintenance/store.js';
 import { syncForensicsBuiltinRoles } from '../modules/ai-workbench/forensics/role-sync.js';
+import type { ClientSimulationPorts } from '../modules/ai-workbench/forensics/client-simulation-types.js';
+import type { ChaosDrillPorts } from '../modules/ai-workbench/forensics/chaos-types.js';
+import type { NotificationChannelsPort } from '../modules/ai-workbench/forensics/notification-channels.js';
+import { createExternalMcpService } from '../modules/ai-workbench/external/service.js';
+import { TOOL_NAMES } from '../modules/ai-workbench/tools/schemas.js';
+import { WRITE_TOOL_NAMES } from '../modules/ai-workbench/tools/write-schemas.js';
+import type { ExternalMcpPort } from '../shared/external-mcp/port.js';
+import type { ToolDispatchInput } from '../modules/ai-workbench/tools/types.js';
+import type {
+  AggregateRestoreOutcome,
+  AggregateVersionListing,
+  ConfigHistoryPort,
+  ResourceRestoreConsistency,
+  ResourceRestoreOutcome,
+  ResourceVersionListing,
+} from '../modules/ai-workbench/forensics/config-types.js';
 
 type ToolDeps = Parameters<typeof createToolDispatcher>[0];
 type ToolPort<K extends keyof ToolDeps> = NonNullable<ToolDeps[K]>;
+
+interface ResourceVersionServiceLike {
+  listVersions(id: unknown, query: unknown): unknown;
+  diffVersions(id: unknown, from: unknown, to: unknown): unknown;
+  restoreVersion(
+    id: unknown,
+    versionId: unknown,
+    revision: unknown,
+    options?: { onConsistency?: (evidence: ResourceRestoreConsistency) => void },
+  ): unknown;
+}
+
+interface AggregateVersionServiceLike {
+  listAggregateVersions(id: unknown, query: unknown): unknown;
+  restoreAggregateVersion(
+    id: unknown,
+    versionId: unknown,
+    expectedRevision: unknown,
+  ): Promise<unknown>;
+}
+
+/** 配置版本历史端口（Phase 4 批 1）：把 b3b 资源/聚合版本服务接到工作台只读与回滚域。 */
+function mapResourceListing(result: {
+  currentVersionId?: unknown;
+  currentVersionNo?: unknown;
+  items?: Array<Record<string, unknown>>;
+}): ResourceVersionListing {
+  return {
+    currentVersionId: typeof result.currentVersionId === 'number' ? result.currentVersionId : null,
+    currentVersionNo: typeof result.currentVersionNo === 'number' ? result.currentVersionNo : null,
+    items: (result.items ?? []).map((item) => ({
+      id: Number(item.id) || 0,
+      versionNo: Number(item.versionNo) || 0,
+      ...(typeof item.contentHash === 'string' ? { contentHash: item.contentHash } : {}),
+      contentBytes: Number(item.contentBytes) || 0,
+      ...(typeof item.source === 'string' ? { source: item.source } : {}),
+      ...(typeof item.actor === 'string' ? { actor: item.actor } : {}),
+      ...(typeof item.createdAt === 'string' ? { createdAt: item.createdAt } : {}),
+    })),
+  };
+}
+
+function mapAggregateListing(result: {
+  meta?: { currentVersionId?: unknown; currentVersionNo?: unknown };
+  items?: Array<Record<string, unknown>>;
+}): AggregateVersionListing {
+  return {
+    currentVersionId:
+      typeof result.meta?.currentVersionId === 'number' ? result.meta.currentVersionId : null,
+    currentVersionNo:
+      typeof result.meta?.currentVersionNo === 'number' ? result.meta.currentVersionNo : null,
+    items: (result.items ?? []).map((item) => ({
+      id: Number(item.id) || 0,
+      versionNo: Number(item.versionNo) || 0,
+      ...(typeof item.contentHash === 'string' ? { contentHash: item.contentHash } : {}),
+    })),
+  };
+}
+
+function listResourceSafe(
+  resources: ResourceVersionServiceLike,
+  id: number,
+): ResourceVersionListing | null {
+  try {
+    return mapResourceListing(
+      resources.listVersions(id, { page: 1, pageSize: 1 }) as {
+        currentVersionId?: unknown;
+        currentVersionNo?: unknown;
+        items?: Array<Record<string, unknown>>;
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+function listAggregateSafe(
+  aggregates: AggregateVersionServiceLike,
+  id: number,
+): AggregateVersionListing | null {
+  try {
+    return mapAggregateListing(
+      aggregates.listAggregateVersions(id, { page: 1, pageSize: 1 }) as {
+        meta?: { currentVersionId?: unknown; currentVersionNo?: unknown };
+        items?: Array<Record<string, unknown>>;
+      },
+    );
+  } catch {
+    return null;
+  }
+}
+
+function buildConfigHistoryPort(b3b: {
+  aggregates: unknown;
+  resources: unknown;
+}): ConfigHistoryPort {
+  const resources = b3b.resources as ResourceVersionServiceLike;
+  const aggregates = b3b.aggregates as AggregateVersionServiceLike;
+  return {
+    listResourceVersions: (id: number) => listResourceSafe(resources, id),
+    diffResourceVersions(id, fromVersionId, toVersionId) {
+      return resources.diffVersions(id, fromVersionId, toVersionId);
+    },
+    restoreResourceVersion(id, versionId, revision, options) {
+      return resources.restoreVersion(id, versionId, revision, options) as ResourceRestoreOutcome;
+    },
+    listAggregateVersions: (id: number) => listAggregateSafe(aggregates, id),
+    restoreAggregateVersion(id, versionId, expectedRevision) {
+      return aggregates.restoreAggregateVersion(
+        id,
+        versionId,
+        expectedRevision,
+      ) as Promise<AggregateRestoreOutcome>;
+    },
+  };
+}
 
 function buildProposalDomainDeps(
   db: PlatformDatabase,
@@ -22,6 +154,7 @@ function buildProposalDomainDeps(
 ) {
   return {
     db,
+    configHistory: buildConfigHistoryPort(b3b),
     resourcesNormalizeDeps: defaultNormalizeDeps(db),
     resourcesWrite: b3b.resources as {
       create(input: Record<string, unknown>): unknown;
@@ -35,7 +168,28 @@ function buildProposalDomainDeps(
       findInternalById(
         id: number,
       ): { name?: string; hidden?: unknown; revision?: number } | null | undefined;
+      update?(
+        id: unknown,
+        input: Record<string, unknown>,
+        expectedRevision?: unknown,
+      ): Promise<unknown> | unknown;
     },
+    accessKeys: (() => {
+      const source = b3b.aggregates as {
+        accessKeys?: {
+          update(aggregateId: unknown, keyId: unknown, input: Record<string, unknown>): unknown;
+          setEnabled(aggregateId: unknown, keyId: unknown, enabled: unknown): unknown;
+        };
+      };
+      const keys = source.accessKeys;
+      if (!keys) return undefined;
+      return {
+        update: (aggregateId: unknown, keyId: unknown, input: Record<string, unknown>) =>
+          keys.update(aggregateId, keyId, input),
+        setEnabled: (aggregateId: unknown, keyId: unknown, enabled: unknown) =>
+          keys.setEnabled(aggregateId, keyId, enabled),
+      };
+    })(),
     subscriptions: b3b.subscriptions as {
       update(id: string, input: Record<string, unknown>): Promise<unknown>;
       setEnabled(id: string, enabled: boolean): Promise<unknown>;
@@ -75,19 +229,31 @@ interface AiWorkbenchB3aDeps {
 function buildToolDispatcher(
   db: PlatformDatabase,
   b3a: AiWorkbenchB3aDeps,
-  b3b: { aggregates: unknown },
+  b3b: { aggregates: unknown; resources?: unknown },
   b3c: { checkRuns: unknown },
   b4: { hosts: unknown; monitors: unknown },
   serviceOf: () => AiWorkbenchPort,
+  clientSimulation?: ClientSimulationPorts,
+  chaosDrill?: ChaosDrillPorts,
+  notificationChannels?: NotificationChannelsPort,
+  externalMcp?: { dispatch(input: ToolDispatchInput): Promise<unknown> },
 ) {
   return createToolDispatcher({
     db,
+    configHistory: buildConfigHistoryPort({
+      aggregates: b3b.aggregates,
+      resources: b3b.resources ?? {},
+    }),
     aggregates: b3b.aggregates as ToolPort<'aggregates'>,
     hosts: b4.hosts as ToolPort<'hosts'>,
     monitors: b4.monitors as ToolPort<'monitors'>,
     checkRuns: b3c.checkRuns as ToolPort<'checkRuns'>,
     logs: b3a.logsQueryService as ToolPort<'logs'>,
     traffic: b3a.trafficStatsService as ToolPort<'traffic'>,
+    clientSimulation,
+    chaosDrill,
+    notificationChannels,
+    externalMcp,
     writeTools: { createProposal: (input) => serviceOf().createWriteProposal(input) },
     knowledgeSearch: (query) => serviceOf().searchKnowledge(query),
   });
@@ -118,12 +284,32 @@ function buildSessionCheck(
   };
 }
 
+function buildExternalService(
+  db: PlatformDatabase,
+  b3a: AiWorkbenchB3aDeps,
+  externalMcpPort: ExternalMcpPort | undefined,
+  warn: (message: string, fields?: Record<string, unknown>) => void,
+) {
+  if (!externalMcpPort) return undefined;
+  return createExternalMcpService({
+    db,
+    port: externalMcpPort,
+    reservedNames: new Set<string>([...TOOL_NAMES, ...WRITE_TOOL_NAMES]),
+    audit: b3a.auditWriter as never,
+    warn,
+  });
+}
+
 export function buildAiWorkbenchRuntime(
   db: PlatformDatabase,
   b3a: AiWorkbenchB3aDeps,
   b3b: { aggregates: unknown; resources: unknown; subscriptions: unknown },
   b3c: { checkRuns: unknown },
   b4: { hosts: unknown; monitors: unknown; maintenance: unknown; statusEvents: unknown },
+  clientSimulation?: ClientSimulationPorts,
+  chaosDrill?: ChaosDrillPorts,
+  notificationChannels?: NotificationChannelsPort,
+  externalMcpPort?: ExternalMcpPort,
 ): AiWorkbenchPort {
   const workbenchLog = moduleLogger('ai-workbench');
   const warn = (message: string, fields?: Record<string, unknown>) =>
@@ -137,13 +323,31 @@ export function buildAiWorkbenchRuntime(
     });
   }
   const proposalDomains = buildProposalDomainDeps(db, b3b, b4);
+  const configHistory = buildConfigHistoryPort(b3b);
+  const externalMcp = buildExternalService(db, b3a, externalMcpPort, warn);
   const service = createAiWorkbenchService({
     db,
     audit: b3a.auditWriter,
     readAiConfig: () =>
       b3a.settingsService.readAiConfig() as { baseUrl: string; model: string; apiKey: string },
-    callTool: buildToolDispatcher(db, b3a, b3b, b3c, b4, () => service),
+    callTool: buildToolDispatcher(
+      db,
+      b3a,
+      b3b,
+      b3c,
+      b4,
+      () => service,
+      clientSimulation,
+      chaosDrill,
+      notificationChannels,
+      externalMcp ? { dispatch: (input) => externalMcp.dispatch(input) } : undefined,
+    ),
+    clientSimulation,
+    chaosDrill,
+    notificationChannels,
+    externalMcp,
     proposalDomains: proposalDomains as never,
+    configHistory,
     knowledgeRepoRoot: process.cwd(),
     knowledgeDocs: loadKnowledgeDocs(process.cwd()),
     warn,

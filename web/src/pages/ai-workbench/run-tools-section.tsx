@@ -67,7 +67,7 @@ export function RunToolsSection({
         type="button"
         aria-expanded={expanded}
         onClick={onToggleExpanded}
-        className="mt-2 w-full rounded-sm px-1 py-1 text-left text-meta text-muted hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+        className="mt-2 w-full rounded-sm px-1 py-1 text-left text-meta text-muted hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-focus-ring max-lg:min-h-[var(--tap-min)]"
         data-testid="run-tools-toggle"
       >
         {expanded ? '收起详情' : '展开详情'} · 调用工具{' '}

@@ -107,8 +107,8 @@ function splitLong(content: string): string[] {
   return parts;
 }
 
-/** 凭据样式扫描（与公开树检查同族；命中拒绝入库，T15-03）。 */
-const CREDENTIAL_PATTERN =
+/** 凭据样式扫描（与公开树检查同族；命中拒绝入库，T15-03）。导出供导出/反馈清洗链复用（不新增第四份）。 */
+export const CREDENTIAL_PATTERN =
   /(?:^|[^A-Za-z])sk-|\bpat_|\bspt_|\bhk_|\bBearer\s+\w|\btoken=[A-Za-z0-9]|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
 export function chunkBlocked(content: string): boolean {

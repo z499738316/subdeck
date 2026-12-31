@@ -49,6 +49,21 @@ function useActiveRunStream(
   });
 }
 
+function useOpenResultHandler(
+  outputs: ReturnType<typeof useOutputViews>,
+  url: ReturnType<typeof useWorkbenchUrl>,
+): (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => void {
+  return React.useCallback(
+    (key: 'trigger' | 'output', id: number | null, initialTab?: 'draft') => {
+      if (key === 'output' && initialTab === 'draft' && id !== null) {
+        outputs.openDetail(id, null, 'draft');
+      }
+      url.openResult(key, id);
+    },
+    [outputs, url],
+  );
+}
+
 export default function AiWorkbenchPage(): React.ReactElement {
   const url = useWorkbenchUrl();
   const announcer = useAnnouncer();
@@ -73,6 +88,7 @@ export default function AiWorkbenchPage(): React.ReactElement {
   });
   const isRunning = data.runs.some((run) => run.status === 'running');
   const stream = useActiveRunStream(data, pending, announcer);
+  const openResult = useOpenResultHandler(outputs, url);
   return (
     <WorkbenchPageView
       announcer={announcer}
@@ -100,6 +116,7 @@ export default function AiWorkbenchPage(): React.ReactElement {
       outputs={outputs}
       urlOutputId={url.outputId}
       closeAll={closeAllLayers}
+      onOpenResult={openResult}
     />
   );
 }

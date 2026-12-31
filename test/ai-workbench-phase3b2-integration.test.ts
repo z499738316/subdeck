@@ -94,7 +94,14 @@ function assertRolePolicies(db: PlatformDatabase): void {
       assert.ok(policyOf(name).includes(tool), `${name} 开箱可达 ${tool}`);
     }
   }
-  for (const name of ['配置师', '预算管家', '安全审计员', '通用助手']) {
+  // Phase 4 批 5：配置师 / 安全审计员获 get_object_history（配置时光机）；预算管家 / 通用助手仍不可达取证工具。
+  for (const name of ['配置师', '安全审计员']) {
+    for (const tool of FORENSICS_TOOL_NAMES) {
+      const expected = tool === 'get_object_history';
+      assert.equal(policyOf(name).includes(tool), expected, `${name} 取证工具 ${tool}`);
+    }
+  }
+  for (const name of ['预算管家', '通用助手']) {
     for (const tool of FORENSICS_TOOL_NAMES) {
       assert.equal(policyOf(name).includes(tool), false, `${name} 默认不可达 ${tool}`);
     }

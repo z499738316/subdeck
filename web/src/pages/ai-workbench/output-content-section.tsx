@@ -18,7 +18,13 @@ import type { OutputDetail } from './use-outputs';
 export interface OutputContentSectionProps {
   detail: OutputDetail;
   schedulerEnabled: boolean | null;
+  /** 初始页签（仅「查看草稿」的内存态参数；不写 URL、不持久化）。 */
+  initialTab?: 'body' | 'draft';
+  onAdoptDraft?(item: OutputDetail): void;
 }
+
+const DRAFT_ADOPT_LIMIT = 20_000;
+const DRAFT_ADOPT_NOTE = '草稿超过 20000 字，无法直接采用；可导出后手动整理';
 
 function readRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -207,17 +213,61 @@ function PostmortemHeader({
   );
 }
 
+function AdoptDraftControl({
+  detail,
+  draft,
+  onAdoptDraft,
+}: {
+  detail: OutputDetail;
+  draft: string;
+  onAdoptDraft?: (item: OutputDetail) => void;
+}): React.ReactElement | null {
+  const noteId = React.useId();
+  if (draft === '') return null;
+  const tooLong = Array.from(draft).length > DRAFT_ADOPT_LIMIT;
+  return (
+    <div className="mb-2 flex flex-col items-end gap-1">
+      <div className="flex justify-end">
+        <Button
+          variant="secondary"
+          size="sm"
+          data-testid="output-adopt-draft"
+          aria-label={`采用产出「${detail.title}」的取证草稿为正文 · 采用为正文`}
+          disabled={tooLong}
+          title={tooLong ? DRAFT_ADOPT_NOTE : undefined}
+          aria-describedby={tooLong ? noteId : undefined}
+          onClick={() => {
+            if (tooLong) return;
+            onAdoptDraft?.(detail);
+          }}
+        >
+          采用为正文
+        </Button>
+      </div>
+      {tooLong ? (
+        <p id={noteId} data-testid="output-adopt-draft-note" className="text-hint text-dim">
+          {DRAFT_ADOPT_NOTE}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function PostmortemSection({
   detail,
   schedulerEnabled,
+  initialTab = 'body',
+  onAdoptDraft,
 }: {
   detail: OutputDetail;
   schedulerEnabled: boolean | null;
+  initialTab?: 'body' | 'draft';
+  onAdoptDraft?: (item: OutputDetail) => void;
 }): React.ReactElement {
   const definition = readRecord(detail.definition);
   const markdown = typeof definition.markdown === 'string' ? definition.markdown : '';
   const draft = detail.content ?? '';
-  const [tab, setTab] = React.useState<'body' | 'draft'>('body');
+  const [tab, setTab] = React.useState<'body' | 'draft'>(initialTab);
   const currentText = tab === 'body' ? markdown : draft;
   const currentKind: OutputExportKind = tab === 'body' ? 'postmortem_body' : 'postmortem_draft';
   const currentLabel = tab === 'body' ? '导出复盘正文' : '导出复盘取证草稿';
@@ -248,6 +298,7 @@ function PostmortemSection({
         </TabsContent>
         <TabsContent value="draft">
           {draftBanner(detail.lastGeneratedAt)}
+          <AdoptDraftControl detail={detail} draft={draft} onAdoptDraft={onAdoptDraft} />
           {draft !== '' ? (
             <OutputContentText content={draft} />
           ) : (
@@ -266,12 +317,21 @@ function PostmortemSection({
 export function OutputContentSection({
   detail,
   schedulerEnabled,
+  initialTab = 'body',
+  onAdoptDraft,
 }: OutputContentSectionProps): React.ReactElement {
   if (detail.type === 'report') {
     return <ReportSection detail={detail} schedulerEnabled={schedulerEnabled} />;
   }
   if (detail.type === 'postmortem') {
-    return <PostmortemSection detail={detail} schedulerEnabled={schedulerEnabled} />;
+    return (
+      <PostmortemSection
+        detail={detail}
+        schedulerEnabled={schedulerEnabled}
+        initialTab={initialTab}
+        onAdoptDraft={onAdoptDraft}
+      />
+    );
   }
   return <></>;
 }

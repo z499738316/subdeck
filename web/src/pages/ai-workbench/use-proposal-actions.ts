@@ -92,6 +92,11 @@ function refreshAfterAction(
   }
   queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'proposals'] });
   queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'pending-count'] });
+  // Phase 4 批 6：提案操作成功后失效已加载的计划视图（无计划缓存 null 不重取）。
+  queryClient.invalidateQueries({
+    queryKey: ['ai-workbench', 'run-plan'],
+    predicate: (query) => query.state.data !== null && query.state.data !== undefined,
+  });
   // Phase 3 批 3（02-ui §4.1 / §3.1）：提案操作成功后刷新产出段与触发器段查询。
   queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'outputs'] });
   queryClient.invalidateQueries({ queryKey: ['ai-workbench', 'triggers'] });

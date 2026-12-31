@@ -83,3 +83,34 @@ describe('return-hash 工作台深链五键（Phase 3 批 3）', () => {
     expect(stored).not.toContain(title);
   });
 });
+
+// 4.38.0 遗留清尾（m7）：五键统一拒绝前导零（与 use-workbench-url / 后端契约同口径）。
+describe('return-hash 前导零拒绝（m7）', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+
+  it('前导零键（output/trigger/run/proposal/conversation）不保留', () => {
+    saveReturnHash('#/ai?output=007&foo=bar');
+    expect(readReturnHash()).toBe('#/ai');
+    saveReturnHash('#/ai?trigger=01');
+    expect(readReturnHash()).toBe('#/ai');
+    saveReturnHash('#/ai?run=00&proposal=0&conversation=04');
+    expect(readReturnHash()).toBe('#/ai');
+    expect(sessionStorage.getItem('subdeck:return-hash')).not.toContain('output');
+  });
+
+  it('合法值与组合键序零回归；合法 + 非法混合只保留合法键', () => {
+    saveReturnHash('#/ai?output=9&trigger=01&run=3&conversation=4');
+    expect(readReturnHash()).toBe('#/ai?conversation=4&run=3&output=9');
+    saveReturnHash('#/ai?output=123456789012');
+    expect(readReturnHash()).toBe('#/ai?output=123456789012');
+    saveReturnHash('#/ai?output=1234567890123');
+    expect(readReturnHash()).toBe('#/ai');
+  });
+
+  it('非 /ai 页面行为不变：query 全部剥离', () => {
+    saveReturnHash('#/monitor/services?event=0521');
+    expect(readReturnHash()).toBe('#/monitor/services');
+  });
+});

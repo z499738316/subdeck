@@ -233,3 +233,85 @@ describe('downloadOutputMarkdown 128 KiB 边界', () => {
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 });
+
+describe('导出清洗对齐（m3 / m4）：Cf 与 Zl/Zp', () => {
+  it('正文剥除 Cf（零宽 / RLO / BOM / 软连字符 / 扩展区），仍保留 LF 与 TAB', () => {
+    const input =
+      'a\u200Bb\u200Ec\u202Ed\u2060e\uFEFFf\u00ADg\u0600h\u{1D173}i\n第二行\t尾\r\u0007\u0085';
+    expect(stripExportControls(input)).toBe('abcdefghi\n第二行\t尾');
+  });
+
+  it('正文剥除 Cf 与除 LF/TAB 外的 Cc/DEL/C1，其余原文不改写；Zl/Zp 不在本批剥除范围', () => {
+    expect(
+      stripExportControls('中文😀，标点。\u0000\u0008\u000B\u000C\u000E\u001F\u007F\u009F'),
+    ).toBe('中文😀，标点。');
+    expect(stripExportControls('a\u2028b\u2029c')).toBe('a\u2028b\u2029c');
+  });
+
+  it('拼接副作用样本：Cf 剥除后可见拼接结果（合法写路径不含 Cf，残留仅直写库 / 夹具）', () => {
+    expect(stripExportControls('<scr\u200Bipt>alert(1)</scr\u200Bipt>')).toBe(
+      '<script>alert(1)</script>',
+    );
+    expect(stripExportControls('java\u200Bscript:alert(1)')).toBe('javascript:alert(1)');
+    expect(stripExportControls('!\u200B[x](https://example.invalid/)')).toBe(
+      '![x](https://example.invalid/)',
+    );
+  });
+
+  it('文件名剥除 Zl / Zp（U+2028 / U+2029）与 Cf，不替换为下划线；保留字符仍替换_', () => {
+    expect(exportFileStem('报\u2028告\u2029名\u202E\u200B')).toBe('报告名');
+    expect(exportFileStem('a\u2028/b\u2029\u0000')).toBe('a_b_');
+    expect(exportFileStem('\u2028\u2029')).toBe('产出');
+  });
+});
+
+describe('downloadOutputMarkdown 先剥后量与 Cf 边界（m3）', () => {
+  beforeEach(installDownloadEnv);
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('原始字节超限但剥除 Cf 后 ≤128 KiB 可导出；Blob 内容为剥后文本', () => {
+    const stripped = 'a'.repeat(OUTPUT_EXPORT_MAX_BYTES);
+    const raw = stripped + '\u200B'.repeat(10_000);
+    expect(exportByteLength(raw)).toBeGreaterThan(OUTPUT_EXPORT_MAX_BYTES);
+    const result = downloadOutputMarkdown({
+      kind: 'report',
+      title: '先剥后量',
+      text: raw,
+      timeMs: STAMP_MS,
+    });
+    expect(result.ok).toBe(true);
+    expect(blobCaptures[0].parts).toEqual([stripped]);
+  });
+
+  it('剥后仍超 128 KiB → too_large，不创建 URL / 不点击', () => {
+    const result = downloadOutputMarkdown({
+      kind: 'report',
+      title: '仍超限',
+      text: 'a'.repeat(OUTPUT_EXPORT_MAX_BYTES + 1) + '\u200B\u202E',
+      timeMs: STAMP_MS,
+    });
+    expect(result).toEqual({
+      ok: false,
+      reason: 'too_large',
+      fileName: `仍超限-${STAMP}.md`,
+    });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    expect(clickedDownload).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('下载文件名剥 Zl/Zp 且保留整体约束（.md / 64 码点 / Blob 类型）', () => {
+    const result = downloadOutputMarkdown({
+      kind: 'postmortem_body',
+      title: '复\u2028盘\u2029',
+      text: '正文\n',
+      timeMs: STAMP_MS,
+    });
+    expect(result).toEqual({ ok: true, fileName: `复盘-正文-${STAMP}.md` });
+    expect(blobCaptures[0].options?.type).toBe('text/markdown;charset=utf-8');
+  });
+});

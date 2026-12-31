@@ -28,6 +28,7 @@ import {
 import { emit, type LiveRun } from './run-state.js';
 import { runRounds, type RunPreparation } from './run-loop.js';
 import { budgetMessage, outcomeOfError } from './run-finalize.js';
+import { checkConversationAgentBudget } from './agent-budget.js';
 import { sanitizeString } from '../../../shared/version-redaction.js';
 import { findResourceRow } from '../../b3b/resources/repository.js';
 import { getMonitorRow } from '../../b4/monitors/store.js';
@@ -53,6 +54,8 @@ interface StartPlan {
   toolDefinitions: Array<Record<string, unknown>>;
   /** 角色可见工具集合的 risk 分布（A7 修复：安全块文案分支输入）。 */
   toolRiskMix: ToolRiskMix;
+  /** 本次运行可见工具含 ≥1 个外部 MCP 工具（注入 SYSTEM_EXTERNAL_MCP_NOTE）。 */
+  hasExternalTools: boolean;
   release: () => void;
 }
 
@@ -157,6 +160,39 @@ export function validateReferences(
   return null;
 }
 
+function conversationBudgetBlock(
+  ctx: RuntimeContext,
+  agent: { id: number; budget_policy: string },
+  input: StartRunInput,
+): StartRunResult | null {
+  return checkConversationAgentBudget({
+    db: ctx.db,
+    audit: ctx.audit,
+    warn: ctx.warn,
+    now: ctx.now(),
+    agentId: agent.id,
+    budgetPolicy: agent.budget_policy,
+    request: input.request,
+  });
+}
+
+function mergeExternalTools(
+  ctx: RuntimeContext,
+  agent: { id: number },
+  conversationId: number,
+  baseAllowed: string[],
+  capabilities: Array<{ tool_name: unknown }>,
+) {
+  if (!ctx.resolveExternalTools || conversationId <= 0) {
+    return { allowedTools: [] as string[], toolDefinitions: [], readCount: 0 };
+  }
+  const existingNames = new Set<string>([
+    ...baseAllowed,
+    ...capabilities.map((row) => String(row.tool_name)),
+  ]);
+  return ctx.resolveExternalTools({ agentId: agent.id, agentEnabled: true, existingNames });
+}
+
 /** 发起前同步准备：会话 → 频率 → 角色 → 配置 → 预算 → 工具 → 名额（占用后无 await）。 */
 function planStart(
   ctx: RuntimeContext,
@@ -182,6 +218,8 @@ function planStart(
   const ai = ctx.readAiConfig();
   if (!ai.apiKey || !ai.model) return { ok: false, result: { error: 'ai_not_configured' } };
   const budget = resolveBudget(agent.budget_policy);
+  const budgetBlocked = conversationBudgetBlock(ctx, agent, input);
+  if (budgetBlocked) return { ok: false, result: budgetBlocked };
   const policy = parseToolPolicy(agent.tool_policy);
   // 可见性接入（HR1 + 批次 3）：只读按「策略 ∩ 可见性」，写/删除按显式允许清单（T12-05）。
   const capabilities = selectAgentCapabilities(ctx.db, agent.name, policy);
@@ -192,6 +230,10 @@ function planStart(
       result: { error: 'run_concurrency_exceeded', current: slot.current, limit: slot.limit },
     };
   }
+  const baseAllowed = visibleToolNames(policy, capabilities);
+  const baseDefinitions = buildToolDefinitions(capabilities);
+  // Phase 4 批 7（Q-11）：独立外部解析器仅在会话运行（conversation_id 非空）合入。
+  const external = mergeExternalTools(ctx, agent, input.conversationId, baseAllowed, capabilities);
   return {
     ok: true,
     now: ctx.now(),
@@ -200,13 +242,14 @@ function planStart(
       reason,
       config: { model: ai.model, configured: true },
       budget,
-      allowedTools: visibleToolNames(policy, capabilities),
-      toolDefinitions: buildToolDefinitions(capabilities),
+      allowedTools: [...baseAllowed, ...external.allowedTools],
+      toolDefinitions: [...baseDefinitions, ...external.toolDefinitions],
       // A7 修复：安全块文案按角色可见工具 risk 分布分支（无写=只读文案不变；有写=提案分支）。
       toolRiskMix: {
-        read: capabilities.filter((row) => row.risk === 'read').length,
+        read: capabilities.filter((row) => row.risk === 'read').length + external.readCount,
         write: capabilities.filter((row) => row.risk !== 'read').length,
       },
+      hasExternalTools: external.allowedTools.length > 0,
       release: slot.release,
     },
   };
@@ -331,6 +374,7 @@ function prepareLoop(ctx: RuntimeContext, input: StartRunInput, plan: StartPlan)
     allowedTools: plan.allowedTools,
     toolDefinitions: plan.toolDefinitions,
     toolRiskMix: plan.toolRiskMix,
+    hasExternalTools: plan.hasExternalTools,
   };
 }
 

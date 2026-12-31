@@ -23,7 +23,54 @@ import {
   pluginId,
   uninstallPluginApi,
 } from '../helpers/plugin-package';
-import { installOutputRoutes } from '../helpers/ai-workbench-fixtures';
+import {
+  EXTERNAL_TIMELINE_CONVERSATION_ID,
+  EXTERNAL_TIMELINE_RUN_ID,
+  FEEDBACK_CONVERSATION_ID,
+  externalTimelineConversationOptions,
+  feedbackConversationOptions,
+  installConversationRoutes,
+  installExternalToolsRoutes,
+  installFeedbackRoutes,
+  installHistoryRoutes,
+  installToolCallsRoutes,
+  uninstallExternalToolsRoutes,
+  uninstallFeedbackRoutes,
+  uninstallHistoryRoutes,
+  uninstallToolCallsRoutes,
+  installOutputRoutes,
+  installPlanRoutes,
+  installRunViewRoutes,
+  monitorWidgetListFixture,
+  outputFixture103,
+  outputFixture105,
+  PLAN_CONVERSATION_ID,
+  planPendingOptions,
+  planPendingView,
+  planStoppedOptions,
+  planStoppedView,
+  readingsFixture103,
+  readingsFixture105,
+  TVBOX_CONVERSATION_ID,
+  tvboxConversationOptions,
+  tvboxMergeProposalFixture,
+  tvboxRemoveProposalFixture,
+  installTriggerRoutes,
+  proposalFixture900,
+  rollbackCompletedFixture903,
+  rollbackConflictFixture904,
+  rollbackResourceFixture901,
+  rollbackRunFixture43,
+  rollbackRunFixture7,
+  runFixture42,
+  triggerFixtureDetail,
+  triggerFixtureList,
+  uninstallConversationRoutes,
+  uninstallOutputRoutes,
+  uninstallPlanRoutes,
+  uninstallRunViewRoutes,
+  uninstallTriggerRoutes,
+} from '../helpers/ai-workbench-fixtures';
 
 /*
  * W3-3 axe 扩样（02-ui §6.1）+ 4b a11y 全站扩样（01 §3）：
@@ -700,6 +747,122 @@ test('面板：自动运行', async ({ browser }) => {
   }
 });
 
+test('面板：角色管理', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(
+      browser,
+      combo.viewport,
+      combo.theme,
+      '#/settings?section=ai-workbench&panel=roles',
+      async (page) => {
+        await expect(page.getByTestId('roles-panel')).toBeVisible();
+        await expect(page.locator('[data-testid="role-row"]').first()).toBeVisible({
+          timeout: 10_000,
+        });
+        await scanPage(page, `panel-roles ${combo.viewport.key} ${combo.theme}`, fixtures);
+      },
+    );
+  }
+});
+
+test('面板：外部 MCP 工具', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/settings', async (page) => {
+      await installExternalToolsRoutes(page);
+      await gotoHash(page, '#/settings?section=ai-workbench&panel=external-mcp');
+      await page.reload();
+      await expect(page.getByTestId('external-mcp-panel')).toBeVisible();
+      await expect(page.getByTestId('external-mcp-groups')).toBeVisible();
+      expect(
+        await page.locator('[data-testid="external-tool-row"]').count(),
+      ).toBeGreaterThanOrEqual(4);
+      await scanPage(page, `panel-external-mcp ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallExternalToolsRoutes(page);
+    });
+  }
+});
+
+test('弹窗：角色编辑（新建）', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(
+      browser,
+      combo.viewport,
+      combo.theme,
+      '#/settings?section=ai-workbench&panel=roles',
+      async (page) => {
+        await expect(page.getByTestId('roles-panel')).toBeVisible();
+        await page.getByTestId('role-create').click();
+        const dialog = page.getByTestId('role-dialog');
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByTestId('role-form-name')).toBeVisible();
+        await scanPage(page, `dialog-role-create ${combo.viewport.key} ${combo.theme}`, fixtures);
+      },
+    );
+  }
+});
+
+test('抽屉：历史搜索', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installHistoryRoutes(page);
+      await page.getByTestId('open-history').click();
+      const box = page.getByRole('searchbox', { name: '搜索对话' });
+      await expect(box).toBeVisible();
+      await box.fill('403');
+      await expect(page.locator('[data-testid="history-item"]')).toHaveCount(3);
+      await scanPage(page, `drawer-history-search ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallHistoryRoutes(page);
+    });
+  }
+});
+
+test('时间线：回答反馈（点踩展开）', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installConversationRoutes(page, feedbackConversationOptions());
+      await installFeedbackRoutes(page);
+      await openAiDeepLink(page, `#/ai?conversation=${FEEDBACK_CONVERSATION_ID}`);
+      await expect(page.getByTestId('message-feedback-down')).toBeVisible();
+      await page.getByTestId('message-feedback-down').click();
+      await expect(page.getByTestId('message-feedback-detail')).toBeVisible();
+      await scanPage(
+        page,
+        `timeline-answer-feedback ${combo.viewport.key} ${combo.theme}`,
+        fixtures,
+      );
+      await uninstallFeedbackRoutes(page);
+      await uninstallConversationRoutes(page);
+    });
+  }
+});
+
+test('时间线：外部 MCP 工具调用来源', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installConversationRoutes(page, externalTimelineConversationOptions());
+      await installToolCallsRoutes(page, { runId: EXTERNAL_TIMELINE_RUN_ID });
+      await openAiDeepLink(page, `#/ai?conversation=${EXTERNAL_TIMELINE_CONVERSATION_ID}`);
+      await expect(page.getByTestId('run-tools-toggle')).toBeVisible();
+      await page.getByTestId('run-tools-toggle').click();
+      await expect(page.getByTestId('tool-call-list')).toBeVisible();
+      await expect(page.getByTestId('tool-call-external-badge')).toHaveCount(5);
+      await scanPage(
+        page,
+        `timeline-external-tool-calls ${combo.viewport.key} ${combo.theme}`,
+        fixtures,
+      );
+      await uninstallToolCallsRoutes(page);
+      await uninstallConversationRoutes(page);
+    });
+  }
+});
+
 test('错误态：聚合表单校验错误', async ({ browser }) => {
   test.setTimeout(150_000);
   for (const combo of DIALOG_COMBOS) {
@@ -716,6 +879,246 @@ test('错误态：聚合表单校验错误', async ({ browser }) => {
       await dialog.getByRole('button', { name: /^保存/ }).click();
       await expect(dialog.getByRole('alert').filter({ hasText: '请修正以下问题' })).toBeVisible();
       await scanPage(page, `error-aggregate ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
+});
+
+async function openAiDeepLink(page: Page, hash: string): Promise<void> {
+  await page.goto(new URL(hash, `${baseURLRef}/`).toString());
+  await page.reload();
+}
+
+test('抽屉：触发器详情', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installTriggerRoutes(page, {
+        list: triggerFixtureList,
+        details: { 5: triggerFixtureDetail(5) },
+        runs: [],
+      });
+      await openAiDeepLink(page, '#/ai?trigger=5');
+      await expect(page.getByTestId('trigger-edit-in-chat')).toBeVisible();
+      await expect(page.getByTestId('trigger-prompt-text')).toContainText('汇总上周流量');
+      await scanPage(page, `drawer-trigger-detail ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallTriggerRoutes(page);
+    });
+  }
+});
+
+test('弹窗：触发器启停经提案', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installTriggerRoutes(page, {
+        list: triggerFixtureList,
+        details: { 5: triggerFixtureDetail(5) },
+      });
+      await openAiDeepLink(page, '#/ai');
+      await expect(page.getByTestId('page-ai')).toBeVisible();
+      if (combo.viewport.width < 1200) {
+        await page.getByTestId('open-rail').click();
+      }
+      await expect(page.locator('[data-testid="trigger-item"]:visible')).toHaveCount(1);
+      await page.locator('[data-testid="trigger-switch"]:visible').first().click();
+      await expect(page.getByTestId('trigger-toggle-dialog')).toBeVisible();
+      await scanPage(page, `dialog-trigger-toggle ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallTriggerRoutes(page);
+    });
+  }
+});
+
+test('抽屉：运行视图', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installRunViewRoutes(page, { run: runFixture42, proposals: [proposalFixture900] });
+      await openAiDeepLink(page, '#/ai?run=42');
+      await expect(page.getByTestId('run-context-bar')).toBeVisible();
+      await expect(page.getByTestId('run-context-bar')).toContainText('触发器 #5 · 定时');
+      await expect(page.getByTestId('run-result')).toContainText('上周流量平稳');
+      await expect(page.getByTestId('proposal-primary')).toBeVisible();
+      await scanPage(page, `drawer-run-view ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallRunViewRoutes(page);
+      await installRunViewRoutes(page, {
+        run: rollbackRunFixture43,
+        proposals: [rollbackResourceFixture901],
+      });
+      await openAiDeepLink(page, '#/ai?run=43');
+      await expect(page.getByTestId('proposal-rollback-badge')).toBeVisible();
+      await page.getByTestId('proposal-toggle-content').click();
+      await expect(page.getByTestId('proposal-rollback-counts')).toBeVisible();
+      await scanPage(
+        page,
+        `drawer-run-view-rollback ${combo.viewport.key} ${combo.theme}`,
+        fixtures,
+      );
+      await page.getByTestId('proposal-primary').click();
+      await expect(page.getByTestId('proposal-confirm-dialog')).toBeVisible();
+      await scanPage(
+        page,
+        `dialog-proposal-rollback-confirm ${combo.viewport.key} ${combo.theme}`,
+        fixtures,
+      );
+      await uninstallRunViewRoutes(page);
+    });
+  }
+});
+
+const ROLLBACK_CONVERSATION = {
+  id: 1,
+  title: '回滚示例',
+  status: 'active',
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_050_000,
+  lastMessageAt: 1_700_000_050_000,
+};
+
+async function scanRollbackTimeline(
+  page: Page,
+  combo: { viewport: Viewport; theme: Theme },
+  proposalFixture: Record<string, unknown>,
+  label: string,
+  fixturesRef: Fixtures | null,
+): Promise<void> {
+  await installConversationRoutes(page, {
+    conversation: ROLLBACK_CONVERSATION,
+    messages: [
+      {
+        id: 1,
+        runId: 7,
+        role: 'user',
+        content: '把示例规则回滚到版本 2',
+        meta: null,
+        interrupted: false,
+        createdAt: 1_700_000_000_000,
+      },
+    ],
+    runs: [rollbackRunFixture7],
+    proposals: [proposalFixture],
+  });
+  await openAiDeepLink(page, '#/ai?conversation=1');
+  await expect(page.getByTestId('proposal-card')).toHaveCount(1);
+  if (label.includes('completed')) {
+    await expect(page.getByTestId('proposal-exec-notes')).toContainText('回滚到版本 2');
+  } else {
+    await expect(page.getByText('对象在此期间有变更，需要重新生成提案')).toBeVisible();
+    await expect(page.getByRole('button', { name: '重新生成' })).toBeVisible();
+  }
+  await scanPage(page, `${label} ${combo.viewport.key} ${combo.theme}`, fixturesRef);
+  await uninstallConversationRoutes(page);
+}
+
+test('时间线：回滚提案（完成 / 冲突）', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await scanRollbackTimeline(
+        page,
+        combo,
+        rollbackCompletedFixture903,
+        'timeline-rollback-completed',
+        fixtures,
+      );
+      await scanRollbackTimeline(
+        page,
+        combo,
+        rollbackConflictFixture904,
+        'timeline-rollback-conflict',
+        fixtures,
+      );
+    });
+  }
+});
+
+test('监控看板 #/monitor-widgets（1440 / 390 × 浅 / 深）', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/monitor', async (page) => {
+      await installOutputRoutes(page, {
+        list: monitorWidgetListFixture,
+        details: { 103: outputFixture103, 105: outputFixture105 },
+        readings: { 103: readingsFixture103, 105: readingsFixture105 },
+      });
+      await page.reload();
+      await expect(page.getByTestId('monitor-widget')).toHaveCount(2);
+      await expect(page.locator('[role="img"]').first()).toBeVisible({ timeout: 10_000 });
+      await scanPage(page, `#/monitor-widgets ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallOutputRoutes(page);
+    });
+  }
+});
+
+test('时间线：计划卡与整体确认弹窗', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installConversationRoutes(page, planStoppedOptions());
+      await installPlanRoutes(page, { plan: planStoppedView });
+      await openAiDeepLink(page, `#/ai?conversation=${PLAN_CONVERSATION_ID}`);
+      await expect(page.getByTestId('plan-card')).toBeVisible();
+      await scanPage(page, `timeline-plan-card ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallPlanRoutes(page);
+      await uninstallConversationRoutes(page);
+
+      await installConversationRoutes(page, planPendingOptions());
+      await installPlanRoutes(page, { plan: planPendingView });
+      await openAiDeepLink(page, `#/ai?conversation=${PLAN_CONVERSATION_ID}`);
+      await expect(page.getByTestId('plan-approve-all')).toBeVisible();
+      await page.getByTestId('plan-approve-all').click();
+      await expect(page.getByTestId('plan-approve-dialog')).toBeVisible();
+      await scanPage(page, `dialog-plan-approve ${combo.viewport.key} ${combo.theme}`, fixtures);
+      await uninstallPlanRoutes(page);
+      await uninstallConversationRoutes(page);
+    });
+  }
+});
+
+async function scanTvboxTimeline(
+  page: Page,
+  combo: { viewport: Viewport; theme: Theme },
+  proposal: Record<string, unknown>,
+  label: 'tvbox-merge' | 'tvbox-remove',
+): Promise<void> {
+  await installConversationRoutes(page, tvboxConversationOptions(proposal));
+  await openAiDeepLink(page, `#/ai?conversation=${TVBOX_CONVERSATION_ID}`);
+  const card = page.getByTestId('proposal-card');
+  await expect(card).toHaveCount(1);
+  await page.getByTestId('proposal-toggle-content').click();
+  await expect(page.getByTestId('proposal-tvbox-counts')).toBeVisible();
+  await scanPage(page, `timeline-${label} ${combo.viewport.key} ${combo.theme}`, fixtures);
+  await page.getByTestId('proposal-primary').click();
+  await expect(page.getByTestId('proposal-confirm-dialog')).toBeVisible();
+  await scanPage(page, `dialog-${label}-confirm ${combo.viewport.key} ${combo.theme}`, fixtures);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('proposal-confirm-dialog')).toBeHidden();
+  await uninstallConversationRoutes(page);
+}
+
+test('时间线：TVBox 合并 / 删除提案与确认弹窗', async ({ browser }) => {
+  test.setTimeout(180_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await scanTvboxTimeline(page, combo, tvboxMergeProposalFixture, 'tvbox-merge');
+      await scanTvboxTimeline(page, combo, tvboxRemoveProposalFixture, 'tvbox-remove');
+    });
+  }
+});
+
+test('抽屉：采用草稿超限禁用态', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/ai', async (page) => {
+      await installOutputRoutes(page);
+      await openOutputDeepLink(page, 104);
+      await expect(page.getByTestId('output-edit-in-chat')).toBeVisible();
+      await page.getByTestId('output-content-tabs').getByRole('tab', { name: '取证草稿' }).click();
+      await expect(page.getByTestId('output-adopt-draft')).toBeDisabled();
+      await scanPage(
+        page,
+        `drawer-output-draft-adopt-disabled ${combo.viewport.key} ${combo.theme}`,
+        fixtures,
+      );
     });
   }
 });

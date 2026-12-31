@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { aiWorkbenchApi } from '@/lib/api/ai-workbench';
+import { CapabilityResidueList } from './capability-residue-list';
 import type { CapabilityRow, RoleRow } from './capability-row';
 
 /** 弹窗摘要：工具名 + 风险徽章 + 描述。 */
@@ -31,21 +32,25 @@ function CapabilityDialogSummary({ row }: { row: CapabilityRow }): React.ReactEl
 /** 只读列表工具（list_triggers / list_outputs）：R7 角色可见性语义提示（P1，A3）。 */
 const READONLY_LIST_TOOLS = new Set(['list_triggers', 'list_outputs']);
 
-/** 可用角色多选（写/删除类至少一个角色）。 */
+/** 可用角色多选（仅启用角色；写/删除类至少一个角色）；残留名称可在下方移除。 */
 function CapabilityRolesFieldset({
   roles,
+  allRoleNames,
   selected,
   writeLike,
   roleHint,
   onChange,
 }: {
   roles: RoleRow[];
+  allRoleNames: ReadonlySet<string>;
   selected: string[];
   writeLike: boolean;
   roleHint: boolean;
   onChange(next: string[]): void;
 }): React.ReactElement {
   const hintId = React.useId();
+  const enabledNames = new Set(roles.map((role) => role.name));
+  const residue = selected.filter((name) => !enabledNames.has(name));
   return (
     <fieldset className="mt-3" aria-describedby={roleHint ? hintId : undefined}>
       <legend className="text-sm font-medium">可用角色</legend>
@@ -71,6 +76,11 @@ function CapabilityRolesFieldset({
           </label>
         ))}
       </div>
+      <CapabilityResidueList
+        residue={residue}
+        allRoleNames={allRoleNames}
+        onRemove={(name) => onChange(selected.filter((item) => item !== name))}
+      />
       {writeLike && selected.length === 0 ? (
         <p className="mt-1 text-meta text-danger">至少选择一个角色</p>
       ) : null}
@@ -221,6 +231,7 @@ function CapabilityDialogFooter({
 /** 弹窗表单区：角色多选、启用开关、高级段（描述覆盖）。 */
 function CapabilityEditDialogFields({
   roles,
+  allRoleNames,
   selected,
   enabled,
   advanced,
@@ -233,6 +244,7 @@ function CapabilityEditDialogFields({
   onDescriptionChange,
 }: {
   roles: RoleRow[];
+  allRoleNames: ReadonlySet<string>;
   selected: string[];
   enabled: boolean;
   advanced: boolean;
@@ -249,6 +261,7 @@ function CapabilityEditDialogFields({
     <>
       <CapabilityRolesFieldset
         roles={roles}
+        allRoleNames={allRoleNames}
         selected={selected}
         writeLike={writeLike}
         roleHint={roleHint}
@@ -267,6 +280,14 @@ function CapabilityEditDialogFields({
       />
     </>
   );
+}
+
+/** 复选框只列启用角色（按名称排序）；全部角色名用于残留行「停用 / 不存在」判定。 */
+function roleOptionsOf(roles: RoleRow[]): { enabledRoles: RoleRow[]; allRoleNames: Set<string> } {
+  const enabledRoles = roles
+    .filter((role) => role.enabled === true)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { enabledRoles, allRoleNames: new Set(roles.map((role) => role.name)) };
 }
 
 /** 弹窗内容（row 非空时挂载；关闭即卸载，重开时按原效果回填）。 */
@@ -295,6 +316,7 @@ function CapabilityEditDialogContent({
   }, [row]);
   const writeLike = row.risk !== 'read';
   const roleHint = row.risk === 'read' && READONLY_LIST_TOOLS.has(row.toolName);
+  const { enabledRoles, allRoleNames } = React.useMemo(() => roleOptionsOf(roles), [roles]);
   const save = useCapabilitySave(row, {
     selected,
     enabled,
@@ -306,7 +328,8 @@ function CapabilityEditDialogContent({
     <>
       <CapabilityDialogSummary row={row} />
       <CapabilityEditDialogFields
-        roles={roles}
+        roles={enabledRoles}
+        allRoleNames={allRoleNames}
         selected={selected}
         enabled={enabled}
         advanced={advanced}

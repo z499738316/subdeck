@@ -140,8 +140,28 @@ test('S06 MCP 错误态', async ({ page }) => {
   await shot(page, 'S06', 'MCP 错误态', '#/mcp', 's06-mcp-error');
 });
 
+/** 只拦截 GET 通知投递列表并返回契约空列表，隔离共享库中其他用例产生的投递记录。 */
+async function emptyNotificationDeliveries(page: Page): Promise<void> {
+  await page.route(/\/api\/v1\/notification-deliveries(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: [],
+        pagination: { page: 1, pageSize: 50, total: 0, totalPages: 0, hasMore: false },
+        meta: { retentionDays: 30 },
+      }),
+    });
+  });
+}
+
 test('S07 通知日志空态', async ({ page }) => {
   await preparePage(page);
+  await emptyNotificationDeliveries(page);
   await gotoHash(page, '#/logs?tab=notify');
   await expect(page.getByText('还没有发送记录').first()).toBeVisible();
   await shot(page, 'S07', '通知日志空态', '#/logs?tab=notify', 's07-logs-empty');

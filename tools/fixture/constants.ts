@@ -1,6 +1,6 @@
 // 夹具生成工具的固定清单与逐表脱敏矩阵声明。
 // 只允许出现表名/列名/计数，不得出现任何真实值。
-// 表清单权威：src/platform/migrations/sql/001..018 重放结果 + .quality/structure-baseline.json
+// 表清单权威：src/platform/migrations/sql/001..023 重放结果 + .quality/structure-baseline.json
 // 的 tables.fullChain（迁移全链，schema_migrations 由 runner 建 4 列）；
 // 一致性由 test/fixture-schema-derived.test.ts 派生断言守卫，漂移即红。
 
@@ -10,8 +10,8 @@ export const TOOL_MARKER = 'subdeck-fixture-snapshot';
 export const MASKING_RULES_VERSION = '2026-12-28.1';
 export const SCAN_PATTERNS_VERSION = '2026-11-10.7';
 
-// 与迁移全链（001..018 重放）的业务表一一对应（排除 sqlite_*；schema_migrations
-// 也在本清单内，全部 70 表都参与 precheck/脱敏）。
+// 与迁移全链（001..023 重放）的业务表一一对应（排除 sqlite_*；schema_migrations
+// 也在本清单内，全部 72 表都参与 precheck/脱敏）。
 export const TABLE_NAMES = [
   'settings',
   'app_meta',
@@ -84,6 +84,7 @@ export const TABLE_NAMES = [
   'ai_workbench_triggers',
   'ai_trigger_delivery_records',
   'ai_workbench_outputs',
+  'ai_workbench_external_mcp_grants',
 ];
 
 // 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
@@ -519,6 +520,14 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
     schedule: 'M',
     delivery: 'S',
     content: 'M',
+    created_by: 'M',
+  },
+  // 外部 MCP 授权（Phase 4 批 7，迁移 023）：工具名与两枚指纹为自由文本 → 映射；创建者映射；
+  // agent_id / server_id / created_at 保留（外键/弱引用/时间戳）。
+  ai_workbench_external_mcp_grants: {
+    tool_name: 'M',
+    tool_fingerprint: 'M',
+    state_fingerprint: 'M',
     created_by: 'M',
   },
 };

@@ -122,6 +122,7 @@ function manualRollback(db: Db): void {
     'ai_workbench_knowledge_chunks',
     'ai_workbench_triggers',
     'ai_workbench_outputs',
+    'ai_workbench_external_mcp_grants',
   ]) {
     db.exec(`DROP TABLE IF EXISTS ${name}`);
   }
@@ -281,6 +282,7 @@ const TABLES_DROPPED_FROM_017: readonly string[] = Object.freeze([
   'ai_workbench_knowledge_chunks',
   'ai_workbench_triggers',
   'ai_workbench_outputs',
+  'ai_workbench_external_mcp_grants',
 ]);
 
 /** 造「016 形态」：runs 先撤触发器索引与新列（D3 实测），再按外键逆序 drop 017 起对象。 */

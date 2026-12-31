@@ -57,7 +57,7 @@ function expectRejected(source: string, out: string, matcher: RegExp) {
   assert.equal(fs.existsSync(out), false, '拒绝路径不得产生输出目录');
 }
 
-test('AC-04 通过路径：全链库生成成功、68 表、指标归零、manifest 版本正确', () => {
+test('AC-04 通过路径：全链库生成成功、72 表、指标归零、manifest 版本正确', () => {
   const out = path.join(ctx.root, 'precheck-pass-out');
   const generated = generateFixture({ source: ctx.source, out, quiet: true, logger: () => {} });
   const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });

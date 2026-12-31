@@ -3,50 +3,118 @@
  * （R11/T18-03）；执行完成的卡片没有回滚按钮也不出现「可回滚」字样（U4）。
  */
 import * as React from 'react';
-import { Lock } from 'lucide-react';
+import { Link2, Lock } from 'lucide-react';
 import { StatusChip } from '@/components/common/status-chip';
 import { Button } from '@/components/ui/button';
 import { ProposalFoldText } from './proposal-fold-text';
 import { proposalTone, isIrrecoverable, type ProposalView } from './workbench-model';
+import { isRollback, rollbackViewOf } from './proposal-rollback-model';
+import { ProposalRollbackContent } from './proposal-rollback-content';
+import { tvboxViewOf } from './proposal-tvbox-model';
+import { ProposalTvboxContent } from './proposal-tvbox-content';
+import { adoptDraftViewOf } from './proposal-adopt-model';
+import { ProposalAdoptContent } from './proposal-adopt-content';
 
 export interface ProposalCardProps {
   proposal: ProposalView;
   children: React.ReactNode;
+  /** 计划步骤序号（Phase 4 批 6）：标题前 20×20 方标 + 读屏「第 k 步」。 */
+  stepNo?: number;
+  /** 依赖前序步骤序号：header 下一行依赖说明。 */
+  dependsOnStep?: number | null;
 }
 
 /** 卡片外壳与内容区：字段表与变更对比（等宽井、增删行靠符号不只靠颜色）。 */
-export function ProposalCard({ proposal, children }: ProposalCardProps): React.ReactElement {
+function ProposalStepPrefix({ stepNo }: { stepNo: number }): React.ReactElement {
+  return (
+    <>
+      <span
+        aria-hidden
+        className="mr-1 inline-flex size-5 shrink-0 items-center justify-center rounded-xs bg-surface-sunken align-middle font-mono text-meta"
+      >
+        {stepNo}
+      </span>
+      <span className="sr-only">第 {stepNo} 步 </span>
+    </>
+  );
+}
+
+function ProposalBadges({ proposal }: { proposal: ProposalView }): React.ReactElement {
+  return (
+    <>
+      {isRollback(proposal) ? (
+        <span
+          className="shrink-0 rounded-sm border border-border-strong px-1 text-meta text-text-soft"
+          data-testid="proposal-rollback-badge"
+        >
+          回滚
+        </span>
+      ) : null}
+      {isIrrecoverable(proposal) ? (
+        <span
+          className="shrink-0 rounded-sm border px-1 text-meta text-danger"
+          data-testid="proposal-irrecoverable"
+        >
+          不可恢复
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+function ProposalCardHeader({
+  proposal,
+  stepNo,
+}: {
+  proposal: ProposalView;
+  stepNo?: number;
+}): React.ReactElement {
+  const awaiting = proposal.status === 'awaiting_approval' || proposal.status === 'pending';
+  return (
+    <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <div className="flex min-w-0 items-center gap-2">
+        {proposal.requiresConfirm && awaiting ? (
+          <>
+            <Lock aria-hidden className="size-3.5 shrink-0 text-warn" />
+            <span className="sr-only">需要二次确认</span>
+          </>
+        ) : null}
+        <h3 className="truncate text-sm font-medium" title={proposal.title}>
+          {stepNo !== undefined ? <ProposalStepPrefix stepNo={stepNo} /> : null}
+          {proposal.number} · {proposal.title}
+        </h3>
+        <ProposalBadges proposal={proposal} />
+      </div>
+      <div data-testid="proposal-status-label" tabIndex={-1}>
+        <StatusChip tone={proposalTone(proposal)}>{proposal.statusLabel}</StatusChip>
+      </div>
+    </header>
+  );
+}
+
+/** 卡片外壳与内容区：字段表与变更对比（等宽井、增删行靠符号不只靠颜色）。 */
+export function ProposalCard({
+  proposal,
+  children,
+  stepNo,
+  dependsOnStep,
+}: ProposalCardProps): React.ReactElement {
   return (
     <section
       className="mb-2 rounded-sm border border-border bg-surface p-3 focus-within:outline-2 focus-within:outline-focus-ring"
       data-testid="proposal-card"
       data-proposal-id={proposal.id}
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="flex min-w-0 items-center gap-2">
-          {proposal.requiresConfirm &&
-          (proposal.status === 'awaiting_approval' || proposal.status === 'pending') ? (
-            <>
-              <Lock aria-hidden className="size-3.5 shrink-0 text-warn" />
-              <span className="sr-only">需要二次确认</span>
-            </>
-          ) : null}
-          <h3 className="truncate text-sm font-medium" title={proposal.title}>
-            {proposal.number} · {proposal.title}
-          </h3>
-          {isIrrecoverable(proposal) ? (
-            <span
-              className="shrink-0 rounded-sm border px-1 text-meta text-danger"
-              data-testid="proposal-irrecoverable"
-            >
-              不可恢复
-            </span>
-          ) : null}
-        </div>
-        <div data-testid="proposal-status-label" tabIndex={-1}>
-          <StatusChip tone={proposalTone(proposal)}>{proposal.statusLabel}</StatusChip>
-        </div>
-      </header>
+      <ProposalCardHeader proposal={proposal} stepNo={stepNo} />
+      {dependsOnStep !== undefined && dependsOnStep !== null ? (
+        <p
+          className="mt-1 flex items-center gap-1 text-meta text-muted"
+          data-testid="plan-step-dependency"
+        >
+          <Link2 aria-hidden className="size-3.5 shrink-0" />
+          依赖第 {dependsOnStep} 步的结果，无预演差异
+        </p>
+      ) : null}
       <p className="mt-1 line-clamp-2 text-meta text-muted">{proposal.summary}</p>
       <div
         className="mt-2 rounded-sm bg-code-bg p-2.5 font-mono text-code"
@@ -59,7 +127,28 @@ export function ProposalCard({ proposal, children }: ProposalCardProps): React.R
 }
 
 /** 内容区渲染：修改前后字段表 / 将创建 / 将删除 / 预算配置 / 字段名列表 / 其他等宽文本。 */
-export function ProposalContent({ proposal }: { proposal: ProposalView }): React.ReactElement {
+export function ProposalContent({
+  proposal,
+  dryRunDeferred = false,
+  dependsOnStep,
+}: {
+  proposal: ProposalView;
+  dryRunDeferred?: boolean;
+  dependsOnStep?: number | null;
+}): React.ReactElement {
+  if (dryRunDeferred && dependsOnStep !== undefined && dependsOnStep !== null) {
+    return (
+      <p className="text-meta text-muted" data-testid="proposal-dry-run-deferred">
+        本步引用第 {dependsOnStep} 步的结果，执行到本步时才复核最终改动；执行前不展示改动内容
+      </p>
+    );
+  }
+  const rollback = rollbackViewOf(proposal);
+  if (rollback !== null) return <ProposalRollbackContent view={rollback} />;
+  const tvbox = tvboxViewOf(proposal);
+  if (tvbox !== null) return <ProposalTvboxContent view={tvbox} />;
+  const adopt = adoptDraftViewOf(proposal);
+  if (adopt !== null) return <ProposalAdoptContent view={adopt} />;
   const lines = contentLines(proposal);
   if (lines.length === 0) return <p className="text-meta text-muted">没有内容差异</p>;
   const visible = lines.slice(0, 8);

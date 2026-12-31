@@ -7,6 +7,12 @@
  */
 import type { PlatformDatabase } from '../../../types/db.js';
 import { hasSensitiveResidue, sanitizeValue } from '../../../shared/version-redaction.js';
+import {
+  EXTERNAL_ARGUMENT_BYTES_MAX,
+  EXTERNAL_ARGUMENT_COUNT_MAX,
+  EXTERNAL_SOURCE,
+} from '../../../shared/external-mcp/constants.js';
+import { sanitizeArgumentKey, isProtoKey } from '../../../shared/external-mcp/text.js';
 import { RUN_STATUSES, type EventType, type RunStatus } from './constants.js';
 
 /** 结构化脱敏 + 敏感残留复扫；有残留返回 undefined（失败关闭由调用方处理）。 */
@@ -24,6 +30,68 @@ export interface RunEventRow {
   createdAt: number;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Q-08 冻结字段 args.keys（外部 tool.call.started 顶层参数键名数组）与脱敏扫描器
+ * 「keys: 非掩码值即残留」规则冲突的收窄放行：仅接受严格形状且每个键名通过
+ * sanitizeArgumentKey（去控制/URL/IPv4/凭据样式、原型键拒绝）的键名数组；
+ * 其余字段仍要求已脱敏且无敏感残留（移除 keys 后复扫）。
+ */
+function externalStartedPayload(clean: unknown): string | undefined {
+  if (!isPlainRecord(clean)) return undefined;
+  if (Object.keys(clean).sort().join(',') !== 'args,call,source,tool') return undefined;
+  if (clean.source !== EXTERNAL_SOURCE) return undefined;
+  if (typeof clean.tool !== 'string' || !/^[A-Za-z0-9_.:-]{1,200}$/.test(clean.tool))
+    return undefined;
+  // 纵深（批次 9 F9 m-04）：外部 started 事件的工具名必须以 ext_<正整数>_ 开头。
+  if (!/^ext_[1-9][0-9]*_/.test(clean.tool)) return undefined;
+  if (typeof clean.call !== 'number' || !Number.isInteger(clean.call) || clean.call < 0) {
+    return undefined;
+  }
+  const args = clean.args;
+  if (!isPlainRecord(args)) return undefined;
+  if (Object.keys(args).sort().join(',') !== 'argumentBytes,argumentCount,keys') return undefined;
+  const count = args.argumentCount;
+  const bytes = args.argumentBytes;
+  if (
+    !Number.isInteger(count) ||
+    (count as number) < 0 ||
+    (count as number) > EXTERNAL_ARGUMENT_COUNT_MAX
+  ) {
+    return undefined;
+  }
+  if (
+    !Number.isInteger(bytes) ||
+    (bytes as number) < 0 ||
+    (bytes as number) > EXTERNAL_ARGUMENT_BYTES_MAX
+  ) {
+    return undefined;
+  }
+  if (!Array.isArray(args.keys) || args.keys.length > 12) return undefined;
+  const keys: string[] = [];
+  for (const key of args.keys) {
+    if (typeof key !== 'string' || key.length < 1 || key.length > 64) return undefined;
+    if (isProtoKey(key) || sanitizeArgumentKey(key) !== key) return undefined;
+    keys.push(key);
+  }
+  const restArgs = { ...args };
+  delete restArgs.keys;
+  const probe = { ...clean, args: restArgs };
+  if (hasSensitiveResidue(JSON.stringify(sanitizeValue(probe)))) return undefined;
+  return JSON.stringify({ ...clean, args: { keys, argumentCount: count, argumentBytes: bytes } });
+}
+
+function serializeEventPayload(type: EventType, payload: unknown): string | undefined {
+  const clean = sanitizeValue(payload);
+  const text = JSON.stringify(clean);
+  if (!hasSensitiveResidue(text)) return text;
+  if (type === 'tool.call.started') return externalStartedPayload(clean);
+  return undefined;
+}
+
 /** 事件写入单点：脱敏 → 失败关闭 → 单行 JSON 序列化 → INSERT。写入失败向上抛。 */
 export function appendRunEvent(
   db: PlatformDatabase,
@@ -33,7 +101,7 @@ export function appendRunEvent(
   payload: unknown,
   now: number,
 ): { payload: string } {
-  const serialized = sanitizeJsonPayload(payload);
+  const serialized = serializeEventPayload(type, payload);
   if (serialized === undefined) {
     throw new Error(`事件脱敏后仍有敏感残留（run ${runId} seq ${seq}），失败关闭`);
   }

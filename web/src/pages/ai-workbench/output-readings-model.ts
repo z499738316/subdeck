@@ -2,7 +2,7 @@
  * 看板读数视图模型（Phase 3 批 3，02-ui §4.3 / R-05）：读数响应按不可信输入读取，
  * summary 逐键校验（{ total, peak, trough } 皆有限数，否则按缺数据处理）；缺数据不补零。
  */
-import { metricLabel } from './workbench-model';
+import { metricLabel, readingsTickLabel } from './workbench-model';
 
 export interface ReadingsPoint {
   at: number;
@@ -94,4 +94,31 @@ export function readingsAriaLabel(
   const missing =
     view.partialMissing && view.missingPoints > 0 ? `，${view.missingPoints} 个时段缺数据` : '';
   return `${view.label} ${windowLabel}，合计 ${total}${suffix}${missing}`;
+}
+
+/** 逐桶明细最大展示行数（U4；契约内 1h 12 / 24h 24 / 7d 28 / 30d 30 不会触发截断）。 */
+export const READINGS_DETAIL_MAX_ROWS = 30;
+
+export interface ReadingsDetailRow {
+  key: string;
+  label: string;
+  value: number | null;
+}
+
+/** 逐桶明细行：只读 points[].at / value；时段标签与图表 X 轴同一函数；null 保留不补零。 */
+export function detailRows(
+  view: ReadingsMetricView,
+  granularityMs: number,
+  max = READINGS_DETAIL_MAX_ROWS,
+): ReadingsDetailRow[] {
+  return view.points.slice(0, max).map((point, index) => ({
+    key: `${point.at}-${index}`,
+    label: readingsTickLabel(point.at, granularityMs),
+    value: point.value,
+  }));
+}
+
+/** 契约外超 30 点：截断并标注「仅显示前 30 个时段」。 */
+export function detailTruncated(view: ReadingsMetricView, max = READINGS_DETAIL_MAX_ROWS): boolean {
+  return view.points.length > max;
 }

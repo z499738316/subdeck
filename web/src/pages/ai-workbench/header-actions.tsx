@@ -5,11 +5,16 @@
  */
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
+import type { AiWorkbenchMessageView } from '@/lib/contracts/generated';
+import { ConversationExportButton } from './conversation-export';
 
 export interface WorkbenchHeaderProps {
   pendingCount: number | null;
   pendingFailed: boolean;
   isNewConversation: boolean;
+  conversationId: number | null;
+  messages: AiWorkbenchMessageView[];
+  messagesLoading: boolean;
   onOpenApprovals(): void;
   approvalsButtonRef?: React.RefObject<HTMLButtonElement | null>;
   onOpenHistory(): void;
@@ -32,58 +37,63 @@ function useNarrowViewport(): boolean {
   return narrow;
 }
 
-export function HeaderActions(props: WorkbenchHeaderProps): React.ReactElement {
-  const {
-    pendingCount,
-    pendingFailed,
-    isNewConversation,
-    onOpenApprovals,
-    approvalsButtonRef,
-    onOpenHistory,
-    historyButtonRef,
-    onOpenRail,
-    railButtonRef,
-    onNewConversation,
-    newButtonRef,
-  } = props;
-  const narrow = useNarrowViewport();
-  const approvalsLabel =
-    pendingCount === null ? (pendingFailed ? '待审批' : '待审批…') : `待审批 ${pendingCount}`;
+function HistoryExportButtons(props: WorkbenchHeaderProps): React.ReactElement {
   return (
     <>
       <Button
-        ref={approvalsButtonRef}
         variant="secondary"
-        onClick={onOpenApprovals}
-        aria-label={pendingCount === null ? '待审批' : `待审批 ${pendingCount} 项`}
-        aria-busy={pendingCount === null && !pendingFailed}
-        data-testid="open-approvals"
-      >
-        {approvalsLabel}
-      </Button>
-      <Button
-        variant="secondary"
-        onClick={onOpenHistory}
-        ref={historyButtonRef}
+        onClick={props.onOpenHistory}
+        ref={props.historyButtonRef}
         data-testid="open-history"
       >
         <span className="max-md:hidden">历史对话</span>
         <span className="md:hidden">历史</span>
       </Button>
+      <ConversationExportButton
+        conversationId={props.conversationId}
+        messages={props.messages}
+        messagesLoading={props.messagesLoading}
+        className="max-md:hidden"
+      />
+    </>
+  );
+}
+
+export function HeaderActions(props: WorkbenchHeaderProps): React.ReactElement {
+  const narrow = useNarrowViewport();
+  const approvalsLabel =
+    props.pendingCount === null
+      ? props.pendingFailed
+        ? '待审批'
+        : '待审批…'
+      : `待审批 ${props.pendingCount}`;
+  return (
+    <>
+      <Button
+        ref={props.approvalsButtonRef}
+        variant="secondary"
+        onClick={props.onOpenApprovals}
+        aria-label={props.pendingCount === null ? '待审批' : `待审批 ${props.pendingCount} 项`}
+        aria-busy={props.pendingCount === null && !props.pendingFailed}
+        data-testid="open-approvals"
+      >
+        {approvalsLabel}
+      </Button>
+      <HistoryExportButtons {...props} />
       {narrow ? (
         <Button
           variant="secondary"
-          onClick={onOpenRail}
-          ref={railButtonRef}
+          onClick={props.onOpenRail}
+          ref={props.railButtonRef}
           data-testid="open-rail"
         >
           工作台
         </Button>
       ) : null}
       <Button
-        ref={newButtonRef}
-        onClick={onNewConversation}
-        aria-disabled={isNewConversation}
+        ref={props.newButtonRef}
+        onClick={props.onNewConversation}
+        aria-disabled={props.isNewConversation}
         className="max-md:hidden"
         data-testid="new-conversation"
       >

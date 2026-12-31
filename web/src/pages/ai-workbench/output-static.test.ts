@@ -42,21 +42,124 @@ const OUTPUT_FILES = [
   join(DIR, 'workbench-output-drawers.tsx'),
 ];
 
+/** 逐字符扫描器：跳过字符串 / 模板 / 注释，返回括号深度变化（m6 切片自证用）。 */
+function scanDepth(
+  line: string,
+  depth: { brace: number; paren: number },
+  state: { block: boolean; quote: string | null },
+): void {
+  for (let index = 0; index < line.length; index += 1) {
+    const ch = line[index];
+    const next = line[index + 1];
+    if (state.quote !== null) {
+      if (ch === '\\') index += 1;
+      else if (ch === state.quote) state.quote = null;
+      continue;
+    }
+    if (state.block) {
+      if (ch === '*' && next === '/') {
+        state.block = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') return;
+    if (ch === '/' && next === '*') {
+      state.block = true;
+      index += 1;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      state.quote = ch;
+      continue;
+    }
+    if (ch === '{') depth.brace += 1;
+    else if (ch === '}') depth.brace -= 1;
+    else if (ch === '(') depth.paren += 1;
+    else if (ch === ')') depth.paren -= 1;
+  }
+}
+
+/** 按成员整体切片 `export const aiWorkbenchApi = { ... }`（m6：不依赖 `\n  },` 推断边界）。 */
+function apiMembers(source: string): Map<string, string> {
+  const members = new Map<string, string>();
+  const header = 'export const aiWorkbenchApi = {';
+  const headerAt = source.indexOf(header);
+  if (headerAt === -1) return members;
+  const startLine = source.slice(0, headerAt).split('\n').length;
+  const lines = source.split('\n');
+  const depth = { brace: 0, paren: 0 };
+  const scan = { block: false, quote: null as string | null };
+  // 先进入对象体（header 行尾部 `{` 使 brace=1）。
+  scanDepth(
+    lines[startLine - 1].slice(headerAt - source.lastIndexOf('\n', headerAt) - 1),
+    depth,
+    scan,
+  );
+  let current: string | null = null;
+  let buffer: string[] = [];
+  const flush = (): void => {
+    if (current !== null) members.set(current, buffer.join('\n'));
+    current = null;
+    buffer = [];
+  };
+  for (let index = startLine; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (depth.brace === 1 && /^ {2}(?:async\s+)?[A-Za-z_$][\w$]*\s*[(:]/.test(line)) {
+      flush();
+      const name = /^ {2}(?:async\s+)?([A-Za-z_$][\w$]*)/.exec(line)?.[1] ?? '';
+      current = name;
+    }
+    if (current !== null) buffer.push(line);
+    scanDepth(line, depth, scan);
+    if (depth.brace <= 0 && current !== null) {
+      flush();
+      break;
+    }
+  }
+  flush();
+  return members;
+}
+
 describe('AI 工作台 API 封装：产出恰三处只读封装', () => {
   const apiText = read(join(WEB_SRC, 'lib', 'api', 'ai-workbench.ts'));
+  const members = apiMembers(apiText);
+
+  it('m6 自证：含同缩进 `},`、method 在 operationId 之前与类型注解中的 operationId 均正确切片', () => {
+    const sample = [
+      'export const aiWorkbenchApi = {',
+      '  outputList(): Promise<X> {',
+      '    const inner = {',
+      "      op: 'aiWorkbenchOutputList',",
+      '    },',
+      "    const opts = { method: 'DELETE' };",
+      "    return request('aiWorkbenchOutputList', { ...opts, inner });",
+      '  },',
+      '  outputGet(): Promise<Y> {',
+      "    return request('aiWorkbenchOutputGet', {});",
+      '  },',
+      '};',
+    ].join('\n');
+    const parsed = apiMembers(sample);
+    expect([...parsed.keys()]).toEqual(['outputList', 'outputGet']);
+    expect(parsed.get('outputList')).toContain("method: 'DELETE'");
+    expect(parsed.get('outputList')).toContain('return request(');
+    expect(parsed.get('outputList')).not.toContain('outputGet');
+    expect(parsed.get('outputGet')).toContain('aiWorkbenchOutputGet');
+  });
 
   it('三个 operationId 各恰一处且封装体内无 method:', () => {
-    for (const operationId of [
-      'aiWorkbenchOutputList',
-      'aiWorkbenchOutputGet',
-      'aiWorkbenchOutputReadings',
-    ]) {
+    const entries: Array<[string, string]> = [
+      ['outputList', 'aiWorkbenchOutputList'],
+      ['outputGet', 'aiWorkbenchOutputGet'],
+      ['outputReadings', 'aiWorkbenchOutputReadings'],
+    ];
+    for (const [memberName, operationId] of entries) {
       const occurrences = apiText.split(operationId).length - 1;
       expect(occurrences, operationId).toBe(1);
-      const start = apiText.indexOf(operationId);
-      const end = apiText.indexOf('\n  },', start);
-      expect(end, `${operationId} 封装边界`).toBeGreaterThan(start);
-      const body = apiText.slice(start, end);
+      const body = members.get(memberName);
+      expect(body, `${operationId} 封装成员`).toBeTruthy();
+      expect(body).toMatch(new RegExp(`request\\(\\s*'${operationId}'`));
       expect(body).not.toMatch(/\bmethod\s*:/);
     }
   });
@@ -109,9 +212,10 @@ describe('产出前端新文件负面断言', () => {
   });
 
   it('不直接 import safe-markdown，正文经 timeline-messages 的 ModelText', () => {
-    const hits = OUTPUT_FILES.filter((file) =>
-      /from ['"][^'"]*safe-markdown(?:\/[^'"]*)?['"]/.test(read(file)),
-    );
+    // m2：与 hardening.test.ts 同一匹配模式（覆盖静态 / 导出 / 动态 import、子路径与扩展名）。
+    const SAFE_MARKDOWN_IMPORT =
+      /(?:\bfrom\s*|\bimport\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)?|\bimport\s+)['"]([^'"]*?)\/?safe-markdown(?:\.(?:tsx?|jsx?))?(?:\/[^'"]*)?['"]/;
+    const hits = OUTPUT_FILES.filter((file) => SAFE_MARKDOWN_IMPORT.test(read(file)));
     expect(hits.map(rel)).toEqual([]);
     const contentText = read(join(DIR, 'output-content-text.tsx'));
     expect(contentText).toContain("from './timeline-messages'");
@@ -141,5 +245,28 @@ describe('前端不引入 node:sqlite', () => {
   it('web/src 非测试文件无 node:sqlite / DatabaseSync（产出新增文件含在内）', () => {
     const hits = walk(WEB_SRC).filter((file) => /node:sqlite|DatabaseSync/.test(read(file)));
     expect(hits.map(rel)).toEqual([]);
+  });
+});
+
+describe('回滚前端新文件负面断言（Phase 4 批 1）', () => {
+  const ROLLBACK_FILES = ['proposal-rollback-model.ts', 'proposal-rollback-content.tsx'].map(
+    (name) => join(DIR, name),
+  );
+  it('不含原生 HTML 注入 / fetch / 浏览器持久存储 / safe-markdown / 可点链接构造', () => {
+    const patterns: Array<[string, RegExp]> = [
+      ['原生 HTML 注入', /dangerouslySetInnerHTML|innerHTML/],
+      ['fetch(', /\bfetch\s*\(/],
+      ['浏览器持久存储', /localStorage|sessionStorage|indexedDB/],
+      ['safe-markdown', /safe-markdown/],
+      ['链接构造', /href\s*=|window\.open\s*\(/],
+    ];
+    const hits: string[] = [];
+    for (const file of ROLLBACK_FILES) {
+      const text = read(file);
+      for (const [label, pattern] of patterns) {
+        if (pattern.test(text)) hits.push(`${rel(file)}: ${label}`);
+      }
+    }
+    expect(hits).toEqual([]);
   });
 });

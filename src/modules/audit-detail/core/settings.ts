@@ -74,9 +74,9 @@ const SETTINGS_FIELDS = [
   ['versionRetentionDays', '版本保留天数', 'number'],
   // 批次 4 返工 M-7：AI 工作台对话保留天数（会触发不可恢复删除，变更须进审计明细，T21-05）。
   ['aiWorkbenchRetentionDays', 'AI 工作台对话保留天数', 'number'],
-  // 批次 3（N1 / T-S-02）：自动运行总开关与单触发器日上限（无人值守高危控制，变更必留痕）。
+  // 批次 3（N1 / T-S-02）：自动运行总开关与单触发器 / 单产出日上限（无人值守高危控制，变更必留痕）。
   ['aiTriggerSchedulerEnabled', '自动运行总开关', 'bool'],
-  ['aiTriggerDailyRunLimit', '单触发器日上限', 'number'],
+  ['aiTriggerDailyRunLimit', '单触发器 / 单产出日上限', 'number'],
 ];
 
 const SETTINGS_REQUEST_FIELDS = new Set([...SETTINGS_FIELDS.map(([field]) => field), 'aiApiKey']);

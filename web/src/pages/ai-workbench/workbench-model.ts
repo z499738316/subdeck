@@ -35,9 +35,23 @@ export function inspectActionLabel(proposal: ProposalView): string {
   return '查看改动与影响';
 }
 
-/** 是否带「不可恢复」标记：只看风险字段。 */
+/** 是否带「不可恢复」标记：删除类，但批量删除资源（TVBox 站点）走条件式恢复路径例外。 */
 export function isIrrecoverable(proposal: ProposalView): boolean {
-  return proposal.risk === 'delete';
+  const batchResource = proposal.kind === 'batch' && proposal.targetType === 'resource';
+  return proposal.risk === 'delete' && !batchResource;
+}
+
+/** 计划步骤受阻固定文案（Phase 4 批 6，裁决 4 逐字）。 */
+export const PLAN_STEP_BLOCKED_TEXT = '前序步骤尚未执行完成，请按顺序确认';
+export const PLAN_STOPPED_TEXT = '计划停在某个步骤，请先处理该步骤或取消剩余步骤';
+
+/** 计划状态 → 标签色（文字取后端 statusLabel）。 */
+export function planTone(status: string): StatusTone {
+  if (status === 'pending') return 'warn';
+  if (status === 'partial' || status === 'executing') return 'accent';
+  if (status === 'stopped') return 'danger';
+  if (status === 'completed') return 'success';
+  return 'neutral';
 }
 
 /** 主按钮样式：删除类危险实底 / 标高危红字红边 / 其余主色实底。 */
@@ -135,17 +149,35 @@ export function failureCopy(proposal: ProposalView): FailureCopy {
   };
 }
 
+/** 编号严格规则（m7）：正整数 1–12 位且不含前导零（与后端契约 {id} pattern 一致）。 */
+const STRICT_NUMERIC_ID = /^[1-9][0-9]{0,11}$/;
+
+function numericIdOf(id: string | null): string | null {
+  return id !== null && STRICT_NUMERIC_ID.test(id) ? String(Number(id)) : null;
+}
+
 /** 对象类型 → 站内路由固定映射（T17-03：类型不在映射内不渲染「查看结果」；查找走自有键判定）。 */
 const TARGET_TYPE_ROUTES: Record<string, (id: string | null) => string> = {
-  resource: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/r/${id}` : '/rules'),
+  resource: (id) => {
+    const numeric = numericIdOf(id);
+    return numeric !== null ? `/r/${numeric}` : '/rules';
+  },
   aggregate: () => '/aggregates',
-  subscription: (id) =>
-    id !== null && /^\d{1,12}$/.test(id) ? `/subscriptions/${id}` : '/subscriptions',
+  subscription: (id) => {
+    const numeric = numericIdOf(id);
+    return numeric !== null ? `/subscriptions/${numeric}` : '/subscriptions';
+  },
   monitor: () => '/monitor',
   // 批次 3（§14.3）：触发器提案「查看结果」在当前页打开详情抽屉。
-  trigger: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/ai?trigger=${id}` : '/ai'),
+  trigger: (id) => {
+    const numeric = numericIdOf(id);
+    return numeric !== null ? `/ai?trigger=${numeric}` : '/ai';
+  },
   // Phase 3 批 3：产出提案「查看结果」当前页打开产出抽屉；空/非法 targetId 回退 /ai。
-  output: (id) => (id !== null && /^\d{1,12}$/.test(id) ? `/ai?output=${id}` : '/ai'),
+  output: (id) => {
+    const numeric = numericIdOf(id);
+    return numeric !== null ? `/ai?output=${numeric}` : '/ai';
+  },
 };
 
 /** 返回站内 hash 路由；映射外类型返回 null（不渲染按钮）；原型键一律 null。 */
@@ -153,6 +185,28 @@ export function targetRoute(targetType: string, targetId: string | null): string
   if (!Object.hasOwn(TARGET_TYPE_ROUTES, targetType)) return null;
   const build = TARGET_TYPE_ROUTES[targetType];
   return typeof build === 'function' ? `#${build(targetId)}` : null;
+}
+
+/** 「查看结果」落点：同页参数（trigger / output）或跨页站内路由；映射外 / 原型键返回 null。 */
+export type ResultTarget =
+  { kind: 'same'; key: 'trigger' | 'output'; id: number | null } | { kind: 'route'; route: string };
+
+const SAME_PAGE_RESULT_KEYS: Readonly<Record<string, 'trigger' | 'output'>> = {
+  trigger: 'trigger',
+  output: 'output',
+};
+
+export function resultTarget(targetType: string, targetId: string | null): ResultTarget | null {
+  if (Object.hasOwn(SAME_PAGE_RESULT_KEYS, targetType)) {
+    const numeric = numericIdOf(targetId);
+    return {
+      kind: 'same',
+      key: SAME_PAGE_RESULT_KEYS[targetType],
+      id: numeric === null ? null : Number(numeric),
+    };
+  }
+  const route = targetRoute(targetType, targetId);
+  return route === null ? null : { kind: 'route', route };
 }
 
 /** 运行状态 → 标签色（文字取后端 statusLabel）。 */
@@ -173,9 +227,10 @@ export function runStatusTone(status: RunStatusValue): StatusTone {
   }
 }
 
-/** 角色标签（U2）：点名「指定 · 角色名」，其余「自动 · 角色名」。 */
+/** 角色标签（U2）：点名「指定 · 角色名」，其余「自动 · 角色名」；空名兜底「已删除角色」。 */
 export function agentLabel(agent: { name: string; reason: 'auto' | 'specified' }): string {
-  return agent.reason === 'specified' ? `指定 · ${agent.name}` : `自动 · ${agent.name}`;
+  const name = agent.name.trim() === '' ? '已删除角色' : agent.name;
+  return agent.reason === 'specified' ? `指定 · ${name}` : `自动 · ${name}`;
 }
 
 /** 中断标记文案（02-ui §6.4；不写「你停止了」——运行视图不带回决定者）。 */
@@ -378,6 +433,11 @@ export function outputTypeBadge(type: string): string {
 
 export function outputTypeTitle(type: string): string {
   return labelOf(OUTPUT_TYPE_TITLES, type);
+}
+
+/** 受控指标键判定（U4：data-metric 只取受控键或序号，不把任意服务端字符串放进属性）。 */
+export function isControlledMetricKey(key: string): boolean {
+  return Object.hasOwn(OUTPUT_METRIC_LABELS, key);
 }
 
 export function metricLabel(key: string): string {

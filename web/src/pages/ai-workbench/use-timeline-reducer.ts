@@ -14,6 +14,10 @@ export interface ToolRow {
   resultSummary: string;
   durationMs: number;
   failure: string | null;
+  /** 来源：SSE 取事件 data.source（缺失为 null）；外部调用为 'external-mcp'。 */
+  source: string | null;
+  /** 结果形状摘要：SSE 取 tool.call.finished 的 data.summary（对象）；否则 null。 */
+  shape: Record<string, unknown> | null;
 }
 
 export interface LiveRunState {
@@ -61,6 +65,17 @@ function resultSummaryOf(data: Record<string, unknown>): string {
   return typeof hint === 'string' ? hint : '';
 }
 
+function sourceOf(data: Record<string, unknown>): string | null {
+  return typeof data.source === 'string' ? data.source : null;
+}
+
+function shapeOf(data: Record<string, unknown>): Record<string, unknown> | null {
+  const summary = data.summary;
+  return summary && typeof summary === 'object' && !Array.isArray(summary)
+    ? (summary as Record<string, unknown>)
+    : null;
+}
+
 /** 纯归约：应用一批帧；返回新状态与需播报的事件文本列表（回放期间为空，R3）。 */
 export function reduceTimeline(
   state: LiveRunState,
@@ -92,6 +107,8 @@ function applyToolStarted(
     resultSummary: '',
     durationMs: 0,
     failure: null,
+    source: sourceOf(d),
+    shape: null,
   };
   return { ...state, cursor: seq, toolRows: [...state.toolRows, row] };
 }
@@ -111,6 +128,8 @@ function applyToolFinished(
           resultSummary: resultSummaryOf(d),
           durationMs: numberOf(d.durationMs),
           failure: typeof d.failure === 'string' ? d.failure : null,
+          source: sourceOf(d) ?? row.source,
+          shape: shapeOf(d),
         }
       : row,
   );

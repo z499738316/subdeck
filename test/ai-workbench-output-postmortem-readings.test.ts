@@ -573,3 +573,55 @@ test('AC-07 读数 30d 逐点核对：按本地日桶对齐，指定日桶数值
   assert.equal(req.points[2].at, buckets.starts[2]);
   assert.equal(view.granularityMs, 86_400_000);
 });
+
+test('r6 复盘构建 failureKind 透传：event_not_resolved / event_missing / 未知非枚举 → internal_error；抛错仍 internal_error', async (t) => {
+  type Build = (db: never, eventId: number, title: string, now: number) => never;
+  const cases: Array<[string, () => unknown, string]> = [
+    [
+      'event_not_resolved',
+      () => ({ ok: false, failureKind: 'event_not_resolved' }),
+      'event_not_resolved',
+    ],
+    ['event_missing', () => ({ ok: false, failureKind: 'event_missing' }), 'event_missing'],
+    ['未知非枚举', () => ({ ok: false, failureKind: 'boom' }), 'internal_error'],
+    [
+      '构建抛错',
+      () => {
+        throw new Error('boom');
+      },
+      'internal_error',
+    ],
+  ];
+  for (const [label, build, expected] of cases) {
+    resetOutputEngineState();
+    resetOutputDeliveryStateForTest();
+    const world = setupPostmortem(t);
+    const audit: Array<Record<string, unknown>> = [];
+    const deps = {
+      ...world.deps,
+      audit: { write: (entry: Record<string, unknown>) => audit.push(entry) },
+      buildPostmortem: build as unknown as Build,
+    } as unknown as Parameters<typeof evaluateOutputsForEvent>[0];
+    const result = await evaluateOutputsForEvent(deps, 1);
+    assert.equal(result.generated, 0, `${label} 不生成`);
+    assert.equal(result.failed, 1, `${label} 计入失败`);
+    const failed = audit.filter((entry) => entry.action === OUTPUT_AUDIT_ACTIONS.generateFailed);
+    assert.equal(failed.length, 1, `${label} 恰 1 条 generate_failed`);
+    assert.equal(
+      (failed[0].detail as Record<string, unknown>).failureKind,
+      expected,
+      `${label} 失败类别`,
+    );
+    assert.equal(getOutputRow(world.db, world.postmortemId)?.content, null, `${label} 不写正文`);
+  }
+  // 生产装配不注入测试缝（仅类型层可选）：tasks-trigger-scheduler.ts 的 outputDepsOf 无此字段。
+  const schedulerSource = fs.readFileSync(
+    path.join(process.cwd(), 'src/modules/b6a/tasks-trigger-scheduler.ts'),
+    'utf8',
+  );
+  assert.equal(
+    schedulerSource.includes('buildPostmortem'),
+    false,
+    '生产装配不注入 buildPostmortem',
+  );
+});

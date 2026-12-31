@@ -15,6 +15,12 @@ import { subscriptionDomain } from './domain-subscriptions.js';
 import { monitorDomain } from './domain-b4.js';
 import { triggerDomain } from '../triggers/domain.js';
 import { outputDomain } from '../outputs/domain.js';
+import { createConfigRollbackDomains } from './domain-config-rollback.js';
+import { keyLimitsDomain, toggleKeyDomain } from './domain-budget-keys.js';
+import { routingDomain } from './domain-budget-routing.js';
+import { roleBudgetDomain } from './domain-budget-role.js';
+import { tvboxMergeDomain, tvboxRemoveDomain } from './domain-tvbox.js';
+import { adoptDraftDomain } from './domain-adopt.js';
 import type { WriteDomainPort } from './executors.js';
 import type { ProposalDomainDeps } from './domain-types.js';
 
@@ -23,6 +29,7 @@ export type { ProposalDomainDeps } from './domain-types.js';
 /** 全部首批写能力域端口（组合根装配；工具名即键）。 */
 export function createProposalDomains(deps: ProposalDomainDeps): Record<string, WriteDomainPort> {
   const guard = aggregateGuardOf(deps.db);
+  const now = deps.now ?? (() => Date.now());
   const domains: Record<string, WriteDomainPort> = {
     create_resource: resourceDomain(
       deps.db,
@@ -67,6 +74,28 @@ export function createProposalDomains(deps: ProposalDomainDeps): Record<string, 
     update_output: outputDomain(deps.db, 'update', deps.warn),
     delete_output: outputDomain(deps.db, 'delete', deps.warn),
     toggle_output: outputDomain(deps.db, 'toggle', deps.warn),
+    // 预算管家四件（Phase 4 批 4）：非路由写提案，复用既有访问密钥 / 聚合 / 角色数据面。
+    update_aggregate_key_limits: keyLimitsDomain(deps, deps.db),
+    toggle_aggregate_key: toggleKeyDomain(deps, deps.db),
+    update_aggregate_routing: routingDomain(deps, deps.db, now),
+    update_role_budget: roleBudgetDomain(deps, deps.db, now),
   };
-  return domains;
+  return {
+    ...domains,
+    ...batch6Domains(deps),
+    ...createConfigRollbackDomains(deps, deps.db, () => Date.now()),
+  };
+}
+
+/** Phase 4 批 6：TVBox 站点合并 / 批量删除（非路由写提案）与采用草稿为正文。 */
+function batch6Domains(deps: ProposalDomainDeps): Record<string, WriteDomainPort> {
+  return {
+    merge_tvbox_sites: tvboxMergeDomain(deps.db, deps.resourcesNormalizeDeps, deps.resourcesWrite),
+    remove_tvbox_sites: tvboxRemoveDomain(
+      deps.db,
+      deps.resourcesNormalizeDeps,
+      deps.resourcesWrite,
+    ),
+    adopt_output_draft: adoptDraftDomain(deps.db),
+  };
 }

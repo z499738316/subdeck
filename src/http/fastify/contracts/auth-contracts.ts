@@ -54,6 +54,11 @@ export const API_ERROR = {
             reasons: { type: 'array', items: { type: 'string' } },
             reason: { type: 'string' },
             nextAllowedAt: { type: 'string' },
+            // Phase 4 批 4：角色预算用尽 details 白名单。
+            period: { type: 'string', enum: ['day', 'month'] },
+            limit: { type: 'integer', minimum: 0 },
+            used: { type: 'integer', minimum: 0 },
+            resetAt: { type: 'string' },
             tool: { type: 'string' },
             rolledBack: { type: 'boolean' },
             requiresDataLossConfirm: { type: 'boolean' },

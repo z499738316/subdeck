@@ -133,7 +133,9 @@ describe('SearchInput 清除与卸载', () => {
     expect(onChange).toHaveBeenLastCalledWith('');
     expect(onChange).toHaveBeenCalledTimes(2);
   });
+});
 
+describe('SearchInput 清除后的焦点与卸载', () => {
   it('卸载时清理 pending timer', () => {
     vi.useFakeTimers();
     const onChange = vi.fn();
@@ -142,5 +144,25 @@ describe('SearchInput 清除与卸载', () => {
     unmount();
     act(() => vi.advanceTimersByTime(1000));
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('点击清除按钮后焦点回到输入框（清除按钮卸载也不丢焦点）', () => {
+    vi.useFakeTimers();
+    render(<SearchInput value="staging" onChange={vi.fn()} debounceMs={250} />);
+    const box = searchBox();
+    box.focus();
+    fireEvent.click(screen.getByRole('button', { name: '清除搜索' }));
+    expect(screen.queryByRole('button', { name: '清除搜索' })).not.toBeInTheDocument();
+    expect(box).toHaveFocus();
+  });
+
+  it('外部 value 清空后焦点回到输入框', () => {
+    const { rerender } = render(
+      <SearchInput value="staging" onChange={vi.fn()} debounceMs={250} />,
+    );
+    const box = searchBox();
+    rerender(<SearchInput value="" onChange={vi.fn()} debounceMs={250} />);
+    expect(box).toHaveValue('');
+    expect(box).toHaveFocus();
   });
 });

@@ -363,21 +363,35 @@ test('限流：保存每 subject 每分钟 10 次（第 11 次 429）；测试�
   assert.equal(sixth.statusCode, 429, '第 6 次连通测试应 429');
 });
 
-test('角色名单：管理员 200、只回启用角色名、与角色表一致、PAT 不可见', async (t) => {
+test('角色管理列表：管理员 200、全字段含停用、与角色表一致', async (t) => {
   const pat = await createPatContext(t);
   const res = await pat.request('GET', `${BASE}/roles`);
   assert.equal(res.statusCode, 200);
   assert.match(String(res.headers['cache-control']), /no-store/);
   const data = jsonOf(res as AdminResult).data as { roles: Array<Record<string, unknown>> };
-  const expected = (
-    pat.db
-      .prepare('SELECT name FROM ai_workbench_agents WHERE enabled = 1 ORDER BY id')
-      .all() as Array<{ name: unknown }>
-  ).map((row) => ({ name: String(row.name) }));
-  assert.deepEqual(data.roles, expected, '角色名单应与启用角色表逐行一致');
-  assert.ok(data.roles.length >= 6, '迁移 017 预置内置六角色');
-  for (const role of data.roles) {
-    assert.deepEqual(Object.keys(role).sort(), ['name'], '角色名单只含角色名');
+  const rows = pat.db
+    .prepare('SELECT id, name, builtin, enabled, revision FROM ai_workbench_agents ORDER BY id')
+    .all() as Array<Record<string, unknown>>;
+  assert.equal(data.roles.length, rows.length, '含停用角色，与角色表逐行一致');
+  for (let index = 0; index < rows.length; index += 1) {
+    assert.equal(data.roles[index].id, Number(rows[index].id));
+    assert.equal(data.roles[index].name, rows[index].name);
+    assert.equal(data.roles[index].builtin, Number(rows[index].builtin) === 1);
+    assert.equal(data.roles[index].enabled, Number(rows[index].enabled) === 1);
+    assert.equal(Object.hasOwn(data.roles[index], 'description'), false);
+    assert.deepEqual(
+      [
+        'modelOverride',
+        'systemPrompt',
+        'toolPolicy',
+        'budgetPolicy',
+        'revision',
+        'createdAt',
+        'updatedAt',
+      ].filter((key) => !Object.hasOwn(data.roles[index], key)),
+      [],
+      '角色条目全字段',
+    );
   }
   const names = data.roles.map((role) => role.name);
   assert.ok(names.includes('通用助手'));

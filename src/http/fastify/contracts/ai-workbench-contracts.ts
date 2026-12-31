@@ -213,7 +213,12 @@ export const AI_WORKBENCH_MESSAGE_CREATE_REQUEST = obj(
 export const AI_WORKBENCH_CONVERSATION_CREATE_REQUEST = obj({
   title: str({ minLength: 1, maxLength: 200 }),
 });
-export const AI_WORKBENCH_CONVERSATION_LIST_QUERY = obj({ limit: LIMIT, cursor: CURSOR });
+export const AI_WORKBENCH_CONVERSATION_LIST_QUERY = obj({
+  limit: LIMIT,
+  cursor: CURSOR,
+  /** 关键词搜索（Phase 4 批 5）：去首尾空白后 1–100 字符；服务层固定文案校验。 */
+  q: str(),
+});
 export const AI_WORKBENCH_RUN_LIST_QUERY = obj({
   conversationId: int({ minimum: 1 }),
   status: { type: 'string', enum: RUN_STATUS_ENUM },
@@ -285,6 +290,18 @@ export const AI_WORKBENCH_ROUTES = Object.freeze([
     params: 'AiWorkbenchIdParams',
     success: { status: 204, schema: null },
     errors: [401, 403, 404, 405, 422, 500],
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/ai-workbench/conversations/:id/export',
+    operationId: 'aiWorkbenchConversationExport',
+    ai: false,
+    aiReason: AI_WORKBENCH_REASONS.export,
+    summary: '导出会话为脱敏 Markdown（服务端清洗链、1 MiB 上限、成功写审计）',
+    query: 'EmptyQuery',
+    params: 'AiWorkbenchIdParams',
+    success: { status: 200, contentType: 'text/markdown; charset=utf-8' },
+    errors: [401, 403, 404, 405, 413, 422, 429, 500],
   },
   {
     method: 'POST',

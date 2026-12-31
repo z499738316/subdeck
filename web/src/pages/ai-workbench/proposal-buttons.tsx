@@ -5,11 +5,16 @@
  */
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
-import type { FailureCopy, PrimaryStyle, ProposalView } from './workbench-model';
+import type { FailureCopy, PrimaryStyle, ProposalView, ResultTarget } from './workbench-model';
 import { buttonStyleClass } from './workbench-model';
+import { PLAN_STEP_BLOCKED_TEXT, PLAN_STOPPED_TEXT } from './workbench-model';
 
 interface StageButtonDeps {
   inFlight: boolean;
+  /** 计划内步骤：执行中 / 整体确认在途，全部按钮不可点（保持可聚焦）。 */
+  locked?: boolean;
+  /** adopt 待审批态「查看草稿」：打开产出抽屉并停在取证草稿页签。 */
+  onViewDraft?: () => void;
   /** 提交（confirm=undefined；弹窗确认走独立回调）。 */
   onSubmit(kind: 'approve' | 'reject' | 'cancel'): void;
   onPrefill(prefix: string, reference: { type: string; id: string; label: string } | null): void;
@@ -22,21 +27,36 @@ interface StageButtonDeps {
 function PendingStageButtons({
   proposal,
   inFlight,
+  locked = false,
   onSubmit,
   onPrefill,
 }: StageButtonDeps & { proposal: ProposalView }): React.ReactElement | null {
   if (proposal.status !== 'pending') return null;
+  const guard = locked || inFlight;
   return (
     <>
       <Button
         variant="ghost"
         size="sm"
         disabled={inFlight}
-        onClick={() => onPrefill(`修改提案 ${proposal.number}：`, null)}
+        aria-disabled={guard || undefined}
+        onClick={() => {
+          if (guard) return;
+          onPrefill(`修改提案 ${proposal.number}：`, null);
+        }}
       >
         修改描述
       </Button>
-      <Button variant="ghost" size="sm" disabled={inFlight} onClick={() => onSubmit('cancel')}>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={inFlight}
+        aria-disabled={guard || undefined}
+        onClick={() => {
+          if (guard) return;
+          onSubmit('cancel');
+        }}
+      >
         取消
       </Button>
     </>
@@ -44,23 +64,32 @@ function PendingStageButtons({
 }
 
 /** 待审批态：拒绝、修改描述（新建类预填）/ 查看内容与查看改动与影响（展开收起内容区）。 */
-function AwaitingStageButtons({
+function AwaitingRejectEdit({
   proposal,
   inFlight,
+  guard,
   onSubmit,
   onPrefill,
-  contentOpen,
-  onToggleContent,
-}: StageButtonDeps & { proposal: ProposalView }): React.ReactElement | null {
-  if (proposal.status !== 'awaiting_approval') return null;
+}: {
+  proposal: ProposalView;
+  inFlight: boolean;
+  guard: boolean;
+  onSubmit(kind: 'approve' | 'reject' | 'cancel'): void;
+  onPrefill(prefix: string, reference: { type: string; id: string; label: string } | null): void;
+}): React.ReactElement {
   const isCreate = proposal.kind === 'create' && proposal.risk !== 'delete';
-  const inspectLabel =
-    proposal.risk === 'delete' || proposal.kind === 'delete' || proposal.kind === 'batch'
-      ? '查看内容'
-      : '查看改动与影响';
   return (
     <>
-      <Button variant="ghost" size="sm" disabled={inFlight} onClick={() => onSubmit('reject')}>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={inFlight}
+        aria-disabled={guard || undefined}
+        onClick={() => {
+          if (guard) return;
+          onSubmit('reject');
+        }}
+      >
         拒绝
       </Button>
       {isCreate ? (
@@ -68,22 +97,103 @@ function AwaitingStageButtons({
           variant="ghost"
           size="sm"
           disabled={inFlight}
-          onClick={() => onPrefill(`修改提案 ${proposal.number}：`, null)}
+          aria-disabled={guard || undefined}
+          onClick={() => {
+            if (guard) return;
+            onPrefill(`修改提案 ${proposal.number}：`, null);
+          }}
         >
           修改描述
         </Button>
-      ) : (
+      ) : null}
+    </>
+  );
+}
+
+function AwaitingInspectButtons({
+  proposal,
+  inFlight,
+  guard,
+  onToggleContent,
+  contentOpen,
+  onViewDraft,
+}: {
+  proposal: ProposalView;
+  inFlight: boolean;
+  guard: boolean;
+  onToggleContent?(): void;
+  contentOpen?: boolean;
+  onViewDraft?: () => void;
+}): React.ReactElement | null {
+  if (proposal.kind === 'create' && proposal.risk !== 'delete') return null;
+  const inspectLabel =
+    proposal.risk === 'delete' || proposal.kind === 'delete' || proposal.kind === 'batch'
+      ? '查看内容'
+      : '查看改动与影响';
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={inFlight}
+        aria-disabled={guard || undefined}
+        aria-expanded={contentOpen === true}
+        onClick={() => {
+          if (guard) return;
+          onToggleContent?.();
+        }}
+        data-testid="proposal-toggle-content"
+      >
+        {inspectLabel}
+      </Button>
+      {onViewDraft ? (
         <Button
           variant="ghost"
           size="sm"
           disabled={inFlight}
-          aria-expanded={contentOpen === true}
-          onClick={() => onToggleContent?.()}
-          data-testid="proposal-toggle-content"
+          aria-disabled={guard || undefined}
+          data-testid="proposal-view-draft"
+          onClick={() => {
+            if (guard) return;
+            onViewDraft();
+          }}
         >
-          {inspectLabel}
+          查看草稿
         </Button>
-      )}
+      ) : null}
+    </>
+  );
+}
+
+function AwaitingStageButtons({
+  proposal,
+  inFlight,
+  locked = false,
+  onSubmit,
+  onPrefill,
+  onViewDraft,
+  contentOpen,
+  onToggleContent,
+}: StageButtonDeps & { proposal: ProposalView }): React.ReactElement | null {
+  if (proposal.status !== 'awaiting_approval') return null;
+  const guard = locked || inFlight;
+  return (
+    <>
+      <AwaitingRejectEdit
+        proposal={proposal}
+        inFlight={inFlight}
+        guard={guard}
+        onSubmit={onSubmit}
+        onPrefill={onPrefill}
+      />
+      <AwaitingInspectButtons
+        proposal={proposal}
+        inFlight={inFlight}
+        guard={guard}
+        onToggleContent={onToggleContent}
+        contentOpen={contentOpen}
+        onViewDraft={onViewDraft}
+      />
     </>
   );
 }
@@ -92,6 +202,7 @@ function AwaitingStageButtons({
 function FailedStageButtons({
   proposal,
   inFlight,
+  locked = false,
   failure,
   onSubmit,
   onPrefill,
@@ -102,13 +213,23 @@ function FailedStageButtons({
   onShowFeedback(value: string): void;
 }): React.ReactElement | null {
   if (proposal.status !== 'failed') return null;
+  const guard = locked || inFlight;
   return (
     <>
       <Button variant="ghost" size="sm" onClick={() => onShowFeedback('')}>
         查看详情
       </Button>
       {failure?.actions.includes('retry') ? (
-        <Button variant="ghost" size="sm" disabled={inFlight} onClick={() => onSubmit('approve')}>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={inFlight}
+          aria-disabled={guard || undefined}
+          onClick={() => {
+            if (guard) return;
+            onSubmit('approve');
+          }}
+        >
           重试执行
         </Button>
       ) : null}
@@ -140,50 +261,61 @@ function FailedStageButtons({
 export function ProposalSecondaryButtons({
   proposal,
   inFlight,
+  locked = false,
   failure,
-  resultRoute,
+  result,
+  onOpenResult,
   onSubmit,
   onPrefill,
   onShowFeedback,
   contentOpen,
   onToggleContent,
+  onViewDraft,
 }: StageButtonDeps & {
   proposal: ProposalView;
   failure: FailureCopy | null;
-  resultRoute: string | null;
+  result: ResultTarget | null;
+  onOpenResult(target: ResultTarget): void;
   onShowFeedback(value: string): void;
 }): React.ReactElement {
+  const deps = { inFlight, locked, onSubmit, onPrefill };
   return (
     <>
-      <PendingStageButtons
-        proposal={proposal}
-        inFlight={inFlight}
-        onSubmit={onSubmit}
-        onPrefill={onPrefill}
-      />
+      <PendingStageButtons proposal={proposal} {...deps} />
       <AwaitingStageButtons
         proposal={proposal}
-        inFlight={inFlight}
-        onSubmit={onSubmit}
-        onPrefill={onPrefill}
+        {...deps}
         contentOpen={contentOpen}
         onToggleContent={onToggleContent}
+        onViewDraft={onViewDraft}
       />
-      {proposal.status === 'completed' && resultRoute !== null ? (
-        <Button variant="ghost" size="sm" onClick={() => window.location.assign(resultRoute)}>
+      {proposal.status === 'completed' && result !== null ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-disabled={locked || inFlight || undefined}
+          onClick={() => {
+            if (locked || inFlight) return;
+            onOpenResult(result);
+          }}
+        >
           查看结果
         </Button>
       ) : null}
       <FailedStageButtons
         proposal={proposal}
-        inFlight={inFlight}
+        {...deps}
         failure={failure}
-        onSubmit={onSubmit}
-        onPrefill={onPrefill}
         onShowFeedback={onShowFeedback}
       />
     </>
   );
+}
+
+function blockedReasonOf(blocked?: 'step_blocked' | 'plan_stopped'): string | undefined {
+  if (blocked === 'step_blocked') return PLAN_STEP_BLOCKED_TEXT;
+  if (blocked === 'plan_stopped') return PLAN_STOPPED_TEXT;
+  return undefined;
 }
 
 /** 主按钮区：可操作时的批准执行与执行中占位（不可点状态而非原生禁用，焦点不丢）。 */
@@ -194,6 +326,10 @@ export function ProposalPrimaryButtons({
   primaryLabel,
   status,
   onPrimary,
+  primaryRef,
+  blocked,
+  locked = false,
+  blockedNoteId,
 }: {
   editable: boolean;
   inFlight: boolean;
@@ -201,15 +337,24 @@ export function ProposalPrimaryButtons({
   primaryLabel: string;
   status: string;
   onPrimary(): void;
+  primaryRef?: React.RefObject<HTMLButtonElement | null>;
+  blocked?: 'step_blocked' | 'plan_stopped';
+  locked?: boolean;
+  blockedNoteId?: string;
 }): React.ReactElement {
+  const blockedText = blockedReasonOf(blocked);
+  const unavailable = locked || blocked !== undefined;
   return (
     <>
       {editable ? (
         <Button
+          ref={primaryRef}
           variant="secondary"
-          aria-disabled={inFlight}
+          aria-disabled={inFlight || unavailable}
+          aria-describedby={blocked !== undefined ? blockedNoteId : undefined}
+          title={blockedText}
           onClick={() => {
-            if (inFlight) return;
+            if (inFlight || unavailable) return;
             onPrimary();
           }}
           className={`ml-auto ${buttonStyleClass(style)}`}

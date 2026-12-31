@@ -596,6 +596,11 @@ async function assertCreateApproved(
   );
   assert.ok(!JSON.stringify(createdAudit.detail).includes('时间线'), '审计 detail 不含复盘正文');
   const fresh = getProposal(fixture.db, pending.id);
+  assert.equal(
+    fresh?.target_id,
+    String(created.id),
+    'create_output 执行成功回写提案 target_id 为新产出编号（m5）',
+  );
   await assert.rejects(
     () =>
       fixture.service.approveProposal(

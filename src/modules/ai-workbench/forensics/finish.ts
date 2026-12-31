@@ -5,12 +5,19 @@
  */
 import { projectWhitelist, scanSensitive } from '../tools/projection.js';
 import { FORENSICS_TEMPLATES } from './templates.js';
+import { CONFIG_TEMPLATES } from './config-templates.js';
+import { CLIENT_TEMPLATES } from './client-templates.js';
+import { CHAOS_TEMPLATES } from './chaos-templates.js';
 import { ToolDispatchError } from '../tools/types.js';
 
 export const FINISH_FORENSICS = true;
 
 export function finishForensicsResult(toolName: string, raw: unknown): Record<string, unknown> {
-  const template = FORENSICS_TEMPLATES[toolName];
+  const template =
+    FORENSICS_TEMPLATES[toolName] ??
+    CONFIG_TEMPLATES[toolName] ??
+    CLIENT_TEMPLATES[toolName] ??
+    CHAOS_TEMPLATES[toolName];
   if (!template) throw new ToolDispatchError('unknown_tool', '工具未注册');
   const projected = projectWhitelist(template, raw);
   const hits = scanSensitive(projected);

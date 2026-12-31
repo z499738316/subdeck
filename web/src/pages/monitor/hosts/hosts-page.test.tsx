@@ -25,6 +25,12 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+const aiWorkbenchMocks = vi.hoisted(() => ({
+  outputList: vi.fn(),
+  outputGet: vi.fn(),
+  outputReadings: vi.fn(),
+}));
+vi.mock('@/lib/api/ai-workbench', () => ({ aiWorkbenchApi: aiWorkbenchMocks }));
 vi.mock('@/lib/toast', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
@@ -83,6 +89,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.me.mockResolvedValue({ authenticated: true, version: '2.8.1' });
+  aiWorkbenchMocks.outputList.mockResolvedValue({ data: [] });
 });
 
 it('空数据：汇总 0/—、空态面板无创建按钮、工具条创建可用', async () => {

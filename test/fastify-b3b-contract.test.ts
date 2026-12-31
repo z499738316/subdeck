@@ -253,6 +253,20 @@ const EXPECTED_RATE_ROUTES = new Set([
   'POST /api/v1/ai-workbench/proposals/:id/approve',
   'POST /api/v1/ai-workbench/proposals/:id/reject',
   'POST /api/v1/ai-workbench/proposals/:id/cancel',
+  // 批次 5：会话搜索 / 导出 / 角色管理 / 反馈（01 §4.2-a、§4.4、§4.5、§4.6）
+  'GET /api/v1/ai-workbench/conversations',
+  'GET /api/v1/ai-workbench/conversations/:id/export',
+  'POST /api/v1/ai-workbench/roles',
+  'PATCH /api/v1/ai-workbench/roles/:id',
+  'DELETE /api/v1/ai-workbench/roles/:id',
+  'PUT /api/v1/ai-workbench/messages/:id/feedback',
+  'DELETE /api/v1/ai-workbench/messages/:id/feedback',
+  'GET /api/v1/ai-workbench/feedback',
+  // 批次 6：整体确认计划（01 §4.8-d：10 次 / 分钟 / subject）
+  'POST /api/v1/ai-workbench/runs/:id/plan/approve',
+  // Phase 4 批 7：外部 MCP 授权管理 2 端点
+  'GET /api/v1/ai-workbench/external-tools',
+  'PUT /api/v1/ai-workbench/external-tools/grants',
   'POST /api/v1/resources/import',
   'POST /api/v1/resources/:id/actions/sync',
   'POST /api/v1/resources/:id/secrets/ai-key/reveal',

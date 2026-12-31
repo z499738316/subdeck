@@ -12,6 +12,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { AiWorkbenchMessageView } from '@/lib/contracts/generated';
 import { interruptedCopy, type RunStatusValue } from './workbench-model';
+import { MessageFeedback } from './message-feedback';
 
 /** 渲染上限常量再导出（Phase 3 批 3：产出正文组件预检同口径，不直接 import 渲染器子路径）。 */
 export { MAX_INPUT_CHARS, MAX_LINE_CHARS };
@@ -80,6 +81,7 @@ export function TimelineMessages({
             {interruptedCopy(runStatus)}
           </p>
         ) : null}
+        {runStatus !== 'running' ? <MessageFeedback message={message} /> : null}
       </div>
     );
   }

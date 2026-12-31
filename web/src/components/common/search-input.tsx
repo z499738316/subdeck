@@ -31,36 +31,35 @@ function useSearchDraft(
   value: string,
   onChange: (value: string) => void,
   debounceMs: number,
-  onClear?: () => void,
+  onClear: (() => void) | undefined,
+  inputRef: React.RefObject<HTMLInputElement | null>,
 ) {
   const [draft, setDraft] = React.useState(value);
   const draftRef = React.useRef(value);
   const lastPushed = React.useRef(value);
+  const previousValueRef = React.useRef(value);
   const timerRef = React.useRef<number | null>(null);
   const onChangeRef = React.useRef(onChange);
-
   const cancelPending = React.useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
   }, []);
-
   React.useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
-
   // 外部 value 变化（清空/受控更新）：同步 draft 并取消 pending debounce，避免旧输入回写。
+  // 外部清空（如空态「清除搜索」）后焦点回到输入框。
   React.useLayoutEffect(() => {
+    const previous = previousValueRef.current;
+    previousValueRef.current = value;
     if (value === lastPushed.current && value === draftRef.current) return;
     cancelPending();
     draftRef.current = value;
     lastPushed.current = value;
     setDraft(value);
-  }, [value, cancelPending]);
-
+    if (value === '' && previous !== '') inputRef.current?.focus();
+  }, [value, cancelPending, inputRef]);
   React.useEffect(() => () => cancelPending(), [cancelPending]);
-
   const handleChange = (next: string) => {
     setDraft(next);
     draftRef.current = next;
@@ -73,16 +72,16 @@ function useSearchDraft(
       onChangeRef.current(draftRef.current);
     }, debounceMs);
   };
-
   const handleClear = () => {
     cancelPending();
     draftRef.current = '';
     lastPushed.current = '';
     setDraft('');
     onChange('');
+    // 清除按钮随后卸载；同步把焦点落回输入框，避免焦点掉到 body。
+    inputRef.current?.focus();
     onClear?.();
   };
-
   return { draft, handleChange, handleClear };
 }
 
@@ -96,7 +95,14 @@ export function SearchInput({
   className,
   id,
 }: SearchInputProps) {
-  const { draft, handleChange, handleClear } = useSearchDraft(value, onChange, debounceMs, onClear);
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const { draft, handleChange, handleClear } = useSearchDraft(
+    value,
+    onChange,
+    debounceMs,
+    onClear,
+    inputRef,
+  );
 
   return (
     <div className={cn('relative min-w-[180px] flex-1', className)}>
@@ -108,6 +114,7 @@ export function SearchInput({
         {label || placeholder}
       </label>
       <Input
+        ref={inputRef}
         id={id}
         type="search"
         role="searchbox"

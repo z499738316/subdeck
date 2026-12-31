@@ -552,6 +552,7 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
       ' DROP TABLE IF EXISTS ai_workbench_triggers;' +
       ' DROP TABLE IF EXISTS ai_trigger_delivery_records;' +
       ' DROP TABLE IF EXISTS ai_workbench_outputs;' +
+      ' DROP TABLE IF EXISTS ai_workbench_external_mcp_grants;' +
       ' DROP TABLE IF EXISTS ai_workbench_agents;' +
       " DELETE FROM schema_migrations WHERE version >= '011';",
   );

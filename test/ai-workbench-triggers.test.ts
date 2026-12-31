@@ -704,6 +704,8 @@ const TRIGGER_TABLE_REFERENCE_WHITELIST: readonly string[] = Object.freeze([
   'src/modules/ai-workbench/proposals/domains.ts',
   'src/modules/b6a/tasks-trigger-scheduler.ts',
   'src/modules/ai-workbench/triggers/event-publisher.ts',
+  // 批次 5：删除自定义角色前检查任意触发器引用（启用或停用均计）。
+  'src/modules/ai-workbench/roles/role-store.ts',
 ]);
 
 function forEachSrcFile(callback: (relative: string, text: string) => void): void {

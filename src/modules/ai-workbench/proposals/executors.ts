@@ -45,6 +45,8 @@ import {
 } from './state.js';
 import { PROPOSAL_AUDIT_ACTIONS, type ProposalAuditWriter } from './audit.js';
 import { isPlainArgs } from '../tools/validate.js';
+import { planPositionOf } from '../plans/plan-model.js';
+import { preparePlanStepArgs } from '../plans/plan-step-exec.js';
 import {
   clearSnapshot,
   finishFailure,
@@ -58,6 +60,8 @@ import type { PlatformDatabase } from '../../../types/db.js';
 export interface WriteDomainPort {
   kind: ProposalKind;
   targetType: string;
+  /** 标题动作词覆盖（Phase 4 批 1：回滚两件为「回滚」；不改 buildTitle 的 kind 映射语义）。 */
+  titleVerb?: string;
   /** 无副作用预演：返回影响摘要与目标指纹/版本（不调用引擎 / DNS / 解密）。 */
   dryRun(args: Record<string, unknown>): DryRunResult;
   /** 目标存在性 + 版本/指纹比对（只读）。 */
@@ -75,6 +79,9 @@ export interface WriteDomainPort {
   snapshot?(
     targetId: string,
   ): Promise<{ projection: Record<string, unknown> } | { projection: Record<string, unknown> }>;
+  /** draft 域声明降级：`titleOverride` 覆盖默认 buildTitle 标题（如采用草稿 / TVBox 批量）。 */
+  /** 删除 / 修改类快照策略（声明式）：默认 `delete` 仅 kind=delete 拍快照；`update` 仅 adopt 使用。 */
+  snapshotPolicy?: 'delete' | 'update' | 'none';
   /** 域审计补写参数（与手工路径同名同形；via 由执行器统一追加）。 */
   domainAudit(
     action: string,
@@ -94,6 +101,8 @@ export interface DryRunResult {
   ok: boolean;
   /** 校验错误（失败信封内容，不回显疑似凭据）。 */
   errors?: string[];
+  /** 批准时预检失败使用的固定文案（如回滚「内容一致」；仅代码内固定句式）。 */
+  runFailureMessage?: string;
   /** 影响摘要（固定句式；算不出时「影响面未知」）。 */
   summary?: string;
   /** 目标版本（有版本号对象）或内容指纹（无版本号对象）。 */
@@ -103,6 +112,12 @@ export interface DryRunResult {
   diff?: unknown;
   /** 对象名称（标题固定句式用）。 */
   targetName?: string;
+  /** 标题覆盖（采用草稿 / TVBox 批量固定标题；缺省走 buildTitle 的 kind 映射）。 */
+  titleOverride?: string;
+  /** 服务端给出的提案目标编号（R-05：回滚两件不把 id 放进模型入参）。 */
+  targetId?: string | number | null;
+  /** 写工具模型结果附加字段（仅新写工具使用：目标 / 计数 / 名称等；经白名单投影）。 */
+  toolFields?: Record<string, unknown>;
 }
 
 export interface ExecOutcome {
@@ -110,6 +125,8 @@ export interface ExecOutcome {
   /** 引擎未同步 / conflict / warnings 如实进入结果（T13-03-2）。 */
   engineSyncPending?: boolean;
   warnings?: string[];
+  /** 代码内固定结果说明（回滚要点；不透出原始异常文本，R-14）。 */
+  message?: string;
   conflict?: boolean;
   error?: string;
   /** 域审计补写用（返工 M-4）：不入 exec_result（writeExecResult 只序列化白名单字段）。 */
@@ -138,6 +155,8 @@ export interface ProposalCreator {
     runContext: { runId: number; actor: string; conversationId?: number };
     /** 运行内工具调用序号与对象类型（溯源 origin，T16-05）。 */
     origin?: { seq: number; objectTypes?: string[] };
+    /** 该运行实际可用工具（计划步骤门禁三重复核：禁止仅凭角色名回查）。 */
+    allowedTools?: readonly string[];
   }): Promise<unknown>;
 }
 
@@ -204,13 +223,19 @@ function parsePayload(row: ProposalRow): Record<string, unknown> {
   }
 }
 
-/** ③ 快照（删除类）：白名单投影 → 脱敏 → 复扫 → 字节限长；失败即中止（T13-03-1）。 */
+function snapshotPolicyOf(domain: WriteDomainPort): 'delete' | 'update' | 'none' {
+  if (domain.snapshotPolicy) return domain.snapshotPolicy;
+  return domain.kind === 'delete' ? 'delete' : 'none';
+}
+
+/** ③ 快照（删除类 / 采用草稿修改类）：白名单投影 → 脱敏 → 复扫 → 字节限长；失败即中止。 */
 async function takeSnapshot(
   ctx: ChainContext,
   domain: WriteDomainPort,
   args: Record<string, unknown>,
 ): Promise<FinishFailureInput | null> {
-  if (domain.kind !== 'delete' || !domain.snapshot || !ctx.row.target_id) return null;
+  const policy = snapshotPolicyOf(domain);
+  if (policy === 'none' || !domain.snapshot || !ctx.row.target_id) return null;
   try {
     const snap = await domain.snapshot(ctx.row.target_id);
     const text = sanitizeForStore(snap.projection, PROPOSAL_SNAPSHOT_MAX_BYTES, '删除前快照');
@@ -254,17 +279,22 @@ async function runDomainExecute(
     return {
       failureKind: err instanceof ProposalValidationError ? err.code : FAILURE_VALIDATION,
       retryable,
-      message: err instanceof Error ? err.message.slice(0, 200) : '执行出错',
+      // 仅受控校验异常带固定文案；未知异常一律固定「执行出错」，不透出原样异常文本（批次 9 F5 P2-2）。
+      message: err instanceof ProposalValidationError ? err.message.slice(0, 200) : '执行出错',
     };
   }
 }
 
-/** ⑤ 域审计补写（T13-07）：同名同形 + via 标记；失败不回滚业务。 */
-function writeDomainAudit(ctx: ChainContext, domain: WriteDomainPort, outcome: ExecOutcome): void {
+/** ⑤ 域审计补写（T13-07）：同名同形 + via 标记；失败不回滚业务；返回是否成功写入（R-20）。 */
+function writeDomainAudit(
+  ctx: ChainContext,
+  domain: WriteDomainPort,
+  outcome: ExecOutcome,
+): boolean {
   const auditInfo = domain.domainAudit(ctx.row.tool_name, outcome);
-  if (!auditInfo || !ctx.deps.audit) return;
+  if (!auditInfo || !ctx.deps.audit) return true;
   try {
-    ctx.deps.audit.write({
+    const written = ctx.deps.audit.write({
       action: auditInfo.action,
       targetType: auditInfo.targetType,
       targetId: auditInfo.targetId,
@@ -273,8 +303,17 @@ function writeDomainAudit(ctx: ChainContext, domain: WriteDomainPort, outcome: E
       username: ctx.actor,
       requestId: `proposal-${ctx.row.id}`,
     });
+    if (written === false) {
+      ctx.deps.warn('提案执行域审计写入失败', {
+        proposal: ctx.numberText,
+        action: auditInfo.action,
+      });
+      return false;
+    }
+    return true;
   } catch {
     ctx.deps.warn('提案执行域审计写入失败', { proposal: ctx.numberText, action: auditInfo.action });
+    return false;
   }
 }
 
@@ -310,14 +349,18 @@ function writeExecResult(
   ctx: ChainContext,
   outcome: ExecOutcome,
   failureKind: string | null,
+  snapshotPolicy: 'delete' | 'update' | 'none' = 'none',
 ): boolean {
-  if (!outcome.ok && ctx.row.kind === 'delete') clearSnapshot(ctx.deps, ctx.row.id);
+  if (!outcome.ok && snapshotPolicy !== 'none') clearSnapshot(ctx.deps, ctx.row.id);
   const execResult = sanitizeForStore(
     {
       ok: outcome.ok,
       engineSyncPending: outcome.engineSyncPending === true,
       warnings: outcome.warnings ?? [],
       durationMs: ctx.deps.now() - ctx.startedAt,
+      ...(typeof outcome.message === 'string' && outcome.message
+        ? { message: outcome.message }
+        : {}),
       ...(failureKind ? { failureKind } : {}),
     },
     PROPOSAL_PAYLOAD_MAX_BYTES,
@@ -343,8 +386,82 @@ function writeExecResult(
 
 /** 预演失败文案：目标缺失保留固定文案「目标对象不存在」（产出域 AC-08-5 口径）；
  * 其余预检统一固定类别，不把任意校验细节/入参回显进 exec_result。 */
-function dryRunFailureMessage(dry: { errors?: string[] }): string {
+function dryRunFailureMessage(dry: { errors?: string[]; runFailureMessage?: string }): string {
+  if (typeof dry.runFailureMessage === 'string' && dry.runFailureMessage !== '') {
+    return dry.runFailureMessage;
+  }
   return (dry.errors ?? []).includes('目标对象不存在') ? '目标对象不存在' : '批准时预检未通过';
+}
+
+function impactCountsKey(diff: unknown): string | null {
+  if (diff === null || typeof diff !== 'object' || Array.isArray(diff)) return null;
+  const counts = (diff as Record<string, unknown>).impactCounts;
+  if (counts === null || typeof counts !== 'object' || Array.isArray(counts)) return null;
+  const entries = Object.entries(counts as Record<string, unknown>).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  return JSON.stringify(entries);
+}
+
+function impactDriftWarning(row: ProposalRow, dry: DryRunResult): string | null {
+  if (!dry.ok || dry.diff === undefined) return null;
+  let stored: unknown;
+  try {
+    stored = row.diff_json ? JSON.parse(String(row.diff_json)) : null;
+  } catch {
+    return null;
+  }
+  const before = impactCountsKey(stored);
+  const after = impactCountsKey(dry.diff);
+  if (before === null || after === null || before === after) return null;
+  return '影响面与提案生成时不一致';
+}
+
+function applyOutcomeAudit(
+  ctx: ChainContext,
+  domain: WriteDomainPort,
+  outcome: ExecOutcome,
+  dry: DryRunResult,
+): void {
+  if (!outcome.ok) return;
+  const drift = impactDriftWarning(ctx.row, dry);
+  if (drift !== null) outcome.warnings = [...(outcome.warnings ?? []), drift];
+  const auditWritten = writeDomainAudit(ctx, domain, outcome);
+  if (!auditWritten) outcome.warnings = [...(outcome.warnings ?? []), '域审计写入失败'];
+}
+
+function validationFailure(): FinishFailureInput {
+  return { failureKind: FAILURE_VALIDATION, retryable: false, message: '批准时预检未通过' };
+}
+
+function prepareExecutionArgs(
+  db: ProposalExecutorDeps['db'],
+  row: ProposalRow,
+  inputSchema: string,
+  args: Record<string, unknown>,
+): { ok: true; execArgs: Record<string, unknown> } | { ok: false; failure: FinishFailureInput } {
+  if (planPositionOf(db, row) === null) {
+    assertPayloadShape(args, inputSchema);
+    return { ok: true, execArgs: args };
+  }
+  // 计划步骤执行前重解析 → 同一 validateWriteArgs → 保真复检（域 dryRun 在下方复核）。
+  const prepared = preparePlanStepArgs(db, row, inputSchema, args);
+  if (!prepared.ok) return prepared;
+  try {
+    assertPayloadShape(prepared.args, inputSchema);
+  } catch {
+    return { ok: false, failure: validationFailure() };
+  }
+  return { ok: true, execArgs: prepared.args };
+}
+
+function targetCheckFailure(check: { ok: boolean; code?: string }): FinishFailureInput | null {
+  if (check.ok) return null;
+  return {
+    failureKind: check.code === 'target_missing' ? FAILURE_TARGET_MISSING : FAILURE_TARGET_CHANGED,
+    retryable: false,
+    message: check.code === 'target_missing' ? '目标对象不存在' : '目标在确认前被改过',
+  };
 }
 
 /** 执行链（审批端点专用；claim 已由调用方完成——本函数只处理 executing 态）。 */
@@ -368,8 +485,10 @@ export async function executeApprovedProposal(
   const capability = checkCapability(ctx);
   if ('failure' in capability) return finishFailure(ctx, capability.failure);
   const args = parsePayload(row);
-  assertPayloadShape(args, capability.inputSchema);
-  const dry = domain.dryRun(args);
+  const prepared = prepareExecutionArgs(deps.db, row, capability.inputSchema, args);
+  if (!prepared.ok) return finishFailure(ctx, prepared.failure);
+  const execArgs = prepared.execArgs;
+  const dry = domain.dryRun(execArgs);
   if (!dry.ok) {
     return finishFailure(ctx, {
       failureKind: FAILURE_VALIDATION,
@@ -378,23 +497,17 @@ export async function executeApprovedProposal(
     });
   }
   const check = domain.checkTarget(row.target_id, row.target_revision, row.target_fingerprint);
-  if (!check.ok) {
-    return finishFailure(ctx, {
-      failureKind:
-        check.code === 'target_missing' ? FAILURE_TARGET_MISSING : FAILURE_TARGET_CHANGED,
-      retryable: false,
-      message: check.code === 'target_missing' ? '目标对象不存在' : '目标在确认前被改过',
-    });
-  }
-  const snapshotFailure = await takeSnapshot(ctx, domain, args);
+  const checkFailure = targetCheckFailure(check);
+  if (checkFailure) return finishFailure(ctx, checkFailure);
+  const snapshotFailure = await takeSnapshot(ctx, domain, execArgs);
   if (snapshotFailure) return finishFailure(ctx, snapshotFailure);
-  const outcome = await runDomainExecute(ctx, domain, args);
+  const outcome = await runDomainExecute(ctx, domain, execArgs);
   if ('failureKind' in outcome) return finishFailure(ctx, outcome);
   const attribution = outcomeAttribution(outcome);
   persistResolvedTarget(ctx, outcome);
   // 域审计 = 业务生效后的补写记录（AC-11 序列：失败路径只有 ai.proposal.exec_failed，不写域审计）
-  if (outcome.ok) writeDomainAudit(ctx, domain, outcome);
-  writeExecResult(ctx, outcome, attribution.failureKind);
+  applyOutcomeAudit(ctx, domain, outcome, dry);
+  writeExecResult(ctx, outcome, attribution.failureKind, snapshotPolicyOf(domain));
   const fresh = getProposal(deps.db, row.id);
   if (fresh) {
     writeProposalAudit(

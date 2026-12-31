@@ -499,9 +499,9 @@ describe('产物详情定义列表：报表投递', () => {
   });
 });
 
-describe('产物详情定义列表：复盘关联事件', () => {
-  it('复盘关联事件三态：存在 / 悬空 warn / 未关联', () => {
-    const first = renderWithProviders(
+describe('产物详情定义列表：复盘关联事件存在', () => {
+  it('渲染链接：href 只带编号、可访问名、390 命中区、无 warn', () => {
+    renderWithProviders(
       <OutputDetailFields
         detail={detail({
           type: 'postmortem',
@@ -514,9 +514,18 @@ describe('产物详情定义列表：复盘关联事件', () => {
     expect(Object.keys(existing)).toEqual(['关联事件', '创建时间']);
     expect(existing['关联事件']).toContain('事件 #5');
     expect(existing['关联事件']).toContain('关联事件存在');
+    const link = screen.getByTestId('output-event-link');
+    expect(link).toHaveTextContent('事件 #5');
+    expect(link).toHaveAttribute('href', '#/monitor/services?event=5');
+    expect(link).toHaveAttribute('aria-label', '查看状态页事件 #5');
+    expect(link.className).toContain('max-lg:min-h-[var(--tap-min)]');
     expect(screen.getByTestId('output-detail-fields').querySelector('.text-warn')).toBeNull();
-    first.unmount();
-    const second = renderWithProviders(
+  });
+});
+
+describe('产物详情定义列表：复盘关联事件悬空与未关联', () => {
+  it('悬空：保持 warn 文字且不渲染链接', () => {
+    renderWithProviders(
       <OutputDetailFields
         detail={detail({
           type: 'postmortem',
@@ -529,15 +538,47 @@ describe('产物详情定义列表：复盘关联事件', () => {
     expect(dangling).toContain('事件 #6');
     expect(dangling).toContain('关联事件不存在');
     expect(dangling).toContain('可能超出保留期或被清理');
+    expect(screen.queryByTestId('output-event-link')).toBeNull();
     const warnNodes = screen.getByTestId('output-detail-fields').querySelectorAll('.text-warn');
     expect(warnNodes.length).toBeGreaterThan(0);
-    second.unmount();
+  });
+});
+
+describe('产物详情定义列表：关联事件边缘', () => {
+  it('未关联与非法编号：未关联事件、无链接（1e21 视为未关联）', () => {
+    const first = renderWithProviders(
+      <OutputDetailFields
+        detail={detail({
+          type: 'postmortem',
+          definition: { sourceEventId: 1e21 },
+          sourceEventLabel: null,
+        })}
+      />,
+    );
+    expect(screen.queryByTestId('output-event-link')).toBeNull();
+    expect(fieldMap()['关联事件']).toBe('未关联事件');
+    first.unmount();
     renderWithProviders(
       <OutputDetailFields
         detail={detail({ type: 'postmortem', definition: {}, sourceEventLabel: null })}
       />,
     );
     expect(fieldMap()['关联事件']).toBe('未关联事件');
+    expect(screen.queryByTestId('output-event-link')).toBeNull();
+  });
+
+  it('非正向 label 不渲染链接；label=null 仅有文本事件编号', () => {
+    renderWithProviders(
+      <OutputDetailFields
+        detail={detail({
+          type: 'postmortem',
+          definition: { sourceEventId: 5 },
+          sourceEventLabel: null,
+        })}
+      />,
+    );
+    expect(screen.queryByTestId('output-event-link')).toBeNull();
+    expect(fieldMap()['关联事件']).toContain('事件 #5');
   });
 });
 

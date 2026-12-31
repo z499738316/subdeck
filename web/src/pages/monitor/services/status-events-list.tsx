@@ -142,24 +142,31 @@ function EventTimeline({ event, expanded }: { event: B4StatusEventView; expanded
   );
 }
 
-function EventRow({
+export function EventRow({
   event,
   onEdit,
   onProgress,
   onEnd,
   onDelete,
+  defaultExpanded = false,
+  highlighted = false,
 }: {
   event: B4StatusEventView;
   onEdit: () => void;
   onProgress: () => void;
   onEnd: () => void;
   onDelete: () => void;
+  defaultExpanded?: boolean;
+  highlighted?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   return (
     <article
       aria-labelledby={`event-title-${event.id}`}
-      className="rounded-sm border border-border-soft bg-surface-sunken p-3"
+      className={cn(
+        'rounded-sm border bg-surface-sunken p-3',
+        highlighted ? 'border-accent' : 'border-border-soft',
+      )}
     >
       <EventHead
         event={event}
@@ -256,6 +263,7 @@ function EventListBody({
   page,
   pageCount,
   handlers,
+  pinnedId,
   onPageChange,
 }: {
   events: B4StatusEventView[];
@@ -268,14 +276,20 @@ function EventListBody({
     onEnd: (event: B4StatusEventView) => void;
     onDelete: (event: B4StatusEventView) => void;
   };
+  pinnedId?: number | null;
   onPageChange: (page: number) => void;
 }) {
-  const { active, resolved } = groupEvents(events);
+  // U3：定位槽已展示的事件从列表去重（分组前过滤，保证 DOM id 唯一）。
+  const visibleEvents =
+    pinnedId === null || pinnedId === undefined
+      ? events
+      : events.filter((event) => event.id !== pinnedId);
+  const { active, resolved } = groupEvents(visibleEvents);
   return (
     <div className="flex flex-col gap-2">
       <EventSection title="进行中" events={active} {...handlers} />
       <EventSection title="已恢复" events={resolved} {...handlers} />
-      {events.length === 0 ? (
+      {visibleEvents.length === 0 ? (
         <p className="text-meta text-muted">这一页没有事件，请返回第一页。</p>
       ) : null}
       <TablePagination
@@ -295,6 +309,7 @@ export function StatusEventList({
   pageCount,
   loading,
   error,
+  pinnedId,
   onCreate,
   onRetry,
   onPageChange,
@@ -309,6 +324,7 @@ export function StatusEventList({
   pageCount: number;
   loading: boolean;
   error: boolean;
+  pinnedId?: number | null;
   onCreate: () => void;
   onRetry: () => void;
   onPageChange: (page: number) => void;
@@ -336,6 +352,7 @@ export function StatusEventList({
       page={page}
       pageCount={pageCount}
       handlers={handlers}
+      pinnedId={pinnedId}
       onPageChange={onPageChange}
     />
   );

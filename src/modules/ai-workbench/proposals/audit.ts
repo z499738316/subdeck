@@ -18,6 +18,7 @@ export const PROPOSAL_AUDIT_ACTIONS = Object.freeze({
   cancelled: 'ai.proposal.cancelled',
   capabilityUpdated: 'ai.capability.updated',
   retentionCleaned: 'ai.retention.cleaned',
+  planApproved: 'ai.plan.approved',
 });
 
 export interface ProposalAuditWriter {

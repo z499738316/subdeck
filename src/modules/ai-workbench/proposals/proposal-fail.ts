@@ -70,13 +70,32 @@ export function clearSnapshot(deps: ChainDeps, proposalId: number): void {
     .run(proposalId);
 }
 
-/** 失败统一收尾（返工 M-2）：先清未生效快照（删除类），再条件迁移 + exec_failed 审计。 */
+const SNAPSHOT_FALLBACK_TOOLS = new Set(['adopt_output_draft', 'remove_tvbox_sites']);
+
+/**
+ * 失败收尾是否需要清除未生效快照（M-02）：覆盖所有会拍快照的域——
+ * 域声明 `snapshotPolicy`（delete / update，如 adopt 的修改类快照与 TVBox 批量删除）
+ * 或兜底判定 `kind IN ('delete','batch')` / adopt 工具名，避免异常路径残留快照。
+ */
+function clearsSnapshotOnFailure(ctx: ChainContext): boolean {
+  const domain = ctx.deps.domains[ctx.row.tool_name] as
+    { snapshotPolicy?: string; kind?: string } | undefined;
+  const policy = domain?.snapshotPolicy ?? (domain?.kind === 'delete' ? 'delete' : 'none');
+  if (policy === 'delete' || policy === 'update') return true;
+  return (
+    ctx.row.kind === 'delete' ||
+    ctx.row.kind === 'batch' ||
+    SNAPSHOT_FALLBACK_TOOLS.has(ctx.row.tool_name)
+  );
+}
+
+/** 失败统一收尾（返工 M-2 / M-02）：先清未生效快照（所有会拍快照的域），再条件迁移 + exec_failed 审计。 */
 export function finishFailure(
   ctx: ChainContext,
   input: FinishFailureInput,
 ): { status: string; errorCode?: string } {
-  // 删除类失败后快照为未生效 → 清除（快照失败本身无快照可清，幂等）。
-  if (ctx.row.kind === 'delete') clearSnapshot(ctx.deps, ctx.row.id);
+  // 会拍快照的域失败后快照为未生效 → 清除（快照失败本身无快照可清，幂等）。
+  if (clearsSnapshotOnFailure(ctx)) clearSnapshot(ctx.deps, ctx.row.id);
   const execResult = sanitizeForStore(
     { ok: false, failureKind: input.failureKind, message: input.message },
     PROPOSAL_PAYLOAD_MAX_BYTES,

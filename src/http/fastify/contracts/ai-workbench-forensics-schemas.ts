@@ -353,6 +353,169 @@ const DIAGNOSE_RESPONSE = obj(
   ['range', 'window', 'timeline', 'findings', 'rootCause', 'fixSteps', 'coverage', 'truncated'],
 );
 
+const NULLABLE_VERSION_META = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  required: ['versionNo', 'createdAt', 'actor', 'source', 'contentBytes'],
+  properties: {
+    versionNo: num(),
+    createdAt: str(),
+    actor: str(),
+    source: str(),
+    contentBytes: num(),
+  },
+};
+
+const CONFIG_CHANGES_RESPONSE = obj(
+  {
+    range: str(),
+    window: WINDOW,
+    events: arrayOf(
+      obj(
+        {
+          at: str(),
+          action: str(),
+          targetType: str(),
+          targetId: num(),
+          targetName: str(),
+          username: str(),
+          source: str(),
+          proposal: str(),
+        },
+        ['at', 'action', 'targetType', 'targetId', 'targetName', 'username', 'source', 'proposal'],
+      ),
+    ),
+    total: num(),
+    truncated: bool(),
+    empty: bool(),
+    retentionNote: str(),
+  },
+  ['range', 'window', 'events', 'total', 'truncated', 'empty', 'retentionNote'],
+);
+
+const CONFIG_DIFF_RESPONSE = obj(
+  {
+    found: bool(),
+    error: str(),
+    message: str(),
+    objectType: str(),
+    objectId: num(),
+    objectKind: str(),
+    from: NULLABLE_VERSION_META,
+    to: NULLABLE_VERSION_META,
+    identical: bool(),
+    counts: obj(
+      {
+        added: num(),
+        removed: num(),
+        changedFields: num(),
+        fromBytes: num(),
+        toBytes: num(),
+        truncated: bool(),
+        redacted: bool(),
+      },
+      ['added', 'removed', 'changedFields', 'fromBytes', 'toBytes', 'truncated', 'redacted'],
+    ),
+    lines: arrayOf(
+      obj({ type: str(), text: str(), sensitive: bool() }, ['type', 'text', 'sensitive']),
+    ),
+    fields: arrayOf(
+      obj({ field: str(), label: str(), fromBytes: num(), toBytes: num() }, [
+        'field',
+        'label',
+        'fromBytes',
+        'toBytes',
+      ]),
+    ),
+    note: str(),
+  },
+  [
+    'found',
+    'error',
+    'message',
+    'objectType',
+    'objectId',
+    'objectKind',
+    'from',
+    'to',
+    'identical',
+    'counts',
+    'lines',
+    'fields',
+    'note',
+  ],
+);
+
+const CONFIG_IMPACT_RESPONSE = obj(
+  {
+    found: bool(),
+    error: str(),
+    message: str(),
+    objectType: str(),
+    objectId: num(),
+    objectKind: str(),
+    targetName: str(),
+    publicLinkExists: bool(),
+    aggregates: num(),
+    publicLinks: num(),
+    hiddenLinks: num(),
+    cacheEntries: num(),
+    boundTokens: num(),
+    aiMappings: num(),
+    subscriptions: num(),
+    impactAggregates: arrayOf(
+      obj({ id: num(), name: str(), kind: str(), hidden: bool(), note: str() }, [
+        'id',
+        'name',
+        'kind',
+        'hidden',
+        'note',
+      ]),
+    ),
+    truncated: bool(),
+    notes: arrayOf(str()),
+  },
+  [
+    'found',
+    'error',
+    'message',
+    'objectType',
+    'objectId',
+    'objectKind',
+    'targetName',
+    'publicLinkExists',
+    'aggregates',
+    'publicLinks',
+    'hiddenLinks',
+    'cacheEntries',
+    'boundTokens',
+    'aiMappings',
+    'subscriptions',
+    'impactAggregates',
+    'truncated',
+    'notes',
+  ],
+);
+
+const NOTIFICATION_CHANNELS_RESPONSE = obj(
+  {
+    items: arrayOf(
+      obj(
+        {
+          id: num(),
+          name: str(),
+          channelType: str(),
+          typeLabel: str(),
+          enabled: bool(),
+          sendable: bool(),
+        },
+        ['id', 'name', 'channelType', 'typeLabel', 'enabled', 'sendable'],
+      ),
+    ),
+  },
+  ['items'],
+);
+
 export const AI_WORKBENCH_FORENSIC_SCHEMAS: Record<string, Schema> = {
   AiWorkbenchForensicDiagnoseQuery: TOOL_INPUT_SCHEMAS.diagnose_issue,
   AiWorkbenchForensicAccessErrorsQuery: TOOL_INPUT_SCHEMAS.get_access_errors,
@@ -361,6 +524,9 @@ export const AI_WORKBENCH_FORENSIC_SCHEMAS: Record<string, Schema> = {
   AiWorkbenchForensicMcpChecksQuery: TOOL_INPUT_SCHEMAS.get_mcp_check_status,
   AiWorkbenchForensicObjectHistoryQuery: TOOL_INPUT_SCHEMAS.get_object_history,
   AiWorkbenchForensicStatusEventQuery: TOOL_INPUT_SCHEMAS.get_status_event,
+  AiWorkbenchForensicConfigChangesQuery: TOOL_INPUT_SCHEMAS.get_config_changes,
+  AiWorkbenchForensicConfigDiffQuery: TOOL_INPUT_SCHEMAS.diff_config_version,
+  AiWorkbenchForensicConfigImpactQuery: TOOL_INPUT_SCHEMAS.analyze_config_impact,
   AiWorkbenchForensicDiagnoseResponse: dataResponse(DIAGNOSE_RESPONSE),
   AiWorkbenchForensicAccessErrorsResponse: dataResponse(ACCESS_ERRORS_RESPONSE),
   AiWorkbenchForensicSubscriptionChecksResponse: dataResponse(SUBSCRIPTION_CHECKS_RESPONSE),
@@ -368,4 +534,8 @@ export const AI_WORKBENCH_FORENSIC_SCHEMAS: Record<string, Schema> = {
   AiWorkbenchForensicMcpChecksResponse: dataResponse(MCP_CHECK_STATUS_RESPONSE),
   AiWorkbenchForensicObjectHistoryResponse: dataResponse(OBJECT_HISTORY_RESPONSE),
   AiWorkbenchForensicStatusEventResponse: dataResponse(STATUS_EVENT_RESPONSE),
+  AiWorkbenchForensicConfigChangesResponse: dataResponse(CONFIG_CHANGES_RESPONSE),
+  AiWorkbenchForensicConfigDiffResponse: dataResponse(CONFIG_DIFF_RESPONSE),
+  AiWorkbenchForensicConfigImpactResponse: dataResponse(CONFIG_IMPACT_RESPONSE),
+  AiWorkbenchForensicsNotificationChannelsResponse: dataResponse(NOTIFICATION_CHANNELS_RESPONSE),
 };

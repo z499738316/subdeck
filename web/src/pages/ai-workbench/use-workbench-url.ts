@@ -15,11 +15,15 @@ export interface WorkbenchUrlState {
   outputId: number | null;
 }
 
+/** 正整数 1–12 位且不含前导零（m7：与后端契约 {id} pattern 一致；拒绝而非规范化）。 */
+const STRICT_NUMERIC_ID = /^[1-9][0-9]{0,11}$/;
+
 function parsePositiveInt(value: string | null): number | null {
-  if (value === null || !/^\d{1,12}$/.test(value)) return null;
-  const parsed = Number(value);
-  return parsed >= 1 ? parsed : null;
+  if (value === null || !STRICT_NUMERIC_ID.test(value)) return null;
+  return Number(value);
 }
+
+export type ResultKey = 'trigger' | 'output';
 
 export function useWorkbenchUrl(): WorkbenchUrlState & {
   selectConversation(id: number | null): void;
@@ -27,6 +31,8 @@ export function useWorkbenchUrl(): WorkbenchUrlState & {
   openTrigger(triggerId: number | null): void;
   focusProposal(proposalId: number | null): void;
   openOutput(outputId: number | null): void;
+  /** 完成提案「查看结果」：同页 replace 写目标键，清 run/proposal 与另一对象键，保留 conversation。 */
+  openResult(key: ResultKey, id: number | null): void;
 } {
   const [params, setParams] = useSearchParams();
   const conversationId = parsePositiveInt(params.get('conversation'));
@@ -46,6 +52,24 @@ export function useWorkbenchUrl(): WorkbenchUrlState & {
     [setParam],
   );
   const openOutput = React.useCallback((id: number | null) => setParam('output', id), [setParam]);
+  const openResult = React.useCallback(
+    (key: ResultKey, id: number | null) => {
+      setParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          // 清除清单（S3 裁决）：run / proposal / 另一对象键；conversation 保留（无则不添加）。
+          next.delete('run');
+          next.delete('proposal');
+          next.delete(key === 'trigger' ? 'output' : 'trigger');
+          if (id === null) next.delete(key);
+          else next.set(key, String(id));
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
   return {
     conversationId,
     runId,
@@ -57,6 +81,7 @@ export function useWorkbenchUrl(): WorkbenchUrlState & {
     openTrigger,
     focusProposal,
     openOutput,
+    openResult,
   };
 }
 

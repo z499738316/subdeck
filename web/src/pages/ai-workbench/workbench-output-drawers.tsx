@@ -11,6 +11,7 @@ import type { OutputDetail } from './use-outputs';
 export interface WorkbenchOutputDrawersProps {
   outputs: {
     detailId: number | null;
+    initialTab?: 'body' | 'draft';
     closeDetail(): void;
     detailEntryRef: React.RefObject<HTMLElement | null>;
   };
@@ -65,6 +66,18 @@ export function WorkbenchOutputDrawers({
   railButtonRef,
   closeAll,
 }: WorkbenchOutputDrawersProps): React.ReactElement {
+  const onAdoptDraft = React.useCallback(
+    (item: OutputDetail) => {
+      closeAll();
+      composer.prefill({
+        prefix: `采用产出「${item.title}」的取证草稿为正文：`,
+        reference: { type: 'output', id: String(item.id), label: `产出「${item.title}」` },
+      });
+      announcer.announce(`采用产出「${item.title}」的取证草稿为正文：发送后生成提案`);
+      focusComposerInput(inputRef);
+    },
+    [announcer, closeAll, composer, inputRef],
+  );
   const onEditInChat = React.useCallback(
     (item: OutputDetail) => {
       closeAll();
@@ -92,6 +105,8 @@ export function WorkbenchOutputDrawers({
       schedulerEnabled={schedulerState}
       deepLink={urlOutputId !== null && urlOutputId === outputs.detailId}
       onEditInChat={onEditInChat}
+      onAdoptDraft={onAdoptDraft}
+      initialTab={outputs.initialTab}
       announce={announcer.announce}
     />
   );

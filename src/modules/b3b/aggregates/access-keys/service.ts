@@ -101,6 +101,10 @@ interface KeyLinkResult {
   audit: Record<string, unknown>;
 }
 
+/** 虚拟客户端模拟用的单把可用密钥（Phase 4 批 2；只在 b3b 域内解密，值不落日志/缓存）。 */
+export type AggregateCredentialSecret =
+  { kind: 'secret'; value: string } | { kind: 'no_keys' } | { kind: 'unavailable' };
+
 export interface AccessKeyService {
   list(aggregateId: unknown): KeyListResult;
   create(aggregateId: unknown, input: KeyInput, options?: KeyMutationOptions): KeyCreateResult;
@@ -125,6 +129,8 @@ export interface AccessKeyService {
   createInitialKey(aggregateId: unknown, token: unknown): void;
   syncLegacyToken(aggregateId: unknown, token: unknown): void;
   defaultSecret(aggregateId: unknown): string;
+  /** 启用密钥中编号最大者解密（失败不合试下一枚、不降级匿名；只用于模拟器单次请求）。 */
+  latestEnabledSecret(aggregateId: unknown): AggregateCredentialSecret;
   countsForAggregates(): Map<number, { keyCount: number; enabledKeyCount: number }>;
   recordUsage(keyId: unknown): void;
 }
@@ -432,6 +438,44 @@ function defaultSecret(ctx: AccessKeyContext, aggregateId: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+/** 凭据值卫生（与 auth.ts 同域）：长度 1–512 且不含 C0 / DEL 控制字符。 */
+function usableSecretValue(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 512) return false;
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code < 32 || code === 127) return false;
+  }
+  return true;
+}
+
+function latestEnabledSecret(
+  ctx: AccessKeyContext,
+  aggregateId: unknown,
+): AggregateCredentialSecret {
+  let total: number;
+  try {
+    total = ctx.repository.countRows(aggregateId);
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  if (total === 0) return { kind: 'no_keys' };
+  let row: ReturnType<AccessKeyRepository['maxEnabledRow']>;
+  try {
+    row = ctx.repository.maxEnabledRow(aggregateId);
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  if (!row) return { kind: 'unavailable' };
+  let value: unknown;
+  try {
+    value = ctx.crypto.decryptSecret(row.key_cipher);
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  if (!usableSecretValue(value)) return { kind: 'unavailable' };
+  return { kind: 'secret', value };
+}
+
 function countsForAggregates(
   ctx: AccessKeyContext,
 ): Map<number, { keyCount: number; enabledKeyCount: number }> {
@@ -489,6 +533,7 @@ export function createAccessKeyService({
     createInitialKey: (aggregateId, token) => createInitialKey(ctx, aggregateId, token),
     syncLegacyToken: (aggregateId, token) => syncLegacyToken(ctx, aggregateId, token),
     defaultSecret: (aggregateId) => defaultSecret(ctx, aggregateId),
+    latestEnabledSecret: (aggregateId) => latestEnabledSecret(ctx, aggregateId),
     countsForAggregates: () => countsForAggregates(ctx),
     recordUsage: (keyId) => recordUsage(ctx, keyId),
   };

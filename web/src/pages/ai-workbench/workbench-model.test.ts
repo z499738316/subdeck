@@ -133,6 +133,12 @@ describe('运行标签与播报（W4-1/U2/§5.3）', () => {
     expect(agentLabel({ name: '值班员', reason: 'specified' })).toBe('指定 · 值班员');
     expect(agentLabel({ name: '值班员', reason: 'auto' })).toBe('自动 · 值班员');
   });
+  it('角色标签空名兜底「已删除角色」', () => {
+    expect(agentLabel({ name: '', reason: 'specified' })).toBe('指定 · 已删除角色');
+    expect(agentLabel({ name: '', reason: 'auto' })).toBe('自动 · 已删除角色');
+    expect(agentLabel({ name: '   ', reason: 'auto' })).toBe('自动 · 已删除角色');
+    expect(agentLabel({ name: '   ', reason: 'specified' })).toBe('指定 · 已删除角色');
+  });
   it('事件播报：工具调用不播、完成播用时、提案播编号标题', () => {
     expect(eventAnnouncement('tool.call.started', {})).toBeNull();
     expect(

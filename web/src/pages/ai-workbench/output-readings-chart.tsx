@@ -19,7 +19,7 @@ export interface ReadingsChartProps {
   coverageNote: string | null;
 }
 
-function ChartTitle({ label, unit }: { label: string; unit: string }): React.ReactElement {
+export function ChartTitle({ label, unit }: { label: string; unit: string }): React.ReactElement {
   return (
     <p className="mb-1 text-meta text-text-soft">
       {label}
@@ -38,7 +38,7 @@ function CoverageNote({ note }: { note: string | null }): React.ReactElement | n
   );
 }
 
-function MissingBlock({
+export function MissingBlock({
   label,
   unit,
   coverageNote,

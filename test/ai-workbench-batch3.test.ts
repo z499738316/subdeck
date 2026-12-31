@@ -249,6 +249,18 @@ test('节拍清除缝（AC-09-1）：clearTriggerBeat 调注入器；未注入/�
   );
 });
 
+function assertDailyLimitAuditLabel(): void {
+  const limitDetail = settingsUpdateAudit(
+    { aiTriggerSchedulerEnabled: true, aiTriggerDailyRunLimit: 10 },
+    { aiTriggerSchedulerEnabled: true, aiTriggerDailyRunLimit: 25 },
+    { input: { aiTriggerDailyRunLimit: 25 }, acceptShortFieldNames: true },
+  );
+  assert.ok(
+    JSON.stringify(limitDetail).includes('单触发器 / 单产出日上限'),
+    '日上限审计字段标签新名',
+  );
+}
+
 test('自动运行设置（B-1 修复后口径）：专用校验 1–200 越界 422、总开关布尔、写入后读取一致、审计字段登记', (t) => {
   const db = tempDb(t);
   const values: Record<string, string> = {};
@@ -298,6 +310,7 @@ test('自动运行设置（B-1 修复后口径）：专用校验 1–200 越界 
     ? (detail as { changes: Array<Record<string, unknown>> }).changes
     : [];
   assert.ok(JSON.stringify(details).includes('aiTriggerSchedulerEnabled'), '审计明细登记新字段');
+  assertDailyLimitAuditLabel();
   // 私有链路 smoke：service 工厂可创建不抛（validateUpdate 已接线）。
   assert.equal(typeof createSettingsService, 'function');
 });

@@ -24,6 +24,8 @@ import {
   type RunRow,
 } from './runtime/store.js';
 import { parseToolPolicy, resolveBudget } from './runtime/agents.js';
+import { escapeLikePattern } from './runtime/conversation-search.js';
+import { listRoleItems, type RoleManagementItem } from './roles/role-store.js';
 interface Page<T> {
   data: T[];
   nextCursor: number | null;
@@ -132,16 +134,35 @@ function listRunViews(
 }
 function listConversationViews(
   db: PlatformDatabase,
-  input: { limit: number; cursor?: number },
+  input: { limit: number; cursor?: number; q?: string },
 ): Page<ConversationView> {
+  const query = typeof input.q === 'string' && input.q !== '' ? input.q : null;
+  const pattern = query === null ? '' : `%${escapeLikePattern(query)}%`;
   const rows = db
     .prepare(
-      `SELECT id, title, status, created_at, updated_at, last_message_at FROM ai_workbench_conversations
-        WHERE deleted_at IS NULL AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?`,
+      `SELECT id, title, status, created_at, updated_at, last_message_at
+         FROM ai_workbench_conversations
+        WHERE deleted_at IS NULL
+          AND (? IS NULL OR id < ?)
+          AND (
+            ? IS NULL
+            OR title LIKE ? ESCAPE '\\'
+            OR EXISTS (
+              SELECT 1 FROM ai_workbench_messages m
+               WHERE m.conversation_id = ai_workbench_conversations.id
+                 AND m.content LIKE ? ESCAPE '\\'
+            )
+          )
+        ORDER BY id DESC LIMIT ?`,
     )
-    .all(input.cursor ?? null, input.cursor ?? null, input.limit + 1) as Array<
-    Record<string, unknown>
-  >;
+    .all(
+      input.cursor ?? null,
+      input.cursor ?? null,
+      query,
+      pattern,
+      pattern,
+      input.limit + 1,
+    ) as Array<Record<string, unknown>>;
   return {
     data: rows.slice(0, input.limit).map(conversationView),
     nextCursor: rows.length > input.limit ? Number(rows[input.limit - 1].id) : null,
@@ -176,15 +197,11 @@ function buildAgentQueries(db: PlatformDatabase) {
       );
     },
     /**
-     * 角色名单（批次 4 R1/S3）：能力开关 roleVisibility 与角色预算的选择来源。
-     * 权威来源 = ai_workbench_agents（迁移 017 预置内置六角色，运行时 resolveAgent
-     * 也按本表匹配）；只回启用角色的名字，不含 system_prompt / 策略 / 预算。
+     * 角色管理列表（Phase 4 批 5，01 §4.2-b）：全字段、含停用、按 id 升序；
+     * 与角色管理服务同一投影（budgetPolicy 为库内原始对象）。
      */
-    listRoles(): Array<{ name: string }> {
-      const rows = db
-        .prepare('SELECT name FROM ai_workbench_agents WHERE enabled = 1 ORDER BY id')
-        .all() as Array<{ name: unknown }>;
-      return rows.map((row) => ({ name: String(row.name ?? '') }));
+    listRoles(): RoleManagementItem[] {
+      return listRoleItems(db);
     },
   };
 }
@@ -199,7 +216,7 @@ function buildConversationQueries(db: PlatformDatabase, now: () => number) {
         .get(insertConversation(db, title, now()));
       return conversationView(row as Record<string, unknown>);
     },
-    listConversations: (input: { limit: number; cursor?: number }) =>
+    listConversations: (input: { limit: number; cursor?: number; q?: string }) =>
       listConversationViews(db, input),
     getConversation(id: number) {
       const row = getConversation(db, id);
@@ -270,5 +287,14 @@ export function buildContext(deps: AiWorkbenchServiceDeps): RuntimeContext {
     slots: createRunSlots(),
     now,
     warn: deps.warn ?? (() => {}),
+    ...(deps.externalMcp
+      ? {
+          resolveExternalTools: (input: {
+            agentId: number;
+            agentEnabled: boolean;
+            existingNames: ReadonlySet<string>;
+          }) => deps.externalMcp!.resolveForAgent(input),
+        }
+      : {}),
   };
 }

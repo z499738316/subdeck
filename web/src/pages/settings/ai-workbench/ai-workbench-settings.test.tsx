@@ -10,8 +10,18 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
 vi.mock('@/lib/api/ai-workbench', () => ({
-  aiWorkbenchApi: { capabilities: vi.fn(), capabilityOverride: vi.fn() },
-  aiWorkbenchConfigApi: { get: vi.fn(), update: vi.fn(), test: vi.fn(), roles: vi.fn() },
+  aiWorkbenchApi: { capabilities: vi.fn(), capabilityOverride: vi.fn(), feedbackList: vi.fn() },
+  aiWorkbenchConfigApi: {
+    get: vi.fn(),
+    update: vi.fn(),
+    test: vi.fn(),
+    roles: vi.fn(),
+    roleCreate: vi.fn(),
+    roleUpdate: vi.fn(),
+    roleDelete: vi.fn(),
+    externalToolsList: vi.fn(),
+    externalToolsGrantsUpdate: vi.fn(),
+  },
 }));
 vi.mock('@/lib/api/settings', () => ({
   settingsApi: { settings: vi.fn(), saveSettings: vi.fn() },
@@ -22,6 +32,7 @@ import { settingsApi } from '@/lib/api/settings';
 import { ModelConfigPanel } from './model-config-panel';
 import { CapabilityPanel } from './capability-panel';
 import { RetentionPanel } from './retention-panel';
+import { AiWorkbenchSection } from './ai-workbench-section';
 
 const configApi = aiWorkbenchConfigApi as unknown as Record<string, ReturnType<typeof vi.fn>>;
 const wbApi = aiWorkbenchApi as unknown as Record<string, ReturnType<typeof vi.fn>>;
@@ -277,5 +288,57 @@ describe('M-2 网关推理全局覆盖表单', () => {
     renderWithProviders(<ReasoningOverridePanel />);
     await waitFor(() => expect(screen.getByTestId('reasoning-load-failed')).toBeTruthy());
     expect(screen.queryByTestId('reasoning-override')).toBeNull();
+  });
+});
+
+describe('设置页 AI 工作台分区面板与深链（Phase 4 批 5）', () => {
+  it('PANELS 含 reasoning / roles：末位渲染角色管理，深链 panel=roles 滚动并聚焦 h3', async () => {
+    configApi.get.mockResolvedValue({
+      data: { aiBaseUrl: '', aiModel: '', aiApiKeySet: false, aiApiKeyMask: '' },
+    });
+    configApi.roles.mockResolvedValue({ data: { roles: [] } });
+    wbApi.capabilities.mockResolvedValue({ data: [] });
+    wbApi.feedbackList.mockResolvedValue({
+      data: [],
+      nextCursor: null,
+      summary: { totals: { up: 0, down: 0 }, byRole: [], byModel: [] },
+    });
+    settings.settings.mockResolvedValue({ data: { settings: {} } });
+    renderWithProviders(<AiWorkbenchSection />, { route: '/?panel=roles' });
+    await waitFor(() => expect(screen.getByTestId('roles-panel')).toBeTruthy());
+    const panels = [
+      'model',
+      'capabilities',
+      'automation',
+      'retention',
+      'reasoning',
+      'roles',
+      'external-mcp',
+    ].map((panel) => document.querySelector(`[data-panel="${panel}"]`));
+    expect(panels.every(Boolean)).toBe(true);
+    const heading = screen.getByRole('heading', { name: '角色管理', level: 3 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  it('PANELS 末位新增 external-mcp：深链 panel=external-mcp 聚焦「外部 MCP 工具」h3 并清参', async () => {
+    configApi.get.mockResolvedValue({
+      data: { aiBaseUrl: '', aiModel: '', aiApiKeySet: false, aiApiKeyMask: '' },
+    });
+    configApi.roles.mockResolvedValue({ data: { roles: [] } });
+    wbApi.capabilities.mockResolvedValue({ data: [] });
+    wbApi.feedbackList.mockResolvedValue({
+      data: [],
+      nextCursor: null,
+      summary: { totals: { up: 0, down: 0 }, byRole: [], byModel: [] },
+    });
+    settings.settings.mockResolvedValue({ data: { settings: {} } });
+    renderWithProviders(<AiWorkbenchSection />, { route: '/?panel=external-mcp' });
+    await waitFor(() => expect(screen.getByTestId('external-mcp-panel')).toBeTruthy());
+    const ordering = Array.from(document.querySelectorAll('[data-panel]')).map((node) =>
+      node.getAttribute('data-panel'),
+    );
+    expect(ordering.indexOf('external-mcp')).toBeGreaterThan(ordering.indexOf('roles'));
+    const heading = await screen.findByRole('heading', { name: '外部 MCP 工具', level: 3 });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 });

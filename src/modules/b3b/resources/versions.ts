@@ -114,17 +114,21 @@ export interface VersionRecordResult {
   version?: VersionMeta;
 }
 
+import type { ResourceRestoreConsistency } from './versions/restore-consistency.js';
+
+export interface VersionRestoreOptions {
+  revision?: unknown;
+  actor?: string;
+  onConsistency?: (evidence: ResourceRestoreConsistency) => void;
+}
+
 export interface VersionStore {
   record(resource: VersionSource, options?: RecordOptions): VersionRecordResult;
   recordSafe(resource: VersionSource, options?: RecordOptions): VersionRecordResult;
   list(id: unknown, options?: VersionListOptions): unknown;
   diff(id: unknown, from: unknown, to: unknown): unknown;
   cleanup(id: unknown): number;
-  restore(
-    id: unknown,
-    versionId: unknown,
-    options: { revision?: unknown; actor?: string },
-  ): unknown;
+  restore(id: unknown, versionId: unknown, options: VersionRestoreOptions): unknown;
 }
 
 const SELECT_VERSION = 'SELECT * FROM resource_versions WHERE';
@@ -459,7 +463,7 @@ export function createVersionStore({
   const restore = createRestoreResourceVersion(restoreDeps(ctx)) as (
     id: unknown,
     versionId: unknown,
-    options?: { revision?: unknown; actor?: string },
+    options?: VersionRestoreOptions,
   ) => unknown;
   return {
     record: (resource, options) => record(ctx, resource, options),
@@ -467,11 +471,8 @@ export function createVersionStore({
     list: (id, options) => list(ctx, id, options),
     diff: (id, from, to) => diff(ctx, id, from, to),
     cleanup: (id) => cleanup(ctx, id),
-    restore: (
-      id: unknown,
-      versionId: unknown,
-      { revision, actor }: { revision?: unknown; actor?: string },
-    ) => restore(id, versionId, { revision, actor }),
+    restore: (id: unknown, versionId: unknown, options: VersionRestoreOptions) =>
+      restore(id, versionId, options),
   };
 }
 

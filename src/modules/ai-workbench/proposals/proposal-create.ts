@@ -10,6 +10,8 @@ import {
 import { stableStringify, proposalAuditDetail, PROPOSAL_AUDIT_ACTIONS } from './audit.js';
 import { TRIGGER_PENDING_PROPOSAL_QUOTA } from '../triggers/limits.js';
 import { isTriggerRunOutputAllowed } from '../tools/output-write-schemas.js';
+import { normalizeBudgetWritePayload } from '../tools/budget-write-schemas.js';
+import { forcedRiskElevated } from './tool-meta.js';
 import {
   FAILURE_PAYLOAD_SANITIZED,
   FAILURE_SNAPSHOT_TOO_LARGE,
@@ -86,16 +88,23 @@ function runProposalCount(db: ProposalExecutorDeps['db'], runId: number): number
   return Number(row.n);
 }
 
-function buildTitle(kind: ProposalKind, targetName: string, numberText: string): string {
-  const verb = {
-    create: '新建',
-    update: '修改',
-    delete: '删除',
-    toggle: '启停',
-    merge: '合并',
-    batch: '批量',
-    config: '配置',
-  }[kind];
+export function buildTitle(
+  kind: ProposalKind,
+  targetName: string,
+  numberText: string,
+  verbOverride?: string,
+): string {
+  const verb =
+    verbOverride ??
+    {
+      create: '新建',
+      update: '修改',
+      delete: '删除',
+      toggle: '启停',
+      merge: '合并',
+      batch: '批量',
+      config: '配置',
+    }[kind];
   const name = sanitizeControlChars(targetName).slice(0, 60) || '对象';
   return `提案 ${numberText} · ${verb} ${name}`;
 }
@@ -178,6 +187,17 @@ interface DraftRowInput {
 
 function buildDraftRow(input: DraftRowInput): Parameters<typeof insertProposal>[1] {
   const { domain, input: source, targetId, dry, payloadText, diffText, now } = input;
+  const meta = forcedRiskElevated({
+    toolName: source.toolName,
+    path: source.capability.path,
+    risk: source.capability.risk,
+    elevated: source.capability.elevated,
+    args: source.args,
+  });
+  const titleText =
+    typeof dry.titleOverride === 'string' && dry.titleOverride !== ''
+      ? dry.titleOverride
+      : buildTitle(domain.kind, dry.targetName ?? '', 'PB-000000', domain.titleVerb);
   return {
     runId: source.runContext.runId > 0 ? source.runContext.runId : null,
     // 会话归属（复验轮 ①）：运行上下文带 conversationId 即落库；无会话/未知为 null。
@@ -195,21 +215,13 @@ function buildDraftRow(input: DraftRowInput): Parameters<typeof insertProposal>[
     targetId,
     targetRevision: dry.targetRevision ?? null,
     targetFingerprint: dry.targetFingerprint ?? null,
-    title: buildTitle(domain.kind, dry.targetName ?? '', 'PB-000000'),
+    title: titleText,
     payload: payloadText,
     diffJson: diffText,
     summary: dry.summary ?? '影响面未知',
-    risk: source.capability.risk,
-    // 触发器来源放行的 create_output(postmortem) 强制 elevated=1（待审批 + 二次确认 fail-closed，
-    // 即使能力行被直接改库成 elevated=0 也不降级为免确认）。
-    elevated:
-      source.capability.elevated === 1 ||
-      isTriggerRunOutputAllowed({
-        toolName: source.toolName,
-        path: source.capability.path,
-        risk: source.capability.risk,
-        args: source.args,
-      }),
+    // 服务端按工具名常量强制 risk / elevated（不依赖能力行被直接改库）。
+    risk: meta.risk,
+    elevated: meta.elevated,
     origin: stableStringify([
       {
         tool: source.toolName,
@@ -229,12 +241,18 @@ export function createProposalDraft(
   const domain = deps.domains[input.toolName];
   if (!domain) throw new ProposalValidationError(FAILURE_VALIDATION, '该能力没有可执行的写域');
   assertLimits(deps, input);
-  const targetId =
-    typeof input.args.id === 'string' || typeof input.args.id === 'number'
-      ? String(input.args.id)
-      : null;
   const dry = dryRunOrFail(domain, input.args);
-  const payloadText = sanitizeForStore(input.args, PROPOSAL_PAYLOAD_MAX_BYTES, '提案请求体');
+  const targetId =
+    dry.targetId !== undefined && dry.targetId !== null
+      ? String(dry.targetId)
+      : typeof input.args.id === 'string' || typeof input.args.id === 'number'
+        ? String(input.args.id)
+        : null;
+  const payloadText = sanitizeForStore(
+    normalizeBudgetWritePayload(input.toolName, input.args),
+    PROPOSAL_PAYLOAD_MAX_BYTES,
+    '提案请求体',
+  );
   const diffText =
     dry.diff === undefined ? null : sanitizeForStore(dry.diff, PROPOSAL_DIFF_MAX_BYTES, '变更对比');
   const draft = insertProposal(
@@ -242,9 +260,13 @@ export function createProposalDraft(
     buildDraftRow({ domain, input, targetId, dry, payloadText, diffText, now: deps.now() }),
   );
   const numberText = proposalNumber(draft.id);
+  const finalTitle =
+    typeof dry.titleOverride === 'string' && dry.titleOverride !== ''
+      ? dry.titleOverride
+      : buildTitle(domain.kind, dry.targetName ?? '', numberText, domain.titleVerb);
   deps.db
     .prepare('UPDATE ai_workbench_proposals SET title = ? WHERE id = ?')
-    .run(buildTitle(domain.kind, dry.targetName ?? '', numberText), draft.id);
+    .run(finalTitle, draft.id);
   writeProposalAudit(
     deps,
     PROPOSAL_AUDIT_ACTIONS.created,
@@ -252,22 +274,24 @@ export function createProposalDraft(
     numberText,
     input.runContext.actor,
   );
-  return {
-    proposal: {
-      id: draft.id,
-      number: numberText,
-      status: draft.status,
-      kind: draft.kind,
+  const proposalResult = {
+    id: draft.id,
+    number: numberText,
+    status: draft.status,
+    kind: draft.kind,
+    risk: draft.risk,
+    elevated: draft.elevated === 1,
+    title: finalTitle,
+    requiresConfirm: requiresConfirm({
       risk: draft.risk,
-      elevated: draft.elevated === 1,
-      title: buildTitle(domain.kind, dry.targetName ?? '', numberText),
-      requiresConfirm: requiresConfirm({
-        risk: draft.risk,
-        elevated: draft.elevated,
-        kind: draft.kind,
-      }),
-    },
+      elevated: draft.elevated,
+      kind: draft.kind,
+    }),
   };
+  if (dry.toolFields !== undefined) {
+    return { ok: true, proposal: proposalResult, ...dry.toolFields };
+  }
+  return { proposal: proposalResult };
 }
 
 export function writeProposalAudit(

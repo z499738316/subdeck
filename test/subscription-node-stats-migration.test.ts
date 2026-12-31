@@ -150,6 +150,7 @@ const UPGRADED_TABLES = (oldTables: ReadonlyArray<string | number | bigint | Uin
     'ai_workbench_triggers',
     'ai_trigger_delivery_records',
     'ai_workbench_outputs',
+    'ai_workbench_external_mcp_grants',
   ].sort();
 
 test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回填/不通知', (t) => {

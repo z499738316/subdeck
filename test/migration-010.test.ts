@@ -278,7 +278,7 @@ test('schema 文档登记迁移链 001–018 与 L2 表（012 drop、013 显示�
   for (const term of [
     '012_drop_l1_plugins.sql',
     '013_plugin_display_name.sql',
-    '001–022',
+    '001–023',
     '### host_plugins',
   ]) {
     assert.ok(doc.includes(term), term);

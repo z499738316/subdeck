@@ -50,8 +50,9 @@ describe('自动运行面板文案（Phase 3 批 3）', () => {
     expect(panel.textContent).not.toContain('已');
     const input = screen.getByTestId('automation-daily-limit') as HTMLInputElement;
     expect(input.value).toBe('10');
-    expect(input).toHaveAttribute('aria-label', '单触发器日上限');
-    expect(screen.getByText('单触发器日上限')).toBeInTheDocument();
+    // 4.38.0 遗留清尾（C1）：标签改名「单触发器 / 单产出日上限」；字段与端点不变。
+    expect(input).toHaveAttribute('aria-label', '单触发器 / 单产出日上限');
+    expect(screen.getByText('单触发器 / 单产出日上限')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: '25' } });
     fireEvent.click(screen.getByTestId('automation-save'));
     await waitFor(() => expect(settingsMock.saveAutomation).toHaveBeenCalledTimes(1));
@@ -81,5 +82,29 @@ describe('自动运行面板文案（Phase 3 批 3）', () => {
     });
     expect(await screen.findByText(OFF_TEXT)).toBeInTheDocument();
     expect(toastMock.success).toHaveBeenCalledWith('自动运行关闭');
+  });
+});
+
+describe('自动运行日上限保存成功反馈（C1）', () => {
+  it('保存成功后行内 role=status「日上限保存成功」（非 toast；不带「已」）', async () => {
+    settingsMock.settings.mockResolvedValue({
+      data: { settings: { aiTriggerSchedulerEnabled: false, aiTriggerDailyRunLimit: 10 } },
+    });
+    settingsMock.saveAutomation.mockResolvedValue({
+      data: { settings: { aiTriggerSchedulerEnabled: false, aiTriggerDailyRunLimit: 25 } },
+    });
+    renderWithProviders(<AutomationPanel />);
+    const input = await screen.findByTestId('automation-daily-limit');
+    fireEvent.change(input, { target: { value: '25' } });
+    fireEvent.click(screen.getByTestId('automation-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation-panel')).toHaveTextContent('日上限保存成功'),
+    );
+    const status = screen
+      .getAllByRole('status')
+      .find((node) => node.textContent?.includes('日上限保存成功'));
+    expect(status).toBeDefined();
+    expect(status?.textContent).not.toContain('已');
+    expect(toastMock.success).not.toHaveBeenCalledWith('日上限保存成功');
   });
 });

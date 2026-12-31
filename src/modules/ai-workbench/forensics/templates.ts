@@ -18,6 +18,16 @@ import {
 } from '../tools/templates.js';
 
 export const FORENSICS_TEMPLATES: Readonly<Record<string, TemplateFields>> = Object.freeze({
+  list_notification_channels: {
+    items: arr({
+      id: num(),
+      name: str({ max: 60 }),
+      channelType: str({ max: 20 }),
+      typeLabel: str({ max: 20 }),
+      enabled: bool(),
+      sendable: bool(),
+    }),
+  },
   get_access_errors: {
     range: str({ max: 10 }),
     window: obj({ from: num(), to: num() }),

@@ -7,6 +7,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CapabilityConfirmDialog, type CapabilityConfirmKind } from './capability-confirm-dialog';
+import type { AiWorkbenchRoleItem } from '@/lib/contracts/generated';
 
 export interface CapabilityRow {
   toolName: string;
@@ -19,9 +20,8 @@ export interface CapabilityRow {
   descriptionOverride: string | null;
 }
 
-export interface RoleRow {
-  name: string;
-}
+/** 角色条目取契约生成物（含 enabled 等字段）；能力弹窗按 enabled 过滤复选框。 */
+export type RoleRow = AiWorkbenchRoleItem;
 
 export type CapabilityFilter = 'write' | 'read';
 

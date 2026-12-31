@@ -95,6 +95,19 @@ interface ProfileAccessKeys {
   defaultSecret(aggregateId: unknown): string;
 }
 
+export type RestoreStepStatus = 'ok' | 'skipped' | 'failed';
+
+export interface AggregateRestoreConsistency {
+  contentCacheCleared: number;
+  tvboxCacheCleared: number;
+  profileRelink: RestoreStepStatus;
+  subscriptionReconcile: RestoreStepStatus;
+  substoreSync: RestoreStepStatus;
+  warnings: string[];
+}
+
+export const DEFAULT_RESTORE_STEP_TIMEOUT_MS = 5_000;
+
 interface ProfileServiceContext {
   db: PlatformDatabase;
   repository: ProfileServiceRepository;
@@ -106,10 +119,12 @@ interface ProfileServiceContext {
   resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
   reconcileSubscriptions?: (() => Promise<unknown>) | null;
   syncSubstore?: ((aggregate: InternalAggregate) => Promise<void>) | null;
+  restoreStepTimeoutMs: number;
 }
 
-interface ProfileServiceDeps extends Omit<ProfileServiceContext, 'db'> {
+interface ProfileServiceDeps extends Omit<ProfileServiceContext, 'db' | 'restoreStepTimeoutMs'> {
   db: PlatformDatabase;
+  restoreStepTimeoutMs?: number;
 }
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -256,30 +271,93 @@ function diffAggregateVersions(
   return ctx.versions.diff(aggregate, parseVersionRange(from), parseVersionRange(to));
 }
 
+async function withStepTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('restore_step_timeout')), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runRestoreStep(
+  fn: () => Promise<unknown>,
+  timeoutMs: number,
+): Promise<RestoreStepStatus> {
+  try {
+    await withStepTimeout(Promise.resolve().then(fn), timeoutMs);
+    return 'ok';
+  } catch {
+    return 'failed';
+  }
+}
+
+async function clearRestoreCaches(
+  ctx: ProfileServiceContext,
+  aggregateId: number,
+  warnings: string[],
+): Promise<{ contentCacheCleared: number; tvboxCacheCleared: number }> {
+  let contentCacheCleared = 0;
+  let tvboxCacheCleared = 0;
+  try {
+    const result = ctx.db
+      .prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?')
+      .run(aggregateId);
+    contentCacheCleared = Number(result.changes) || 0;
+  } catch {
+    warnings.push('订阅缓存清理失败');
+  }
+  try {
+    const result = ctx.db
+      .prepare('DELETE FROM aggregate_tvbox_cache WHERE aggregate_id = ?')
+      .run(aggregateId);
+    tvboxCacheCleared = Number(result.changes) || 0;
+  } catch {
+    warnings.push('TVBox 缓存清理失败');
+  }
+  return { contentCacheCleared, tvboxCacheCleared };
+}
+
 async function finishRestore(
   ctx: ProfileServiceContext,
   updated: InternalAggregate,
-): Promise<void> {
-  ctx.db
-    .prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?')
-    .run(Number(updated.id));
-  ctx.db
-    .prepare('DELETE FROM aggregate_tvbox_cache WHERE aggregate_id = ?')
-    .run(Number(updated.id));
+): Promise<AggregateRestoreConsistency> {
+  const warnings: string[] = [];
+  const cleared = await clearRestoreCaches(ctx, Number(updated.id), warnings);
+  let profileRelink: RestoreStepStatus = 'skipped';
+  let subscriptionReconcile: RestoreStepStatus = 'skipped';
+  let substoreSync: RestoreStepStatus = 'skipped';
   if (updated.kind === 'profile') {
-    const names = ctx.content.configuredSubscriptionNames(updated.config);
-    const existing = await ctx.resolveExistingSubscriptions(names);
-    ctx.content.prepareLinks(updated.config, existing);
-    await ctx.reconcileSubscriptions?.().catch(() => {});
-    return;
-  }
-  if (updated.kind === 'substore' && typeof ctx.syncSubstore === 'function') {
-    try {
-      await ctx.syncSubstore(updated);
-    } catch {
-      /* 订阅集合 best-effort 同步失败不阻断恢复 */
+    profileRelink = await runRestoreStep(async () => {
+      const names = ctx.content.configuredSubscriptionNames(updated.config);
+      const existing = await ctx.resolveExistingSubscriptions(names);
+      ctx.content.prepareLinks(updated.config, existing);
+    }, ctx.restoreStepTimeoutMs);
+    if (profileRelink === 'failed') warnings.push('整包配置链接重建失败');
+    if (ctx.reconcileSubscriptions) {
+      const reconcile = ctx.reconcileSubscriptions;
+      subscriptionReconcile = await runRestoreStep(() => reconcile(), ctx.restoreStepTimeoutMs);
+      if (subscriptionReconcile === 'failed') warnings.push('订阅对账失败');
     }
+  } else if (updated.kind === 'substore' && typeof ctx.syncSubstore === 'function') {
+    const sync = ctx.syncSubstore;
+    substoreSync = await runRestoreStep(() => sync(updated), ctx.restoreStepTimeoutMs);
+    if (substoreSync === 'failed') warnings.push('Sub-Store 同步失败');
   }
+  return {
+    contentCacheCleared: cleared.contentCacheCleared,
+    tvboxCacheCleared: cleared.tvboxCacheCleared,
+    profileRelink,
+    subscriptionReconcile,
+    substoreSync,
+    warnings,
+  };
 }
 
 async function restoreAggregateVersion(
@@ -294,7 +372,7 @@ async function restoreAggregateVersion(
   if (result.conflict) return result;
   const updated = ctx.views.rowToAggregate(result.updatedRow ?? null);
   if (!updated) throw new TypeError('聚合配置不存在');
-  await finishRestore(ctx, updated);
+  const consistency = await finishRestore(ctx, updated);
   return {
     aggregate: ctx.views.serializeView(updated, { detail: true }),
     version: result.version || null,
@@ -305,6 +383,7 @@ async function restoreAggregateVersion(
       versionNo: result.versionNo ?? result.version?.versionNo ?? null,
       restoredFromVersionNo: result.targetVersionNo,
     },
+    consistency,
   };
 }
 
@@ -391,6 +470,7 @@ export function createAggregateProfileService({
   resolveExistingSubscriptions,
   reconcileSubscriptions = null,
   syncSubstore = null,
+  restoreStepTimeoutMs = DEFAULT_RESTORE_STEP_TIMEOUT_MS,
 }: ProfileServiceDeps) {
   const ctx: ProfileServiceContext = {
     db,
@@ -403,6 +483,7 @@ export function createAggregateProfileService({
     resolveExistingSubscriptions,
     reconcileSubscriptions,
     syncSubstore,
+    restoreStepTimeoutMs,
   };
   return {
     profilePreview: (...args: [id: unknown, baseUrl: unknown]) => profilePreview(ctx, ...args),
@@ -426,11 +507,13 @@ export function createAggregateChildServices({
   ctx,
   clock,
   syncSubstore = null,
+  restoreStepTimeoutMs,
 }: {
   db: PlatformDatabase;
   ctx: AggregateRuntimeContext;
   clock: () => number;
   syncSubstore?: ((aggregate: InternalAggregate) => Promise<void>) | null;
+  restoreStepTimeoutMs?: number;
 }) {
   const mutations = createAggregateMutationService({
     db,
@@ -450,6 +533,7 @@ export function createAggregateChildServices({
     resolveExistingSubscriptions: ctx.resolveExistingSubscriptions,
     reconcileSubscriptions: ctx.reconcileSubscriptions,
     syncSubstore,
+    ...(restoreStepTimeoutMs === undefined ? {} : { restoreStepTimeoutMs }),
   });
   return { profileService, mutations };
 }

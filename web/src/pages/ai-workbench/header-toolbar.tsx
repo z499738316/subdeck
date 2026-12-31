@@ -1,13 +1,15 @@
 /**
- * <720 页头工具条（批次 4 收尾拆分，02-ui §6.1）：历史、工作台、新建对话
- * （role=toolbar，44px 触达高度）。拆分自 workbench-header.tsx（只挪结构）。
+ * <720 页头工具条（批次 4 收尾拆分；Phase 4 批 5 加导出）：
+ * 历史 · 导出 · 工作台 · 新建对话（role=toolbar，44px 触达高度，px-2 等分）。
  */
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
+import { ConversationExportButton } from './conversation-export';
 import type { WorkbenchHeaderProps } from './header-actions';
 
 export function HeaderToolbar(props: WorkbenchHeaderProps): React.ReactElement {
-  const { isNewConversation, onOpenHistory, onOpenRail, onNewConversation } = props;
+  const { isNewConversation, conversationId, messages, messagesLoading } = props;
+  const { onOpenHistory, onOpenRail, onNewConversation } = props;
   return (
     <div
       role="toolbar"
@@ -18,21 +20,27 @@ export function HeaderToolbar(props: WorkbenchHeaderProps): React.ReactElement {
       <Button
         variant="secondary"
         onClick={onOpenHistory}
-        className="hidden h-[44px] flex-1 max-[719px]:flex"
+        className="hidden h-[44px] flex-1 px-2 max-[719px]:flex"
       >
         历史
       </Button>
+      <ConversationExportButton
+        conversationId={conversationId}
+        messages={messages}
+        messagesLoading={messagesLoading}
+        className="hidden h-[44px] flex-1 px-2 max-[719px]:flex"
+      />
       <Button
         variant="secondary"
         onClick={onOpenRail}
-        className="hidden h-[44px] flex-1 max-[719px]:flex"
+        className="hidden h-[44px] flex-1 px-2 max-[719px]:flex"
       >
         工作台
       </Button>
       <Button
         onClick={onNewConversation}
         aria-disabled={isNewConversation}
-        className="hidden h-[44px] flex-1 max-[719px]:flex"
+        className="hidden h-[44px] flex-1 px-2 max-[719px]:flex"
       >
         新建对话
       </Button>

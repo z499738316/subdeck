@@ -173,6 +173,7 @@ function strictObjectExceptions(propertyName: string | undefined, trail: string[
       'summary',
       'budgetUsage',
       'diagnosis',
+      'budgetPolicy',
     ].includes(name)
   ) {
     return true;

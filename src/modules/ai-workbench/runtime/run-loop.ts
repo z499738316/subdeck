@@ -38,6 +38,8 @@ export interface RunPreparation {
   toolDefinitions: Array<Record<string, unknown>>;
   /** 角色可见工具集合的 risk 分布（A7 修复：安全块文案分支输入）。 */
   toolRiskMix: ToolRiskMix;
+  /** 可见工具集合是否含 ≥1 个外部 MCP 工具（仅此时注入 SYSTEM_EXTERNAL_MCP_NOTE）。 */
+  hasExternalTools?: boolean;
 }
 
 /** 历史窗口：最近 HISTORY_MAX_TURNS 往复（完整消息为单位），只带 user / assistant / clarification 纯文本。 */
@@ -49,6 +51,8 @@ export function buildContext(prep: RunPreparation): ContextMessage[] {
       content: buildSystemPrompt(prep.agentPrompt, {
         hasHistory: history.length > 0,
         toolRiskMix: prep.toolRiskMix,
+        hasKnowledgeTool: prep.allowedTools.includes('search_knowledge'),
+        hasExternalTools: prep.hasExternalTools === true,
       }),
     },
   ];

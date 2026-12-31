@@ -33,6 +33,8 @@ export const AI_WORKBENCH_REASONS = {
   outputReadings: '敏感：页面展示用只读读数，不暴露给模型上下文，模型侧由流量与取证工具覆盖',
   proposalRead: '敏感：提案内容与快照属管理面数据，不暴露给模型上下文',
   capabilityOverride: '敏感：可重新启用或停用模型能力并改变可见性，不暴露给模型上下文',
+  export: '敏感：导出会话正文（含用户输入与模型输出），不暴露给模型上下文',
+  feedback: '敏感：工作台自身反馈数据，含对话正文摘录，不暴露给模型上下文',
 };
 /** 提案状态枚举（7 值，01 §4.1）。 */
 export const AI_WORKBENCH_PROPOSAL_STATUS_ENUM = [
@@ -57,7 +59,8 @@ export const AI_WORKBENCH_PROPOSAL_STATUS_LABELS: Readonly<Record<string, string
 
 /**
  * 提案 JSON 列（payload/diff）形状（批次 3 P1-2 裁决；批次 4 复验轮 P1-2 修复适配嵌套结构）：
- * - 顶层属性白名单：14 条写能力参数键并集（id/body/enabled/expectedRevision），保留 maxProperties=8；
+ * - 顶层属性白名单：写能力参数键并集（id/body/enabled/expectedRevision/resourceId/aggregateId/
+ *   accessId/agentId/versionNo 等，含预算写工具的 accessId/agentId），maxProperties=10；
  *   `id` 兼容数值与订阅字符串 ID（`sub_…`，写工具 SAFE_ID）；
  * - 值标量化只到嵌套值层：顶层附加键（`before`/`after`/`willCreate`/`willDelete`/`budget`/`fields`
  *   等）与 `body` 的值为「标量 / 嵌套值数组 / 嵌套值对象」；嵌套值层再收窄为
@@ -93,6 +96,12 @@ const PROPOSAL_RECORD_JSON = {
   type: ['object', 'null'],
   properties: {
     id: { type: ['integer', 'string'] },
+    // Phase 4 批 1：回滚两件入参（服务端 result.targetId 仍由域端口给出，R-05）。
+    resourceId: { type: 'integer' },
+    aggregateId: { type: 'integer' },
+    accessId: { type: 'integer' },
+    agentId: { type: 'integer' },
+    versionNo: { type: 'integer' },
     /** 请求体载体：键集合随资源类型变化；值为嵌套值层（与顶层附加键同形——
      * Phase 2 批 1 触发器的 delivery / dedupe 携带标量数组值，body 值层由
      * NESTED_VALUE 扩为 RECORD_VALUE，T8-02 登记；封闭与敏感性仍由
@@ -105,7 +114,7 @@ const PROPOSAL_RECORD_JSON = {
     enabled: { type: 'boolean' },
     expectedRevision: { type: ['integer', 'null'] },
   },
-  maxProperties: 8,
+  maxProperties: 10,
   additionalProperties: PROPOSAL_RECORD_VALUE,
 };
 

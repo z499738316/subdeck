@@ -35,6 +35,7 @@ import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
 import { registerCrossCutting, type CrossCuttingOptions } from './fastify-cross-cutting.js';
 import { createMcpHandlerFor, registerApiGateways } from './fastify-gateways.js';
+import { bindClientSimulation } from './client-simulation-wiring.js';
 import { registerPublicHttpConnectHandler } from '../http/fastify/routes/plugin-host-surface-routes.js';
 import { registerPublicSubscriptions } from '../modules/b6a/public/plugin.js';
 import { createRuntimeServices, splitAppOptions } from './runtime-services.js';
@@ -554,5 +555,6 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     cookieDomain,
     auditSink,
   });
+  if (services) bindClientSimulation(app, services);
   return app;
 }

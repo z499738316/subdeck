@@ -36,6 +36,11 @@ export function useRunTools(runId: number): RunToolsState {
               resultSummary: row.hint ?? '',
               durationMs: row.durationMs,
               failure: row.failure,
+              source: typeof row.source === 'string' ? row.source : null,
+              shape:
+                row.summary && typeof row.summary === 'object' && !Array.isArray(row.summary)
+                  ? (row.summary as Record<string, unknown>)
+                  : null,
             })),
           );
           setToolsFailed(false);

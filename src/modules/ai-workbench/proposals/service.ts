@@ -16,6 +16,7 @@ import {
   type ProposalStatus,
 } from './state.js';
 import { createProposalApprovalService } from './proposal-admin.js';
+import { displayRedactionText } from '../../../shared/version-redaction.js';
 
 export interface ProposalView {
   id: number;
@@ -84,7 +85,8 @@ export interface ProposalAdminDeps {
 function parseJsonOrNull(text: string | null): unknown {
   if (!text) return null;
   try {
-    return JSON.parse(text) as unknown;
+    // 展示层把内部脱敏标记映射为可读占位（••••），不向 HTTP 响应暴露内部标记。
+    return JSON.parse(displayRedactionText(text)) as unknown;
   } catch {
     return null;
   }
@@ -152,7 +154,7 @@ function listQuery(
     .all(...params, input.limit + 1) as Array<{ id: number }>;
   const page = rows.slice(0, input.limit);
   return {
-    data: page.map((row) => viewOf(getProposal(deps.db, row.id) as ProposalRow, false)),
+    data: page.map((row) => viewOf(getProposal(deps.db, row.id) as ProposalRow, true)),
     nextCursor: rows.length > input.limit ? page[page.length - 1].id : null,
   };
 }

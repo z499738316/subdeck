@@ -39,29 +39,44 @@ test('T20-02：get_ai_usage 工具入参范围不含 workbench（与路由枚举
   assert.deepEqual(schema.properties.scope.enum, ['aggregate', 'model']);
 });
 
-test('角色名单：管理员可读、只含 name、与启用角色表一致、no-store', async (t) => {
+test('角色管理列表：管理员可读全字段、含停用角色、按 id 升序、无 description、no-store', async (t) => {
   const { db, admin } = await makeAdminApp(t);
   const res = await admin('GET', `${BASE}/roles`);
   assert.equal(res.statusCode, 200);
   assert.match(String(res.headers['cache-control']), /no-store/);
   const data = jsonOf(res).data as { roles: JsonRow[] };
-  const expected = (
-    db
-      .prepare('SELECT name FROM ai_workbench_agents WHERE enabled = 1 ORDER BY id')
-      .all() as Array<{ name: unknown }>
-  ).map((row) => ({ name: String(row.name) }));
-  assert.deepEqual(data.roles, expected);
   assert.ok(data.roles.length >= 6, '迁移 017 预置内置六角色');
+  const expectedKeys = [
+    'budgetPolicy',
+    'builtin',
+    'createdAt',
+    'enabled',
+    'id',
+    'modelOverride',
+    'name',
+    'revision',
+    'systemPrompt',
+    'toolPolicy',
+    'updatedAt',
+  ];
   for (const role of data.roles) {
-    assert.deepEqual(Object.keys(role).sort(), ['name']);
+    assert.deepEqual(Object.keys(role).sort(), expectedKeys);
+    assert.equal(Object.hasOwn(role, 'description'), false, '移除未填充的 description');
   }
-  // 停用一个角色后名单不再包含。
+  const ids = data.roles.map((role) => Number(role.id));
+  assert.deepEqual(
+    ids,
+    [...ids].sort((a, b) => a - b),
+    '按 id 升序',
+  );
+  // 停用一个角色后仍出现在管理列表，仅 enabled=false。
   db.prepare('UPDATE ai_workbench_agents SET enabled = 0 WHERE name = ?').run('通用助手');
   const after = await admin('GET', `${BASE}/roles`);
-  const names = (jsonOf(after).data as { roles: Array<{ name: string }> }).roles.map(
-    (role) => role.name,
+  const generic = (jsonOf(after).data as { roles: JsonRow[] }).roles.find(
+    (role) => role.name === '通用助手',
   );
-  assert.ok(!names.includes('通用助手'), '停用角色不出现在名单');
+  assert.ok(generic, '停用角色仍出现在管理列表');
+  assert.equal(generic.enabled, false);
 });
 
 test('能力列表：行含 descriptionOverride/roleVisibility 覆盖列；覆盖后如实回读', async (t) => {

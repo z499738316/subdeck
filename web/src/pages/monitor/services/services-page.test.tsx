@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import type {
   MonitorDetailResponse,
@@ -24,6 +25,9 @@ const apiMocks = vi.hoisted(() => ({
   statusPageToken: vi.fn(),
   rotateStatusPageToken: vi.fn(),
   resetStatusPageSlug: vi.fn(),
+  statusEvents: vi.fn(),
+  statusEvent: vi.fn(),
+  maintenanceWindows: vi.fn(),
 }));
 
 const toastMocks = vi.hoisted(() => ({
@@ -138,7 +142,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.monitorDetail.mockResolvedValue(makeDetail(makeMonitor()));
   apiMocks.statusPage.mockResolvedValue({ data: makeResponse().meta.statusPage });
+  apiMocks.statusEvents.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0, hasMore: false },
+  });
+  apiMocks.maintenanceWindows.mockResolvedValue({ data: [] });
 });
+
+function LocationSearch() {
+  return <output data-testid="location-search">{useLocation().search}</output>;
+}
 
 describe('服务 tab · 四态', () => {
   it('空数据：汇总 0 + 无可用监控，显示空态与可用的新增入口', async () => {
@@ -458,5 +471,129 @@ describe('服务 tab · 状态页限流提示（M17）', () => {
     expect(within(dialog).getByRole('button', { name: '重试' })).toBeInTheDocument();
     const hint = within(dialog).getByTestId('status-page-rate-limit-hint');
     expect(hint.textContent).toBe(HINT);
+  });
+});
+
+function statusEventFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 521,
+    title: '定位事件',
+    status: 'investigating',
+    statusLabel: '调查中',
+    scopeType: 'all',
+    scopeMonitorIds: [],
+    scopeGroup: '',
+    scopeLabel: '全部服务',
+    createdAt: '2026-12-08T00:00:00.000Z',
+    updatedAt: '2026-12-08T00:00:00.000Z',
+    resolvedAt: null,
+    updates: [
+      {
+        status: 'investigating',
+        statusLabel: '调查中',
+        note: '正在排查',
+        createdAt: '2026-12-08T00:00:00.000Z',
+      },
+    ],
+    updateCount: 1,
+    latestNote: '正在排查',
+    latestAt: '2026-12-08T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('服务 tab · 事件定位地址参数（U3 / N2-S4）', () => {
+  it('合法 event：打开弹窗并定位、列表去重；关闭弹窗 replace 清参', async () => {
+    const user = userEvent.setup();
+    const target = statusEventFixture();
+    apiMocks.monitors.mockResolvedValue(
+      makeResponse({ monitors: [makeMonitor()], summary: summaryOf([makeMonitor()]) }),
+    );
+    apiMocks.statusEvents.mockResolvedValue({
+      data: [target],
+      pagination: { page: 1, pageSize: 20, total: 1, totalPages: 1, hasMore: false },
+    });
+    apiMocks.statusEvent.mockResolvedValue({ data: target });
+    renderWithProviders(
+      <>
+        <ServicesTab active />
+        <LocationSearch />
+      </>,
+      { route: '/monitor/services?event=521' },
+    );
+    expect(await screen.findByTestId('status-event-locate-row')).toHaveTextContent('定位事件');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('event=521');
+    expect(apiMocks.statusEvent).toHaveBeenCalledTimes(1);
+    expect(apiMocks.statusEvent.mock.calls[0][0]).toBe(521);
+    // 定位块默认展开进展记录；列表不重复同一事件。
+    expect(screen.getByTestId('status-event-locate-row')).toHaveTextContent('正在排查');
+    expect(screen.getAllByText('定位事件')).toHaveLength(1);
+    // 关闭弹窗（页脚按钮）→ eventsOpen=false 且 replace 清 event 参数。
+    await user.click(
+      within(screen.getByTestId('dialog-status-events')).getAllByRole('button', {
+        name: '关闭',
+      })[0],
+    );
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''));
+    expect(screen.queryByTestId('dialog-status-events')).toBeNull();
+  });
+});
+
+describe('服务 tab · 事件定位地址参数（非法 / 404 / 重新打开）', () => {
+  it('非法 event（前导零等）：静默剔除且不开弹窗、不发单条请求', async () => {
+    apiMocks.monitors.mockResolvedValue(makeResponse());
+    renderWithProviders(
+      <>
+        <ServicesTab active />
+        <LocationSearch />
+      </>,
+      { route: '/monitor/services?event=0521&q=nas' },
+    );
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent('q=nas'));
+    expect(screen.queryByTestId('dialog-status-events')).toBeNull();
+    expect(screen.queryByTestId('status-event-locate')).toBeNull();
+    expect(apiMocks.statusEvent).not.toHaveBeenCalled();
+  });
+
+  it('事件不存在（404）：弹窗内提示「事件不存在或超出保留期」，不报错', async () => {
+    apiMocks.monitors.mockResolvedValue(makeResponse());
+    apiMocks.statusEvent.mockRejectedValue(Object.assign(new Error('事件不存在'), { status: 404 }));
+    renderWithProviders(
+      <>
+        <ServicesTab active />
+        <LocationSearch />
+      </>,
+      { route: '/monitor/services?event=521' },
+    );
+    expect(await screen.findByTestId('status-event-locate-missing')).toHaveTextContent(
+      '事件不存在或超出保留期',
+    );
+  });
+
+  it('关闭后从工具条再次打开：地址无 event，普通列表无定位槽', async () => {
+    const user = userEvent.setup();
+    const target = statusEventFixture();
+    apiMocks.monitors.mockResolvedValue(
+      makeResponse({ monitors: [makeMonitor()], summary: summaryOf([makeMonitor()]) }),
+    );
+    apiMocks.statusEvent.mockResolvedValue({ data: target });
+    renderWithProviders(
+      <>
+        <ServicesTab active />
+        <LocationSearch />
+      </>,
+      { route: '/monitor/services?event=521' },
+    );
+    await screen.findByTestId('status-event-locate');
+    await user.click(
+      within(screen.getByTestId('dialog-status-events')).getAllByRole('button', {
+        name: '关闭',
+      })[0],
+    );
+    await waitFor(() => expect(screen.getByTestId('location-search')).toHaveTextContent(''));
+    await user.click(screen.getByTestId('action-status-events'));
+    expect(await screen.findByTestId('dialog-status-events')).toBeInTheDocument();
+    expect(screen.queryByTestId('status-event-locate')).toBeNull();
+    expect(screen.queryByTestId('status-event-locate-row')).toBeNull();
   });
 });

@@ -392,7 +392,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f
   }
 });
 
-test('仓库现状：src + web/src 0 违规，13 处 jsx-a11y 例外全部放行', () => {
+test('仓库现状：src + web/src 0 违规，16 处 jsx-a11y 例外全部放行', () => {
   const result = findDisableViolations(repoRoot);
   const srcOnly = findDisableViolations(repoRoot, ['src']);
   assert.ok(result.fileCount > srcOnly.fileCount);
@@ -408,7 +408,7 @@ test('仓库现状：src + web/src 0 违规，13 处 jsx-a11y 例外全部放行
       });
     }
   }
-  assert.equal(exceptions.length, 13);
+  assert.equal(exceptions.length, 16);
   for (const item of exceptions) assert.ok(JSX_A11Y_EXCEPTION_RULES.includes(item.rule), item.file);
   const files = [...new Set(exceptions.map((item) => item.file))].sort();
   assert.deepEqual(files, [
@@ -420,6 +420,8 @@ test('仓库现状：src + web/src 0 违规，13 处 jsx-a11y 例外全部放行
     'web/src/pages/aggregates/ai-aggregate-fields.tsx',
     'web/src/pages/aggregates/keys/key-create-dialog.tsx',
     'web/src/pages/ai-workbench/conversation-timeline.tsx',
+    'web/src/pages/ai-workbench/plan-approve-dialog.tsx',
+    'web/src/pages/ai-workbench/proposal-tvbox-content.tsx',
     'web/src/pages/login/login-forms.tsx',
     'web/src/pages/resources/ai-model/test-result-panel.tsx',
     'web/src/pages/resources/list/new-resource-fields.tsx',

@@ -7,6 +7,7 @@
  */
 import { formatLocal } from './windows.js';
 import { safeLabel } from './safe-text.js';
+import { renderAiCostExtras } from './report-budget.js';
 import type { ReportContext, ReportPayload } from './report-data.js';
 import type { OutputReportKind } from './report-types.js';
 
@@ -173,6 +174,7 @@ function renderAiCost(
   listSection(lines, '按模型', data.byModel.map(item));
   listSection(lines, '按渠道', data.byChannel.map(item));
   listSection(lines, '按聚合', data.byAggregate.map(item));
+  lines.push(...renderAiCostExtras(data.extras));
   return lines;
 }
 

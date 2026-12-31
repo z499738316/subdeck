@@ -128,6 +128,24 @@ const COOKIE_ONLY_CASES = [
   // Phase 3 批 1：产出只读列表 / 详情（定义正文与投递配置敏感）代表路由。
   ['GET', '/api/v1/ai-workbench/outputs'],
   ['GET', '/api/v1/ai-workbench/outputs/1'],
+  // Phase 4 批 1：配置时光机与影响分析 3 条只读路由。
+  ['GET', '/api/v1/ai-workbench/forensics/config-changes'],
+  ['GET', '/api/v1/ai-workbench/forensics/config-diff'],
+  ['GET', '/api/v1/ai-workbench/forensics/config-impact'],
+  // Phase 4 批 2：虚拟客户端模拟器 5 条只读路由。
+  ['GET', '/api/v1/ai-workbench/forensics/client-mihomo'],
+  ['GET', '/api/v1/ai-workbench/forensics/client-tvbox'],
+  ['GET', '/api/v1/ai-workbench/forensics/client-legado'],
+  ['GET', '/api/v1/ai-workbench/forensics/client-ai-gateway'],
+  ['GET', '/api/v1/ai-workbench/forensics/client-mcp'],
+  // Phase 4 批 3：混沌自检 3 条只读路由。
+  ['GET', '/api/v1/ai-workbench/forensics/chaos-subscription'],
+  ['GET', '/api/v1/ai-workbench/forensics/chaos-ai-failover'],
+  ['GET', '/api/v1/ai-workbench/forensics/chaos-notification-retry'],
+  // Phase 4 批 4：预算管家 3 条只读路由。
+  ['GET', '/api/v1/ai-workbench/forensics/ai-usage-analysis'],
+  ['GET', '/api/v1/ai-workbench/forensics/ai-spend-anomaly'],
+  ['GET', '/api/v1/ai-workbench/forensics/ai-budget-status'],
 
   ['GET', '/api/v1/settings/access-tokens'],
   ['POST', '/api/v1/settings/access-tokens'],
@@ -189,6 +207,18 @@ const COOKIE_ONLY_CASES = [
   ['GET', '/api/v1/ai-workbench/runs/1/events'],
   ['GET', '/api/v1/ai-workbench/runs/1/tool-calls'],
   ['POST', '/api/v1/ai-workbench/runs/1/stop'],
+  // Phase 4 批 5：角色管理读写、会话导出、反馈读写（逐条 Cookie-only）。
+  ['GET', '/api/v1/ai-workbench/roles'],
+  ['POST', '/api/v1/ai-workbench/roles'],
+  ['PATCH', '/api/v1/ai-workbench/roles/1'],
+  ['DELETE', '/api/v1/ai-workbench/roles/1'],
+  ['GET', '/api/v1/ai-workbench/conversations/1/export'],
+  ['PUT', '/api/v1/ai-workbench/messages/1/feedback'],
+  ['DELETE', '/api/v1/ai-workbench/messages/1/feedback'],
+  ['GET', '/api/v1/ai-workbench/feedback'],
+  // Phase 4 批 7：外部 MCP 授权列表/全量替换（逐条 Cookie-only）。
+  ['GET', '/api/v1/ai-workbench/external-tools?agentId=1'],
+  ['PUT', '/api/v1/ai-workbench/external-tools/grants'],
   ['POST', '/api/v1/ai/models/actions/test'],
   ['POST', '/api/v1/resources/1/ai-upstream-keys/1/actions/test'],
   ['POST', '/api/v1/notification-channels/actions/test'],

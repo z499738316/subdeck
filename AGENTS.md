@@ -20,9 +20,9 @@ npm run dev             # 后端开发：先 build:backend 再运行 dist/server
 npm run dev:web         # 前端开发服务（长驻，后台运行）
 npm run gate:dev        # 提交前门禁：diff/docs/lint/lint:all/format/baseline/contract/禁新增JS/typecheck:backend/typecheck:test/typecheck:scripts/build:web/build:backend/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端类型检查（tsc --noEmit，批次 4b 起 TS-only：76 个 shared TS（35 顶层 + 18 protocol + 4 holidays + 9 pricing + 10 ai 顶层）+ 21 个 platform TS + 787 个 modules TS（含 ai-workbench 137；各域明细以 `test/backend-typecheck-pilot.test.ts` 的派生断言为准）+ 133 个 http TS（fastify/ 下 contracts 61 + routes 50 + 顶层 22）+ 26 个 infra/composition/entry TS（infra 12 + composition 13 + entry 1）+ 根入口 server.ts = 1044 个受检 TS；+4 个 src/types 骨架 = 1048 个仓库 TS；include 1050；--listFiles 1050（1050 项 + 0 传递加载 JS；src/modules 787/787、src/** 递归 0 .js）；src/shared 76/76、src/platform 21/21、src/http 133/133 维持）；test 批次 8a–8i 起全部 .ts（592 个 `test/**/*.ts` = 536 用例 + 52 helpers + 4 fixtures）、scripts 批次 9a 起 74 个全部 `.ts`（根 37 + lib 34 + contract 3）、tools 批次 9c 起 47 个全部 `.ts`（根 4 + fixture 43）；批次 10k 起 `tsconfig.base` 统一 strict 家族 8 项（单一事实来源，派生配置不再重复覆盖），backend/build `allowJs:false`、移除 `checkJs`、build include 去 `src/**/*.js`；test 批次 10j 起 `allowJs:false`（strict 错误 0，program 592）；scripts 批次 10i 起 `allowJs:false`（283→0，program 115）；CI 静态检查显式 `check:no-new-js`，JSDoc 类型标签全仓 0）
-npm run typecheck:test  # 测试类型检查（tsc --noEmit，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 592 个（536 用例 + 52 helpers + 4 fixtures）；批次 10j 起 `allowJs:false`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264→0；`test/**` 无 `.js`/`.mjs`）
-npm run typecheck:scripts # scripts/tools 类型检查（tsc -p tsconfig.scripts.json --noEmit，批次 9a/9c 起收范围、10i 起 `allowJs:false`、10k 起 strict 家族继承 base：scripts/** 74 个 `.ts`（根 37 + lib 34 + contract 3）+ tools/** 41 个 `.ts` = program 115，strict 错误 283 → 0；tools 无 `.mjs`）
+npm run typecheck:backend # 后端类型检查（tsc --noEmit，批次 4b 起 TS-only：84 个 shared TS（35 顶层 + 10 ai 顶层 + 18 protocol + 4 holidays + 9 pricing + 8 external-mcp）+ 21 个 platform TS + 914 个 modules TS（含 ai-workbench 258；各域明细以 `test/backend-typecheck-pilot.test.ts` 的派生断言为准）+ 143 个 http TS（fastify/ 下 contracts 68 + routes 53 + 顶层 22）+ 27 个 infra/composition/entry TS（infra 12 + composition 14 + entry 1）+ 根入口 server.ts = 1190 个受检 TS；+4 个 src/types 骨架 = 1194 个仓库 TS；include 1196；--listFiles 1196（1196 项 + 0 传递加载 JS；src/modules 914/914、src/** 递归 0 .js）；src/shared 84/84、src/platform 21/21、src/http 143/143 维持）；test 批次 8a–8i 起全部 .ts（631 个 `test/**/*.ts` = 573 用例 + 54 helpers + 4 fixtures）、scripts 批次 9a 起 74 个全部 `.ts`（根 37 + lib 34 + contract 3）、tools 批次 9c 起 47 个全部 `.ts`（根 4 + fixture 43）；批次 10k 起 `tsconfig.base` 统一 strict 家族 8 项（单一事实来源，派生配置不再重复覆盖），backend/build `allowJs:false`、移除 `checkJs`、build include 去 `src/**/*.js`；test 批次 10j 起 `allowJs:false`（strict 错误 0，program 631）；scripts 批次 10i 起 `allowJs:false`（283→0，program 121）；CI 静态检查显式 `check:no-new-js`，JSDoc 类型标签全仓 0）
+npm run typecheck:test  # 测试类型检查（tsc --noEmit，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 631 个（573 用例 + 54 helpers + 4 fixtures）；批次 10j 起 `allowJs:false`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264→0；`test/**` 无 `.js`/`.mjs`）
+npm run typecheck:scripts # scripts/tools 类型检查（tsc -p tsconfig.scripts.json --noEmit，批次 9a/9c 起收范围、10i 起 `allowJs:false`、10k 起 strict 家族继承 base：scripts/** 74 个 `.ts`（根 37 + lib 34 + contract 3）+ tools/** 47 个 `.ts` = program 121，strict 错误 283 → 0；tools 无 `.mjs`）
 npm test                # 后端单测：先 build:backend，再用 dist loader 跑 dist（需先 build:web 产出 public/；发现 `.test.ts`（`.test.js` 兼容发现，当前 0），全量测试必须走此入口）
 npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）
@@ -46,7 +46,7 @@ node dist/scripts/db-backup-verify.js --bundle <备份目录> [--min-rows <表>=
 - 跨主机破坏性操作（PVE/CT 销毁、存储销毁、NAS 系统变更）必须先向用户确认命令、影响、回滚方式。
 - 不删除历史文档；只归档。`docs/archive/` 下的内容不得作为当前规范。
 - 不手改构建产物；不 force-push；不做旧版兼容，替代旧功能时在产物与汇报中列「不兼容变更（旧 → 新）」。
-- 新代码必须 `.ts`（2026-12-15 已解冻，不再冻结新功能）：仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js/.jsx/.mjs/.cjs`（批次 10k 起无目录豁免；固定基线 `79df9c73` 中已存在的路径仍放行，公开仓库无该私有基线时回退到公开快照根提交 `f356d681`；根业务入口 `server.ts`，`tools/**` 41/41 `.ts`）；`dist/` 不提交、不进公开树。
+- 新代码必须 `.ts`（2026-12-15 已解冻，不再冻结新功能）：仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js/.jsx/.mjs/.cjs`（批次 10k 起无目录豁免；固定基线 `79df9c73` 中已存在的路径仍放行，公开仓库无该私有基线时回退到公开快照根提交 `f356d681`；根业务入口 `server.ts`，`tools/**` 47/47 `.ts`）；`dist/` 不提交、不进公开树。
 - 公开仓库前必须通过 `npm run public:check`（0 命中）、`npm run licenses:check` 与 `docs:check`；不公开真实域名/IP/邮箱/凭据路径。
 
 ## 仓库地图
@@ -64,7 +64,7 @@ node dist/scripts/db-backup-verify.js --bundle <备份目录> [--min-rows <表>=
 | `public/` | Vite 构建产物与静态资源；不手写页面 JS/CSS |
 | `test/`、`web/src/**/*.test.*`、`e2e/` | 后端/前端/e2e 测试 |
 | `scripts/` | 构建、门禁、格式、文档/许可证/公开树检查脚本 |
-| `tools/` | 内部工具脚本（41 个，全部 `.ts`；根 4 + fixture 37） |
+| `tools/` | 内部工具脚本（47 个，全部 `.ts`；根 4 + fixture 43） |
 | `docs/` | 长期文档（索引 `docs/README.md`）；`docs/en/` 为英文文档 |
 | `DESIGN.md` | UI 单一设计契约；值以 `web/src/styles/tokens.css` 为准 |
 | 内部 AI 流水线配置 | 属于内部研发工具，不随公开仓库发布；外部贡献者无需使用 |

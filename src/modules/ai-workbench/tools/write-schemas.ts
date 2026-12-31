@@ -22,6 +22,36 @@ import {
   OUTPUT_WRITE_TOOL_NAMES,
   OUTPUT_WRITE_TOOL_OPERATIONS,
 } from './output-write-schemas.js';
+import {
+  CONFIG_WRITE_TOOL_DESCRIPTIONS,
+  CONFIG_WRITE_TOOL_INPUT_SCHEMAS,
+  CONFIG_WRITE_TOOL_NAMES,
+  CONFIG_WRITE_TOOL_OPERATIONS,
+} from './config-write-schemas.js';
+import {
+  BUDGET_WRITE_TOOL_DESCRIPTIONS,
+  BUDGET_WRITE_TOOL_INPUT_SCHEMAS,
+  BUDGET_WRITE_TOOL_NAMES,
+  BUDGET_WRITE_TOOL_OPERATIONS,
+} from './budget-write-schemas.js';
+import {
+  TVBOX_WRITE_TOOL_DESCRIPTIONS,
+  TVBOX_WRITE_TOOL_INPUT_SCHEMAS,
+  TVBOX_WRITE_TOOL_NAMES,
+  TVBOX_WRITE_TOOL_OPERATIONS,
+} from './tvbox-write-schemas.js';
+import {
+  ADOPT_DRAFT_TOOL_DESCRIPTIONS,
+  ADOPT_DRAFT_TOOL_INPUT_SCHEMAS,
+  ADOPT_DRAFT_TOOL_NAMES,
+  ADOPT_DRAFT_TOOL_OPERATIONS,
+} from './adopt-write-schemas.js';
+import {
+  PLAN_WRITE_TOOL_DESCRIPTIONS,
+  PLAN_WRITE_TOOL_INPUT_SCHEMAS,
+  PLAN_WRITE_TOOL_NAMES,
+  PLAN_WRITE_TOOL_OPERATIONS,
+} from './plan-write-schemas.js';
 
 const ROUTING_WRITE_TOOL_NAMES = [
   'create_resource',
@@ -49,6 +79,11 @@ export const WRITE_TOOL_NAMES = Object.freeze([
   ...ROUTING_WRITE_TOOL_NAMES,
   ...TRIGGER_WRITE_TOOL_NAMES,
   ...OUTPUT_WRITE_TOOL_NAMES,
+  ...CONFIG_WRITE_TOOL_NAMES,
+  ...BUDGET_WRITE_TOOL_NAMES,
+  ...TVBOX_WRITE_TOOL_NAMES,
+  ...ADOPT_DRAFT_TOOL_NAMES,
+  ...PLAN_WRITE_TOOL_NAMES,
 ] as const);
 export type WriteToolName = (typeof WRITE_TOOL_NAMES)[number];
 
@@ -184,6 +219,11 @@ export const WRITE_TOOL_OPERATIONS: Readonly<Record<WriteToolName, WriteToolOper
     ...ROUTING_WRITE_TOOL_OPERATIONS,
     ...TRIGGER_WRITE_TOOL_OPERATIONS,
     ...OUTPUT_WRITE_TOOL_OPERATIONS,
+    ...CONFIG_WRITE_TOOL_OPERATIONS,
+    ...BUDGET_WRITE_TOOL_OPERATIONS,
+    ...TVBOX_WRITE_TOOL_OPERATIONS,
+    ...ADOPT_DRAFT_TOOL_OPERATIONS,
+    ...PLAN_WRITE_TOOL_OPERATIONS,
   });
 
 type Schema = Record<string, unknown>;
@@ -342,6 +382,11 @@ export const WRITE_TOOL_INPUT_SCHEMAS: Readonly<Record<WriteToolName, Schema>> =
   ...ROUTING_WRITE_TOOL_INPUT_SCHEMAS,
   ...TRIGGER_WRITE_TOOL_INPUT_SCHEMAS,
   ...OUTPUT_WRITE_TOOL_INPUT_SCHEMAS,
+  ...CONFIG_WRITE_TOOL_INPUT_SCHEMAS,
+  ...BUDGET_WRITE_TOOL_INPUT_SCHEMAS,
+  ...TVBOX_WRITE_TOOL_INPUT_SCHEMAS,
+  ...ADOPT_DRAFT_TOOL_INPUT_SCHEMAS,
+  ...PLAN_WRITE_TOOL_INPUT_SCHEMAS,
 }) as Readonly<Record<WriteToolName, Schema>>;
 
 /** 工具描述（进入模型上下文；不含路径与敏感词）。 */
@@ -365,6 +410,11 @@ export const WRITE_TOOL_DESCRIPTIONS: Readonly<Record<WriteToolName, string>> = 
   create_status_event: '生成创建状态页事件的提案（高危：创建后对外公开；需二次确认）',
   ...TRIGGER_WRITE_TOOL_DESCRIPTIONS,
   ...OUTPUT_WRITE_TOOL_DESCRIPTIONS,
+  ...CONFIG_WRITE_TOOL_DESCRIPTIONS,
+  ...BUDGET_WRITE_TOOL_DESCRIPTIONS,
+  ...TVBOX_WRITE_TOOL_DESCRIPTIONS,
+  ...ADOPT_DRAFT_TOOL_DESCRIPTIONS,
+  ...PLAN_WRITE_TOOL_DESCRIPTIONS,
 }) as Readonly<Record<WriteToolName, string>>;
 
 export function isWriteToolName(value: unknown): value is WriteToolName {

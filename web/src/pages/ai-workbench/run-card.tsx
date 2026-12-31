@@ -32,6 +32,67 @@ export interface RunCardProps {
   /** 触发器来源变体（批次 3，02-ui §7.3）：无「重试」、带「下次触发」。 */
   triggerSource?: boolean;
   nextFire?: string | null;
+  /** Phase 4 批 6：运行卡片内计划区（渲染在 RunOutcomeBlock 之后）。 */
+  children?: React.ReactNode;
+}
+
+function useRunCardState(
+  run: AiWorkbenchRunView,
+  live: LiveRunState | null,
+): {
+  expanded: boolean;
+  setExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+  detailOpen: boolean;
+  setDetailOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  isLive: boolean;
+  display: LiveRunState | null;
+} {
+  const [expanded, setExpanded] = React.useState(false);
+  const [detailOpen, setDetailOpen] = React.useState(false);
+  const isLive = run.status === 'running';
+  return {
+    expanded,
+    setExpanded,
+    detailOpen,
+    setDetailOpen,
+    isLive,
+    display: isLive && live !== null ? live : null,
+  };
+}
+
+function RunCardTools({
+  run,
+  display,
+  expanded,
+  setExpanded,
+  tools,
+  onOpenSettings,
+}: {
+  run: AiWorkbenchRunView;
+  display: LiveRunState | null;
+  expanded: boolean;
+  setExpanded: React.Dispatch<React.SetStateAction<boolean>>;
+  tools: ReturnType<typeof useRunTools>;
+  onOpenSettings: RunCardProps['onOpenSettings'];
+}): React.ReactElement {
+  return (
+    <RunToolsSection
+      run={run}
+      display={display}
+      expanded={expanded}
+      onToggleExpanded={() => {
+        setExpanded((previous) => !previous);
+        tools.loadTools();
+      }}
+      tools={{
+        rows: tools.toolRows,
+        loading: tools.toolsLoading,
+        failed: tools.toolsFailed,
+        onRetry: tools.loadTools,
+      }}
+      onOpenSettings={onOpenSettings}
+    />
+  );
 }
 
 export function RunCard({
@@ -44,11 +105,12 @@ export function RunCard({
   onOpenSettings,
   triggerSource = false,
   nextFire = null,
+  children = null,
 }: RunCardProps): React.ReactElement {
-  const [expanded, setExpanded] = React.useState(false);
-  const [detailOpen, setDetailOpen] = React.useState(false);
-  const isLive = run.status === 'running';
-  const display = isLive && live !== null ? live : null;
+  const { expanded, setExpanded, detailOpen, setDetailOpen, isLive, display } = useRunCardState(
+    run,
+    live,
+  );
   const tools = useRunTools(run.id);
   return (
     <article
@@ -62,20 +124,12 @@ export function RunCard({
       }`}
     >
       <RunCardHead run={run} display={display} />
-      <RunToolsSection
+      <RunCardTools
         run={run}
         display={display}
         expanded={expanded}
-        onToggleExpanded={() => {
-          setExpanded((previous) => !previous);
-          tools.loadTools();
-        }}
-        tools={{
-          rows: tools.toolRows,
-          loading: tools.toolsLoading,
-          failed: tools.toolsFailed,
-          onRetry: tools.loadTools,
-        }}
+        setExpanded={setExpanded}
+        tools={tools}
         onOpenSettings={onOpenSettings}
       />
       {isLive && (display?.text ?? '') !== '' ? (
@@ -90,6 +144,7 @@ export function RunCard({
         triggerSource={triggerSource}
         nextFire={nextFire}
       />
+      {children}
       <RunDetailDialog run={run} open={detailOpen} onOpenChange={setDetailOpen} />
     </article>
   );

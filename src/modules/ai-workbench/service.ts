@@ -46,10 +46,39 @@ import {
 } from './outputs/view.js';
 import { getOutputReadingsView, type ReadingsLookup } from './outputs/readings.js';
 import { runForensicsRead } from './forensics/executors.js';
+import { isBudgetReadToolName } from './budget/tool-names.js';
+import { runBudgetRead } from './budget/tools.js';
+import { runClientSimulationRead } from './forensics/client-simulation.js';
+import { isClientToolName } from './forensics/client-tool-names.js';
+import { runChaosDrillRead } from './forensics/chaos-drills.js';
+import { isChaosToolName } from './forensics/chaos-tool-names.js';
+import type { ChaosDrillPorts } from './forensics/chaos-types.js';
+import type { ClientSimulationPorts } from './forensics/client-simulation-types.js';
 import { FORENSICS_TOOL_NAMES, type ForensicsToolName } from './forensics/tool-names.js';
+import { CONFIG_TOOL_NAMES, type ConfigToolName } from './forensics/config-tool-names.js';
+import type { ConfigHistoryPort } from './forensics/config-types.js';
 import { buildProposalStack, proposalPort } from './service-proposals.js';
 import { buildContext, buildQueries, RUN_LIST_COLUMNS, type RunJoin } from './service-queries.js';
+import {
+  createRoleService,
+  type RoleManagementItem,
+  type RoleServiceResult,
+} from './roles/role-service.js';
+import { exportConversation, type ConversationExportResult } from './export/conversation-export.js';
+import {
+  createFeedbackService,
+  type FeedbackClearResult,
+  type FeedbackListResult,
+  type FeedbackWriteResult,
+} from './feedback/feedback-service.js';
 import { runTriggerRounds } from './triggers/runner-bridge.js';
+import type { PlanView } from './plans/plan-model.js';
+import {
+  NOTIFICATION_CHANNELS_TOOL_NAME,
+  type NotificationChannelsPort,
+} from './forensics/notification-channels.js';
+import type { ExternalMcpService } from './external/service.js';
+import { externalServicePorts, type ExternalServicePort } from './service-external.js';
 
 export interface RequestActor {
   username: string;
@@ -93,7 +122,7 @@ export interface EventStreamOpen {
 export type Page<T> = { data: T[]; nextCursor: number | null };
 
 /** AI 工作台服务端口（surface 路由只消费本端口）。 */
-export interface AiWorkbenchPort {
+export interface AiWorkbenchPort extends ExternalServicePort {
   listCapabilities(): CapabilityRowView[];
   /** 触发器列表（端点 17，Phase 2 批 1）：全部行、编号倒序、不含正文。 */
   listTriggers(): TriggerListItemView[];
@@ -107,9 +136,21 @@ export interface AiWorkbenchPort {
   getOutputReadings(id: number): ReadingsLookup;
   /** 7 个取证 / 诊断只读能力的共享入口（HTTP 与工具执行器同一投影与复扫）。 */
   runForensicsTool(toolName: string, args: Record<string, unknown>): Record<string, unknown>;
+  /** 5 个虚拟客户端模拟只读能力的共享入口（HTTP 与工具执行器同一投影与复扫；异步）。 */
+  runClientSimulationTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>>;
+  /** 3 个混沌自检只读能力的共享入口（HTTP 与工具执行器同一投影与复扫；异步）。 */
+  runChaosDrillTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>>;
   listAgents(): AgentView[];
   createConversation(input: { title?: string }): ConversationView;
-  listConversations(input: { limit: number; cursor?: number }): Page<ConversationView>;
+  listConversations(input: { limit: number; cursor?: number; q?: string }): Page<ConversationView>;
   getConversation(
     id: number,
   ): { conversation: ConversationView; messages: MessageView[] } | undefined;
@@ -163,6 +204,8 @@ export interface AiWorkbenchPort {
     /** 运行上下文：runId/actor 溯源；conversationId 落库会话归属（复验轮 ①）。 */
     runContext: { runId: number; actor: string; conversationId?: number };
     origin?: { seq: number; objectTypes?: string[] };
+    /** 运行实际可用工具（计划步骤门禁三重复核；缺省空数组 = fail-closed）。 */
+    allowedTools?: readonly string[];
   }): Promise<unknown>;
   approveProposal(
     id: number,
@@ -185,12 +228,39 @@ export interface AiWorkbenchPort {
     actor: RequestActor,
   ): unknown;
   searchKnowledge(query: string): KnowledgeSearchResult;
-  /** 角色名单（批次 4 R1/S3）：能力开关角色可见性取自此名单（只回角色名）。 */
-  listRoles(): Array<{ name: string }>;
+  /** 角色管理（Phase 4 批 5，01 §4.2）：全字段含停用、按 id 升序。 */
+  listRoles(): RoleManagementItem[];
+  /** 创建自定义角色（校验 + 审计）。 */
+  createRole(input: unknown, actor: RequestActor): RoleServiceResult;
+  /** 更新角色（CAS + 校验 + 审计）。 */
+  updateRole(id: number, input: unknown, actor: RequestActor): RoleServiceResult;
+  /** 删除自定义角色（引用处置 + 审计）。 */
+  deleteRole(id: number, actor: RequestActor): RoleServiceResult;
+  /** 会话导出（Phase 4 批 5，01 §4.5）：服务端清洗 + 1 MiB 上限 + 成功写审计。 */
+  exportConversation(id: number, actor: RequestActor): ConversationExportResult;
+  /** 用户反馈写入（meta.feedback 合并写；不审计、不外发、不调模型）。 */
+  setMessageFeedback(messageId: number, input: unknown): FeedbackWriteResult;
+  /** 用户反馈清除（幂等 204）。 */
+  clearMessageFeedback(messageId: number): FeedbackClearResult;
+  /** 用户反馈列表与全局汇总（只含未删除会话）。 */
+  listFeedback(input: {
+    rating?: string;
+    agentId?: number;
+    limit: number;
+    cursor?: number;
+  }): FeedbackListResult;
   /** 到期自动取消（清理任务调用）。 */
   autoCancelExpiredProposals(maxAgeMs: number): number;
   cleanExpiredProposals(maxAgeMs: number, batchLimit: number): { proposals: number };
   cleanExpiredRunEvents(maxAgeMs: number, batchLimit: number): { events: number };
+  proposalStatusLabels(): Readonly<Record<string, string>>;
+  /** 跨对象多步编排（Phase 4 批 6）：计划视图与整体确认（Cookie-only 路由消费）。 */
+  getRunPlan(runId: number): PlanView;
+  approveRunPlan(
+    runId: number,
+    input: { confirm?: unknown },
+    actor: RequestActor,
+  ): Promise<PlanView>;
   proposalStatusLabels(): Readonly<Record<string, string>>;
   /** 知识块全量构建（幂等；按版本管理；失败关闭）。启动后后台触发，不阻塞 listen。 */
   buildKnowledgeNow(): { ready: boolean };
@@ -235,6 +305,16 @@ export interface AiWorkbenchServiceDeps {
   db: PlatformDatabase;
   /** 提案域装配（批次 3）；未注入时写能力失败关闭（T11-01-2）。 */
   proposalDomains?: ProposalDomainDeps;
+  /** 配置版本历史端口（Phase 4 批 1）。 */
+  configHistory?: ConfigHistoryPort;
+  /** 虚拟客户端模拟端口（Phase 4 批 2）。 */
+  clientSimulation?: ClientSimulationPorts;
+  /** 混沌自检端口（Phase 4 批 3）。 */
+  chaosDrill?: ChaosDrillPorts;
+  /** 通知渠道窄投影端口（Phase 4 批 6）。 */
+  notificationChannels?: NotificationChannelsPort;
+  /** 外部 MCP 服务（Phase 4 批 7）：组合根注入；缺失时管理面 503、运行失败关闭。 */
+  externalMcp?: ExternalMcpService;
   /** 知识块仓库根与文档清单（构建期给定）。 */
   knowledgeRepoRoot?: string;
   knowledgeDocs?: Array<{ docPath: string; text: string }>;
@@ -382,6 +462,83 @@ function sendMessagePort(
   return { run: runView(row) };
 }
 
+/** 取证只读端口（保持既有工具白名单与参数/投影/复扫同一入口）。 */
+function runForensicsPort(
+  db: AiWorkbenchServiceDeps['db'],
+  deps: AiWorkbenchServiceDeps,
+  now: () => number,
+  toolName: string,
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  if (isBudgetReadToolName(toolName)) return runBudgetRead(db, toolName, args, now);
+  if (toolName === NOTIFICATION_CHANNELS_TOOL_NAME) {
+    return runForensicsRead(db, toolName, args, now(), {
+      configHistory: deps.configHistory,
+      notificationChannels: deps.notificationChannels,
+    });
+  }
+  const allowed: readonly string[] = [...FORENSICS_TOOL_NAMES, ...CONFIG_TOOL_NAMES];
+  if (!allowed.includes(toolName)) throw new Error('未知取证工具');
+  return runForensicsRead(db, toolName as ForensicsToolName | ConfigToolName, args, now(), {
+    configHistory: deps.configHistory,
+  });
+}
+
+/** 虚拟客户端模拟只读端口（Phase 4 批 2；与取证同型校验/投影/复扫）。 */
+function runClientSimulationPort(
+  db: AiWorkbenchServiceDeps['db'],
+  deps: AiWorkbenchServiceDeps,
+  now: () => number,
+  toolName: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (!isClientToolName(toolName)) throw new Error('未知模拟工具');
+  return runClientSimulationRead(db, toolName, args, now, deps.clientSimulation, signal);
+}
+
+/** 混沌自检只读端口（Phase 4 批 3；与虚拟客户端同型校验/投影/复扫）。 */
+function runChaosDrillPort(
+  db: AiWorkbenchServiceDeps['db'],
+  deps: AiWorkbenchServiceDeps,
+  now: () => number,
+  toolName: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (!isChaosToolName(toolName)) throw new Error('未知演练工具');
+  return runChaosDrillRead(db, toolName, args, now, deps.chaosDrill, signal);
+}
+
+/** Phase 4 批 5 端口：角色管理、会话导出、用户反馈（只做装配映射）。 */
+function phase4b5Ports(
+  deps: AiWorkbenchServiceDeps,
+  db: AiWorkbenchServiceDeps['db'],
+  ctx: ReturnType<typeof buildContext>,
+) {
+  const roleService = createRoleService({
+    db,
+    audit: deps.audit,
+    now: ctx.now,
+    warn: ctx.warn,
+  });
+  const feedbackService = createFeedbackService({ db, now: ctx.now });
+  return {
+    listRoles: () => roleService.listRoles(),
+    createRole: (input: unknown, actor: RequestActor) => roleService.createRole(input, actor),
+    updateRole: (id: number, input: unknown, actor: RequestActor) =>
+      roleService.updateRole(id, input, actor),
+    deleteRole: (id: number, actor: RequestActor) => roleService.deleteRole(id, actor),
+    exportConversation: (id: number, actor: RequestActor) =>
+      exportConversation(db, id, actor, { audit: deps.audit, warn: ctx.warn, now: ctx.now }),
+    setMessageFeedback: (messageId: number, input: unknown) =>
+      feedbackService.setFeedback(messageId, input),
+    clearMessageFeedback: (messageId: number) => feedbackService.clearFeedback(messageId),
+    listFeedback: (input: { rating?: string; agentId?: number; cursor?: number; limit: number }) =>
+      feedbackService.listFeedback(input),
+  };
+}
+
 /** 端口装配（从 createAiWorkbenchService 拆出；只做字段映射，无业务逻辑）。 */
 function buildServicePort(
   deps: AiWorkbenchServiceDeps,
@@ -400,14 +557,14 @@ function buildServicePort(
     listOutputs: () => listOutputViews(db),
     getOutput: (id) => getOutputDetailView(db, id),
     getOutputReadings: (id) => getOutputReadingsView(db, id, now()),
-    runForensicsTool: (toolName, args) => {
-      if (!(FORENSICS_TOOL_NAMES as readonly string[]).includes(toolName)) {
-        throw new Error('未知取证工具');
-      }
-      return runForensicsRead(db, toolName as ForensicsToolName, args, now());
-    },
+    runForensicsTool: (toolName, args) => runForensicsPort(db, deps, now, toolName, args),
+    runClientSimulationTool: (toolName, args, signal) =>
+      runClientSimulationPort(db, deps, now, toolName, args, signal),
+    runChaosDrillTool: (toolName, args, signal) =>
+      runChaosDrillPort(db, deps, now, toolName, args, signal),
     listAgents: queries.listAgents,
-    listRoles: queries.listRoles,
+    ...externalServicePorts(deps),
+    ...phase4b5Ports(deps, db, ctx),
     createConversation: queries.createConversation,
     listConversations: queries.listConversations,
     getConversation: queries.getConversation,

@@ -86,6 +86,86 @@ export const AI_WORKBENCH_CAPABILITY_EXCEPTIONS: readonly Readonly<{
     path: '/api/v1/ai-workbench/forensics/status-event',
     tool: 'get_status_event',
   }),
+  // Phase 4 批 1：配置时光机与影响分析 3 条只读路由（逐条精确三元组；GET + read）。
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/config-changes',
+    tool: 'get_config_changes',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/config-diff',
+    tool: 'diff_config_version',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/config-impact',
+    tool: 'analyze_config_impact',
+  }),
+  // Phase 4 批 2：虚拟客户端模拟器 5 条只读路由（逐条精确三元组；GET + read）。
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-mihomo',
+    tool: 'simulate_mihomo_client',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-tvbox',
+    tool: 'simulate_tvbox_client',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-legado',
+    tool: 'simulate_legado_client',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-ai-gateway',
+    tool: 'simulate_ai_gateway_client',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/client-mcp',
+    tool: 'simulate_mcp_client',
+  }),
+  // Phase 4 批 3：混沌自检 3 条只读路由（逐条精确三元组；GET + read）。
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/chaos-subscription',
+    tool: 'drill_subscription_fallback',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/chaos-ai-failover',
+    tool: 'drill_ai_failover',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/chaos-notification-retry',
+    tool: 'drill_notification_retry',
+  }),
+  // Phase 4 批 4：AI 预算管家 3 条只读路由（逐条精确三元组；GET + read）。
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/ai-usage-analysis',
+    tool: 'analyze_ai_usage',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/ai-spend-anomaly',
+    tool: 'detect_ai_spend_anomaly',
+  }),
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/ai-budget-status',
+    tool: 'get_ai_budget_status',
+  }),
+  // Phase 4 批 6：通知渠道只读窄投影（例外第 23 条；GET + read）。
+  Object.freeze({
+    method: 'GET',
+    path: '/api/v1/ai-workbench/forensics/notification-channels',
+    tool: 'list_notification_channels',
+  }),
 ]);
 
 export function isAiWorkbenchCapabilityException(

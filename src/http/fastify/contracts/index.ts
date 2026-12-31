@@ -117,6 +117,10 @@ import {
   AI_WORKBENCH_CONFIG_ROUTES,
 } from './ai-workbench-config-contracts.js';
 import {
+  AI_WORKBENCH_FEEDBACK_ROUTES,
+  AI_WORKBENCH_FEEDBACK_SCHEMAS,
+} from './ai-workbench-feedback-contracts.js';
+import {
   AI_WORKBENCH_TRIGGER_SCHEMAS,
   AI_WORKBENCH_TRIGGER_ROUTES,
 } from './ai-workbench-triggers-contracts.js';
@@ -124,8 +128,29 @@ import {
   AI_WORKBENCH_OUTPUT_SCHEMAS,
   AI_WORKBENCH_OUTPUT_ROUTES,
 } from './ai-workbench-outputs-contracts.js';
-import { AI_WORKBENCH_FORENSIC_ROUTES } from './ai-workbench-forensics-contracts.js';
+import {
+  AI_WORKBENCH_FORENSIC_ROUTES,
+  AI_WORKBENCH_CLIENT_ROUTES,
+  AI_WORKBENCH_NOTIFICATION_CHANNEL_ROUTES,
+} from './ai-workbench-forensics-contracts.js';
+import {
+  AI_WORKBENCH_PLAN_ROUTES,
+  AI_WORKBENCH_PLAN_SCHEMAS,
+} from './ai-workbench-plan-contracts.js';
 import { AI_WORKBENCH_FORENSIC_SCHEMAS } from './ai-workbench-forensics-schemas.js';
+import { AI_WORKBENCH_CLIENT_SCHEMAS } from './ai-workbench-client-contracts.js';
+import {
+  AI_WORKBENCH_CHAOS_ROUTES,
+  AI_WORKBENCH_CHAOS_SCHEMAS,
+} from './ai-workbench-chaos-contracts.js';
+import {
+  AI_WORKBENCH_BUDGET_ROUTES,
+  AI_WORKBENCH_BUDGET_SCHEMAS,
+} from './ai-workbench-budget-contracts.js';
+import {
+  AI_WORKBENCH_EXTERNAL_ROUTES,
+  AI_WORKBENCH_EXTERNAL_SCHEMAS,
+} from './ai-workbench-external-contracts.js';
 
 export const API_SCHEMAS = Object.freeze({
   ...RESOURCES_SCHEMAS,
@@ -147,8 +172,14 @@ export const API_SCHEMAS = Object.freeze({
   ...AI_WORKBENCH_TRIGGER_SCHEMAS,
   ...AI_WORKBENCH_OUTPUT_SCHEMAS,
   ...AI_WORKBENCH_FORENSIC_SCHEMAS,
+  ...AI_WORKBENCH_CLIENT_SCHEMAS,
+  ...AI_WORKBENCH_CHAOS_SCHEMAS,
+  ...AI_WORKBENCH_BUDGET_SCHEMAS,
   ...AI_WORKBENCH_PROPOSAL_SCHEMAS,
+  ...AI_WORKBENCH_PLAN_SCHEMAS,
   ...AI_WORKBENCH_CONFIG_SCHEMAS,
+  ...AI_WORKBENCH_EXTERNAL_SCHEMAS,
+  ...AI_WORKBENCH_FEEDBACK_SCHEMAS,
   AiWorkbenchCapabilityListResponse: AI_WORKBENCH_CAPABILITY_LIST_RESPONSE,
   SetupRequest: SETUP_REQUEST,
   LoginRequest: LOGIN_REQUEST,
@@ -484,5 +515,12 @@ export const API_ROUTES = Object.freeze([
   ...AI_WORKBENCH_TRIGGER_ROUTES,
   ...AI_WORKBENCH_OUTPUT_ROUTES,
   ...AI_WORKBENCH_FORENSIC_ROUTES,
+  ...AI_WORKBENCH_CLIENT_ROUTES,
+  ...AI_WORKBENCH_CHAOS_ROUTES,
+  ...AI_WORKBENCH_BUDGET_ROUTES,
+  ...AI_WORKBENCH_NOTIFICATION_CHANNEL_ROUTES,
+  ...AI_WORKBENCH_PLAN_ROUTES,
   ...AI_WORKBENCH_CONFIG_ROUTES,
+  ...AI_WORKBENCH_EXTERNAL_ROUTES,
+  ...AI_WORKBENCH_FEEDBACK_ROUTES,
 ]);

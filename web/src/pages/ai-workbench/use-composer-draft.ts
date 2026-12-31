@@ -47,6 +47,7 @@ const PREFILL_PREFIX_PATTERNS: readonly RegExp[] = [
   /^停用产出「[^」]*」：/,
   /^启用产出「[^」]*」：/,
   /^修改产出「[^」]*」：/,
+  /^采用产出「[^」]*」的取证草稿为正文：/,
 ];
 
 /** 预填规则：同前缀不重复、任一已知前缀替换、否则前置追加。 */
@@ -100,8 +101,18 @@ export function useComposerDraft(conversationId: number | null): {
   return { draft, setDraft, reference, setReference, prefill, clear };
 }
 
-/** 从提案标题里取书名号内的对象名；取不到返回 null（02-ui §6.7）。 */
+/** 后端 buildTitle 的动词封闭集合（与提案创建 buildTitle 一致）。 */
+const TITLE_VERBS = ['新建', '修改', '删除', '启停', '合并', '批量', '配置', '回滚'] as const;
+const TITLE_GRAMMAR = /^提案\s+\S+\s+·\s+(\S+)\s+(.+)$/;
+
+/** 从提案标题取对象名（02-ui §5.2）：书名号优先 → 标题文法（动词封闭集合）→ null。 */
 export function objectNameFromTitle(title: string): string | null {
-  const match = /「([^」]{1,80})」/.exec(title);
-  return match ? match[1] : null;
+  const quoted = /「([^」]{1,80})」/.exec(title);
+  if (quoted) return quoted[1];
+  const match = TITLE_GRAMMAR.exec(title.trim());
+  if (match && (TITLE_VERBS as readonly string[]).includes(match[1])) {
+    const name = match[2].trim();
+    return name === '' ? null : name;
+  }
+  return null;
 }

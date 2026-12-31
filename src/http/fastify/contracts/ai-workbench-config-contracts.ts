@@ -24,8 +24,11 @@ export const AI_WORKBENCH_CONFIG_REASONS = {
   config: '敏感：可改上游接口地址并携带已存储密钥出站，不暴露给模型上下文',
   /** 连通测试：携带已存密钥出站（继承旧设置级连通测试口径）。 */
   test: '敏感：会用已存储密钥向上游发起请求，不暴露给模型上下文',
-  /** 角色名单：工作台自身管理面。 */
-  roles: '敏感：工作台自身管理面，角色名单与模型侧工具清单重叠',
+  /** 角色管理读取（Phase 4 批 5）：返回角色提示词与工具 / 预算策略。 */
+  roles: '敏感：工作台自身管理面，返回角色提示词与工具 / 预算策略',
+  /** 角色管理写入（Phase 4 批 5）：可修改系统提示词、工具策略、模型与预算。 */
+  rolesWrite:
+    '敏感：可修改角色系统提示词、工具策略、模型与预算并改变运行时权限，不暴露给模型上下文',
 } as const;
 
 /** 配置读取响应：字段命名沿用设置视图（aiBaseUrl/aiModel/aiApiKeySet/aiApiKeyMask）。 */
@@ -88,27 +91,79 @@ export const AI_TEST_RESPONSE = {
   },
 };
 
-/** 角色名单响应：name 来自工作台角色定义（ai_workbench_agents，启用角色）；description 可选。 */
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+
+/** 角色条目（Phase 4 批 5，01 §4.2-b）：全字段、含停用角色；移除未填充的 description。 */
+export const AI_WORKBENCH_ROLE_ITEM = obj(
+  {
+    id: int(),
+    name: str(),
+    builtin: bool(),
+    enabled: bool(),
+    modelOverride: { type: ['string', 'null'] },
+    systemPrompt: str(),
+    toolPolicy: { type: 'array', items: str() },
+    budgetPolicy: { type: 'object', additionalProperties: true },
+    revision: int(),
+    createdAt: int(),
+    updatedAt: int(),
+  },
+  [
+    'id',
+    'name',
+    'builtin',
+    'enabled',
+    'modelOverride',
+    'systemPrompt',
+    'toolPolicy',
+    'budgetPolicy',
+    'revision',
+    'createdAt',
+    'updatedAt',
+  ],
+);
+
+/** 角色列表响应：{data:{roles:[…]}}（含停用角色，按 id 升序）。 */
 export const AI_WORKBENCH_ROLES_RESPONSE = obj(
   {
     data: obj(
       {
-        roles: {
-          type: 'array',
-          items: obj(
-            {
-              name: str({ minLength: 1, maxLength: 64 }),
-              description: str({ maxLength: 2000 }),
-            },
-            ['name'],
-          ),
-        },
+        roles: { type: 'array', items: AI_WORKBENCH_ROLE_ITEM },
       },
       ['roles'],
     ),
   },
   ['data'],
 );
+
+/** 角色创建请求体（封闭顶层键；字段细校验由服务层固定文案负责）。 */
+export const AI_WORKBENCH_ROLE_CREATE_REQUEST = obj(
+  {
+    name: str(),
+    systemPrompt: str(),
+    modelOverride: { type: ['string', 'null'] },
+    toolPolicy: { type: 'array', items: str() },
+    budgetPolicy: { type: 'object', additionalProperties: true },
+    enabled: bool(),
+  },
+  ['name', 'systemPrompt'],
+);
+
+/** 角色更新请求体（封闭顶层键；expectedRevision 乐观锁必填）。 */
+export const AI_WORKBENCH_ROLE_UPDATE_REQUEST = obj(
+  {
+    expectedRevision: int({ minimum: 1 }),
+    name: str(),
+    systemPrompt: str(),
+    modelOverride: { type: ['string', 'null'] },
+    toolPolicy: { type: 'array', items: str() },
+    budgetPolicy: { type: 'object', additionalProperties: true },
+    enabled: bool(),
+  },
+  ['expectedRevision'],
+);
+
+export const AI_WORKBENCH_ROLE_RESPONSE = obj({ data: AI_WORKBENCH_ROLE_ITEM }, ['data']);
 
 export const AI_WORKBENCH_CONFIG_ROUTES = Object.freeze([
   {
@@ -152,10 +207,47 @@ export const AI_WORKBENCH_CONFIG_ROUTES = Object.freeze([
     operationId: 'aiWorkbenchRoleList',
     ai: false,
     aiReason: AI_WORKBENCH_CONFIG_REASONS.roles,
-    summary: '工作台角色名单（能力开关角色可见性取自此名单）',
+    summary: '角色管理列表（全字段、含停用角色、按 id 升序）',
     query: 'EmptyQuery',
     success: { status: 200, schema: 'AiWorkbenchRolesResponse' },
     errors: [401, 403, 405, 422, 500],
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/ai-workbench/roles',
+    operationId: 'aiWorkbenchRoleCreate',
+    ai: false,
+    aiReason: AI_WORKBENCH_CONFIG_REASONS.rolesWrite,
+    summary: '创建自定义角色（字段校验、可见性残留检查与审计）',
+    query: 'EmptyQuery',
+    body: 'AiWorkbenchRoleCreateRequest',
+    success: { status: 201, schema: 'AiWorkbenchRoleResponse' },
+    errors: [401, 403, 405, 409, 413, 415, 422, 429, 500],
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/ai-workbench/roles/:id',
+    operationId: 'aiWorkbenchRoleUpdate',
+    ai: false,
+    aiReason: AI_WORKBENCH_CONFIG_REASONS.rolesWrite,
+    summary: '更新角色（部分更新、改名级联可见性、expectedRevision 乐观锁）',
+    query: 'EmptyQuery',
+    params: 'AiWorkbenchIdParams',
+    body: 'AiWorkbenchRoleUpdateRequest',
+    success: { status: 200, schema: 'AiWorkbenchRoleResponse' },
+    errors: [401, 403, 404, 405, 409, 413, 415, 422, 429, 500],
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/ai-workbench/roles/:id',
+    operationId: 'aiWorkbenchRoleDelete',
+    ai: false,
+    aiReason: AI_WORKBENCH_CONFIG_REASONS.rolesWrite,
+    summary: '删除自定义角色（内置保护、被触发器引用拒绝、不触碰可见性名单）',
+    query: 'EmptyQuery',
+    params: 'AiWorkbenchIdParams',
+    success: { status: 204, schema: null },
+    errors: [401, 403, 404, 405, 409, 422, 429, 500],
   },
 ]);
 
@@ -164,5 +256,9 @@ export const AI_WORKBENCH_CONFIG_SCHEMAS = {
   AiWorkbenchConfigResponse: AI_WORKBENCH_CONFIG_RESPONSE,
   AiWorkbenchConfigUpdateRequest: AI_WORKBENCH_CONFIG_UPDATE_REQUEST,
   AiWorkbenchConfigUpdateResponse: AI_WORKBENCH_CONFIG_UPDATE_RESPONSE,
+  AiWorkbenchRoleItem: AI_WORKBENCH_ROLE_ITEM,
   AiWorkbenchRolesResponse: AI_WORKBENCH_ROLES_RESPONSE,
+  AiWorkbenchRoleCreateRequest: AI_WORKBENCH_ROLE_CREATE_REQUEST,
+  AiWorkbenchRoleUpdateRequest: AI_WORKBENCH_ROLE_UPDATE_REQUEST,
+  AiWorkbenchRoleResponse: AI_WORKBENCH_ROLE_RESPONSE,
 };

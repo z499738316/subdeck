@@ -12,6 +12,7 @@
 import type { PlatformDatabase } from '../../../types/db.js';
 import { describeCronSchedule } from '../triggers/cron-describe.js';
 import { deliveryChannelNames } from '../triggers/view.js';
+import { OUTPUT_NUMERIC_ID_MAX } from './constants.js';
 import { getOutputRow, listOutputRows, type OutputRow } from './store.js';
 
 export interface OutputListItemView {
@@ -69,7 +70,10 @@ function sourceEventLabelOf(db: PlatformDatabase, row: OutputRow): string | null
   const definition = parseJsonText(row.definition);
   if (!definition || typeof definition !== 'object' || Array.isArray(definition)) return null;
   const id = (definition as Record<string, unknown>).sourceEventId;
-  if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) return null;
+  // t1：与引擎 / 契约 {id} 同口径（安全整数、≥ 1、≤ 12 位）；越界值按未关联处理。
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1 || id > OUTPUT_NUMERIC_ID_MAX) {
+    return null;
+  }
   const exists = db.prepare('SELECT 1 FROM status_page_events WHERE id = ?').get(id);
   return exists ? '关联事件存在' : '关联事件不存在';
 }

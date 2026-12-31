@@ -206,7 +206,12 @@ export function ServicesDialogsSection({
       <StatusPageDialog open={statusOpen} onClose={() => dialogs.setStatusOpen(false)} />
       <StatusEventsDialog
         open={eventsOpen}
-        onClose={() => dialogs.setEventsOpen(false)}
+        onClose={() => {
+          dialogs.setEventsOpen(false);
+          // U3：关闭弹窗（按钮 / Esc / 遮罩）若地址仍含 event → replace 清参（历史栈不新增）。
+          if (query.eventId !== null) query.patch({ event: null }, { replace: true });
+        }}
+        locateEventId={query.eventId}
         monitors={query.monitors}
         groups={query.groups}
         statusPageEnabled={Boolean(query.monitorsQuery.data?.meta.statusPage.enabled)}

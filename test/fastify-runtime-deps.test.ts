@@ -334,6 +334,7 @@ function assertInfraCompositionEntryRuntimeDeps(runtime: Set<string>) {
     ],
     ['src/composition/runtime-services.ts', []],
     ['src/composition/plugin-host-notify.ts', []],
+    ['src/composition/client-simulation-wiring.ts', []],
     ['src/entry/fastify-entry.ts', ['node:fs', 'node:path', 'node:url']],
   ]);
   const processEnvAllowed = new Set([
@@ -351,7 +352,7 @@ function assertInfraCompositionEntryRuntimeDeps(runtime: Set<string>) {
   for (const [rel, allowed] of allowedByFile) {
     assertRuntimeDepsFile(rel, allowed, runtime, processEnvAllowed, bareFetchAllowed);
   }
-  assert.equal(allowedByFile.size, 21, 'infra/composition/entry 必须恰为 21 个 .ts');
+  assert.equal(allowedByFile.size, 22, 'infra/composition/entry 已登记 22 个 .ts');
 }
 
 function assertRuntimeDepsFile(
@@ -423,6 +424,8 @@ const AI_WORKBENCH_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/ai-workbench/proposals/state.ts', ['node:crypto']],
   ['src/modules/ai-workbench/proposals/audit.ts', ['node:crypto']],
   ['src/modules/ai-workbench/knowledge/builder.ts', ['node:crypto', 'node:fs', 'node:path']],
+  ['src/modules/ai-workbench/forensics/chaos-sandbox-subscription.ts', ['node:sqlite']],
+  ['src/modules/ai-workbench/proposals/domain-adopt.ts', ['node:crypto']],
 ];
 
 const PLUGIN_HOST_NODE_IMPORTS: Array<[string, string[]]> = [
@@ -463,18 +466,19 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['holidays', 14],
   ['b4', 21],
   // 批次 6：新增 rules-audit.ts（+1）。
-  ['b3b', 151],
+  ['b3b', 153],
   ['b3c', 53],
   // 批次 5：b5a/ai-chat 2 个随旧助手删除（10 → 8）；tool-data 迁入 b5b/mcp（52 → 53）。
   ['b5a', 8],
-  ['b5b', 53],
+  ['b5b', 57],
   // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
   ['b6a', 32],
   // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
   ['ai-gateway', 66],
   // 批次 5：ai-assistant 目录删除；ai-workbench（批次 1–4 65 个 + 迁入 2 个）入表。
   // Phase 3 批 2 翻转（原意图 104；新断言：+ 批 2 outputs 18 + forensics 15 = 137）。
-  ['ai-workbench', 137],
+  // 批次 5：+ roles 6 + feedback 3 + export 2 + runtime 2 = 13；批次 6：+22（plans 7 + tvbox 5 + 其他 10）。
+  ['ai-workbench', 258],
   ['ai-tools', 42],
   ['backup', 19],
   ['tvbox', 17],
@@ -650,16 +654,18 @@ const PROCESS_ENV_ALLOWED = new Set([
   ...[...BACKUP_PROCESS_ENV, ...VM_METRICS_PROCESS_ENV],
 ]);
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 30 + ai-gateway 62 + ai-workbench 137 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 144 + b3c 52 + b5a 8 + b5b/mcp 递归 53 + b6a 递归 30 + ai-gateway 62 + ai-workbench 241 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h；mcp-server 兜底常量已于 2026-12-22 删除）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
   const scanned = assertModules4aRuntimeDeps(runtime, PROCESS_ENV_ALLOWED, NODE_IMPORTS_BY_FILE);
   assert.equal(
     scanned.length,
-    // Phase 3 批 2 翻转（原意图 754；新断言：+33 个 ai-workbench 批 2 文件 = 787）。
-    787,
-    '787 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
+    // Phase 4 批 4：834 + 27 ai-workbench（179→206）= 861；批次 5：+13 = 874；
+    // 批次 6：+22 ai-workbench（plans/tvbox/forensics 等）= 896；
+    // Phase 4 批 7：+18（external 12 + runtime 2 + service-external 1 + dispatch 2 + b5b external-port 1）= 914。
+    914,
+    '914 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
   );
 });
 

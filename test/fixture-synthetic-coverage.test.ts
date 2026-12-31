@@ -55,6 +55,8 @@ const NEW_TABLES = [
   'ai_workbench_triggers',
   // A9 产出（Phase 3 批 1）
   'ai_workbench_outputs',
+  // A10 外部 MCP 授权（Phase 4 批 7）
+  'ai_workbench_external_mcp_grants',
 ];
 // 最小动作表（01 §3.2）：敏感映射显式空、脱敏器不改动列；断言保留列而非脱敏统计。
 const MINIMAL_TABLES = new Set([
