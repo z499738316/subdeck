@@ -243,7 +243,7 @@ const INVALID_ROLE_CREATE_CASES: Array<[Record<string, unknown>, number, string,
   ],
   [{ name: 'aiwb-p4b5-预算空', systemPrompt: 'x', budgetPolicy: {} }, 422, '至少提供一个预算参数'],
   [
-    { name: 'aiwb-p4b5-预算越界', systemPrompt: 'x', budgetPolicy: { rounds: 31 } },
+    { name: 'aiwb-p4b5-预算越界', systemPrompt: 'x', budgetPolicy: { rounds: 51 } },
     422,
     '预算参数超出允许范围',
   ],
@@ -693,4 +693,49 @@ test('F10 #2：校验顺序——字段 422 先行，其次内置/名称冲突�
   await assertCreateOrderChecks(pat);
   const roleId = await assertUpdateOrderChecks(pat, db);
   await assertRenameOrderChecks(pat, roleId);
+});
+
+test('AC-06：预算四维边界 50/200/1800/1000000 接受；越界 51/201/1801/1000001 拒绝；日/月 0 与 1000000000 合法', async (t) => {
+  const pat = await createPatContext(t);
+  const boundary = {
+    rounds: 50,
+    toolCalls: 200,
+    durationSeconds: 1800,
+    maxTokens: 1_000_000,
+    dailyTokens: 1_000_000_000,
+    monthlyTokens: 0,
+  };
+  const created = await createRole(pat, {
+    name: 'aiwb-p4b5-边界预算',
+    systemPrompt: '边界预算提示词',
+    budgetPolicy: boundary,
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const row = dbOf(pat)
+    .prepare('SELECT budget_policy FROM ai_workbench_agents WHERE name = ?')
+    .get('aiwb-p4b5-边界预算') as { budget_policy: string };
+  assert.deepEqual(JSON.parse(row.budget_policy), boundary);
+  const outOfRange: Array<Record<string, number>> = [
+    { rounds: 51 },
+    { toolCalls: 201 },
+    { durationSeconds: 1801 },
+    { maxTokens: 1_000_001 },
+  ];
+  for (const [index, budgetPolicy] of outOfRange.entries()) {
+    const res = await createRole(pat, {
+      name: `aiwb-p4b5-越界边界${index}`,
+      systemPrompt: '越界预算提示词',
+      budgetPolicy,
+    });
+    assert.equal(res.statusCode, 422, `${JSON.stringify(budgetPolicy)} ${res.body}`);
+    const messages = [
+      errorOf(res).message,
+      ...errorOf(res).fieldErrors.map((item) => item.message),
+    ];
+    assert.ok(messages.includes('预算参数超出允许范围'), JSON.stringify(messages));
+  }
+  const count = dbOf(pat)
+    .prepare("SELECT COUNT(*) AS n FROM ai_workbench_agents WHERE name LIKE 'aiwb-p4b5-越界边界%'")
+    .get() as { n: number };
+  assert.equal(count.n, 0, '越界请求不落库');
 });

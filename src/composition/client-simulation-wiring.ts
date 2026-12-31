@@ -16,10 +16,12 @@ import type {
   SimulationRequestSpec,
   SimulationResponse,
 } from '../modules/ai-workbench/forensics/client-simulation-types.js';
+import { MCP_PROBE_BODY } from '../modules/ai-workbench/forensics/client-simulation-types.js';
 
 const VIRTUAL_CLIENT_UA = 'SubDeck-VirtualClient';
 const ANTHROPIC_VERSION = '2023-06-01';
 const ALLOWED_PATH = /^(?:\/profile\/|\/tvbox\/|\/booksource\/|\/ai\/|\/mcp$|\/mcp\/[sg]\/)/;
+const POST_PATH = /^\/mcp(?:\/|$)/;
 const SAFE_QUERY_VALUE = /^[A-Za-z0-9._-]+$/;
 const ALLOWED_QUERY_NAMES = new Set(['format']);
 const CREDENTIAL_MAX = 512;
@@ -108,11 +110,22 @@ export function buildMcpSimulationPort(source: unknown): McpSimulationPort {
 function validatePath(path: unknown): string | null {
   if (typeof path !== 'string' || !ALLOWED_PATH.test(path)) return null;
   if (path.includes('?') || path.includes('#') || path.includes('..')) return null;
+  if (path.includes('%')) return null;
   for (const ch of path) {
     const code = ch.codePointAt(0) ?? 0;
     if (code <= 32 || code === 127) return null;
   }
   return path;
+}
+
+/** POST 仅允许 MCP 端点路径且 body 必须逐字等于固定探针常量（早于 inject 拒绝）。 */
+function validatePostRequest(spec: SimulationRequestSpec): void {
+  if (!POST_PATH.test(spec.path)) throw new Error('模拟路径不受支持');
+  if (spec.body !== MCP_PROBE_BODY) throw new Error('模拟请求体不受支持');
+}
+
+function validateGetRequest(spec: SimulationRequestSpec): void {
+  if (spec.body !== undefined) throw new Error('模拟请求体不受支持');
 }
 
 function buildUrl(spec: SimulationRequestSpec, path: string): string | null {
@@ -164,6 +177,8 @@ export function buildInjectSimulationRequest(app: unknown): SimulationRequestFn 
     if (spec.method !== 'GET' && spec.method !== 'POST') {
       throw new Error('模拟方法不受支持');
     }
+    if (spec.method === 'POST') validatePostRequest(spec);
+    else validateGetRequest(spec);
     const path = validatePath(spec.path);
     if (!path) throw new Error('模拟路径不受支持');
     const url = buildUrl(spec, path);

@@ -16,7 +16,12 @@ import test from 'node:test';
 import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { runForensicsRead } from '../src/modules/ai-workbench/forensics/executors.js';
-import { CONFIG_CHANGE_ACTIONS } from '../src/modules/ai-workbench/forensics/config-timeline.js';
+import {
+  CONFIG_CHANGE_ACTIONS,
+  TIMELINE_EVENT_LIMIT,
+  buildTimelineEventsSql,
+} from '../src/modules/ai-workbench/forensics/config-timeline.js';
+import { buildToolResultEnvelope } from '../src/modules/ai-workbench/runtime/prompts.js';
 import { createB3bApp, closeB3b, json } from './helpers/b3b-app.ts';
 import { seedAggregate, seedAiResource, seedResource } from './helpers/b3b-seed.ts';
 import {
@@ -118,22 +123,22 @@ function assertTimelineEvents(all: Record<string, unknown>): void {
   const events = all.events as Array<Record<string, unknown>>;
   assert.equal(all.range, '24h');
   assert.equal(all.empty, false);
-  assert.equal(all.truncated, false);
+  assert.equal(all.cut, false);
   assert.equal(events.length, 4, '只含 24h 内配置变更（排除运行/登录/31h 旧变更）');
   assert.equal(events[0].action, 'resource.restore', '时间倒序');
-  assert.equal(events[0].source, 'ai_proposal');
+  assert.equal(events[0].origin, 'ai_proposal');
   assert.equal(events[0].proposal, 'PB-999999');
   assert.equal(events[1].action, 'aggregate.version_restore');
-  assert.equal(events[1].source, 'ai_proposal');
+  assert.equal(events[1].origin, 'ai_proposal');
   assert.equal(events[1].proposal, 'PB-000123');
   assert.equal(events[1].username, 'admin');
   assert.equal(events[2].action, 'resource.update');
-  assert.equal(events[2].source, 'manual');
+  assert.equal(events[2].origin, 'manual');
   assert.equal(events[3].action, 'pat.create', 'PAT 动作保留最小投影');
   assert.equal(events[3].targetName, '');
   assert.equal(events[3].targetId, 0);
   assert.equal(events[3].username, '');
-  assert.equal(events[3].source, 'manual');
+  assert.equal(events[3].origin, 'manual');
 }
 
 function assertTimelineMinimized(all: Record<string, unknown>): void {
@@ -213,25 +218,27 @@ test('get_config_changes：超过 50 条截断并标注总数', (t) => {
   >;
   assert.equal((result.events as unknown[]).length, 50);
   assert.equal(result.total, 55);
-  assert.equal(result.truncated, true);
+  assert.equal(result.cut, true);
 });
 
 test('get_config_changes：查询计划走既有 created_at / action_created 索引并带 LIMIT', (t) => {
   const db = makeDb(t);
   const placeholders = CONFIG_CHANGE_ACTIONS.map(() => '?').join(', ');
-  const sql = `SELECT created_at FROM audit_logs
-    WHERE created_at >= ? AND created_at < ? AND action IN (${placeholders})
-    ORDER BY created_at DESC, id DESC LIMIT 51`;
+  const sql = buildTimelineEventsSql(
+    `created_at >= ? AND created_at < ? AND action IN (${placeholders})`,
+  );
   const plan = db
     .prepare(`EXPLAIN QUERY PLAN ${sql}`)
     .all(
       new Date(NOW - 86_400_000).toISOString(),
       new Date(NOW).toISOString(),
       ...CONFIG_CHANGE_ACTIONS,
+      TIMELINE_EVENT_LIMIT + 1,
     ) as Array<{ detail?: unknown }>;
   const text = plan.map((row) => String(row.detail ?? '')).join('\n');
   assert.match(text, /idx_audit_logs_(?:created|action_created)/);
-  assert.ok(sql.includes('LIMIT 51'));
+  assert.ok(sql.includes('LIMIT ?'), '真实语句以参数化 LIMIT 限制条数');
+  assert.equal(TIMELINE_EVENT_LIMIT + 1, 51);
   const indexes = db
     .prepare(
       "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='audit_logs' ORDER BY name",
@@ -354,12 +361,12 @@ function assertResourceDiffShape(diff: Record<string, unknown>): void {
     '资源 fields 只允许 behavior/format',
   );
   const lines = diff.lines as Array<Record<string, unknown>>;
-  assert.ok(lines.every((line) => line.type === 'add' || line.type === 'del'));
+  assert.ok(lines.every((line) => line.change === 'add' || line.change === 'del'));
   assert.ok(
-    lines.some((line) => line.type === 'add' && String(line.text).includes('v2.example.test')),
+    lines.some((line) => line.change === 'add' && String(line.text).includes('v2.example.test')),
   );
   assert.ok(
-    lines.some((line) => line.type === 'del' && String(line.text).includes('v1.example.test')),
+    lines.some((line) => line.change === 'del' && String(line.text).includes('v1.example.test')),
   );
   const counts = diff.counts as Record<string, unknown>;
   assert.ok(Number(counts.added) >= 2);
@@ -579,7 +586,7 @@ function assertResourceImpact(result: Record<string, unknown>, ids: ImpactIds): 
   assert.equal(result.aiMappings, 1);
   assert.equal(result.cacheEntries, 2);
   assert.equal(result.boundTokens, 1);
-  assert.equal(result.truncated, false);
+  assert.equal(result.cut, false);
   const items = result.impactAggregates as Array<Record<string, unknown>>;
   assert.deepEqual(
     items.map((item) => item.id).sort((a, b) => Number(a) - Number(b)),
@@ -673,4 +680,142 @@ test('analyze_config_impact：资源引用形态、计数、隐藏标记与 MCP 
   assertResourceImpact(result, ids);
   assertImpactSerialization(result);
   assertAggregateAndSpecialImpacts(ctx, ids);
+});
+
+function assertDiffEnvelopeKeys(diff: Record<string, unknown>): void {
+  const diffEnv = buildToolResultEnvelope({
+    seq: 1,
+    tool: 'diff_config_version',
+    result: diff,
+    delimiter: '<<F5-DIFF>>',
+  });
+  assert.ok(diffEnv);
+  const parsed = JSON.parse(String(diffEnv.envelope.content)) as Record<string, unknown>;
+  const lines = parsed.lines as Array<Record<string, unknown>>;
+  assert.ok(lines.length > 0);
+  assert.ok(lines.every((line) => Object.hasOwn(line, 'change') && !Object.hasOwn(line, 'type')));
+  assert.ok(lines.some((line) => line.change === 'add'));
+  const counts = parsed.counts as Record<string, unknown>;
+  assert.equal(typeof counts.cut, 'boolean');
+  assert.equal(Object.hasOwn(counts, 'truncated'), false);
+  const from = parsed.from as Record<string, unknown>;
+  assert.equal(typeof from.origin, 'string');
+  assert.equal(Object.hasOwn(from, 'source'), false);
+}
+
+function assertImpactAndTimelineEnvelope(ctx: AppCtx, id: number): void {
+  const impact = ctx.service.runForensicsTool('analyze_config_impact', {
+    objectType: 'resource',
+    id,
+  }) as Record<string, unknown>;
+  assert.equal(typeof impact.cut, 'boolean');
+  assert.equal(Object.hasOwn(impact, 'truncated'), false);
+  const impactEnv = buildToolResultEnvelope({
+    seq: 2,
+    tool: 'analyze_config_impact',
+    result: impact,
+    delimiter: '<<F5-IMPACT>>',
+  });
+  assert.ok(impactEnv);
+  const parsedImpact = JSON.parse(String(impactEnv.envelope.content)) as Record<string, unknown>;
+  assert.equal(parsedImpact.cut, false);
+  const timeline = runForensicsRead(ctx.db, 'get_config_changes', { range: '30d' }, NOW) as Record<
+    string,
+    unknown
+  >;
+  assert.equal(typeof timeline.cut, 'boolean');
+  assert.equal(Object.hasOwn(timeline, 'truncated'), false);
+  const timelineEnv = buildToolResultEnvelope({
+    seq: 3,
+    tool: 'get_config_changes',
+    result: timeline,
+    delimiter: '<<F5-TIMELINE>>',
+  });
+  assert.ok(timelineEnv);
+  const parsedTimeline = JSON.parse(String(timelineEnv.envelope.content)) as Record<
+    string,
+    unknown
+  >;
+  assert.equal(typeof parsedTimeline.cut, 'boolean');
+  assert.equal(Object.hasOwn(parsedTimeline, 'truncated'), false);
+  for (const event of parsedTimeline.events as Array<Record<string, unknown>>) {
+    assert.equal(typeof event.origin, 'string');
+    assert.equal(Object.hasOwn(event, 'source'), false);
+  }
+}
+
+function assertLegacyKeysStripped(): void {
+  const legacy = buildToolResultEnvelope({
+    seq: 4,
+    tool: 'diff_config_version',
+    result: {
+      found: true,
+      truncated: true,
+      source: 'legacy-source',
+      counts: { cut: true, truncated: true },
+      lines: [{ type: 'add', change: 'add', text: 'x', sensitive: false }],
+      from: { origin: 'origin-value', source: 'legacy-source' },
+    },
+    delimiter: '<<F5-LEGACY>>',
+  });
+  assert.ok(legacy);
+  const legacyParsed = JSON.parse(String(legacy.envelope.content)) as Record<string, unknown>;
+  assert.equal(Object.hasOwn(legacyParsed, 'truncated'), false);
+  assert.equal(Object.hasOwn(legacyParsed, 'source'), false);
+  assert.equal(Object.hasOwn(legacyParsed.counts as object, 'truncated'), false);
+  assert.equal((legacyParsed.counts as Record<string, unknown>).cut, true);
+  const legacyLine = (legacyParsed.lines as Array<Record<string, unknown>>)[0];
+  assert.equal(Object.hasOwn(legacyLine, 'type'), false);
+  assert.equal(legacyLine.change, 'add');
+  const legacyFrom = legacyParsed.from as Record<string, unknown>;
+  assert.equal(Object.hasOwn(legacyFrom, 'source'), false);
+  assert.equal(legacyFrom.origin, 'origin-value');
+}
+
+test('F5 键名改判：change/cut/origin 经真实信封可读，旧键 type/truncated/source 仍被保留键剥离', async (t) => {
+  const ctx = await setupApp(t);
+  const id = await seedResourceDiffVersions(ctx);
+  const diff = ctx.service.runForensicsTool('diff_config_version', {
+    objectType: 'resource',
+    id,
+    fromVersionNo: 1,
+    toVersionNo: 3,
+  }) as Record<string, unknown>;
+  assertDiffEnvelopeKeys(diff);
+  assertImpactAndTimelineEnvelope(ctx, id);
+  assertLegacyKeysStripped();
+});
+
+test('R-23：影响分析在 200 聚合规模下同步完成（耗时断言，拒绝无界扫描）', (t) => {
+  const db = makeDb(t);
+  const rulesId = seedResource(db, {
+    name: `${PREFIX}R23规则`,
+    kind: 'rules',
+    content: 'DOMAIN,r23.example.test,PROXY\n',
+  });
+  for (let index = 0; index < 200; index += 1) {
+    seedAggregate(db, {
+      slug: `${PREFIX}r23-${index}`,
+      name: `${PREFIX}R23聚合${index}`,
+      kind: 'profile',
+      config: JSON.stringify({
+        subscriptions: [],
+        rules: [{ type: 'resource', id: rulesId, interval: 86400 }],
+        groups: [],
+        settings: {},
+        final: 'DIRECT',
+      }),
+    });
+  }
+  const started = performance.now();
+  const result = runForensicsRead(
+    db,
+    'analyze_config_impact',
+    { objectType: 'resource', id: rulesId },
+    NOW,
+  ) as Record<string, unknown>;
+  const elapsed = performance.now() - started;
+  assert.equal(result.found, true);
+  assert.equal(result.aggregates, 200);
+  assert.ok(elapsed < 1500, `影响分析耗时 ${elapsed.toFixed(1)}ms 应在有界上限内`);
 });

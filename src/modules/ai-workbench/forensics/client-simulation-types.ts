@@ -15,6 +15,14 @@ export interface SimulationQueryParam {
   value: string;
 }
 
+/** MCP 探针固定请求体（虚拟步骤与组合根 inject 端口共用唯一常量）。 */
+export const MCP_PROBE_BODY = JSON.stringify({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: {},
+});
+
 export interface SimulationRequestSpec {
   method: 'GET' | 'POST';
   path: string;

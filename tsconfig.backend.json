@@ -447,6 +447,7 @@
     "src/modules/ai-workbench/proposals/state.ts",
     "src/modules/ai-workbench/proposals/tool-meta.ts",
     "src/modules/ai-workbench/registry.ts",
+    "src/modules/ai-workbench/roles/role-budget-sync.ts",
     "src/modules/ai-workbench/roles/role-constants.ts",
     "src/modules/ai-workbench/roles/role-service-fields.ts",
     "src/modules/ai-workbench/roles/role-service.ts",

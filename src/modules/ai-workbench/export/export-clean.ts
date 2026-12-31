@@ -44,6 +44,26 @@ const STRUCTURE_MAP: Readonly<Record<string, string>> = Object.freeze({
   '~': '～',
 });
 
+/** 受控导出专用不可见码点扩展（不改共享全局 INVISIBLE_CODE_RANGES）：variation selectors、
+ * 盲文空白、组合字素连接符与常见填充符——避免插入这些字符绕过凭据 / URL 复扫。 */
+const EXPORT_EXTRA_INVISIBLE_RANGES: ReadonlyArray<readonly [number, number]> = Object.freeze([
+  [0x034f, 0x034f], // 组合字素连接符
+  [0x115f, 0x1160], // 谚文填充符
+  [0x180b, 0x180f], // 蒙文自由变体选择符
+  [0x2065, 0x2065], // 未分配（默认不可见）
+  [0x2800, 0x2800], // 盲文空白
+  [0x3164, 0x3164], // 谚文填充符
+  [0xfe00, 0xfe0f], // variation selectors
+  [0xffa0, 0xffa0], // 半角谚文填充符
+  [0xe0100, 0xe01ef], // variation selectors supplement
+] as const);
+
+/** 导出专用不可见判定：共享 Cc/Cf 集合 ∪ 导出扩展集合。 */
+export function isExportInvisibleCodePoint(code: number): boolean {
+  if (isInvisibleCodePoint(code)) return true;
+  return EXPORT_EXTRA_INVISIBLE_RANGES.some(([start, end]) => code >= start && code <= end);
+}
+
 /** 第一步：归一行尾并删除不可见字符（保留 LF / TAB；U+2028 / U+2029 归一为 LF）。 */
 export function normalizeAndStripInvisible(value: string): string {
   const normalized = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -58,7 +78,7 @@ export function normalizeAndStripInvisible(value: string): string {
       out += '\n';
       continue;
     }
-    if (isInvisibleCodePoint(code)) continue;
+    if (isExportInvisibleCodePoint(code)) continue;
     out += ch;
   }
   return out;

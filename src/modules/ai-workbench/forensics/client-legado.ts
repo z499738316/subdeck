@@ -191,7 +191,7 @@ export async function simulateLegadoClient(
   } else if (resolution.status === 'disabled' || resolution.status === 'expired') {
     await probeDisabled(report, resolution, ports, now, signal);
   } else {
-    report.target = { type: 'aggregate', id: resolution.target.id, name: resolution.target.name };
+    report.target = { kind: 'aggregate', id: resolution.target.id, name: resolution.target.name };
     const credential = selectAggregateCredential(ports.credential, resolution.target.id);
     if (credential.kind === 'no_keys') pushNote(report, CLIENT_NOTES.anonymousReadable);
     await runRequest(

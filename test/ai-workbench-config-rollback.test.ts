@@ -10,12 +10,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createB3bApp, closeB3b, json } from './helpers/b3b-app.ts';
-import { seedAggregate, seedResource } from './helpers/b3b-seed.ts';
+import { seedAggregate, seedAiResource, seedResource } from './helpers/b3b-seed.ts';
 import {
   capabilityManifestEntries,
   syncCapabilitiesFromManifest,
 } from '../src/composition/ai-workbench-startup.js';
 import { ToolDispatchError } from '../src/modules/ai-workbench/tools/types.js';
+import { createConfigRollbackDomains } from '../src/modules/ai-workbench/proposals/domain-config-rollback.js';
 import { validateArgs } from '../src/modules/ai-workbench/tools/validate.js';
 import { WRITE_TOOL_INPUT_SCHEMAS } from '../src/modules/ai-workbench/tools/write-schemas.js';
 import { selectAgentCapabilities } from '../src/modules/ai-workbench/runtime/conversations.js';
@@ -892,6 +893,144 @@ test('restore_aggregate_version：隐藏聚合 dryRun 拒绝；profile/substore 
   );
 });
 
+function aggregateDryRunState(ctx: AppCtx, aggId: number): string {
+  return JSON.stringify({
+    agg: ctx.db.prepare('SELECT revision, updated_at FROM aggregates WHERE id = ?').get(aggId),
+    versions: ctx.db
+      .prepare('SELECT COUNT(*) AS n FROM aggregate_versions WHERE aggregate_id = ?')
+      .get(aggId),
+  });
+}
+
+async function assertAggregateDryRun(ctx: AppCtx, kind: string, aggId: number): Promise<void> {
+  const before = aggregateDryRunState(ctx, aggId);
+  const proposal = await createProposal(ctx, 'restore_aggregate_version', {
+    aggregateId: aggId,
+    versionNo: 1,
+  });
+  assert.equal(proposal.kind, 'config', `${kind}: 提案类型`);
+  assert.equal(proposal.elevated, true, `${kind}: elevated`);
+  const row = proposalRow(ctx.db, proposal.id);
+  const diff = JSON.parse(String(row.diff_json)) as Record<string, unknown>;
+  const rollback = diff.rollback as Record<string, unknown>;
+  assert.equal(rollback.objectKind, kind, `${kind}: objectKind`);
+  assert.equal(rollback.toVersionNo, 1, `${kind}: 目标版本`);
+  const counts = diff.counts as Record<string, unknown>;
+  assert.ok(Number(counts.changedFields) >= 1, `${kind}: 字段类别差异`);
+  assert.ok((diff.fields as unknown[]).length >= 1, `${kind}: fields`);
+  assert.equal(aggregateDryRunState(ctx, aggId), before, `${kind}: dryRun 零副作用`);
+  assert.equal(auditRows(ctx.db, 'aggregate.version_restore').length, 0, `${kind}: 零审计`);
+}
+
+function seedSubstoreVersions(ctx: AppCtx): number {
+  const substoreId = seedAggregate(ctx.db, {
+    slug: `${PREFIX}substore-agg`,
+    name: `${PREFIX}substore聚合`,
+    kind: 'substore',
+    config: JSON.stringify({ subscriptions: ['sub-b'] }),
+  });
+  const insertVersion = (versionNo: number, subscriptions: string[], hash: string) => {
+    const text = JSON.stringify({
+      config: { subscriptions },
+      ruleIds: [],
+      options: { mixedPort: 7890, allowLan: false, ipv6: true, dns: 'fake-ip' },
+      rulePolicies: {},
+    });
+    ctx.db
+      .prepare(
+        `INSERT INTO aggregate_versions
+          (aggregate_id, version_no, created_at, actor, source, content_bytes, content_hash,
+           summary, config_json, restored_from_version_no)
+         VALUES (?, ?, ?, 'admin', 'manual', ?, ?, '{}', ?, NULL)`,
+      )
+      .run(
+        substoreId,
+        versionNo,
+        '2026-12-29T00:00:00.000Z',
+        Buffer.byteLength(text, 'utf8'),
+        hash,
+        text,
+      );
+  };
+  insertVersion(1, ['sub-a'], 'hash-substore-v1');
+  insertVersion(2, ['sub-b'], 'hash-substore-v2');
+  return substoreId;
+}
+
+function aggregateDryRunCases(
+  rawA: number,
+  rawB: number,
+  aiRes: number,
+): Array<{
+  kind: string;
+  configs: Array<Record<string, unknown>>;
+}> {
+  const aiTargets = [
+    {
+      resourceId: aiRes,
+      model: 'fixture-model',
+      type: 'chat',
+      mapping: 'fixture-model',
+      priority: 10,
+      weight: 10,
+    },
+  ];
+  return [
+    {
+      kind: 'tvbox',
+      configs: [
+        {
+          sources: [{ name: 'Remote', url: 'https://tvbox-a.example.test/index.json' }],
+          options: { cacheTtl: 600 },
+        },
+        {
+          sources: [{ name: 'Remote', url: 'https://tvbox-a.example.test/index.json' }],
+          options: { cacheTtl: 1200 },
+        },
+      ],
+    },
+    {
+      kind: 'ai',
+      configs: [
+        { mode: 'primary_backup', targets: aiTargets },
+        { mode: 'regular', targets: aiTargets },
+      ],
+    },
+    {
+      kind: 'book_source',
+      configs: [
+        { mode: 'all', healthFilter: 'all' },
+        { mode: 'all', healthFilter: 'reachable' },
+      ],
+    },
+    {
+      kind: 'file',
+      configs: [
+        { format: 'raw', resourceIds: [rawA] },
+        { format: 'raw', resourceIds: [rawA, rawB] },
+      ],
+    },
+  ];
+}
+
+test('AC-12：其余聚合类型 dryRun 参数化（substore/tvbox/ai/book_source/file）', async (t) => {
+  const ctx = await setupApp(t);
+  enableRollbackTool(ctx.db, 'restore_aggregate_version');
+  const rawA = seedResource(ctx.db, { name: `${PREFIX}raw-a`, kind: 'raw', content: 'raw-a\n' });
+  const rawB = seedResource(ctx.db, { name: `${PREFIX}raw-b`, kind: 'raw', content: 'raw-b\n' });
+  const aiRes = seedAiResource(ctx.db, { name: `${PREFIX}ai-model` });
+  for (const item of aggregateDryRunCases(rawA, rawB, aiRes)) {
+    const aggId = await createAggregateWithVersions(ctx, {
+      name: `${PREFIX}${item.kind}聚合`,
+      slug: `${PREFIX}${item.kind.replace(/_/g, '-')}-agg`,
+      kind: item.kind,
+      configs: item.configs,
+    });
+    await assertAggregateDryRun(ctx, item.kind, aggId);
+  }
+  await assertAggregateDryRun(ctx, 'substore', seedSubstoreVersions(ctx));
+});
+
 test('R-04：versionNo 与版本行主键错位时仍恢复正确版本（同对象 + version_no 精确解析）', async (t) => {
   const ctx = await setupApp(t);
   enableRollbackTool(ctx.db, 'restore_resource_version');
@@ -1092,4 +1231,60 @@ test('F5 P2-1：聚合总数超过扫描上限（>500）→ 回滚摘要不显�
     (diff.notes as string[]).includes('聚合数量超过扫描上限，未执行全量引用扫描'),
     'notes 保留超限说明',
   );
+});
+
+test('F8 m-7：配置回滚 dryRun 使用注入组合根时钟（now 回调被调用）', async (t) => {
+  const ctx = await setupApp(t);
+  const id = await createResourceWithVersions(ctx, `${PREFIX}时钟资源`, [
+    'DOMAIN,clock1.example.test,PROXY\n',
+    'DOMAIN,clock2.example.test,PROXY\n',
+  ]);
+  const resources = (
+    ctx.app as unknown as {
+      services: {
+        b3b: {
+          resources: {
+            listVersions(
+              id: number,
+              query: unknown,
+            ): {
+              currentVersionId?: unknown;
+              currentVersionNo?: unknown;
+              items?: Array<Record<string, unknown>>;
+            };
+            diffVersions(id: number, from: number, to: number): unknown;
+          };
+        };
+      };
+    }
+  ).services.b3b.resources;
+  const port = {
+    listResourceVersions: (rid: number) => {
+      const res = resources.listVersions(rid, { page: 1, pageSize: 1 });
+      return {
+        currentVersionId: typeof res.currentVersionId === 'number' ? res.currentVersionId : null,
+        currentVersionNo: typeof res.currentVersionNo === 'number' ? res.currentVersionNo : null,
+        items: (res.items ?? []).map((item) => ({
+          id: Number(item.id) || 0,
+          versionNo: Number(item.versionNo) || 0,
+          ...(typeof item.contentHash === 'string' ? { contentHash: item.contentHash } : {}),
+          contentBytes: Number(item.contentBytes) || 0,
+        })),
+      };
+    },
+    diffResourceVersions: (rid: number, from: number, to: number) =>
+      resources.diffVersions(rid, from, to),
+    restoreResourceVersion: () => {
+      throw new Error('not used in dryRun');
+    },
+  };
+  const FIXED = Date.UTC(2020, 0, 15, 12, 0, 0);
+  let calls = 0;
+  const domains = createConfigRollbackDomains({ configHistory: port } as never, ctx.db, () => {
+    calls += 1;
+    return FIXED;
+  });
+  const result = domains.restore_resource_version.dryRun({ resourceId: id, versionNo: 1 });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(calls >= 1, '注入 now 被调用');
 });

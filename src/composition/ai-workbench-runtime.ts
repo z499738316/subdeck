@@ -11,6 +11,7 @@ import { loadKnowledgeDocs } from '../modules/ai-workbench/knowledge/builder.js'
 import { listMonitorRows } from '../modules/b4/monitors/store.js';
 import { listGroups } from '../modules/b4/maintenance/store.js';
 import { syncForensicsBuiltinRoles } from '../modules/ai-workbench/forensics/role-sync.js';
+import { syncBuiltinRoleBudgets } from '../modules/ai-workbench/roles/role-budget-sync.js';
 import type { ClientSimulationPorts } from '../modules/ai-workbench/forensics/client-simulation-types.js';
 import type { ChaosDrillPorts } from '../modules/ai-workbench/forensics/chaos-types.js';
 import type { NotificationChannelsPort } from '../modules/ai-workbench/forensics/notification-channels.js';
@@ -300,6 +301,30 @@ function buildExternalService(
   });
 }
 
+/** 启动期内置角色同步（工具策略 + 默认预算，各自 try/catch 隔离；失败只 warn 固定字段）。 */
+export function syncBuiltinRolesAtStartup(
+  db: PlatformDatabase,
+  now: () => number,
+  warn: (message: string, fields?: Record<string, unknown>) => void,
+): void {
+  // Phase 3 批 2：内置「值班诊断员」「事故复盘员」幂等追加 7 个只读取证工具与约束（零迁移等价方案）。
+  try {
+    syncForensicsBuiltinRoles(db, now);
+  } catch (error) {
+    warn('内置角色取证工具策略同步失败（已隔离）', {
+      name: error instanceof Error ? error.name : 'Error',
+    });
+  }
+  // 2026-12-31 方案 B：六内置角色旧默认预算幂等同步（仅精确等于旧默认；不覆盖自定义）。
+  try {
+    syncBuiltinRoleBudgets(db, now);
+  } catch (error) {
+    warn('内置角色默认预算同步失败（已隔离）', {
+      name: error instanceof Error ? error.name : 'Error',
+    });
+  }
+}
+
 export function buildAiWorkbenchRuntime(
   db: PlatformDatabase,
   b3a: AiWorkbenchB3aDeps,
@@ -310,18 +335,13 @@ export function buildAiWorkbenchRuntime(
   chaosDrill?: ChaosDrillPorts,
   notificationChannels?: NotificationChannelsPort,
   externalMcpPort?: ExternalMcpPort,
+  now?: () => number,
 ): AiWorkbenchPort {
   const workbenchLog = moduleLogger('ai-workbench');
+  const clock = now ?? Date.now;
   const warn = (message: string, fields?: Record<string, unknown>) =>
     workbenchLog.warn(message, fields ?? {});
-  // Phase 3 批 2：内置「值班诊断员」「事故复盘员」幂等追加 7 个只读取证工具与约束（零迁移等价方案）。
-  try {
-    syncForensicsBuiltinRoles(db);
-  } catch (error) {
-    warn('内置角色取证工具策略同步失败（已隔离）', {
-      name: error instanceof Error ? error.name : 'Error',
-    });
-  }
+  syncBuiltinRolesAtStartup(db, clock, warn);
   const proposalDomains = buildProposalDomainDeps(db, b3b, b4);
   const configHistory = buildConfigHistoryPort(b3b);
   const externalMcp = buildExternalService(db, b3a, externalMcpPort, warn);
@@ -351,6 +371,7 @@ export function buildAiWorkbenchRuntime(
     knowledgeRepoRoot: process.cwd(),
     knowledgeDocs: loadKnowledgeDocs(process.cwd()),
     warn,
+    now: clock,
     sessionCheck: buildSessionCheck(db, b3a, workbenchLog),
   });
   return service;

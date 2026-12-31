@@ -68,7 +68,7 @@ function emptyImpact(
     aiMappings: 0,
     subscriptions: 0,
     impactAggregates: [],
-    truncated: false,
+    cut: false,
     notes: [MCP_NO_REFERENCE_NOTE],
   };
 }
@@ -139,7 +139,7 @@ function resourceImpact(
       error: '',
       message: '',
       boundTokens: countTokens(db, 'resource', input.objectId),
-      truncated: true,
+      cut: true,
       notes: notesOf(true, resource.kind === 'ai_model'),
     };
   }
@@ -171,7 +171,7 @@ function resourceImpact(
     aiMappings,
     subscriptions: 0,
     impactAggregates: references.items,
-    truncated: references.truncated,
+    cut: references.truncated,
     notes: notesOf(false, resource.kind === 'ai_model'),
   };
 }
@@ -200,7 +200,7 @@ function aggregateImpact(db: PlatformDatabase, input: ConfigImpactInput): Record
       boundTokens: countTokens(db, 'aggregate', input.objectId),
       subscriptions: configuredSubscriptionCount(config),
       cacheEntries: countCacheRows(db, [input.objectId]),
-      truncated: true,
+      cut: true,
       notes: notesOf(true, false),
     };
   }
@@ -228,7 +228,7 @@ function aggregateImpact(db: PlatformDatabase, input: ConfigImpactInput): Record
     aiMappings: 0,
     subscriptions: configuredSubscriptionCount(config),
     impactAggregates: references.items,
-    truncated: references.truncated,
+    cut: references.truncated,
     notes: notesOf(false, false),
   };
 }

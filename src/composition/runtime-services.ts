@@ -566,6 +566,7 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     chaosDrill,
     () => b3b.notifications.listChannelSummaries(),
     externalMcpPort,
+    runtime.b3cClock ?? Date.now,
   );
   clientSimulation.credential = buildAggregateCredentialPort(b3b.aggregates.accessKeys);
   clientSimulation.mcp = buildMcpSimulationPort(b5b.simulation);

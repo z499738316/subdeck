@@ -307,6 +307,10 @@ async function assertEnvelopeCase(
   const parsed = JSON.parse(String(built.envelope.content)) as Record<string, unknown>;
   assert.equal(parsed.ok, report.ok);
   assert.equal(parsed.summary, report.summary);
+  const parsedTarget = parsed.target as Record<string, unknown>;
+  assert.equal(parsedTarget.kind, (report.target as Record<string, unknown>).kind);
+  assert.ok(parsedTarget.kind === 'aggregate' || parsedTarget.kind === 'channel');
+  assert.equal(Object.hasOwn(parsedTarget, 'type'), false, '旧 target.type 不再出现');
   assert.equal(textHas(parsed, '⟦••••⟧'), false, '无整值替换占位符');
   assert.equal(textHas(parsed, 'sk-'), false, '无凭据样式');
   assert.deepEqual(scanSensitive(parsed), []);
@@ -357,6 +361,18 @@ test('C3-1：三工具 × 三例经真实 buildToolResultEnvelope 非空可读�
     await assertEnvelopeCase(world, tool, args, expected);
   }
   await assertEnvelopeClosed(world);
+  // 旧键复现：目标对象只带 type 时仍被信封保留键剥除。
+  const legacy = buildToolResultEnvelope({
+    seq: 9,
+    tool: 'drill_subscription_fallback',
+    result: { target: { type: 'aggregate', kind: 'aggregate', id: 1, name: '' } },
+  });
+  assert.ok(legacy);
+  const legacyParsed = JSON.parse(String(legacy.envelope.content)) as {
+    target: Record<string, unknown>;
+  };
+  assert.equal(Object.hasOwn(legacyParsed.target, 'type'), false);
+  assert.equal(legacyParsed.target.kind, 'aggregate');
 });
 
 /* ------------------- 受控模型 stub 与运行等待公共辅助 ------------------- */

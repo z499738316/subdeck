@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.39.0`（跟随 `package.json`）
+- 契约版本：`4.39.1`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -4754,11 +4754,11 @@ supersedes: []
 - `AiWorkbenchForensicAiFailuresQuery`（object{aggregateId, model, range}）：`aggregateId`: integer；`model`: string；`range`: enum("1h" | "24h" | "7d" | "30d")
 - `AiWorkbenchForensicAiFailuresResponse`（object{data}）：`data*`: object{circuits, failures, range, retentionNote, total, truncated, window}
 - `AiWorkbenchForensicConfigChangesQuery`（object{objectId, objectType, range, subscriptionId}）：`objectId`: integer；`objectType`: enum("resource" | "aggregate" | "subscription" | "monitor" | "host" | "mcp_server" | "trigger" | "output" | "notification_channel" | "mcp_aggregation" | "status_event" | "maintenance_window" | "settings" | "plugin" | "ai_capability")；`range`: enum("1h" | "24h" | "7d" | "30d")；`subscriptionId`: string
-- `AiWorkbenchForensicConfigChangesResponse`（object{data}）：`data*`: object{empty, events, range, retentionNote, total, truncated, window}
+- `AiWorkbenchForensicConfigChangesResponse`（object{data}）：`data*`: object{cut, empty, events, range, retentionNote, total, window}
 - `AiWorkbenchForensicConfigDiffQuery`（object{fromVersionNo, id, objectType, toVersionNo}）：`fromVersionNo*`: integer；`id*`: integer；`objectType*`: enum("resource" | "aggregate")；`toVersionNo*`: integer
 - `AiWorkbenchForensicConfigDiffResponse`（object{data}）：`data*`: object{counts, error, fields, found, from, identical, lines, message, …}
 - `AiWorkbenchForensicConfigImpactQuery`（object{id, objectType}）：`id*`: integer；`objectType*`: enum("resource" | "aggregate")
-- `AiWorkbenchForensicConfigImpactResponse`（object{data}）：`data*`: object{aggregates, aiMappings, boundTokens, cacheEntries, error, found, hiddenLinks, impactAggregates, …}
+- `AiWorkbenchForensicConfigImpactResponse`（object{data}）：`data*`: object{aggregates, aiMappings, boundTokens, cacheEntries, cut, error, found, hiddenLinks, …}
 - `AiWorkbenchForensicDiagnoseQuery`（object{hint, objectId, objectType, range, subscriptionId}）：`hint`: enum("subscription_source_fallback" | "member_disabled" | "rule_error" | "ai_upstream_failure" | "mcp_check_failed")；`objectId`: integer；`objectType`: enum("resource" | "aggregate" | "subscription" | "monitor" | "host" | "mcp_server")；`range*`: enum("1h" | "24h" | "7d" | "30d")；`subscriptionId`: string
 - `AiWorkbenchForensicDiagnoseResponse`（object{data}）：`data*`: object{coverage, findings, fixSteps, range, rootCause, timeline, truncated, window}
 - `AiWorkbenchForensicMcpChecksQuery`（object{aggregationId, serverId}）：`aggregationId`: integer；`serverId`: integer

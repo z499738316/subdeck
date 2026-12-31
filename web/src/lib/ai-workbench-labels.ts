@@ -43,29 +43,29 @@ export interface BudgetFieldSpec {
 
 /** 角色表单预算六字段（顺序固定：轮次 → 工具调用 → 时长 → Token → 日 Token → 月 Token）。 */
 export const BUDGET_FIELDS: readonly BudgetFieldSpec[] = [
-  { key: 'rounds', label: '轮次', hint: '1–30', min: 1, max: 30, summaryLabel: '轮次' },
+  { key: 'rounds', label: '轮次', hint: '1–50', min: 1, max: 50, summaryLabel: '轮次' },
   {
     key: 'toolCalls',
     label: '工具调用',
-    hint: '1–100',
+    hint: '1–200',
     min: 1,
-    max: 100,
+    max: 200,
     summaryLabel: '工具调用',
   },
   {
     key: 'durationSeconds',
     label: '时长·秒',
-    hint: '1–600',
+    hint: '1–1800',
     min: 1,
-    max: 600,
+    max: 1800,
     summaryLabel: '时长',
   },
   {
     key: 'maxTokens',
     label: 'Token',
-    hint: '1–400000',
+    hint: '1–1000000',
     min: 1,
-    max: 400_000,
+    max: 1_000_000,
     summaryLabel: 'Token',
   },
   {

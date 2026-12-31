@@ -36,7 +36,7 @@ const SNAPSHOT_AGE_MS = 60_000;
 function createSubscriptionReport(id: number, startedAt: number): ChaosSubscriptionReport {
   return buildChaosReport(
     'drill_subscription_fallback',
-    { type: 'aggregate', id, name: '' },
+    { kind: 'aggregate', id, name: '' },
     startedAt,
     {
       snapshotPresent: false,

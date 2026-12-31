@@ -261,7 +261,7 @@ export async function simulateTvboxClient(
       signal,
     );
   } else {
-    report.target = { type: 'aggregate', id: resolution.target.id, name: resolution.target.name };
+    report.target = { kind: 'aggregate', id: resolution.target.id, name: resolution.target.name };
     const credential = selectAggregateCredential(ports.credential, resolution.target.id);
     if (credential.kind === 'no_keys') pushNote(report, CLIENT_NOTES.anonymousReadable);
     const secret = credential.kind === 'secret' ? credential.value : '';

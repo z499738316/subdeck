@@ -134,7 +134,7 @@ export function rollbackImpactParts(raw: Record<string, unknown>): {
       boundTokens: numberOrZero(Number(raw.boundTokens)),
       aiMappings: numberOrZero(Number(raw.aiMappings)),
       subscriptions: numberOrZero(Number(raw.subscriptions)),
-      truncated: raw.truncated === true || list.length > ROLLBACK_IMPACT_LIMIT,
+      truncated: raw.cut === true || list.length > ROLLBACK_IMPACT_LIMIT,
     },
     impactAggregates: impactList(list),
     notes: impactNotes(raw.notes),

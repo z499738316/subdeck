@@ -185,7 +185,7 @@ export async function simulateMihomoClient(
       signal,
     );
   } else {
-    report.target = { type: 'aggregate', id: resolution.target.id, name: resolution.target.name };
+    report.target = { kind: 'aggregate', id: resolution.target.id, name: resolution.target.name };
     const credential = selectAggregateCredential(ports.credential, resolution.target.id);
     if (credential.kind === 'secret') {
       await runAuthorized(report, resolution.target.slug, credential.value, ports, now, signal);

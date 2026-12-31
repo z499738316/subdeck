@@ -4,6 +4,7 @@
  * 与对象类型 → 站内路由的固定映射（T17-03：实参不得来自后端字符串）。
  */
 import type { AiWorkbenchProposalResponse } from '@/lib/contracts/generated';
+import { BUDGET_DIMENSION_LABELS } from '@/lib/ai-workbench-labels';
 
 export type ProposalView = AiWorkbenchProposalResponse['data'];
 export type ProposalKind = ProposalView['kind'];
@@ -266,13 +267,50 @@ export function formatDuration(seconds: number): string {
   return `用时 ${Math.round(seconds)} 秒`;
 }
 
-/** 预算维度中文名（超限块逐项列出）。 */
-export const BUDGET_DIMENSION_LABELS: Readonly<Record<string, string>> = {
-  rounds: '轮次',
-  toolCalls: '工具调用',
-  durationSeconds: '时长',
-  maxTokens: 'Token',
-};
+/** 预算维度中文名（与设置页角色表单共用 `@/lib/ai-workbench-labels` 单一来源）。 */
+export { BUDGET_DIMENSION_LABELS };
+
+export interface BudgetExceededDimensionSpec {
+  key: 'rounds' | 'toolCalls' | 'durationSeconds' | 'maxTokens';
+  sourceKey: 'rounds' | 'toolCalls' | 'durationMs' | 'tokens';
+  label: string;
+  seconds: boolean;
+}
+
+/** 预算超限块四维规格（固定顺序；取数键与 `budgetUsage` 对齐，时长按秒显示）。 */
+export const BUDGET_EXCEEDED_DIMENSIONS: readonly BudgetExceededDimensionSpec[] = Object.freeze([
+  { key: 'rounds', sourceKey: 'rounds', label: BUDGET_DIMENSION_LABELS.rounds, seconds: false },
+  {
+    key: 'toolCalls',
+    sourceKey: 'toolCalls',
+    label: BUDGET_DIMENSION_LABELS.toolCalls,
+    seconds: false,
+  },
+  {
+    key: 'durationSeconds',
+    sourceKey: 'durationMs',
+    label: BUDGET_DIMENSION_LABELS.durationSeconds,
+    seconds: true,
+  },
+  {
+    key: 'maxTokens',
+    sourceKey: 'tokens',
+    label: BUDGET_DIMENSION_LABELS.maxTokens,
+    seconds: false,
+  },
+]);
+
+/** 超限行文案（02-ui §2.1.2 冻结；Token 两侧半角空格，时长以秒向上取整）。 */
+export function budgetExceededLine(
+  spec: BudgetExceededDimensionSpec,
+  used: number,
+  limit: number,
+): string {
+  const name = spec.key === 'maxTokens' ? ' Token ' : spec.label;
+  const current = spec.seconds ? String(Math.ceil(used / 1000)) : String(used);
+  const limitText = spec.seconds ? `${Math.ceil(limit / 1000)} 秒` : String(limit);
+  return `到达${name}上限（${current} / ${limitText}）`;
+}
 
 /** 事件类型 → 播报文案（§5.3；工具调用不逐条播报）。 */
 export function eventAnnouncement(

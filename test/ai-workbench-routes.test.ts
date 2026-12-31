@@ -13,6 +13,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 import { createPatContext } from './helpers/pat-app.ts';
+import {
+  insertAccessKey,
+  insertAiAggregate,
+  insertAiModelResource,
+} from './helpers/budget-fixtures.ts';
+import { BUDGET_WRITE_TOOL_OPERATIONS } from '../src/modules/ai-workbench/tools/budget-write-schemas.js';
 import type { AiWorkbenchPort } from '../src/modules/ai-workbench/service.js';
 
 const BASE = '/api/v1/ai-workbench';
@@ -481,5 +487,132 @@ test('提案 HTTP：真实嵌套 payload/diff 列表与详情 200（P1-2 修复�
     const data = jsonOf(detail).data as Record<string, unknown>;
     assert.deepEqual(data.payload, listed.payload);
     assert.deepEqual(data.diff, listed.diff);
+  }
+});
+
+function seedThreeDomainProposalTargets(db: {
+  prepare(sql: string): { run(...params: unknown[]): unknown };
+}): { aggregateId: number; keyId: number; customRole: number } {
+  const resourceId = insertAiModelResource(db as never, {
+    name: 'aiwb-routes-budget-res',
+    models: [{ model: 'm1', mappings: ['m1'], type: 'chat', enabled: true }],
+  });
+  const aggregateId = insertAiAggregate(db as never, {
+    name: 'aiwb-routes-budget-agg',
+    config: {
+      mode: 'primary_backup',
+      targets: [{ resourceId, model: 'm1', type: 'chat', mapping: 'm1', priority: 10, weight: 10 }],
+    },
+  });
+  const keyId = insertAccessKey(db as never, aggregateId, { name: 'routes-key' });
+  const customRole = Number(
+    (
+      db
+        .prepare(
+          `INSERT INTO ai_workbench_agents
+          (name, builtin, system_prompt, budget_policy, enabled, revision, created_at, updated_at)
+         VALUES ('aiwb-routes-budget-role', 0, '提示词', '{"rounds":8}', 1, 1, 1000, 1000)`,
+        )
+        .run() as { lastInsertRowid: number | bigint }
+    ).lastInsertRowid,
+  );
+  return { aggregateId, keyId, customRole };
+}
+
+function budgetProposalCapability(toolName: keyof typeof BUDGET_WRITE_TOOL_OPERATIONS) {
+  const op = BUDGET_WRITE_TOOL_OPERATIONS[toolName];
+  return {
+    risk: 'write' as const,
+    elevated: 1,
+    schema_hash: 'routes-hash',
+    method: op.method,
+    path: op.path,
+    operation_id: op.operationId,
+  };
+}
+
+function threeDomainProposalCases(
+  aggregateId: number,
+  keyId: number,
+  customRole: number,
+): Array<{
+  toolName: keyof typeof BUDGET_WRITE_TOOL_OPERATIONS;
+  args: Record<string, unknown>;
+  expectPayload: Record<string, unknown>;
+}> {
+  return [
+    {
+      toolName: 'update_aggregate_key_limits',
+      args: {
+        aggregateId,
+        accessId: keyId,
+        body: { quota: { enabled: true, rpm: 60, tpm: 1000, concurrency: 5 } },
+      },
+      expectPayload: { aggregateId, accessId: keyId },
+    },
+    {
+      toolName: 'toggle_aggregate_key',
+      args: { aggregateId, accessId: keyId, enabled: false },
+      expectPayload: { aggregateId, accessId: keyId, enabled: false },
+    },
+    {
+      toolName: 'update_role_budget',
+      args: { agentId: customRole, body: { dailyTokens: 5000 } },
+      expectPayload: { agentId: customRole },
+    },
+  ];
+}
+
+async function assertProposalDetailHttp(
+  service: unknown,
+  admin: (
+    method: string,
+    url: string,
+    body?: unknown,
+  ) => Promise<{
+    statusCode: number;
+    payload: string;
+    headers: Record<string, string>;
+  }>,
+  item: {
+    toolName: keyof typeof BUDGET_WRITE_TOOL_OPERATIONS;
+    args: Record<string, unknown>;
+    expectPayload: Record<string, unknown>;
+  },
+): Promise<void> {
+  const created = (await (
+    service as unknown as {
+      createWriteProposal(
+        input: Record<string, unknown>,
+      ): Promise<{ proposal: Record<string, unknown> }>;
+    }
+  ).createWriteProposal({
+    toolName: item.toolName,
+    capability: budgetProposalCapability(item.toolName),
+    args: item.args,
+    runContext: { runId: 0, actor: 'admin' },
+  })) as { proposal: Record<string, unknown> };
+  const id = Number(created.proposal.id);
+  assert.ok(Number.isInteger(id) && id > 0, item.toolName);
+  const detail = await admin('GET', `${BASE}/proposals/${id}`);
+  assert.equal(detail.statusCode, 200, `${item.toolName} ${detail.payload}`);
+  assert.match(String(detail.headers['cache-control']), /no-store/);
+  const data = jsonOf(detail).data as Record<string, unknown>;
+  assert.equal(data.id, id);
+  assert.equal(data.toolName, item.toolName);
+  const payload = data.payload as Record<string, unknown>;
+  for (const [key, value] of Object.entries(item.expectPayload)) {
+    assert.deepEqual(payload[key], value, `${item.toolName} payload.${key}`);
+  }
+  assert.ok(data.diff && typeof data.diff === 'object', `${item.toolName} 详情含 diff`);
+}
+
+test('提案 HTTP：密钥限额/启停/角色三域提案详情真实 GET 200（9.6-5b 回归）', async (t) => {
+  const { db, admin, app } = await makeAdminApp(t);
+  const service = app.services?.aiWorkbench;
+  assert.ok(service, '组合根应暴露 aiWorkbench 服务');
+  const ids = seedThreeDomainProposalTargets(db);
+  for (const item of threeDomainProposalCases(ids.aggregateId, ids.keyId, ids.customRole)) {
+    await assertProposalDetailHttp(service, admin, item);
   }
 });

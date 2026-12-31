@@ -35,7 +35,7 @@ interface DiffCounts {
   changedFields: number;
   fromBytes: number;
   toBytes: number;
-  truncated: boolean;
+  cut: boolean;
   redacted: boolean;
 }
 
@@ -43,7 +43,7 @@ interface VersionMeta {
   versionNo: number;
   createdAt: string;
   actor: string;
-  source: string;
+  origin: string;
   contentBytes: number;
 }
 
@@ -54,7 +54,7 @@ function emptyCounts(): DiffCounts {
     changedFields: 0,
     fromBytes: 0,
     toBytes: 0,
-    truncated: false,
+    cut: false,
     redacted: false,
   };
 }
@@ -95,7 +95,7 @@ function metaOf(row: {
     versionNo: row.versionNo,
     createdAt: row.createdAt,
     actor: row.actor,
-    source: row.source,
+    origin: row.source,
     contentBytes: row.contentBytes,
   };
 }
@@ -127,7 +127,7 @@ function resourceCounts(
     changedFields: identical ? 0 : fields.length,
     fromBytes: fromRow.contentBytes,
     toBytes: toRow.contentBytes,
-    truncated: identical ? false : diff.truncated === true || projectedLines.truncated,
+    cut: identical ? false : diff.truncated === true || projectedLines.truncated,
     redacted:
       !identical &&
       (redactionRaw.applied === true ||
@@ -170,7 +170,13 @@ function resourceDiffBody(
     to: metaOf(toRow),
     identical,
     counts: resourceCounts(diff, fromRow, toRow, projectedLines, fields, identical),
-    lines: identical ? [] : projectedLines.lines,
+    lines: identical
+      ? []
+      : projectedLines.lines.map((line) => ({
+          change: line.type,
+          text: line.text,
+          sensitive: line.sensitive,
+        })),
     fields: identical ? [] : fields,
     note: '',
   };
@@ -262,7 +268,7 @@ function diffAggregate(
       changedFields: fields.length,
       fromBytes: fromRow.contentBytes,
       toBytes: toRow.contentBytes,
-      truncated: false,
+      cut: false,
       redacted: !identical,
     },
     lines: [],

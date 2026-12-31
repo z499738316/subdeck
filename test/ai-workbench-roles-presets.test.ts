@@ -370,6 +370,31 @@ test('AC-03：自然语言指定正例（含引号 / 否定提及剔除 / 自定
     assert.equal(result.agent.name, expected, text);
     assert.equal(result.reason, 'specified', text);
   }
+  // 疑问结构不得误判为否定（仍按指定角色）。
+  for (const [text, expected] of [
+    ['能不能用安全审计员视角检查一下', '安全审计员'],
+    ['能不能使用安全审计员视角检查一下', '安全审计员'],
+    ['是不是用预算管家身份算一下', '预算管家'],
+    ['是不是使用预算管家身份算一下', '预算管家'],
+    ['要不要用配置师视角看看', '配置师'],
+    ['能否用安全审计员视角检查一下', '安全审计员'],
+    ['是否用预算管家身份回答', '预算管家'],
+    ['可不可以以预算管家身份回答', '预算管家'],
+  ] as Array<[string, string]>) {
+    const result = resolveAgent(db, undefined, text);
+    assert.ok(!('error' in result), text);
+    assert.equal(result.reason, 'specified', text);
+    assert.equal(result.agent.name, expected, text);
+  }
+  // 组合边界：否定其一、仍指定另一角色。
+  const mixed = resolveAgent(db, undefined, '不能用安全审计员视角，用预算管家身份');
+  assert.ok(!('error' in mixed));
+  assert.equal(mixed.reason, 'specified');
+  assert.equal(mixed.agent.name, '预算管家');
+  const mixedTwo = resolveAgent(db, undefined, '别再用安全审计员视角，用配置师视角');
+  assert.ok(!('error' in mixedTwo));
+  assert.equal(mixedTwo.reason, 'specified');
+  assert.equal(mixedTwo.agent.name, '配置师');
   // 请求体 agent 最高优先。
   const requested = resolveAgent(db, '配置师', '用安全审计员视角检查一下');
   assert.ok(!('error' in requested));
@@ -396,7 +421,30 @@ test('AC-04：反例不指定、否定守卫、双角色冲突、点名停用角
     ['不要用安全审计员视角，直接回答', '安全审计员'],
     ['不用预算管家身份，我自己看', '预算管家'],
     ['不想让事故复盘员来复盘', '事故复盘员'],
+    ['不能用安全审计员视角，直接回答', '安全审计员'],
+    ['不能用安全审计员视角', '安全审计员'],
+    ['无需用预算管家身份，直接看看', '预算管家'],
+    ['无须用配置师', '配置师'],
+    ['无须用配置师视角，直接回答', '配置师'],
+    ['不必用预算管家', '预算管家'],
+    ['不必用预算管家视角', '预算管家'],
+    ['别再用安全审计员', '安全审计员'],
+    ['别再用安全审计员视角', '安全审计员'],
+    ['不是用预算管家视角，直接回答', '预算管家'],
+    ['不能使用安全审计员视角，直接回答', '安全审计员'],
+    ['不能使用安全审计员视角', '安全审计员'],
+    ['别再用预算管家身份', '预算管家'],
   ];
+  for (const text of ['不能使用安全审计员视角', '别再用预算管家身份']) {
+    assert.deepEqual(
+      parseSpecifiedAgent(text, [
+        { name: '安全审计员', enabled: true },
+        { name: '预算管家', enabled: true },
+      ]),
+      { kind: 'none' },
+      text,
+    );
+  }
   for (const [text, expectedRole] of negatives) {
     const result = resolveAgent(db, undefined, text);
     assert.ok(!('error' in result), text);

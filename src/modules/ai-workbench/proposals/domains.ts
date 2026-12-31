@@ -83,7 +83,7 @@ export function createProposalDomains(deps: ProposalDomainDeps): Record<string, 
   return {
     ...domains,
     ...batch6Domains(deps),
-    ...createConfigRollbackDomains(deps, deps.db, () => Date.now()),
+    ...createConfigRollbackDomains(deps, deps.db, now),
   };
 }
 

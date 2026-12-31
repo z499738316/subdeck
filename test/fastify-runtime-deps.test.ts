@@ -478,7 +478,8 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   // 批次 5：ai-assistant 目录删除；ai-workbench（批次 1–4 65 个 + 迁入 2 个）入表。
   // Phase 3 批 2 翻转（原意图 104；新断言：+ 批 2 outputs 18 + forensics 15 = 137）。
   // 批次 5：+ roles 6 + feedback 3 + export 2 + runtime 2 = 13；批次 6：+22（plans 7 + tvbox 5 + 其他 10）。
-  ['ai-workbench', 258],
+  // 4.39.0 遗留批次返工：+ roles/role-budget-sync.ts（258 → 259）。
+  ['ai-workbench', 259],
   ['ai-tools', 42],
   ['backup', 19],
   ['tvbox', 17],
@@ -663,9 +664,10 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     scanned.length,
     // Phase 4 批 4：834 + 27 ai-workbench（179→206）= 861；批次 5：+13 = 874；
     // 批次 6：+22 ai-workbench（plans/tvbox/forensics 等）= 896；
-    // Phase 4 批 7：+18（external 12 + runtime 2 + service-external 1 + dispatch 2 + b5b external-port 1）= 914。
-    914,
-    '914 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
+    // Phase 4 批 7：+18（external 12 + runtime 2 + service-external 1 + dispatch 2 + b5b external-port 1）= 914；
+    // 4.39.0 遗留批次返工：+ roles/role-budget-sync.ts = 915。
+    915,
+    '915 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
   );
 });
 

@@ -20,7 +20,7 @@ const COMMON: TemplateFields = {
   ok: bool(),
   summary: str({ max: 200, redact: true }),
   target: obj({
-    type: str({ max: 20 }),
+    kind: str({ max: 20 }),
     id: num(),
     name: shortText(),
   }),

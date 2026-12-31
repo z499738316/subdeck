@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.39.0",
+    "version": "4.39.1",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "x-ai-non-route-capabilities": [
@@ -70312,15 +70312,7 @@
           "data": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "range",
-              "window",
-              "events",
-              "total",
-              "truncated",
-              "empty",
-              "retentionNote"
-            ],
+            "required": ["range", "window", "events", "total", "cut", "empty", "retentionNote"],
             "properties": {
               "range": {
                 "type": "string"
@@ -70350,7 +70342,7 @@
                     "targetId",
                     "targetName",
                     "username",
-                    "source",
+                    "origin",
                     "proposal"
                   ],
                   "properties": {
@@ -70372,7 +70364,7 @@
                     "username": {
                       "type": "string"
                     },
-                    "source": {
+                    "origin": {
                       "type": "string"
                     },
                     "proposal": {
@@ -70384,7 +70376,7 @@
               "total": {
                 "type": "number"
               },
-              "truncated": {
+              "cut": {
                 "type": "boolean"
               },
               "empty": {
@@ -70442,7 +70434,7 @@
               "from": {
                 "type": ["object", "null"],
                 "additionalProperties": false,
-                "required": ["versionNo", "createdAt", "actor", "source", "contentBytes"],
+                "required": ["versionNo", "createdAt", "actor", "origin", "contentBytes"],
                 "properties": {
                   "versionNo": {
                     "type": "number"
@@ -70453,7 +70445,7 @@
                   "actor": {
                     "type": "string"
                   },
-                  "source": {
+                  "origin": {
                     "type": "string"
                   },
                   "contentBytes": {
@@ -70464,7 +70456,7 @@
               "to": {
                 "type": ["object", "null"],
                 "additionalProperties": false,
-                "required": ["versionNo", "createdAt", "actor", "source", "contentBytes"],
+                "required": ["versionNo", "createdAt", "actor", "origin", "contentBytes"],
                 "properties": {
                   "versionNo": {
                     "type": "number"
@@ -70475,7 +70467,7 @@
                   "actor": {
                     "type": "string"
                   },
-                  "source": {
+                  "origin": {
                     "type": "string"
                   },
                   "contentBytes": {
@@ -70495,7 +70487,7 @@
                   "changedFields",
                   "fromBytes",
                   "toBytes",
-                  "truncated",
+                  "cut",
                   "redacted"
                 ],
                 "properties": {
@@ -70514,7 +70506,7 @@
                   "toBytes": {
                     "type": "number"
                   },
-                  "truncated": {
+                  "cut": {
                     "type": "boolean"
                   },
                   "redacted": {
@@ -70527,9 +70519,9 @@
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["type", "text", "sensitive"],
+                  "required": ["change", "text", "sensitive"],
                   "properties": {
-                    "type": {
+                    "change": {
                       "type": "string"
                     },
                     "text": {
@@ -70595,7 +70587,7 @@
               "aiMappings",
               "subscriptions",
               "impactAggregates",
-              "truncated",
+              "cut",
               "notes"
             ],
             "properties": {
@@ -70669,7 +70661,7 @@
                   }
                 }
               },
-              "truncated": {
+              "cut": {
                 "type": "boolean"
               },
               "notes": {
@@ -70824,9 +70816,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -70934,9 +70926,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -71080,9 +71072,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -71184,9 +71176,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -71303,9 +71295,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -71489,9 +71481,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -71627,9 +71619,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {
@@ -71775,9 +71767,9 @@
               "target": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["type", "id", "name"],
+                "required": ["kind", "id", "name"],
                 "properties": {
-                  "type": {
+                  "kind": {
                     "type": "string"
                   },
                   "id": {

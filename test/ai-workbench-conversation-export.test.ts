@@ -20,6 +20,12 @@ import {
   exportConversation,
 } from '../src/modules/ai-workbench/export/conversation-export.js';
 import { createPatContext, patAuth } from './helpers/pat-app.ts';
+import {
+  cleanExportText,
+  cleanFeedbackField,
+  isExportInvisibleCodePoint,
+} from '../src/modules/ai-workbench/export/export-clean.js';
+import { isInvisibleCodePoint } from '../src/shared/version-redaction.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
 type AuditEntry = Record<string, unknown>;
@@ -401,4 +407,86 @@ test('AC-18/AC-19 HTTP：响应头、附件文件名、no-store、PAT 403', asyn
   const json = missing.json() as { error: { code: string; message: string } };
   assert.equal(json.error.code, 'not_found');
   assert.equal(json.error.message, '会话不存在');
+});
+
+const EXPORT_BYPASS_SAMPLES: Array<[string, string]> = [
+  [`sk\uFE00-abcDefGhIjKlMnOpQrSt`, '••••'],
+  [`sk\u{E0100}-xyzAbCdEfGhIjKlMnOp`, '••••'],
+  [`ht\u2800tps://example.com/a`, '[链接已脱敏]'],
+  [`https://ex\u034Fample.com/b`, '[链接已脱敏]'],
+  [`https://ex\uFE0Fample.com/c`, '[链接已脱敏]'],
+  [`https://ex\u{E01EF}ample.com/d`, '[链接已脱敏]'],
+];
+
+function assertExportInvisibleUnits(): void {
+  for (const code of [0xfe00, 0xfe0f, 0xe0100, 0xe01ef, 0x2800, 0x034f]) {
+    assert.equal(isExportInvisibleCodePoint(code), true, `导出集合含 U+${code.toString(16)}`);
+  }
+  for (const code of [0xfe00, 0xfe0f, 0xe0100, 0x2800, 0x034f]) {
+    assert.equal(isInvisibleCodePoint(code), false, `共享集合不含 U+${code.toString(16)}`);
+  }
+  for (const [raw, placeholder] of EXPORT_BYPASS_SAMPLES) {
+    assert.equal(cleanExportText(raw), placeholder, `清洗占位：${placeholder}`);
+  }
+  const credRaw = EXPORT_BYPASS_SAMPLES[0][0];
+  const urlBraille = EXPORT_BYPASS_SAMPLES[2][0];
+  assert.equal(cleanFeedbackField(credRaw), '••••');
+  assert.equal(cleanFeedbackField(urlBraille), '[链接已脱敏]');
+  assert.equal(cleanExportText('普通正文 123 😀'), '普通正文 123 😀');
+  assert.equal(cleanExportText('a\tb\nc'), 'a\tb\nc');
+}
+
+function assertExportDocumentBypass(t: { after(fn: () => unknown): unknown }): void {
+  const { db } = makeDb(t);
+  const convId = insertConversation(db, '绕过变体');
+  insertMessage(db, convId, 'user', EXPORT_BYPASS_SAMPLES.map(([raw]) => raw).join('\n'));
+  const built = buildConversationExportDocument(db, convId, NOW);
+  assert.ok(built);
+  const doc = built.body;
+  for (const [raw, placeholder] of EXPORT_BYPASS_SAMPLES) {
+    assert.equal(doc.includes(raw), false, `原值不得出现：${raw.slice(0, 10)}`);
+    assert.ok(doc.includes(placeholder), `占位：${placeholder}`);
+  }
+  const leaked = [...doc].some((ch) => {
+    const code = ch.codePointAt(0) ?? 0;
+    return (
+      (code >= 0xfe00 && code <= 0xfe0f) ||
+      (code >= 0xe0100 && code <= 0xe01ef) ||
+      code === 0x2800 ||
+      code === 0x034f
+    );
+  });
+  assert.equal(leaked, false, '导出正文不得残留 variation selectors / U+2800 / U+034F');
+}
+
+async function assertExportHttpBypass(t: { after(fn: () => unknown): unknown }): Promise<void> {
+  const pat = await createPatContext(t);
+  const httpConv = Number(
+    pat.db
+      .prepare(
+        'INSERT INTO ai_workbench_conversations (title, status, created_at, updated_at, last_message_at) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run('HTTP 绕过变体', 'active', NOW, NOW, NOW).lastInsertRowid,
+  );
+  const credRaw = EXPORT_BYPASS_SAMPLES[0][0];
+  const urlBraille = EXPORT_BYPASS_SAMPLES[2][0];
+  pat.db
+    .prepare(
+      "INSERT INTO ai_workbench_messages (conversation_id, role, content, created_at) VALUES (?, 'user', ?, ?)",
+    )
+    .run(httpConv, [credRaw, urlBraille].join('\n'), NOW);
+  const res = await pat.request('GET', `/api/v1/ai-workbench/conversations/${httpConv}/export`);
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.body.includes(credRaw), false);
+  assert.equal(res.body.includes(urlBraille), false);
+  assert.equal(res.body.includes('sk-'), false);
+  assert.equal(res.body.includes('https://example.com'), false);
+  assert.ok(res.body.includes('••••'));
+  assert.ok(res.body.includes('[链接已脱敏]'));
+}
+
+test('F10 #3：导出清洗剥除 variation selectors/U+2800/U+034F 等，不绕过凭据/URL 复扫', async (t) => {
+  assertExportInvisibleUnits();
+  assertExportDocumentBypass(t);
+  await assertExportHttpBypass(t);
 });

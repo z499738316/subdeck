@@ -17,6 +17,7 @@ import {
   headerOf,
   SIM_TOTAL_TIMEOUT_MS,
 } from './client-simulation-http.js';
+import { MCP_PROBE_BODY } from './client-simulation-types.js';
 import type {
   ClientSimulationPorts,
   McpSimulationOutcome,
@@ -64,7 +65,6 @@ interface SeamFailure {
   httpStatus: number;
 }
 
-const PROBE_BODY = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
 const PROBE_PATH = /^\/mcp(?:\/[sg]\/[A-Za-z0-9_-]+)?$/;
 const PROFILE_VALUES = ['readonly', 'builder', 'full', 'admin'];
 const STEP_ERROR_CODES = new Set([
@@ -147,7 +147,7 @@ async function runProbe(
     method: 'POST',
     path,
     auth: { kind: 'none' },
-    body: PROBE_BODY,
+    body: MCP_PROBE_BODY,
   });
   throwIfAborted(signal);
   if (!outcome.ok) {

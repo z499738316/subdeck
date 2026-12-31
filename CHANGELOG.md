@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-30
+updated: 2026-12-31
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,28 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.39.1（2026-12-31）
+
+4.39.0 遗留清理与预算超限修复：预算超限块只列触达维度（中文名、时长秒、Token 空格、无英文键/假行）；预算默认 10/30/300/200000 → **20/50/600/400000**、硬上限 30/100/600/400000 → **50/200/1800/1000000**，前端范围与六内置角色默认预算同步统一（启动期幂等同步仅命中旧默认，`revision+1`，不覆盖自定义）；无新增迁移（保持 001–023 / 72 表 / AI 表 12）、无新依赖/新 JS、无公开面变化；OpenAPI 保持 **229 路径 / 286 操作**；六内置角色工具数仍 35/14/6/28/8/12；安全终审通过（0 阻断 / 0 重大 / 次要 0）。
+
+- **预算超限块展示修复**：运行卡片预算超限块按 `budgetUsage.exceeded` 过滤并固定顺序 rounds→toolCalls→durationSeconds→maxTokens（中文名 轮次/工具调用/时长/Token）；取数 `rounds→rounds`、`toolCalls→toolCalls`、`durationSeconds→durationMs`、`maxTokens→tokens`（旧行仅有 `current` 时回退）；时长毫秒向上取整显示秒（`到达时长上限（{当前秒} / {上限秒} 秒）`），Token 两侧半角空格（`到达 Token 上限（{used} / {limit}）`）；`exceeded` 缺失/非数组/为空时按 `used >= limit` 兜底；缺值/非数值/非有限/limit≤0 跳过；空态仅标题「预算超限」+「缩小问题范围后重发」且不渲染列表；永不渲染 `exceeded` 数组、`estimated`、未触达维度、英文键、`0/0` 假行与可聚焦假控件；浅色/深色/390px 沿用既有 warn token。
+- **预算默认/硬上限与范围**：`BUDGET_DEFAULTS` 20 / 50 / 600 秒 / 400,000 Tokens；`BUDGET_HARD_LIMITS` 50 / 200 / 1,800 秒 / 1,000,000 Tokens（空/非法/超硬上限按既有语义回落默认，不解释为不限）；前端 `BUDGET_FIELDS` 范围提示/校验同步为 `1–50 / 1–200 / 1–1800 / 1–1000000`，角色 API 与 `update_role_budget` 提案共用同一范围；日/月 Token 配额仍 `0–1,000,000,000`（缺省/非法=不限，0=零额度）。
+- **六内置角色默认预算统一与启动期同步**：值班诊断员/事故复盘员 `10/20/240/200000`、配置师 `6/16/180/120000`、预算管家 `6/12/180/120000`、安全审计员 `8/16/240/150000`、通用助手 `8/20/240/150000` → 统一 `{"rounds":20,"toolCalls":50,"durationSeconds":600,"maxTokens":400000}`；启动期幂等同步仅 `builtin=1` 且 `budget_policy` 键集合恰 4 键、值精确等于该角色旧默认时更新（`revision+1`、`updated_at=now`）；任何自定义值、额外键（如 `dailyTokens`/`monthlyTokens`）、缺键、坏 JSON、数组、自定义角色或已是新默认均不动；独立于取证工具策略同步，各自 `revision+1`；零迁移（表 72 不变）；启动异常 try/catch 隔离 warn 不阻断。
+- **遗留清理 1–16（安全与 F5–F10、测试稳定化）**：① 安全 m-01 否定词疑问顺序（`agent-specify.ts` 先归一「使用」再判疑问/否定，`能不能使用…`/`是不是使用…` 不再误判否定；补正反例）；m-02 `docs/coding-standards.md` 旧计数同步为 1191 受检 / 915 modules（ai-workbench 259）/ 1195 仓库 / 1197 include 与 `--listFiles` / test 632 = 574 用例 + 54 helpers + 4 fixtures；m-03 `docs/usage.md` 登记导出清洗共用链（含通知渠道名展示 ≤60 码点）。② 安全 m-01/m-02 文档与 CHANGELOG 4.39.0 段末勘误（外部 MCP schema 属性名措辞「须无控制/不可见字符且 ≤64 码点，否则 `schema_invalid`/不可授权」；清尾⑦测试全名 `test/ai-workbench-chaos-delivery.test.ts`）。③ F5 P2-4 模型/HTTP 出参键改判：`diff_config_version.lines[].type→change`、`counts.truncated→cut`、`from/to.source→origin`；`get_config_changes.events[].source→origin`、顶层 `truncated→cut`；`analyze_config_impact.truncated→cut`；模板/契约/生成物/文档一致，真实信封可读且旧保留键仍剥；回滚提案 `diff_json` 独立通道保持 `type`/`truncated` 不变。④ F5 P2-6：`config-timeline.ts` EXPLAIN SQL 抽为导出常量 `TIMELINE_EVENT_LIMIT`/`TIMELINE_SELECT_COLUMNS`/`buildTimelineEventsSql` 并由测试引用真实语句；其余 4 类聚合（substore/tvbox/ai/book_source/file）回滚 dryRun 参数化；R-23 200 聚合耗时断言（<1500ms）纳入。⑤ F6 m-2 执行器外层 DB/纯代码异常收口为固定 `internal_error` 封闭报告（HTTP 200、不抛 500，工具路径不抛裸异常）；m-4 未迁移访问密钥聚合凭据窄端口返回 `unavailable`，不再出现「目标未配置访问密钥，匿名可读」与 404 矛盾；m-5 组合根 inject 端口 POST 仅 `/mcp` 或 `/mcp/...` 且 body 必须逐字等于固定探针常量，拒绝早于 inject；m-6/m-7 批 2 §5 长期用例 12 项落库（入站头隔离/PAT 403、MCP 停用/到期/无令牌/不存在、过期缓存零刷新、三态令牌、多成员 `cache_cold`、>10 页 `truncated`、`rpc_error` 桩、AI 10 连调计数快照、复扫失败关闭、正文敏感零命中、请求条数 1/2/1/2/1、匿名 401、`mcp.denied` 计数），3 项与 §5 422 矩阵如实登记。⑥ F7 `target.type→target.kind`（client 5 类 + chaos 3 类报告/模板/契约/生成物/文档；真实信封 `target.kind` 可读、旧 `target.type` 被剥）。⑦ F8 m-7 `domains.ts` 配置回滚传注入 `now`，`buildAiWorkbenchRuntime` 接收/注入组合根时钟（默认 `Date.now` 兜底），路由到期与角色 dryRun 走注入时钟；9.6-5a `role-budget.test.ts` 固定 `setTimeout` 改轮询 `last_fired_at`/状态，9.6-5b 密钥限额/启停/角色三域提案详情真实 HTTP GET 回归。⑧ F10 #3 导出专用不可见字符集合（共享 Cc/Cf 外剥除 variation selectors U+FE00–FE0F / U+E0100–E01EF、U+2800、U+034F、U+115F–1160、U+180B–180F、U+2065、U+3164、U+FFA0；仅导出/展示清洗链，含反馈摘录与通知渠道名展示；共享全局 `isInvisibleCodePoint` 不变），`sk\uFE00-…`、`ht\u2800tps://…` 等不绕过凭据/URL 复扫；#4 否定词扩展（不能用/无需用/无须用/不必用/别再用/不是用 + `使用` 形态；疑问结构 能不能/是不是/要不要/可不可以/能否/是否 不误判），组合边界保留。⑨ M-2 保存请求体计时用例以 `waitFor`/`act` 稳定化，20 次连续通过；⑩ 文档与计数同步（AGENTS/coding-standards/architecture 1191/915/259/1195/1197/632；`docs/usage.md`/`docs/ai-workbench-mcp.md` 预算/键名/行为/导出范围；`contract:generate`/`baseline:sync` 同步；4.39.0 段末勘误保留）。⑪ F9 m-02/L-8 维持登记不改。
+- **未修、仅登记（不宣称已修）**：F9 m-02（配置字面量剥离严格匹配边界，文档已登记）、L-8（UI 无 `serverId` 筛选）；批 6 02-ui 两处文案未回写与 U+202E 归类差异（历史任务产物登记，不改代码）；`.testdata` 未重生成、真实模型冒烟无任务 key（环境阻塞，占位/受控覆盖）、真实外部 HTTPS MCP 端点未验收（受控上游 + `assertSafeTarget` 覆盖）；`get_object_history` / `diagnose_issue` 保留键（清单外，未改）。
+- **不兼容变更（旧 → 新）**：
+  1. **预算四维默认**：`{rounds:10,toolCalls:30,durationSeconds:300,maxTokens:200000}` → `{rounds:20,toolCalls:50,durationSeconds:600,maxTokens:400000}`（`budget_policy` 空/非法/超上限回落时生效）。
+  2. **预算四维硬上限与范围**：`{30,100,600,400000}` → `{50,200,1800,1000000}`；前端角色表单范围提示/校验 `1–30 / 1–100 / 1–600 / 1–400000` → `1–50 / 1–200 / 1–1800 / 1–1000000`；角色管理与 `update_role_budget` 提案此前越界值现在可保存/提案；日/月 Token 仍 `0–1,000,000,000`。
+  3. **六内置角色默认预算**：六角色旧默认 → 统一 `{20,50,600,400000}`；首次启动仅精确等于旧默认的内置角色更新（`revision+1`、`updated_at=now`），自定义/额外键/坏 JSON/自定义角色不覆盖。既有待审批 `update_role_budget` 提案批准按既有 CAS 失败（`error_code=target_revision_conflict` / `failureKind=target_changed`），不自动重放，需重新发起；启动前打开的编辑表单保存按既有 409 冲突提示刷新。
+  4. **预算超限块展示**：由展示 `exceeded` 原始键/英文维度/假行 → 仅列触达维度固定顺序（中文名/时长秒/Token 空格/兜底空态）。
+  5. **F5 配置取证字段改名**：`diff_config_version.lines[].type→change`、`counts.truncated→cut`、`from/to.source→origin`；`get_config_changes.events[].source→origin`、顶层 `truncated→cut`；`analyze_config_impact.truncated→cut`（HTTP/模型输出一致，旧保留键不再出现；回滚提案 `diff_json` 独立不改）。
+  6. **F7 虚拟客户端与混沌自检报告**：`target.type→target.kind`（旧 `target.type` 被信封保留键剥除）。
+  7. **F6 模拟器行为**：m-2 未知 DB/纯代码异常从抛错 → 固定 `internal_error` 封闭报告（HTTP 200 不 500，异常原文不外泄）；m-4 未迁移访问密钥聚合凭据返回 `unavailable` 且不再输出匿名可读提示；m-5 模拟端口 POST 仅限 `/mcp` 或 `/mcp/...` 与固定探针 body（其它请求在 inject 前拒绝）。
+  8. **F10 导出/展示清洗与否定词**：导出清洗链（含 `cleanFeedbackField`：反馈摘录与通知渠道名展示 ≤60 码点）剥除导出扩展不可见字符（variation selectors U+FE00–FE0F / U+E0100–E01EF、U+2800、U+034F 等）；共享全局 `isInvisibleCodePoint` 不变；自然语言指定新增否定词 不能用/无需用/无须用/不必用/别再用/不是用（含 使用 形态），疑问结构不误判。
+  9. **文档与契约版本**：版本位点统一 4.39.1（`contracts/openapi.json`、`docs/api-reference.md` 仅版本行变化）；文档计数与行为说明按最终树同步；OpenAPI 仍 229 路径 / 286 操作。
+  10. **未修/登记**：见上（F9 m-02、L-8、批 6 02-ui 文案、`.testdata`/真实模型/真实外部 MCP 环境阻塞、`get_object_history`/`diagnose_issue` 保留键）。
+- **版本与回滚**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`docs/en/deployment.md`、`src/shared/agent-version.ts`、`contracts/openapi.json`、`docs/api-reference.md` 与支持线三件套统一为 4.39.1（支持线保持 4.39.x）；`/health` 返回 `{"status":"ok","version":"4.39.1"}`；**本次无新增迁移**（保持 001–023 / 72 表 / AI 表 12）；回滚点镜像 `docker.gow.cc/subdeck:4.39.0`（digest `sha256:b4484c0f5a37a91b3e5bd4e0b29b90f6f94bbacaebe5224cfacd9779ca164058`）；推荐成对恢复发布前备份（在线 bundle 经 `db-backup-verify` 校验 + 冷备含 `subdeck.db`/`secret.key`/`substore-data/`），数据回滚须用户单独确认；因无 schema 变更，仅回退镜像至 4.39.0 亦兼容（角色新预算 20/50/600/400000 均在 4.39.0 旧硬上限内，但 `revision+1` 与新预算值保留、新报告键名差异保留）；行为级回退：自动运行总开关保持升级前后取值一致（不切换）。
 
 ### 4.39.0（2026-12-30）
 
@@ -40,6 +62,8 @@ AI 工作台 Phase 4 批 1–7 合流（F5 配置时光机与影响分析 / F6 �
   11. F9 加固行为：外部 schema 属性名须无控制/不可见字符且 ≤64 码点（否则 `schema_invalid`）；`argumentCount`/`argumentBytes` 在事件与审计 detail 夹取 0–10,000 / 0–10,000,000；外部 started 事件工具名须 `^ext_[1-9][0-9]*_`；外部授权写入前强制双指纹校验（非法抛错零写入）；外部服务器 >100 截断时保存仅保留已显示服务器的授权（移除不可见授权，方向 fail-closed）。
   12. 计数/文档/基线：`ui:check` 6 页 / 36 组合 / 22 状态 → 7 页 / 42 组合 / 27 状态；`docs/schema-3.0.md` §2 补 6 表行（72 表）；`tools/fixture/constants.ts` 表清单注释对齐 001–023 / 72 表；`.testdata` 夹具未重生成。
 - **版本与回滚**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`AGENT_VERSION`、`contracts/openapi.json`、`docs/api-reference.md` 与支持线三件套统一为 4.39.0（支持线 4.38.x → 4.39.x）；`/health` 返回 4.39.0；本次带迁移 023（建表类，001–023 / 72 表），回滚须成对恢复发布前数据库与 `secret.key`（在线 bundle 经 `db-backup-verify` 校验 + 冷备成对）、迁移必跑、禁止只退镜像（镜像回滚点 `docker.gow.cc/subdeck:4.38.0`，digest `sha256:1b598d952387e0e3a72695837a47b784ccb8b6495d1e54e0343a0aed30a03428`）；行为级回退 = 保持自动运行总开关升级前后取值一致（默认关，不切换）。
+
+- **勘误（2026-12-31）**：⑫ 外部 schema 属性名措辞应为「须无控制/不可见字符且 ≤64 码点，否则 `schema_invalid`/不可授权」（非「剥控制/不可见字符」）；清尾⑦ 核对文件全名为 `test/ai-workbench-chaos-delivery.test.ts`。
 
 ### 4.38.0（2026-12-29）
 

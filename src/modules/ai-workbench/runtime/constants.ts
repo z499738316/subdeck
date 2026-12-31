@@ -32,20 +32,20 @@ export const EVENT_TYPES = [
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
-/** 预算四维默认值（01 §4.2）。 */
+/** 预算四维默认值（01 §4.2；2026-12-31 方案 B：20 / 50 / 600 秒 / 40 万 Token）。 */
 export const BUDGET_DEFAULTS = {
-  rounds: 10,
-  toolCalls: 30,
-  durationSeconds: 300,
-  maxTokens: 200_000,
-} as const;
-
-/** 全局硬上限（编译期常量）：任何角色覆盖不得超过（T5-05）。 */
-export const BUDGET_HARD_LIMITS = {
-  rounds: 30,
-  toolCalls: 100,
+  rounds: 20,
+  toolCalls: 50,
   durationSeconds: 600,
   maxTokens: 400_000,
+} as const;
+
+/** 全局硬上限（编译期常量）：任何角色覆盖不得超过（T5-05；方案 B：50 / 200 / 1800 秒 / 100 万 Token）。 */
+export const BUDGET_HARD_LIMITS = {
+  rounds: 50,
+  toolCalls: 200,
+  durationSeconds: 1800,
+  maxTokens: 1_000_000,
 } as const;
 
 /** 解析后的运行预算（全局常量 + 角色行两处来源，T5-05-3）。 */

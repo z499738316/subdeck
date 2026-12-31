@@ -6,7 +6,7 @@
  * M-6 重新确认经警告框；取舍 9 启用高危/删除类能力经二次确认。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { renderWithProviders } from '@/test/utils';
 
 vi.mock('@/lib/api/ai-workbench', () => ({
@@ -259,9 +259,16 @@ describe('M-2 网关推理全局覆盖表单', () => {
     settings.saveSettings.mockResolvedValue({});
     renderWithProviders(<ReasoningOverridePanel />);
     await waitFor(() => expect(screen.getByTestId('reasoning-save')).toBeTruthy());
-    fireEvent.change(screen.getByTestId('reasoning-min-max'), { target: { value: '1024' } });
-    fireEvent.change(screen.getByTestId('reasoning-override'), { target: { value: 'always' } });
-    fireEvent.click(screen.getByTestId('reasoning-save'));
+    const minMax = screen.getByTestId('reasoning-min-max') as HTMLInputElement;
+    fireEvent.change(minMax, { target: { value: '1024' } });
+    await waitFor(() => expect(minMax.value).toBe('1024'));
+    const override = screen.getByTestId('reasoning-override') as HTMLSelectElement;
+    fireEvent.change(override, { target: { value: 'always' } });
+    await waitFor(() => expect(override.value).toBe('always'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('reasoning-save'));
+      await Promise.resolve();
+    });
     await waitFor(() => expect(settings.saveSettings).toHaveBeenCalledTimes(1));
     expect(settings.saveSettings.mock.calls[0][0]).toEqual({
       aiThinkingOverride: 'always',

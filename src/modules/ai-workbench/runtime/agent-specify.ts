@@ -183,17 +183,31 @@ function endsWithNegation(prefix: string): boolean {
   return false;
 }
 
+const QUESTION_TAILS = Object.freeze(['能不能', '是不是', '要不要', '可不可以', '能否', '是否']);
+const USE_NEGATION_PREFIXES = Object.freeze(['不能', '无需', '无须', '不必', '别再', '不是']);
+
+function isQuestionPrefix(prefix: string): boolean {
+  return QUESTION_TAILS.some((tail) => prefix.endsWith(tail));
+}
+
 function isNegated(text: string, guideStart: number, guide: string): boolean {
   let end = guideStart;
   while (end > 0 && isSpace(text[end - 1])) end -= 1;
   if (end === 0) return false;
   const prefix = text.slice(0, end);
-  if (endsWithNegation(prefix)) return true;
-  // 引导词与「不 / 别 / 不想」连用（「不用」「别用」「不想用」）。
+  // 先归一「使用」形态：guide 为 用 且前缀末尾为 使 时剥去，再判断疑问/否定，
+  // 避免「能不能使用…」「是不是使用…」在剥 使 前被疑问判断漏过或被误判。
+  const effective = guide === '用' && prefix.endsWith('使') ? prefix.slice(0, -1) : prefix;
+  // 疑问结构「能不能 / 是不是 / 要不要 / 可不可以」不是否定（避免误伤指定）。
+  if (isQuestionPrefix(effective)) return false;
+  if (endsWithNegation(effective)) return true;
+  // 引导词与否定组合（「不用」「别用」「不想用」「不能用」「无需用」「无须用」「不必用」
+  // 「别再用」「不是用」；使用 中 用 前的 使 已纳入 effective）。
   if (guide === '用' || guide === '使用') {
-    if (prefix.endsWith('不') || prefix.endsWith('不想')) return true;
-    if (prefix.endsWith('别')) {
-      const prev = prefix.length > 1 ? prefix[prefix.length - 2] : '';
+    if (USE_NEGATION_PREFIXES.some((word) => effective.endsWith(word))) return true;
+    if (effective.endsWith('不') || effective.endsWith('不想')) return true;
+    if (effective.endsWith('别')) {
+      const prev = effective.length > 1 ? effective[effective.length - 2] : '';
       if (!prev || !BI_COMPOUND_PREFIX.has(prev)) return true;
     }
   }

@@ -46,7 +46,7 @@ const EXPECTED: Readonly<
 function createNotificationReport(id: number, startedAt: number): ChaosNotificationReport {
   return buildChaosReport(
     'drill_notification_retry',
-    { type: 'channel', id, name: '' },
+    { kind: 'channel', id, name: '' },
     startedAt,
     {
       channelType: 'webhook',

@@ -1282,8 +1282,10 @@ const PURE_R96_HASHES: Readonly<Record<string, string>> = Object.freeze({
   // 既有内置-only system 与信封逐字节不变（见 ai-workbench-external-mcp-safety 审计）。
   'src/modules/ai-workbench/runtime/prompts.ts':
     '442ba7ddc1996a7cea7019cbeeac41279cef6d972e6e27091f8d60cca4dea49f',
+  // 4.39.0 遗留批次：仅 BUDGET_DEFAULTS / BUDGET_HARD_LIMITS 常量按 01 冻结口径调整；
+  // RESERVED_ENVELOPE_KEYS / 信封 / 扫描 / 投影实现逐字节不变（安全终审复核项）。
   'src/modules/ai-workbench/runtime/constants.ts':
-    '669124ef278a590ec83bbaa80f6a74e7e69a54448415c0e0c415d3f7c8d182e8',
+    '98034737c25b3527fc9207e02d55cd52f1a28d2096bdab434813a7b26cf0d010',
   'src/modules/ai-workbench/schema-rules.ts':
     'e9069be085ce584470b8fa02c0b0856adb2f6e25bae38cecd281d763a9ab55a5',
   'src/modules/ai-workbench/rules.ts':

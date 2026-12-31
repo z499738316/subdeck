@@ -452,6 +452,16 @@ function latestEnabledSecret(
   ctx: AccessKeyContext,
   aggregateId: unknown,
 ): AggregateCredentialSecret {
+  let aggregate: ReturnType<AccessKeyRepository['findAggregateRow']>;
+  try {
+    aggregate = ctx.repository.findAggregateRow(aggregateId);
+  } catch {
+    return { kind: 'unavailable' };
+  }
+  // 未迁移访问密钥的聚合公开端点 fail-closed 404，凭据端口不得报 no_keys 以免与匿名可读提示矛盾。
+  if (!aggregate || Number(aggregate.access_keys_migrated) !== 1) {
+    return { kind: 'unavailable' };
+  }
   let total: number;
   try {
     total = ctx.repository.countRows(aggregateId);

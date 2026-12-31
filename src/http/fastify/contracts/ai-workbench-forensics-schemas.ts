@@ -356,12 +356,12 @@ const DIAGNOSE_RESPONSE = obj(
 const NULLABLE_VERSION_META = {
   type: ['object', 'null'],
   additionalProperties: false,
-  required: ['versionNo', 'createdAt', 'actor', 'source', 'contentBytes'],
+  required: ['versionNo', 'createdAt', 'actor', 'origin', 'contentBytes'],
   properties: {
     versionNo: num(),
     createdAt: str(),
     actor: str(),
-    source: str(),
+    origin: str(),
     contentBytes: num(),
   },
 };
@@ -379,18 +379,18 @@ const CONFIG_CHANGES_RESPONSE = obj(
           targetId: num(),
           targetName: str(),
           username: str(),
-          source: str(),
+          origin: str(),
           proposal: str(),
         },
-        ['at', 'action', 'targetType', 'targetId', 'targetName', 'username', 'source', 'proposal'],
+        ['at', 'action', 'targetType', 'targetId', 'targetName', 'username', 'origin', 'proposal'],
       ),
     ),
     total: num(),
-    truncated: bool(),
+    cut: bool(),
     empty: bool(),
     retentionNote: str(),
   },
-  ['range', 'window', 'events', 'total', 'truncated', 'empty', 'retentionNote'],
+  ['range', 'window', 'events', 'total', 'cut', 'empty', 'retentionNote'],
 );
 
 const CONFIG_DIFF_RESPONSE = obj(
@@ -411,13 +411,13 @@ const CONFIG_DIFF_RESPONSE = obj(
         changedFields: num(),
         fromBytes: num(),
         toBytes: num(),
-        truncated: bool(),
+        cut: bool(),
         redacted: bool(),
       },
-      ['added', 'removed', 'changedFields', 'fromBytes', 'toBytes', 'truncated', 'redacted'],
+      ['added', 'removed', 'changedFields', 'fromBytes', 'toBytes', 'cut', 'redacted'],
     ),
     lines: arrayOf(
-      obj({ type: str(), text: str(), sensitive: bool() }, ['type', 'text', 'sensitive']),
+      obj({ change: str(), text: str(), sensitive: bool() }, ['change', 'text', 'sensitive']),
     ),
     fields: arrayOf(
       obj({ field: str(), label: str(), fromBytes: num(), toBytes: num() }, [
@@ -472,7 +472,7 @@ const CONFIG_IMPACT_RESPONSE = obj(
         'note',
       ]),
     ),
-    truncated: bool(),
+    cut: bool(),
     notes: arrayOf(str()),
   },
   [
@@ -492,7 +492,7 @@ const CONFIG_IMPACT_RESPONSE = obj(
     'aiMappings',
     'subscriptions',
     'impactAggregates',
-    'truncated',
+    'cut',
     'notes',
   ],
 );

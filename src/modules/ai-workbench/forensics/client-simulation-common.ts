@@ -17,7 +17,7 @@ export interface SimErrorEntry {
 }
 
 export interface SimTarget {
-  type: string;
+  kind: string;
   id: number;
   name: string;
 }
@@ -42,7 +42,7 @@ export function buildBaseReport(
   return {
     ok: true,
     summary: '',
-    target: { type: targetType, id: targetId, name: targetName },
+    target: { kind: targetType, id: targetId, name: targetName },
     checkedAt: new Date(now).toISOString(),
     latencyMs: 0,
     errors: [],

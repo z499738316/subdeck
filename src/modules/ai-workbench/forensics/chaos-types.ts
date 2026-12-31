@@ -12,7 +12,7 @@ import type {
 } from './chaos-tool-names.js';
 
 export interface ChaosTarget {
-  type: 'aggregate' | 'channel';
+  kind: 'aggregate' | 'channel';
   id: number;
   name: string;
 }

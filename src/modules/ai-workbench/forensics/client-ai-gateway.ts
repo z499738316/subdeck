@@ -212,7 +212,7 @@ async function runBothProtocols(
   signal: AbortSignal,
 ): Promise<void> {
   if (resolution.status !== 'ok') return;
-  report.target = { type: 'aggregate', id: resolution.target.id, name: resolution.target.name };
+  report.target = { kind: 'aggregate', id: resolution.target.id, name: resolution.target.name };
   const credential = selectAggregateCredential(ports.credential, resolution.target.id);
   const secret = credential.kind === 'secret' ? credential.value : '';
   const runner = createSimulationRunner(ports, now, signal);

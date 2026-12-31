@@ -89,7 +89,7 @@ const EXPECTED: Readonly<Record<ChaosAiScene, Expected>> = Object.freeze({
 });
 
 function createAiReport(id: number, startedAt: number): ChaosAiReport {
-  return buildChaosReport('drill_ai_failover', { type: 'aggregate', id, name: '' }, startedAt, {
+  return buildChaosReport('drill_ai_failover', { kind: 'aggregate', id, name: '' }, startedAt, {
     placeholderMode: true,
     candidateCount: 0,
     usableCandidateCount: 0,

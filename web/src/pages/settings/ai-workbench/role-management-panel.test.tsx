@@ -20,7 +20,7 @@ vi.mock('@/lib/api/ai-workbench', () => ({
 
 import { aiWorkbenchApi, aiWorkbenchConfigApi } from '@/lib/api/ai-workbench';
 import { ApiError } from '@/lib/errors';
-import { formatDateTimeShort } from '@/lib/ai-workbench-labels';
+import { BUDGET_FIELDS, formatDateTimeShort } from '@/lib/ai-workbench-labels';
 import type {
   AiWorkbenchCapabilityListResponse,
   AiWorkbenchFeedbackItem,
@@ -357,7 +357,7 @@ it('客户端零请求拦截：必填、纯数字名称、预算超范围', asyn
   );
   expect(configApi.roleCreate).not.toHaveBeenCalled();
   fillRequired('123', '提示词');
-  fireEvent.change(screen.getByTestId('role-form-budget-rounds'), { target: { value: '31' } });
+  fireEvent.change(screen.getByTestId('role-form-budget-rounds'), { target: { value: '51' } });
   clickSave();
   expect(screen.getByTestId('role-form-name-error')).toHaveTextContent('角色名称不能是纯数字编号');
   expect(screen.getByTestId('role-form-budgetPolicy-error')).toHaveTextContent(
@@ -841,4 +841,62 @@ it('角色行「查看差评」切到回答反馈页签并筛选踩 + 角色，�
   expect(screen.getByTestId('feedback-rating-down')).toHaveAttribute('aria-pressed', 'true');
   expect((screen.getByTestId('feedback-role-filter') as HTMLSelectElement).value).toBe('4');
   expect(screen.getByTestId('feedback-redacted-hint')).toBeInTheDocument();
+});
+
+it('预算范围提示同步：四维 1–50 / 1–200 / 1–1800 / 1–1000000，日/月不变', async () => {
+  const byKey = new Map(BUDGET_FIELDS.map((item) => [item.key, item]));
+  expect(byKey.get('rounds')).toMatchObject({ hint: '1–50', min: 1, max: 50 });
+  expect(byKey.get('toolCalls')).toMatchObject({ hint: '1–200', min: 1, max: 200 });
+  expect(byKey.get('durationSeconds')).toMatchObject({ hint: '1–1800', min: 1, max: 1800 });
+  expect(byKey.get('maxTokens')).toMatchObject({ hint: '1–1000000', min: 1, max: 1000000 });
+  expect(byKey.get('dailyTokens')).toMatchObject({ hint: '0–1000000000', min: 0, max: 1000000000 });
+  expect(byKey.get('monthlyTokens')).toMatchObject({
+    hint: '0–1000000000',
+    min: 0,
+    max: 1000000000,
+  });
+  await renderPanel();
+  await openCreate();
+  expect(screen.getByText('1–50')).toBeInTheDocument();
+  expect(screen.getByText('1–200')).toBeInTheDocument();
+  expect(screen.getByText('1–1800')).toBeInTheDocument();
+  expect(screen.getByText('1–1000000')).toBeInTheDocument();
+  expect(screen.getAllByText('0–1000000000')).toHaveLength(2);
+});
+
+it('预算边界值 50/200/1800/1000000 进入创建请求体；越界 51/201/1801/1000001 拦截', async () => {
+  await renderPanel();
+  await openCreate();
+  fillRequired('边界预算角色', '提示词');
+  for (const [key, value] of [
+    ['rounds', '50'],
+    ['toolCalls', '200'],
+    ['durationSeconds', '1800'],
+    ['maxTokens', '1000000'],
+  ] as const) {
+    fireEvent.change(screen.getByTestId(`role-form-budget-${key}`), { target: { value } });
+  }
+  clickSave();
+  await waitFor(() => expect(configApi.roleCreate).toHaveBeenCalledTimes(1));
+  expect(configApi.roleCreate.mock.calls[0][0]).toMatchObject({
+    budgetPolicy: { rounds: 50, toolCalls: 200, durationSeconds: 1800, maxTokens: 1000000 },
+  });
+  await waitFor(() => expect(screen.queryByTestId('role-dialog')).toBeNull());
+  await openCreate();
+  fillRequired('越界预算角色', '提示词');
+  const cases: Array<[string, string]> = [
+    ['rounds', '51'],
+    ['toolCalls', '201'],
+    ['durationSeconds', '1801'],
+    ['maxTokens', '1000001'],
+  ];
+  for (const [key, value] of cases) {
+    fireEvent.change(screen.getByTestId(`role-form-budget-${key}`), { target: { value } });
+    clickSave();
+    expect(screen.getByTestId('role-form-budgetPolicy-error')).toHaveTextContent(
+      '预算参数超出允许范围',
+    );
+    expect(configApi.roleCreate).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByTestId(`role-form-budget-${key}`), { target: { value: '' } });
+  }
 });

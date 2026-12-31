@@ -34,7 +34,7 @@ const obj = (properties: Schema, required: string[] = []): Schema => ({
 });
 const dataResponse = (schema: Schema): Schema => obj({ data: schema }, ['data']);
 
-const CHAOS_TARGET = obj({ type: str(), id: num(), name: str() }, ['type', 'id', 'name']);
+const CHAOS_TARGET = obj({ kind: str(), id: num(), name: str() }, ['kind', 'id', 'name']);
 const CHAOS_ERROR = obj({ step: str(), errorCode: str(), httpStatus: num(), message: str() }, [
   'step',
   'errorCode',

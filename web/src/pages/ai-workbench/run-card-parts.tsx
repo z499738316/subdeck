@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { AiWorkbenchRunView } from '@/lib/contracts/generated';
 import {
-  BUDGET_DIMENSION_LABELS,
+  BUDGET_EXCEEDED_DIMENSIONS,
+  budgetExceededLine,
   isCapabilityDisabledFailure,
   isUnsupportedToolsError,
 } from './workbench-model';
@@ -271,7 +272,7 @@ function RunFailedBlock({
   );
 }
 
-/** 预算超限块：按维度列出到达上限（无「继续」，E2 勘误）。 */
+/** 预算超限块：只列触达维度，固定顺序与中文名（02-ui §2.1；无「继续」）。 */
 function RunBudgetBlock({ run }: { run: AiWorkbenchRunView }): React.ReactElement {
   const dimensions = readBudgetDimensions(run.budgetUsage);
   return (
@@ -281,13 +282,15 @@ function RunBudgetBlock({ run }: { run: AiWorkbenchRunView }): React.ReactElemen
       data-testid="run-budget-block"
     >
       <p className="text-meta font-medium text-warn">预算超限</p>
-      <ul className="mt-1 space-y-0.5">
-        {dimensions.map(([dimension, current, limit]) => (
-          <li key={dimension} className="text-body">
-            到达{BUDGET_DIMENSION_LABELS[dimension] ?? dimension}上限（{current} / {limit}）
-          </li>
-        ))}
-      </ul>
+      {dimensions.length > 0 ? (
+        <ul className="mt-1 space-y-0.5">
+          {dimensions.map((row) => (
+            <li key={row.key} className="break-words text-body">
+              {row.text}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <p className="mt-1 text-meta text-muted">缩小问题范围后重发</p>
     </div>
   );
@@ -340,23 +343,36 @@ export function RunOutcomeBlock({
   return null;
 }
 
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 function readBudgetDimensions(
-  budgetUsage: Record<string, unknown> | null,
-): Array<[string, number, number]> {
-  if (budgetUsage === null) return [];
-  const rows: Array<[string, number, number]> = [];
-  for (const [key, value] of Object.entries(budgetUsage)) {
-    if (typeof value === 'object' && value !== null) {
-      const record = value as Record<string, unknown>;
-      const current =
-        typeof record.current === 'number'
-          ? record.current
-          : typeof record.used === 'number'
-            ? record.used
-            : 0;
-      const limit = typeof record.limit === 'number' ? record.limit : 0;
-      rows.push([key, current, limit]);
+  budgetUsage: Record<string, unknown> | null | undefined,
+): Array<{ key: string; text: string }> {
+  if (budgetUsage === null || budgetUsage === undefined) return [];
+  if (typeof budgetUsage !== 'object' || Array.isArray(budgetUsage)) return [];
+  const exceededRaw = budgetUsage.exceeded;
+  const hasExplicit = Array.isArray(exceededRaw) && exceededRaw.length > 0;
+  const exceeded = new Set(
+    hasExplicit
+      ? (exceededRaw as unknown[]).filter((item): item is string => typeof item === 'string')
+      : [],
+  );
+  const rows: Array<{ key: string; text: string }> = [];
+  for (const spec of BUDGET_EXCEEDED_DIMENSIONS) {
+    const raw = budgetUsage[spec.sourceKey];
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    const used = finiteNumber(record.used) ?? finiteNumber(record.current);
+    const limit = finiteNumber(record.limit);
+    if (used === null || limit === null || limit <= 0) continue;
+    if (hasExplicit) {
+      if (!exceeded.has(spec.key)) continue;
+    } else if (used < limit) {
+      continue;
     }
+    rows.push({ key: spec.key, text: budgetExceededLine(spec, used, limit) });
   }
   return rows;
 }

@@ -563,7 +563,7 @@ test('AC-09：调度器 cron 路径闸门拒绝回滚 last_fired_at，零运行�
   });
   w.clock.now = new Date('2026-06-01T10:00:00+08:00').getTime();
   assert.equal(evaluateSchedule(schedulerDeps).fired, 1, '仲裁先行占位，fired 计数为 1');
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitLastFiredCleared(w.db, w.triggerId);
   const lastFired = (
     w.db
       .prepare('SELECT last_fired_at FROM ai_workbench_triggers WHERE id = ?')
@@ -954,6 +954,23 @@ test('AC-10：清除两键保留四维与未知键、设置 0 合法、可选版
   assert.equal(JSON.parse(String(policyRow(f.db, f.agentId).budget_policy)).dailyTokens, 0);
 });
 
+test('AC-06：update_role_budget 边界 0 / 1,000,000,000 接受并落库，1,000,000,001 拒绝', async (t) => {
+  const f = makeRoleProposalFixture(t);
+  const created = await f.dispatch({
+    agentId: f.agentId,
+    body: { dailyTokens: 1_000_000_000, monthlyTokens: 0 },
+  });
+  assert.equal((await f.approve((created.proposal as Row).id as number)).status, 'completed');
+  const policy = JSON.parse(String(policyRow(f.db, f.agentId).budget_policy)) as unknown as Row;
+  assert.equal(policy.dailyTokens, 1_000_000_000);
+  assert.equal(policy.monthlyTokens, 0);
+  await assert.rejects(
+    () => f.dispatch({ agentId: f.agentId, body: { monthlyTokens: 1_000_000_001 } }),
+    (err: { code?: string; extra?: { code?: string } }) =>
+      (err.code ?? err.extra?.code) === 'invalid_args',
+  );
+});
+
 test('AC-10：角色预算拒绝矩阵（不存在/坏 JSON/无变更/冲突/非法值）、CAS 与已停用备注', async (t) => {
   const f = makeRoleProposalFixture(t);
   for (const [args, pattern] of [
@@ -1107,6 +1124,14 @@ function eventSchedulerDeps(
   };
 }
 
+async function waitLastFiredCleared(db: PlatformDatabase, triggerId: number): Promise<void> {
+  for (let i = 0; i < 200; i += 1) {
+    if (lastFiredOf(db, triggerId) === null) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error('last_fired_at 未在预期时间内回滚');
+}
+
 function lastFiredOf(db: PlatformDatabase, triggerId: number): unknown {
   return (
     db.prepare('SELECT last_fired_at FROM ai_workbench_triggers WHERE id = ?').get(triggerId) as
@@ -1143,7 +1168,7 @@ test('AC-09：事件触发器闸门拒绝回滚 last_fired_at，零运行行且�
     occurredAt: w.clock.now,
   };
   assert.equal(evaluateEvent(deps, item).fired, true, '仲裁先行占位');
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await waitLastFiredCleared(w.db, eventTrigger.id);
   assert.equal(lastFiredOf(w.db, eventTrigger.id), null, '事件闸门拒绝后 last_fired_at 原子回滚');
   assert.equal(countRows(w.db, 'ai_workbench_runs'), 0);
   assert.equal(w.runnerCalls.length, 0);
@@ -1154,7 +1179,7 @@ test('AC-09：事件触发器闸门拒绝回滚 last_fired_at，零运行行且�
   );
   // 回滚后再次事件仍可仲裁触发，但同周期审计限频仍只有 1 条
   assert.equal(evaluateEvent(deps, { ...item, occurredAt: w.clock.now + 60_000 }).fired, true);
-  await new Promise((resolve) => setTimeout(resolve, 15));
+  await waitLastFiredCleared(w.db, eventTrigger.id);
   assert.equal(lastFiredOf(w.db, eventTrigger.id), null);
   assert.equal(state.audit.filter((entry) => entry.action === 'ai.run.budget_exceeded').length, 1);
 });

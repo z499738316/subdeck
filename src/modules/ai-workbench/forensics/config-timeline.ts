@@ -17,7 +17,7 @@ import { OUTPUT_AUDIT_ACTIONS } from '../outputs/audit.js';
 import { TRIGGER_AUDIT_ACTIONS } from '../triggers/audit.js';
 
 const RANGES: readonly string[] = ['1h', '24h', '7d', '30d'];
-const EVENT_LIMIT = 50;
+export const TIMELINE_EVENT_LIMIT = 50;
 const PROPOSAL_PATTERN = /^PB-\d{6}$/;
 const RETENTION_NOTE = '审计记录保留 365 天；时间线只含配置变更类动作，不含运行、调用与登录记录';
 const PAT_ACTIONS: readonly string[] = Object.freeze(['pat.create', 'pat.revoke', 'pat.purge']);
@@ -261,7 +261,7 @@ function mapRow(row: TimelineRow): Record<string, unknown> {
       targetId: 0,
       targetName: '',
       username: '',
-      source: 'manual',
+      origin: 'manual',
       proposal: '',
     };
   }
@@ -275,14 +275,20 @@ function mapRow(row: TimelineRow): Record<string, unknown> {
     targetId: Number(row.target_id) || 0,
     targetName: cleanLabel(row.target_name, 80),
     username: cleanLabel(row.username, 80),
-    source: aiProposal ? 'ai_proposal' : 'manual',
+    origin: aiProposal ? 'ai_proposal' : 'manual',
     proposal: aiProposal ? proposalRaw : '',
   };
 }
 
-const SELECT_COLUMNS = `created_at, action, target_type, target_id, target_name, username,
+export const TIMELINE_SELECT_COLUMNS = `created_at, action, target_type, target_id, target_name, username,
   CASE WHEN json_valid(detail) THEN COALESCE(json_extract(detail, '$.via'), '') ELSE '' END AS via,
   CASE WHEN json_valid(detail) THEN COALESCE(json_extract(detail, '$.proposal'), '') ELSE '' END AS proposal`;
+
+/** 时间线事件查询真实 SQL（测试以 EXPLAIN QUERY PLAN 引用，避免手写副本漂移）。 */
+export function buildTimelineEventsSql(where: string): string {
+  return `SELECT ${TIMELINE_SELECT_COLUMNS} FROM audit_logs WHERE ${where}
+        ORDER BY created_at DESC, id DESC LIMIT ?`;
+}
 
 function queryEvents(
   db: PlatformDatabase,
@@ -293,12 +299,9 @@ function queryEvents(
     .get(...scope.params) as { n?: unknown };
   const total = Number(totalRow?.n) || 0;
   const rows = db
-    .prepare(
-      `SELECT ${SELECT_COLUMNS} FROM audit_logs WHERE ${scope.where}
-        ORDER BY created_at DESC, id DESC LIMIT ?`,
-    )
-    .all(...scope.params, EVENT_LIMIT + 1) as unknown as TimelineRow[];
-  const events = rows.slice(0, EVENT_LIMIT).map(mapRow);
+    .prepare(buildTimelineEventsSql(scope.where))
+    .all(...scope.params, TIMELINE_EVENT_LIMIT + 1) as unknown as TimelineRow[];
+  const events = rows.slice(0, TIMELINE_EVENT_LIMIT).map(mapRow);
   return { events, total };
 }
 
@@ -315,7 +318,7 @@ export function getConfigChanges(
     window: { from: scope.fromMs, to: scope.toMs },
     events,
     total,
-    truncated: total > EVENT_LIMIT,
+    cut: total > TIMELINE_EVENT_LIMIT,
     empty: events.length === 0,
     retentionNote: RETENTION_NOTE,
   };

@@ -37,7 +37,10 @@ import {
   insertAccessKey,
   insertAiAggregate,
   insertAiModelResource,
+  seedUsageCounter,
+  setAgentBudgetPolicy,
 } from './helpers/budget-fixtures.ts';
+import { budgetPeriodRange } from '../src/shared/ai/budget-config.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 import type { ProposalExecutorDeps } from '../src/modules/ai-workbench/proposals/executors.js';
 
@@ -186,7 +189,7 @@ function applyAggregateUpdate(
   return { aggregate: { id: aggregateId, name: SECRET_MARKER } };
 }
 
-function makeDomainDeps(db: PlatformDatabase, calls: Calls) {
+function makeDomainDeps(db: PlatformDatabase, calls: Calls, now: () => number = () => NOW_MS) {
   return {
     db,
     resourcesNormalizeDeps: null,
@@ -228,7 +231,7 @@ function makeDomainDeps(db: PlatformDatabase, calls: Calls) {
     statusEvents: { create: () => null },
     monitorIdsNow: () => new Set<number>(),
     groupsNow: () => new Set<string>(),
-    now: () => NOW_MS,
+    now,
   };
 }
 
@@ -1186,4 +1189,52 @@ test('AC-11/AC-13/U-05：密钥/路由写域 dryRun+checkTarget SQL 白名单、
     setOutboundFetchImpl(null);
     globalThis.fetch = origFetch;
   }
+});
+
+test('F8 m-7：路由到期判定与角色 dryRun 周期读数走注入时钟（不回退 Date.now）', (t) => {
+  const f = makeFixture(t);
+  const FIXED = Date.UTC(2020, 0, 15, 12, 0, 0);
+  const domains = createProposalDomains(makeDomainDeps(f.db, f.calls, () => FIXED) as never);
+  const routing = domains.update_aggregate_routing;
+  // 固定时钟下有效：到期时间晚于 FIXED（若回退真实 Date.now 早就过期）。
+  f.db
+    .prepare('UPDATE aggregates SET expires_at = ? WHERE id = ?')
+    .run(new Date(FIXED + 86_400_000).toISOString(), f.aggregateId);
+  const valid = routing.dryRun(routingArgs(f));
+  assert.equal(valid.ok, true, JSON.stringify(valid));
+  // 固定时钟下已过期：到期时间早于 FIXED。
+  f.db
+    .prepare('UPDATE aggregates SET expires_at = ? WHERE id = ?')
+    .run(new Date(FIXED - 1_000).toISOString(), f.aggregateId);
+  const expired = routing.dryRun(routingArgs(f));
+  assert.equal(expired.ok, false);
+  assert.ok(
+    (expired.errors ?? []).some((item) => String(item).includes('已到期')),
+    JSON.stringify(expired),
+  );
+  // 角色 dryRun 按注入时钟读取日/月用量计数。
+  const roleId = agentIdByName(f.db, '通用助手');
+  setAgentBudgetPolicy(f.db, roleId, { rounds: 8, dailyTokens: 1000 });
+  seedUsageCounter(f.db, {
+    scopeType: 'workbench',
+    scopeId: roleId,
+    periodType: 'day',
+    periodKey: budgetPeriodRange('day', FIXED).key,
+    tokensIn: 1234,
+  });
+  seedUsageCounter(f.db, {
+    scopeType: 'workbench',
+    scopeId: roleId,
+    periodType: 'month',
+    periodKey: budgetPeriodRange('month', FIXED).key,
+    tokensIn: 5678,
+  });
+  const roleDry = domains.update_role_budget.dryRun({
+    agentId: roleId,
+    body: { dailyTokens: 5000 },
+  });
+  assert.equal(roleDry.ok, true, JSON.stringify(roleDry));
+  const current = (roleDry.diff as Row).current as Row;
+  assert.equal(current.dayUsedTokens, 1234, '日用量按注入时钟读取');
+  assert.equal(current.monthUsedTokens, 5678, '月用量按注入时钟读取');
 });
