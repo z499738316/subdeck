@@ -4,9 +4,11 @@ import userEvent from '@testing-library/user-event';
 import type { Aggregate, RuleFormat } from '@/pages/aggregates/aggregate-types';
 import type { RuleFormatPreviewResponse } from '@/lib/contracts/generated';
 import type * as EditorUtils from '@/pages/resources/editor/editor-utils';
+import type * as QrModule from '@/lib/qr';
 import { copyText } from '@/lib/copy';
 import { renderWithProviders } from '@/test/utils';
 import { AggregateLinkDialog } from './aggregate-link-dialog';
+import { AggregateLinkQrButton } from './aggregate-link-qr-button';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { SubscriptionLinkDialog } from './subscription-link-dialog';
 import type { SubscriptionSummary } from './subscription-model';
@@ -41,10 +43,21 @@ const toastMocks = vi.hoisted(() => ({
   info: vi.fn(),
   warn: vi.fn(),
 }));
+const qrMocks = vi.hoisted(() => ({ inputs: [] as string[] }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
+vi.mock('@/lib/qr', async (importOriginal) => {
+  const actual = await importOriginal<typeof QrModule>();
+  return {
+    ...actual,
+    encodeQr: (text: string) => {
+      qrMocks.inputs.push(text);
+      return actual.encodeQr(text);
+    },
+  };
+});
 vi.mock('@/pages/resources/editor/editor-utils', async (importOriginal) => {
   const actual = await importOriginal<typeof EditorUtils>();
   return { ...actual, downloadText: downloadMocks.downloadText };
@@ -144,6 +157,7 @@ beforeEach(() => {
     data: { id: 12, contentCache: [], quality: { latest: null, formats: [] } },
   });
   apiMocks.clearAggregateContentCache.mockReset();
+  qrMocks.inputs.length = 0;
 });
 
 const FORMAT_NAMES: Array<[string, string, string]> = [
@@ -1009,5 +1023,626 @@ describe('规则聚合预览：Quantumult X 标签与下载', () => {
       'demo.qx.txt',
       'host-suffix,example.com',
     );
+  });
+});
+
+// ---------------- 订阅链接二维码（02-ui / 01 AC-01~AC-12） ----------------
+
+function renderLinkDialog(aggregateValue: Aggregate = aggregate(), formatsValue = formats()) {
+  return renderWithProviders(
+    <AggregateLinkDialog
+      open
+      onOpenChange={vi.fn()}
+      aggregate={aggregateValue}
+      formats={formatsValue}
+    />,
+  );
+}
+
+const FORMAT_QR_REQUEST = {
+  format: 'mihomo',
+  includeUnsupportedProxy: false,
+  prettyYaml: false,
+  noFlow: false,
+};
+const QR_SECRET_TOKEN = 'qr-secret-token-abcdefghijklmnopqrstuvwxyz0123456789';
+const QR_SECRET_URL = `https://deck.example.com/sub/demo?target=mihomo&token=${QR_SECRET_TOKEN}`;
+const QR_FULL_SECRET_URL = `https://deck.example.com/sub/demo?full=1&target=quantumultx&token=${QR_SECRET_TOKEN}`;
+
+function qrTrigger(name: string) {
+  return screen.getByRole('button', { name });
+}
+
+function linkResponse(url: string, format = 'mihomo', hasAccessToken = false) {
+  return {
+    data: {
+      url,
+      publicPath: '/sub/demo',
+      kind: 'substore',
+      format: { id: format, label: format },
+      hasAccessToken,
+    },
+  };
+}
+
+function mockProtectedLink(url: string, format = 'mihomo') {
+  apiMocks.aggregateLink.mockResolvedValueOnce(linkResponse(url, format, true));
+}
+
+async function openProtectedQr(user: ReturnType<typeof userEvent.setup>) {
+  mockProtectedLink(QR_SECRET_URL);
+  await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', { name: '显示二维码' }),
+  );
+  return screen.findByTestId('dialog-link-qr');
+}
+
+function deferredLink() {
+  let resolveFn: (value: unknown) => void = () => {};
+  apiMocks.aggregateLink.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveFn = resolve;
+      }),
+  );
+  return { resolve: (url: string, format = 'json') => resolveFn(linkResponse(url, format)) };
+}
+
+describe('二维码入口：格式行与空态', () => {
+  it('订阅聚合 14 个格式行各有二维码按钮与可访问名，复制计数仍为 14', () => {
+    renderLinkDialog();
+    const formatButtons = FORMAT_NAMES.map(([, label]) =>
+      screen.getByRole('button', { name: `显示二维码：${label}` }),
+    );
+    expect(formatButtons).toHaveLength(14);
+    for (const button of formatButtons) {
+      expect(button).toHaveAttribute('title', button.getAttribute('aria-label'));
+    }
+    expect(screen.getByTestId('action-qr-format-mihomo')).toHaveAccessibleName(
+      '显示二维码：Clash.Meta (mihomo)',
+    );
+    expect(screen.getByTestId('action-qr-format-json')).toHaveAccessibleName(
+      '显示二维码：Plain JSON',
+    );
+    expect(screen.getByTestId('action-qr-format-quantumultx')).toHaveAccessibleName(
+      '显示二维码：QX (Quantumult X)',
+    );
+    expect(screen.getAllByRole('button', { name: /^显示二维码：/ })).toHaveLength(15);
+    expect(screen.getAllByRole('button', { name: /^复制链接：/ })).toHaveLength(14);
+    expect(screen.getByTestId('action-qr-default')).toHaveAccessibleName('显示二维码：公开地址');
+    expect(screen.queryByTestId('action-qr-fixed')).toBeNull();
+  });
+
+  it('空格式列表不渲染格式行二维码，底部仍保留默认链接入口', () => {
+    renderLinkDialog(aggregate(), []);
+    expect(screen.queryAllByRole('button', { name: /^显示二维码：/ })).toHaveLength(1);
+    expect(screen.getByTestId('action-qr-default')).toBeInTheDocument();
+  });
+});
+
+describe('二维码入口：完整配置、固定链接与规则底部', () => {
+  it('完整配置行按客户端提供二维码按钮，未配置时分区无按钮', () => {
+    renderLinkDialog(
+      fullAggregate({
+        fullConfig: { templates: { quantumultx: '/raw/qx', mihomo: '/raw/mihomo' } },
+      }),
+    );
+    const section = screen.getByTestId('full-config-links');
+    expect(screen.getByTestId('action-qr-full-config-mihomo')).toHaveAccessibleName(
+      '显示二维码：Clash / mihomo',
+    );
+    expect(screen.getByTestId('action-qr-full-config-quantumultx')).toHaveAccessibleName(
+      '显示二维码：Quantumult X',
+    );
+    expect(within(section).getAllByRole('button', { name: /^显示二维码：/ })).toHaveLength(2);
+    expect(screen.getByTestId('action-qr-default')).toHaveAccessibleName('显示二维码：公开地址');
+  });
+
+  it('固定链接（非订阅聚合）与规则聚合仅底部各有二维码入口', () => {
+    const { unmount } = renderLinkDialog(aggregate({ kind: 'tvbox', publicPath: '/tvbox/demo' }));
+    expect(screen.getByTestId('action-qr-fixed')).toHaveAccessibleName('显示二维码：演示聚合');
+    expect(screen.getByTestId('action-qr-fixed')).toHaveAttribute('title', '显示二维码：演示聚合');
+    expect(screen.getByTestId('action-qr-default')).toHaveAccessibleName('显示二维码：公开地址');
+    unmount();
+
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate({
+          kind: 'rules',
+          publicPath: '/rules/proxy/demo',
+          hasAccessToken: true,
+        })}
+        formats={formats()}
+      />,
+    );
+    expect(screen.queryByTestId('action-qr-fixed')).toBeNull();
+    expect(screen.getByTestId('action-qr-default')).toHaveAccessibleName('显示二维码：受保护链接');
+    expect(screen.getAllByRole('button', { name: /^显示二维码：/ })).toHaveLength(1);
+  });
+});
+
+describe('二维码：公开链接内容一致', () => {
+  it('格式行公开点击无确认框，请求参数同复制、编码入参等于接口 URL', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, FORMAT_QR_REQUEST));
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(within(dialog).getByText('订阅链接二维码')).toBeInTheDocument();
+    expect(within(dialog).getByText('格式：Clash.Meta (mihomo)')).toBeInTheDocument();
+    const svg = within(dialog).getByRole('img', {
+      name: '订阅链接二维码：Clash.Meta (mihomo)',
+    });
+    expect(svg).toHaveAttribute('data-testid', 'link-qr-code');
+    expect(qrMocks.inputs).toEqual(['https://deck.example.com/sub/demo']);
+    expect(dialog.textContent).not.toContain('https://deck.example.com/sub/demo');
+    expect(copyText).not.toHaveBeenCalled();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('编码内容来自接口返回 url 而非 publicPath 拼接', async () => {
+    const user = userEvent.setup();
+    const apiUrl = 'https://other.example.test/sub/custom?target=json&extra=1';
+    apiMocks.aggregateLink.mockResolvedValueOnce(linkResponse(apiUrl, 'json'));
+    renderLinkDialog(aggregate({ publicPath: '/sub/demo' }));
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    await screen.findByTestId('dialog-link-qr');
+    expect(qrMocks.inputs).toEqual([apiUrl]);
+    expect(screen.getByTestId('dialog-link-qr').textContent).not.toContain(apiUrl);
+  });
+});
+
+describe('二维码：完整配置、固定链接与底部参数一致', () => {
+  it('完整配置行、固定链接与底部入口均以相同参数调用接口', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog(
+      fullAggregate({
+        fullConfig: { templates: { mihomo: '/raw/mihomo' } },
+      }),
+    );
+    await user.click(qrTrigger('显示二维码：Clash / mihomo'));
+    const first = await screen.findByTestId('dialog-link-qr');
+    expect(within(first).getByText('完整配置 · Clash / mihomo')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, { full: 'mihomo' }),
+    );
+    expect(qrMocks.inputs).toEqual(['https://deck.example.com/sub/demo?full=1&target=mihomo']);
+    await user.click(within(first).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+
+    apiMocks.aggregateLink.mockClear();
+    await user.click(qrTrigger('显示二维码：公开地址'));
+    const second = await screen.findByTestId('dialog-link-qr');
+    expect(within(second).getByText('默认链接')).toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, {}));
+    await user.click(within(second).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    apiMocks.aggregateLink.mockClear();
+
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate({ kind: 'tvbox', publicPath: '/tvbox/demo' })}
+        formats={formats()}
+      />,
+    );
+    await user.click(screen.getAllByTestId('action-qr-fixed')[0]);
+    const fixedDialog = await screen.findByTestId('dialog-link-qr');
+    expect(within(fixedDialog).getByText('聚合：演示聚合')).toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, {}));
+  });
+});
+
+describe('二维码：格式选项与相邻复制参数一致', () => {
+  it('格式选项变化时二维码请求与相邻复制参数一致', async () => {
+    const user = userEvent.setup();
+    vi.mocked(copyText).mockResolvedValue({ ok: true });
+    renderLinkDialog();
+    await user.click(screen.getByLabelText('更易读的 YAML'));
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    await screen.findByTestId('dialog-link-qr');
+    const qrCall = apiMocks.aggregateLink.mock.calls.at(-1);
+    expect(qrCall?.[1]).toEqual({ ...FORMAT_QR_REQUEST, prettyYaml: true });
+    await user.click(
+      within(screen.getByTestId('dialog-link-qr')).getByRole('button', { name: '关闭' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    apiMocks.aggregateLink.mockClear();
+    await user.click(screen.getByRole('button', { name: '复制链接：Clash.Meta (mihomo)' }));
+    await waitFor(() => expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, qrCall?.[1]));
+  });
+});
+
+describe('二维码：受保护确认（格式行）', () => {
+  it('受保护格式行：先确认，取消/Esc 不请求，确认后展示并带警告', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog(aggregate({ hasAccessToken: true }));
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText('显示受保护链接的二维码？')).toBeInTheDocument();
+    expect(confirm.textContent).toContain(
+      '二维码包含访问密钥，扫码即可读取完整链接，请勿截图、拍照或公开分享。',
+    );
+    expect(within(confirm).getByRole('button', { name: '显示二维码' })).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('dialog-link-qr')).toBeNull();
+
+    await user.click(within(confirm).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(apiMocks.aggregateLink).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('dialog-link-qr')).toBeNull();
+
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    await screen.findByRole('alertdialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(apiMocks.aggregateLink).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('dialog-link-qr')).toBeNull();
+
+    mockProtectedLink(QR_SECRET_URL);
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '显示二维码' }),
+    );
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(within(dialog).getByText('含访问密钥，请勿截图或分享')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('扫码即可读取完整链接，仅向自己的设备出示。'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('img')).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(1);
+    expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, FORMAT_QR_REQUEST);
+    expect(document.body.textContent).not.toContain(QR_SECRET_TOKEN);
+    expect(document.body.innerHTML).not.toContain(QR_SECRET_TOKEN);
+    expect(document.body.innerHTML).not.toContain(QR_SECRET_URL);
+    expect(qrMocks.inputs).toEqual([QR_SECRET_URL]);
+  });
+});
+
+describe('二维码：受保护确认（完整配置与底部）', () => {
+  it('受保护完整配置行与底部入口同样确认并带警告', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog(
+      fullAggregate(
+        { fullConfig: { templates: { quantumultx: '/raw/qx' } } },
+        { hasAccessToken: true },
+      ),
+    );
+    mockProtectedLink(QR_FULL_SECRET_URL, 'quantumultx');
+    await user.click(qrTrigger('显示二维码：Quantumult X'));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '显示二维码' }),
+    );
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(within(dialog).getByText('完整配置 · Quantumult X')).toBeInTheDocument();
+    expect(within(dialog).getByText('含访问密钥，请勿截图或分享')).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, { full: 'quantumultx' });
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    apiMocks.aggregateLink.mockClear();
+
+    mockProtectedLink(QR_SECRET_URL);
+    await user.click(qrTrigger('显示二维码：受保护链接'));
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: '显示二维码' }),
+    );
+    const footerDialog = await screen.findByTestId('dialog-link-qr');
+    expect(within(footerDialog).getByText('默认链接')).toBeInTheDocument();
+    expect(within(footerDialog).getByText('含访问密钥，请勿截图或分享')).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, {});
+  });
+});
+
+describe('二维码：受保护判定与相邻复制一致', () => {
+  it('hasAccessToken 与启用密钥字段分别覆盖格式行与完整配置行', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderLinkDialog(
+      fullAggregate(
+        { fullConfig: { templates: { mihomo: '/raw/mihomo' } } },
+        { hasAccessToken: false, keyCount: 1, enabledKeyCount: 1 },
+      ),
+    );
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await screen.findByTestId('dialog-link-qr');
+    await user.click(
+      within(screen.getByTestId('dialog-link-qr')).getByRole('button', { name: '关闭' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+
+    await user.click(qrTrigger('显示二维码：Clash / mihomo'));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(1);
+    unmount();
+
+    renderLinkDialog(
+      fullAggregate(
+        { fullConfig: { templates: { mihomo: '/raw/mihomo' } } },
+        { hasAccessToken: true, keyCount: 1, enabledKeyCount: 0 },
+      ),
+    );
+    await user.click(qrTrigger('显示二维码：Clash / mihomo'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await screen.findByTestId('dialog-link-qr');
+    await user.click(
+      within(screen.getByTestId('dialog-link-qr')).getByRole('button', { name: '关闭' }),
+    );
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+  });
+});
+
+describe('二维码：明文不泄漏', () => {
+  it('弹层显示与关闭后：DOM/属性/日志/storage/Query 缓存均无完整链接与 token', async () => {
+    const user = userEvent.setup();
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { queryClient } = renderLinkDialog(aggregate({ hasAccessToken: true }));
+    const dialog = await openProtectedQr(user);
+    const svg = within(dialog).getByRole('img');
+    for (const text of [
+      document.body.innerHTML,
+      document.documentElement.outerHTML,
+      svg.outerHTML,
+      document.title,
+      window.location.href,
+      JSON.stringify(toastMocks),
+      JSON.stringify(queryClient.getQueryCache().getAll()),
+      JSON.stringify(queryClient.getMutationCache().getAll()),
+    ]) {
+      expect(text).not.toContain(QR_SECRET_TOKEN);
+      expect(text).not.toContain(QR_SECRET_URL);
+    }
+    expect(svg.getAttribute('aria-label')).toBe('订阅链接二维码：Clash.Meta (mihomo)');
+    expect(svg.querySelector('title')).toBeNull();
+    expect(svg.querySelector('desc')).toBeNull();
+    expect(window.localStorage.length).toBe(0);
+    expect(window.sessionStorage.length).toBe(0);
+    expect(consoleSpy.mock.calls.flat().join(' ')).not.toContain(QR_SECRET_TOKEN);
+    consoleSpy.mockRestore();
+
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    expect(document.body.innerHTML).not.toContain(QR_SECRET_TOKEN);
+    expect(screen.queryByRole('img', { name: /订阅链接二维码/ })).toBeNull();
+  });
+});
+
+describe('二维码：关闭与焦点回归', () => {
+  it('关闭按钮回焦触发按钮；重开重新请求且受保护再次确认', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog(aggregate({ hasAccessToken: true }));
+    const trigger = qrTrigger('显示二维码：Clash.Meta (mihomo)');
+    const dialog = await openProtectedQr(user);
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    expect(trigger).toHaveFocus();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(1);
+
+    await user.click(trigger);
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('Esc 只关闭二维码弹层并回焦，父订阅链接弹窗保持', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog();
+    const trigger = qrTrigger('显示二维码：Plain JSON');
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByTestId('dialog-link-qr')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    expect(screen.getByRole('dialog', { name: '订阅链接' })).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+});
+
+describe('二维码：父弹窗关闭与聚合切换', () => {
+  it('父弹窗关闭或切换聚合时二维码弹层同步关闭清空', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    await screen.findByTestId('dialog-link-qr');
+    rerender(
+      <AggregateLinkDialog
+        open={false}
+        onOpenChange={vi.fn()}
+        aggregate={aggregate()}
+        formats={formats()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+
+    rerender(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate()}
+        formats={formats()}
+      />,
+    );
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    await screen.findByTestId('dialog-link-qr');
+    const callsBefore = apiMocks.aggregateLink.mock.calls.length;
+    rerender(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate({ id: 13, slug: 'other' })}
+        formats={formats()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    expect(apiMocks.aggregateLink.mock.calls.length).toBe(callsBefore);
+  });
+});
+
+describe('二维码：迟到响应与卸载清理', () => {
+  it('关闭后到达的迟到响应被丢弃，不重开弹层也不报错', async () => {
+    const user = userEvent.setup();
+    const deferred = deferredLink();
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    await user.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    deferred.resolve('https://deck.example.com/sub/demo?target=json');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByTestId('dialog-link-qr')).toBeNull();
+    expect(screen.queryByRole('img', { name: /订阅链接二维码/ })).toBeNull();
+    expect(toastMocks.error).not.toHaveBeenCalled();
+  });
+
+  it('组件卸载后在途请求返回不报错不 toast', async () => {
+    const user = userEvent.setup();
+    const deferred = deferredLink();
+    const { unmount } = renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    await screen.findByTestId('dialog-link-qr');
+    unmount();
+    deferred.resolve('https://deck.example.com/sub/demo?target=json');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(toastMocks.error).not.toHaveBeenCalled();
+    expect(toastMocks.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('二维码：加载态与禁用原因', () => {
+  it('请求中显示加载态且可关闭；按钮禁用原因与 aria 关联', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregateLink.mockImplementationOnce(() => new Promise(() => {}));
+    renderLinkDialog();
+    const trigger = qrTrigger('显示二维码：Plain JSON');
+    await user.click(trigger);
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(within(dialog).getAllByText('正在生成二维码…').length).toBeGreaterThan(0);
+    expect(dialog.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(within(dialog).queryByRole('img')).toBeNull();
+    await waitFor(() => expect(trigger).toBeDisabled());
+    expect(trigger).toHaveAttribute('title', '正在生成二维码…');
+    const describedBy = trigger.getAttribute('aria-describedby') || '';
+    expect(document.getElementById(describedBy)?.textContent).toBe('正在生成二维码…');
+    const closeButton = within(dialog).getByRole('button', { name: '关闭' });
+    expect(closeButton).toBeEnabled();
+    await user.click(closeButton);
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+  });
+
+  it('无聚合对象时按钮禁用并给出暂无可显示的链接原因', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <AggregateLinkQrButton
+        aggregate={null}
+        request={{}}
+        protectedMode={false}
+        objectLabel="演示聚合"
+        description="聚合：演示聚合"
+        testId="action-qr-fixed"
+      />,
+    );
+    const button = screen.getByTestId('action-qr-fixed');
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '暂无可显示的链接');
+    const describedBy = button.getAttribute('aria-describedby') || '';
+    expect(document.getElementById(describedBy)?.textContent).toBe('暂无可显示的链接');
+    await user.click(button);
+    expect(apiMocks.aggregateLink).not.toHaveBeenCalled();
+  });
+});
+
+describe('二维码：失败重试与编码超长', () => {
+  it('接口失败显示生成失败 + 原因 + 重试/关闭并 toast，重试成功', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregateLink.mockRejectedValueOnce(new Error('模板不存在'));
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(await within(dialog).findByText('生成失败')).toBeInTheDocument();
+    expect(within(dialog).getByText('模板不存在')).toBeInTheDocument();
+    expect(toastMocks.error).toHaveBeenCalledWith('生成链接失败', '模板不存在');
+    expect(within(dialog).queryByRole('img')).toBeNull();
+    expect(dialog.textContent).not.toContain('https://');
+    await user.click(within(dialog).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(within(dialog).getByRole('img')).toBeInTheDocument());
+    expect(within(dialog).queryByText('生成失败')).toBeNull();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(2);
+  });
+
+  it('非 Error 拒绝显示兜底中文原因且不含 [object Object]', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregateLink.mockRejectedValueOnce({ message: 'oops' });
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(await within(dialog).findByText('发生未知错误')).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain('[object Object]');
+  });
+
+  it('编码超长显示固定文案、不渲染二维码、无重试、不 toast', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregateLink.mockResolvedValueOnce(
+      linkResponse(`https://deck.example.com/${'a'.repeat(2400)}`, 'json'),
+    );
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    expect(await within(dialog).findByText('链接过长，无法生成二维码')).toBeInTheDocument();
+    expect(within(dialog).getByText('请改用复制链接，或缩短公开地址后重试。')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('img')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '重试' })).toBeNull();
+    expect(within(dialog).getByRole('button', { name: '关闭' })).toBeInTheDocument();
+    expect(toastMocks.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('二维码：可访问性、尺寸与零外部请求', () => {
+  it('弹层有可访问名与描述关联，读屏状态随状态变化', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    const dialog = await screen.findByRole('dialog', { name: '订阅链接二维码' });
+    const describedBy = dialog.getAttribute('aria-describedby') || '';
+    expect(document.getElementById(describedBy)?.textContent).toBe('格式：Plain JSON');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('二维码显示中，请使用手机扫码。');
+    expect(within(dialog).getByText('用手机相机或客户端扫码打开。')).toBeInTheDocument();
+  });
+
+  it('键盘 Enter 打开、Esc 关闭并回焦；二维码按钮与图像尺寸类固定', async () => {
+    const user = userEvent.setup();
+    renderLinkDialog();
+    const trigger = qrTrigger('显示二维码：Plain JSON');
+    expect(trigger.className).toContain('w-9');
+    expect(trigger.className).toContain('max-lg:h-11');
+    expect(trigger.className).toContain('max-lg:w-11');
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByTestId('dialog-link-qr');
+    const svg = within(dialog).getByRole('img');
+    expect(svg.getAttribute('class') || '').toContain('w-[min(240px,100%)]');
+    expect(svg).toHaveAttribute('shape-rendering', 'crispEdges');
+    const [, , width, height] = (svg.getAttribute('viewBox') || '').split(' ').map(Number);
+    expect(width).toBeGreaterThan(17);
+    expect(width).toBe(height);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByTestId('dialog-link-qr')).toBeNull());
+    expect(trigger).toHaveFocus();
+  });
+
+  it('除既有 aggregateLink 外无新增网络请求或外部图片/脚本', async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    renderLinkDialog();
+    await user.click(qrTrigger('显示二维码：Plain JSON'));
+    await screen.findByTestId('dialog-link-qr');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(document.querySelectorAll('img[src], iframe, script[src]')).toHaveLength(0);
+    expect(document.querySelector('svg image')).toBeNull();
+    fetchSpy.mockRestore();
   });
 });

@@ -514,6 +514,6 @@ test('文档针（二）：schema / fixture / DESIGN / coding-standards', () => 
     '角色已停用，请先启用后再授权',
     '外部 MCP',
   ]);
-  assertDocNeedles('docs/coding-standards.md', ['42 组合', '27 个交互状态', '外部 MCP 工具面板']);
+  assertDocNeedles('docs/coding-standards.md', ['42 组合', '28 个交互状态', '外部 MCP 工具面板']);
   assert.equal(dirTs('src/shared/external-mcp'), 8);
 });

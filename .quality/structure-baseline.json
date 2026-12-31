@@ -340,7 +340,7 @@
   },
   "dirs": {
     "e2e": {
-      "ts": 92,
+      "ts": 93,
       "topTs": 5,
       "js": 0
     },
@@ -350,8 +350,8 @@
       "js": 0
     },
     "e2e/aggregates": {
-      "ts": 6,
-      "topTs": 6,
+      "ts": 7,
+      "topTs": 7,
       "js": 0
     },
     "e2e/flows": {
@@ -1155,7 +1155,7 @@
       "js": 0
     },
     "web/src": {
-      "ts": 479,
+      "ts": 486,
       "topTs": 2,
       "js": 0
     },
@@ -1185,7 +1185,7 @@
       "js": 0
     },
     "web/src/lib": {
-      "ts": 65,
+      "ts": 71,
       "topTs": 46,
       "js": 0
     },
@@ -1199,14 +1199,19 @@
       "topTs": 1,
       "js": 0
     },
+    "web/src/lib/qr": {
+      "ts": 6,
+      "topTs": 6,
+      "js": 0
+    },
     "web/src/pages": {
-      "ts": 369,
+      "ts": 370,
       "topTs": 0,
       "js": 0
     },
     "web/src/pages/aggregates": {
-      "ts": 56,
-      "topTs": 51,
+      "ts": 57,
+      "topTs": 52,
       "js": 0
     },
     "web/src/pages/aggregates/keys": {

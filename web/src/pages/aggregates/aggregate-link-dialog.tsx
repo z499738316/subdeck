@@ -14,7 +14,6 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { LoadingState } from '@/components/common/loading-state';
-import { ProtectedCopyButton } from '@/components/common/copy-button';
 import {
   AdguardStrategyField,
   RuleFormatResult,
@@ -30,6 +29,8 @@ import { AggregateContentCacheSection } from './aggregate-content-cache';
 import { AggregateContentQualitySection } from './aggregate-content-quality';
 import { AggregateSpeedTestSection } from './aggregate-speed-test';
 import { FullConfigLinks } from './full-config-links';
+import { AggregateLinkQrButton } from './aggregate-link-qr-button';
+import { FixedLink, FooterActions, LinkActionGroup } from './aggregate-link-actions';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
@@ -44,9 +45,10 @@ function FormatRow({
   format: RuleFormat;
   options: Record<string, boolean>;
 }) {
-  const copy = useAggregateLinkCopy(aggregate, {
-    request: { format: format.id, ...options },
-  });
+  const request = { format: format.id, ...options };
+  const copy = useAggregateLinkCopy(aggregate, { request });
+  const protectedMode = aggregate.hasAccessToken === true;
+  const qrObjectLabel = format.label ?? format.id ?? '';
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border border-border-soft bg-surface-sunken px-2.5 py-2">
       <div className="min-w-0">
@@ -61,12 +63,22 @@ function FormatRow({
         </div>
         <div className="text-meta text-dim">{format.description}</div>
       </div>
-      <ProtectedCopyButton
+      <LinkActionGroup
         copy={copy}
         objectLabel={format.label}
         protectedLabel="复制链接"
         publicLabel="复制链接"
         variant="secondary"
+        qr={
+          <AggregateLinkQrButton
+            aggregate={aggregate}
+            request={request}
+            protectedMode={protectedMode}
+            objectLabel={qrObjectLabel}
+            description={`格式：${qrObjectLabel}`}
+            testId={`action-qr-format-${format.id ?? ''}`}
+          />
+        }
       />
     </div>
   );
@@ -331,38 +343,6 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
   );
 }
 
-function FixedLink({ aggregate }: { aggregate: Aggregate }) {
-  const copy = useAggregateLinkCopy(aggregate);
-  return (
-    <div className="flex flex-col gap-3">
-      <InlineNote>该类型只有固定公开链接，可直接复制或交给客户端使用。</InlineNote>
-      <div className="break-all rounded-sm border border-border-soft bg-surface-sunken p-3 font-mono text-body">
-        {aggregate.publicPath || '暂无公开路径'}
-      </div>
-      <div>
-        <ProtectedCopyButton
-          copy={copy}
-          protectedLabel="复制链接"
-          publicLabel="复制链接"
-          variant="secondary"
-        />
-      </div>
-    </div>
-  );
-}
-
-function FooterCopy({ aggregate }: { aggregate: Aggregate }) {
-  const copy = useAggregateLinkCopy(aggregate);
-  return (
-    <ProtectedCopyButton
-      copy={copy}
-      protectedLabel="复制受保护链接"
-      publicLabel="复制公开地址（不含密钥）"
-      variant="primary"
-    />
-  );
-}
-
 export function AggregateLinkDialog({
   open,
   onOpenChange,
@@ -390,11 +370,11 @@ export function AggregateLinkDialog({
             <FixedLink aggregate={aggregate} />
           ) : null}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="flex-wrap">
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             关闭
           </Button>
-          {aggregate ? <FooterCopy aggregate={aggregate} /> : null}
+          {aggregate ? <FooterActions aggregate={aggregate} /> : null}
         </DialogFooter>
       </DialogContent>
     </Dialog>

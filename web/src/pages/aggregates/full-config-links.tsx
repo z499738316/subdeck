@@ -3,8 +3,9 @@
  * 地址行只显示掩码（token=****），真实链接仅在点击复制时由服务端生成到局部变量。
  */
 import type { Aggregate } from './aggregate-types';
-import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { aggregateHasEnabledKey } from './aggregate-token';
+import { AggregateLinkQrButton } from './aggregate-link-qr-button';
+import { LinkActionGroup } from './aggregate-link-actions';
 import { InlineNote } from './ui-bits';
 import {
   fullConfigClientList,
@@ -24,10 +25,8 @@ function FullConfigLinkRow({
   label: string;
 }) {
   const protectedMode = aggregateHasEnabledKey(aggregate);
-  const copy = useAggregateLinkCopy(aggregate, {
-    request: fullConfigLinkRequest(client),
-    protected: protectedMode,
-  });
+  const request = fullConfigLinkRequest(client);
+  const copy = useAggregateLinkCopy(aggregate, { request, protected: protectedMode });
   const base = aggregate.publicPath || '暂无公开路径';
   const path = aggregate.publicPath ? fullConfigLinkPath(aggregate.publicPath, client) : base;
   const address = protectedMode && aggregate.publicPath ? `${path}&token=****` : path;
@@ -37,13 +36,23 @@ function FullConfigLinkRow({
         <div className="text-body font-medium text-text">{label}</div>
         <div className="break-all font-mono text-meta text-muted">{address}</div>
       </div>
-      <ProtectedCopyButton
+      <LinkActionGroup
         copy={copy}
         objectLabel={label}
         protectedLabel="复制完整配置链接"
         publicLabel="复制完整配置链接"
         variant="secondary"
-        data-testid={`action-full-config-copy-${client}`}
+        copyTestId={`action-full-config-copy-${client}`}
+        qr={
+          <AggregateLinkQrButton
+            aggregate={aggregate}
+            request={request}
+            protectedMode={protectedMode}
+            objectLabel={label}
+            description={`完整配置 · ${label}`}
+            testId={`action-qr-full-config-${client}`}
+          />
+        }
       />
     </div>
   );

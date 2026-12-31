@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-31
+updated: 2027-01-01
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,21 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.41.0（2027-01-01）
+
+聚合订阅链接二维码按钮：聚合「订阅链接」弹窗内每个复制链接入口（格式行、完整配置行、固定链接、底部总复制）旁新增二维码图标按钮，点击后在浏览器本地把与复制完全相同的链接渲染为二维码并打开只读弹层，手机扫码即可直接导入/打开；受保护链接先二次确认并显著警告含访问密钥，公开链接直接展示。二维码由 `web/src/lib/qr/*` 纯 TS 实现（ISO/IEC 18004，字节模式 UTF-8、纠错级 M、自动版本 1–40、8 掩码标准罚分），零新增运行时依赖、零第三方请求/外部资源；完整链接不落 DOM 文本/属性/日志/存储/Query 缓存，关闭/父关闭/切换清理并回焦。无 API/契约/DB/迁移/依赖变化（OpenAPI 仍 **229 路径 / 286 操作**，迁移保持 001–023 / 72 表 / AI 表 12）；无破坏性变更；安全审查通过（0 阻断 / 0 重大 / 3 次要非阻断）；全量门禁 `gate:test` 7/7 通过（`npm test` 5199 tests / 5162 pass / 0 fail / 37 skip、`test:web` 292 文件 / 3492 例、e2e 329+322 pass / 1 skip、`ui:check` 42 组合 / 28 交互状态 0 违规）。
+
+- **四类入口与按钮**：订阅链接弹窗的格式行（14 个格式）、完整配置行（仅已配置客户端）、固定链接（非订阅/非规则聚合）、底部总复制（所有聚合类型含规则预览）统一为「复制 → 二维码」操作组：复制按钮的位置、文案、可访问名、二次确认与敏感复制零改动；二维码按钮为 `secondary` 图标按钮（`QrCode`，桌面 36×36、<900 视口 44×44，`data-testid`：`action-qr-format-<formatId>` / `action-qr-full-config-<client>` / `action-qr-fixed` / `action-qr-default`），可访问名与 `title` 为「显示二维码：<对象名>」（格式行如「显示二维码：Clash.Meta (mihomo)」、完整配置行「显示二维码：Clash / mihomo」、固定链接「显示二维码：<聚合名>」、底部「显示二维码：受保护链接」/「显示二维码：公开地址」）；禁用条件与相邻复制一致并带 `aria-describedby` 原因（自身生成中「正在生成二维码…」、无对象「暂无可显示的链接」）；聚合停用与复制一样保持可用。
+- **内容一致**：二维码沿用相邻复制入口的同一链接请求参数（格式行 `{ format, ...格式选项 }`、完整配置行 `{ full: '<client>' }`、固定链接与底部 `{}`）调用既有 `POST /api/v1/aggregates/:id/links`，编码入参 = 接口返回 `url` 原样字符串（含 `?token=`），不拼接 `publicPath`、不改写或剥离 token；同一输入输出稳定；点弹层不自动复制、不自动发第二次请求。
+- **受保护二次确认与警告**：受保护判定与相邻复制一致（格式行/固定链接/底部按 `hasAccessToken`；完整配置行按 `aggregateHasEnabledKey`）；先弹确认框「显示受保护链接的二维码？」（说明「二维码包含访问密钥，扫码即可读取完整链接，请勿截图、拍照或公开分享。」，「访问密钥」字重 + warn 色高亮，主按钮「显示二维码」），取消或 Esc 不发起任何链接请求；确认后打开弹层并在顶部显示 warn Alert「含访问密钥，请勿截图或分享」/「扫码即可读取完整链接，仅向自己的设备出示。」；公开链接点击直接展示，无确认框。
+- **本地二维码编码（零依赖/零第三方请求）**：`web/src/lib/qr/{tables,gf,mask,build,index}.ts` 纯 TypeScript 实现 ISO/IEC 18004 Model 2 字节模式（`TextEncoder` UTF-8、字符计数位宽按版本 8/16 位、纠错级固定 M、按字节自动选最小版本 1–40、GF(256) Reed–Solomon 分块交织、8 种掩码按 4 项标准罚分择优、两份格式信息与版本 ≥7 版本信息、4 模块静区）；版本 40 / M 级容量上限 2331 字节，超出抛 `QrCapacityError` 固定文案「链接过长，无法生成二维码」不生成残缺码；不调用任何第三方服务、不加载外部图片/脚本/字体，不新增运行时依赖与锁文件变更。
+- **SVG 渲染与只读弹层四态**：`QrCodeSvg` 内联 `<svg role="img" aria-label="订阅链接二维码：<对象名>">`，`viewBox` 含 4 模块静区、`shape-rendering="crispEdges"`、单 `<path>` 绘制深色模块、白底黑码固定属性（不随深浅色主题反转，为 `<title>`/`<desc>`/链接属性禁止项之外的唯一图像常量例外）；`QrCodeDialog`（sm 480、`hideClose`、`data-testid="dialog-link-qr"`）只读展示、不提供复制/下载/保存/打印：加载态（「正在生成二维码…」、`aria-busy`、可关闭）、成功态（受保护警告 + 240px 内二维码 + 「用手机相机或客户端扫码打开。」）、接口失败（「生成失败」+ `errorMessage` 中文原因 + 「重试」/「关闭」+ toast「生成链接失败」）、编码超长（固定标题「链接过长，无法生成二维码」+「请改用复制链接，或缩短公开地址后重试。」、无重试、不 toast）；读屏 `role="status"` 播报。
+- **防泄漏与清理**：完整链接与 token 仅存在于点击请求的局部变量与编码入参，不进入 React state/React Query 缓存/`localStorage`/`sessionStorage`/IndexedDB/`console`/toast/错误文案/DOM 文本或属性/URL（`aria-label` 仅对象名）；弹层关闭、父「订阅链接」弹窗关闭、组件卸载、聚合切换或格式选项变化即清空状态并丢弃迟到响应，重新打开需重新请求；关闭按钮/Esc/遮罩关闭后焦点回到触发按钮，Esc 只关闭最上层（二维码弹层打开时父弹窗保持）；父弹窗 Footer 追加 `flex-wrap` 避免 390px 溢出。
+- **文档、ui:check 与测试**：`docs/usage.md` 4.1.3 新增「链接二维码」说明（四类入口、本地生成不请求第三方、受保护确认与警告、只读/重试/超长、明文不落 DOM/日志/存储、关闭清理与回焦）；`DESIGN.md` 在「订阅节点测速」段末既有行内登记「订阅链接二维码」契约与白底黑码唯一图像常量例外（不新增行/不新增 token，保持 320 行）；`ui:check` 新增 `#/aggregates` 交互状态「订阅链接二维码弹层」（27 → 28 状态，42 组合 0 违规 0 豁免，同步 `docs/coding-standards.md` 与文档针）；`.quality/structure-baseline.json` 同步；新增 `web/src/lib/qr/qr.test.ts`（18 例：标准容量/对齐/格式/版本信息表、版本边界、UTF-8、超容量、仓库内独立解码器还原 8 类样例）、`web/src/components/common/qr-code-svg.test.tsx`（2 例）、`e2e/aggregates/link-qr.spec.ts`（4 例：公开/受保护/390/深色/遮罩/回焦/无外部请求），`link-dialogs.test.tsx` 新增 25 例（总 59 例）。
+- **不兼容变更（旧 → 新）**：无破坏性变更。纯前端增量：订阅链接弹窗四类复制入口旁新增二维码图标按钮与只读二维码弹层；新增 `data-testid`（`action-qr-format-*`/`action-qr-full-config-*`/`action-qr-fixed`/`action-qr-default`/`dialog-link-qr`/`link-qr-code`）与 `ui:check` 交互状态（27 → 28）；既有复制、受保护二次确认、公开链接、API、契约、字段、配置、数据、鉴权与其它页面复制入口均不变。
+- **已知限制、仅登记（不宣称已解决）**：真机扫码未执行（研发/测试环境无手机/摄像头/代理客户端；以仓库内独立解码器、Nayuki `qrcodegen` 参考实现逐矩阵 169/169 一致、OpenCV `QRCodeDetectorAruco` 解码渲染图 6/6、真实 Chromium 渲染 SVG 截图 4/4 精确还原原文替代；含密钥二维码图片不落盘、不入库、不附群）；Safari/Firefox 未实测（仅 jsdom + Playwright Chromium，实现仅依赖原生 `TextEncoder` 与内联 SVG）；高版本长链接 240px 显示密度（约 200 字符 v8–v10、约 600 字符约 v19、2331 字节 v40；OpenCV 240px 模拟下 v3–v8 可解、v20/v40 不可解，真实手机相机分辨率/算法更高但未实测，若需支持超长链接需产品另定放大方案）；客户端预判公开而服务端随后返回 `hasAccessToken:true` 的窄竞态仅触发警告不补确认（01/02 已接受设计）；安全审查 3 个次要项非阻断登记（`confirmOpen` 不随聚合切换重置、`TextEncoder.encode` 先于容量校验、ui:check 新状态未处理受保护确认分支）与 4 个疑点登记。
+- **版本与回滚**：`package.json`、`package-lock.json`、`README.md`、`README.en.md`、`docs/en/deployment.md`、`src/shared/agent-version.ts`、`contracts/openapi.json`、`docs/api-reference.md` 与支持线三件套统一为 4.41.0（支持线 `4.41.x`；`SECURITY.md` 4.40.x 标为「否（安全修复仅当前线）」、`docs/release-policy.md` 与 `docs/en/security.md` 同步）；`/health` 返回 `{"status":"ok","version":"4.41.0"}`，MCP `serverInfo.version` 同步；**本次无新增迁移**（保持 001–023 / 72 表 / AI 表 12）；回滚点镜像 `docker.gow.cc/subdeck:4.40.0`（digest `sha256:e08c8035e391bdbd2dbe5a207846c662bf30bb31ff214f850aae345656059712`）；本版无 schema/迁移/数据变更，回滚仅切回 4.40.0 镜像；数据回滚仅在确认新版本破坏数据时按备份恢复（须用户确认）；不切换「自动运行」总开关、不真实外发通知。
 
 ### 4.40.0（2026-12-31）
 

@@ -130,6 +130,29 @@ const AGGREGATE_SUBSTORE_LINK_DIALOG: ExtraState = {
   },
 };
 
+/** 聚合 · 订阅链接二维码弹层（2026-12-31）：在订阅链接弹窗内点首个二维码入口，覆盖新弹层布局。 */
+const AGGREGATE_LINK_QR_DIALOG: ExtraState = {
+  name: '订阅链接二维码弹层',
+  async enter(page) {
+    const trigger = page.locator('[data-testid^="action-speed-"]').first();
+    await expect(trigger, '订阅聚合卡应有测速入口').toBeVisible();
+    await trigger.click();
+    const qrTrigger = page.locator('[data-testid^="action-qr-"]').first();
+    await expect(qrTrigger, '订阅链接弹窗应有二维码入口').toBeVisible();
+    await qrTrigger.click();
+    const qrDialog = page.locator('[data-testid="dialog-link-qr"]');
+    await expect(qrDialog, '订阅链接二维码弹层应打开').toBeVisible();
+    await expect(qrDialog.locator('[data-testid="link-qr-code"]')).toBeVisible();
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="dialog-link-qr"]')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="aggregate-speed-test"]')).toBeHidden();
+  },
+};
+
 /** 聚合 · 版本历史：打开第一张卡的版本历史弹窗（D 批 3/3；只看不操作）。 */
 const AGGREGATE_VERSIONS_DIALOG: ExtraState = {
   name: '版本历史弹窗',
@@ -743,7 +766,12 @@ const PAGES = [
     name: 'aggregates',
     hash: '#/aggregates',
     ready: '[data-testid^="card-"]',
-    states: [AGGREGATE_KEYS_DIALOG, AGGREGATE_VERSIONS_DIALOG, AGGREGATE_SUBSTORE_LINK_DIALOG],
+    states: [
+      AGGREGATE_KEYS_DIALOG,
+      AGGREGATE_VERSIONS_DIALOG,
+      AGGREGATE_SUBSTORE_LINK_DIALOG,
+      AGGREGATE_LINK_QR_DIALOG,
+    ],
   },
   { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="mcp-server-card-"]', states: [] },
   {
