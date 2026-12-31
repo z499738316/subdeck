@@ -27,6 +27,8 @@ interface SaveOptions {
   setErrors: (errors: string[]) => void;
   setDirty: (dirty: boolean) => void;
   setConflictOpen: (open: boolean) => void;
+  /** 后端 422 的完整配置模板行错误（client → message）；其它字段仍走通用错误列表。 */
+  setFullConfigRowErrors?: (errors: Record<string, string>) => void;
   /** 已加载资源；文件聚合用于删除/不匹配校验，null/缺失表示未加载。 */
   resources?: Resource[] | null;
 }
@@ -57,8 +59,23 @@ function errorList(err: unknown): string[] {
   return [errorMessage(err)];
 }
 
+const FULL_CONFIG_PATH_RE =
+  /^(?:body\.)?config\.fullConfig\.templates\.(mihomo|loon|surge|singbox|shadowrocket|quantumultx)(?:\..+)?$/;
+
+/** 从 422 fieldErrors 收集完整配置模板行错误（按 client id），不改变通用错误列表。 */
+function collectFullConfigRowErrors(err: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!(err instanceof ApiError)) return result;
+  for (const item of err.fieldErrors) {
+    const match = item.path ? FULL_CONFIG_PATH_RE.exec(item.path) : null;
+    if (match && item.message) result[match[1]] = item.message;
+  }
+  return result;
+}
+
 export async function saveAggregateEditor(options: SaveOptions) {
   const { form, existing, conflictRetry, queryClient, navigate, onOpenChange, onSaved } = options;
+  options.setFullConfigRowErrors?.({});
   const found = validateAggregateForm(form, existing, options.resources);
   if (found.length) {
     options.setErrors(found);
@@ -102,6 +119,9 @@ export async function saveAggregateEditor(options: SaveOptions) {
     } else {
       const messages = errorList(err);
       options.setErrors(messages);
+      if (err instanceof ApiError && err.status === 422) {
+        options.setFullConfigRowErrors?.(collectFullConfigRowErrors(err));
+      }
       if (messages[0]) toast.error('保存失败', messages[0]);
     }
   } finally {

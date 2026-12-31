@@ -29,14 +29,20 @@ import {
   notFound,
   rulesAggregateFor,
 } from './access.js';
+import { handleSubFull, isFullConfigQuery } from './full-config-handler.js';
 import { handleSource } from './source.js';
-import { RULE_FORMAT_ADGUARD, RULE_FORMAT_SING_BOX } from '../../rule-formats/service.js';
 import {
-  buildExpiredSubscription,
+  RULE_FORMAT_ADGUARD,
+  RULE_FORMAT_QX,
+  RULE_FORMAT_SING_BOX,
+} from '../../rule-formats/service.js';
+import {
   rawPathname,
   rawQuery,
+  sendExpiredSubscription,
   sendPublicContent,
   sendPublicText,
+  truthyFlag,
 } from './util.js';
 import type { PublicAggregates, PublicAggregate } from './access.js';
 import type { PublicContent } from './content.js';
@@ -60,7 +66,7 @@ export const PUBLIC_RATE_LIMIT = Object.freeze({ max: 120, windowMs: 60_000, key
 
 // 保留的格式/子资源端点（不是旧兼容）：先于后缀守卫放行。
 const RULE_FORMAT_EXCEPTION = new RegExp(
-  `^/rules/proxy/${PLAIN_SEGMENT}\\.(?:sing-box\\.json|adguard\\.txt)$`,
+  `^/rules/proxy/${PLAIN_SEGMENT}\\.(?:sing-box\\.json|adguard\\.txt|qx\\.txt)$`,
 );
 const TVBOX_SOURCE_EXCEPTION = new RegExp(
   `^/tvbox/${PLAIN_SEGMENT}/source/${PLAIN_SEGMENT}\\.json$`,
@@ -206,7 +212,11 @@ async function handleProfileAndSub(
     return true;
   }
   if ((match = pathname.match(new RegExp(`^/sub/(${SAFE_SEGMENT})$`)))) {
-    await handleSub(ctx, request, reply, match[1], query);
+    if (isFullConfigQuery(query)) {
+      await handleSubFull(ctx, request, reply, match[1], query);
+    } else {
+      await handleSub(ctx, request, reply, match[1], query);
+    }
     return true;
   }
   return false;
@@ -348,18 +358,6 @@ async function handleProfileRuleProvider(
   }
 }
 
-function sendExpiredSubscription(
-  request: PublicRequest,
-  reply: PublicReply,
-  format: { id: string; contentType: string },
-) {
-  sendPublicContent(request, reply, buildExpiredSubscription(format.id), format.contentType, {
-    'X-SubDeck-Format': String(format.id),
-    'X-SubDeck-Mode': 'expired',
-    'X-SubDeck-Expired': '1',
-  });
-}
-
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
 function sendSubFailure(reply: PublicReply, err: unknown): boolean {
@@ -460,10 +458,15 @@ async function handleRules(
   let match: RegExpMatchArray | null;
   if (
     (match = pathname.match(
-      new RegExp(`^/rules/proxy/(${PLAIN_SEGMENT})\\.(sing-box\\.json|adguard\\.txt)$`),
+      new RegExp(`^/rules/proxy/(${PLAIN_SEGMENT})\\.(sing-box\\.json|adguard\\.txt|qx\\.txt)$`),
     ))
   ) {
-    const format = match[2] === 'sing-box.json' ? RULE_FORMAT_SING_BOX : RULE_FORMAT_ADGUARD;
+    const format =
+      match[2] === 'sing-box.json'
+        ? RULE_FORMAT_SING_BOX
+        : match[2] === 'adguard.txt'
+          ? RULE_FORMAT_ADGUARD
+          : RULE_FORMAT_QX;
     return handleRulesProxyFormat(ctx, request, reply, match[1], format, query);
   }
   match = pathname.match(new RegExp(`^/rules/proxy/(${SAFE_SEGMENT})$`));
@@ -576,12 +579,4 @@ async function handleRulesProxyFormat(
     sendPublicText(reply, 502, 'Rules Aggregate Unavailable');
   }
   return true;
-}
-
-function truthyFlag(value: unknown) {
-  return ['true', '1', 'yes'].includes(
-    String(value ?? '')
-      .trim()
-      .toLowerCase(),
-  );
 }

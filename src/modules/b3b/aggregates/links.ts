@@ -6,6 +6,13 @@ import { HttpError } from '../../../infra/errors.js';
 import { normalizeRuleType } from '../../legado/rules/index.js';
 import { sha1Text } from '../../b3c/hash.js';
 import { subscriptionMemberName } from '../subscription-id.js';
+import {
+  fullConfigClientLabel,
+  fullConfigTemplatesFromConfig,
+  isFullConfigClient,
+  parseFullConfigTemplateUrl,
+} from './full-config.js';
+import type { FullConfigClient } from './full-config.js';
 
 export interface AggregateFormat {
   id: string;
@@ -28,6 +35,7 @@ export interface LinkOptions {
 
 export interface LinkOptionsInput {
   format?: unknown;
+  full?: unknown;
   includeUnsupportedProxy?: unknown;
   prettyYaml?: unknown;
   noFlow?: unknown;
@@ -324,9 +332,53 @@ function subscriptionPath(
   return `/sub/${slug}?${query.join('&')}`;
 }
 
+function fullConfigLinkError(path: string, message: string): HttpError {
+  return new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path, message }],
+  });
+}
+
+function assertFullConfigLinkInput(input: LinkOptionsInput, kind: unknown): FullConfigClient {
+  if (kind !== 'substore') throw fullConfigLinkError('body.full', '只有订阅聚合支持完整配置链接');
+  if (
+    ['format', 'includeUnsupportedProxy', 'prettyYaml', 'noFlow'].some(
+      (key) => (input as Record<string, unknown>)[key] !== undefined,
+    )
+  ) {
+    throw fullConfigLinkError('body.full', '完整配置链接不能同时指定格式选项');
+  }
+  if (!isFullConfigClient(input.full)) {
+    throw fullConfigLinkError('body.full', '不支持的完整配置客户端');
+  }
+  return input.full;
+}
+
+function buildFullConfigLink(
+  aggregate: AggregateLinkInput,
+  input: LinkOptionsInput,
+  baseUrl: unknown,
+  token: string,
+): AggregateLinkResult {
+  const client = assertFullConfigLinkInput(input, aggregate.kind);
+  const template = fullConfigTemplatesFromConfig(aggregate.config)[client];
+  if (!template || !parseFullConfigTemplateUrl(template).ok) {
+    throw fullConfigLinkError('body.full', '该客户端未配置完整配置模板');
+  }
+  const publicPath = `/sub/${String(aggregate.slug || '')}?full=1&target=${client}`;
+  return {
+    url: withToken(`${baseUrl}${publicPath}`, token),
+    publicPath,
+    kind: aggregate.kind,
+    format: { id: client, label: fullConfigClientLabel(client) },
+    hasAccessToken: Boolean(token),
+  };
+}
+
 /**
  * 生成完整公开链接。profile/ai 缺 token → 409 access_token_required；
- * file 配置损坏 → 409 aggregate_not_publishable。只读，不修改 revision。
+ * file 配置损坏 → 409 aggregate_not_publishable；links 的 full 仅支持 substore 且客户端已配置模板。
+ * 只读，不修改 revision。
  */
 export function buildAggregateLink({
   baseUrl = '',
@@ -340,6 +392,7 @@ export function buildAggregateLink({
   if (!aggregate) throw new HttpError(404, '聚合配置不存在', { code: 'not_found' });
   const kind = aggregate.kind;
   const token = String(aggregate.accessToken || '');
+  if (input?.full !== undefined) return buildFullConfigLink(aggregate, input, baseUrl, token);
   if ((kind === 'profile' || kind === 'ai') && !token) {
     throw new HttpError(409, '该聚合缺少访问密钥，请先设置 accessToken', {
       code: 'access_token_required',

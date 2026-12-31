@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.39.1`（跟随 `package.json`）
+- 契约版本：`4.40.0`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -4639,7 +4639,7 @@ supersedes: []
 - `AccessSummaryResponse`（object{buckets, byKind, byRoute, byStatusClass, errorFirstAt, errors, range, total, …}）：`buckets*`: array<object{at, count, errors}>；`byKind*`: array<object{count, errors, kind}>；`byRoute*`: array<object{count, errors, lastErrorAt, method, route}>；`byStatusClass*`: array<object{count, statusClass}>；`errorFirstAt*`: integer；`errors*`: integer；`range*`: object{from, label, to}；`total*`: integer；`truncated*`: boolean
 - `AggregateBudgetResponse`（object{data}）：`data*`: object{budget, usage}
 - `AggregateBudgetUpdate`（object{budget}）：`budget*`: unknown
-- `AggregateCreate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, groups, …}；`enabled`: boolean；`expiresAt`: string；`kind*`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
+- `AggregateCreate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, fullConfig, …}；`enabled`: boolean；`expiresAt`: string；`kind*`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
 - `AggregateDetailResponse`（object{data}）：`data*`: object{cache, collection, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, …}
 - `AggregateDiffQuery`（object{from, to}）：`from`: integer；`to`: integer
 - `AggregateDiffResponse`（object{data}）：`data*`: object{from, fromText, identical, note, redaction, summary, to, toText, …}
@@ -4661,7 +4661,7 @@ supersedes: []
 - `AggregateKeyUpdateResponse`（object{data}）：`data*`: object{key}
 - `AggregateKeyView`（object{budget, createdAt, enabled, id, isLegacy, lastUsedAt, mask, name, …}）：`budget*`: object{dailyCost, dailyTokens, enabled, hardAction, monthlyCost, monthlyTokens, softPercent}；`createdAt*`: string；`enabled*`: boolean；`id*`: integer；`isLegacy*`: boolean；`lastUsedAt*`: string；`mask*`: string；`name*`: string；`quota*`: object{concurrency, enabled, rpm, tpm}；`remark*`: string；`requestCount*`: integer
 - `AggregateKeysResponse`（object{data, meta}）：`data*`: array<object{budget, createdAt, enabled, id, isLegacy, lastUsedAt, mask, name, …}>；`meta*`: object{enabledKeyCount, keyCount, max}
-- `AggregateLinkRequest`（object{format, includeUnsupportedProxy, noFlow, prettyYaml}）：`format`: string；`includeUnsupportedProxy`: boolean；`noFlow`: boolean；`prettyYaml`: boolean
+- `AggregateLinkRequest`（object{format, full, includeUnsupportedProxy, noFlow, prettyYaml}）：`format`: string；`full`: enum("mihomo" | "loon" | "surge" | "singbox" | "shadowrocket" | "quantumultx")；`includeUnsupportedProxy`: boolean；`noFlow`: boolean；`prettyYaml`: boolean
 - `AggregateLinkResponse`（object{data}）：`data*`: object{format, hasAccessToken, kind, publicPath, url}
 - `AggregateListQuery`（object{enabled, kind, page, pageSize, q}）：`enabled`: enum("all" | "on" | "off")；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`page`: integer；`pageSize`: integer；`q`: string
 - `AggregateListResponse`（object{data, meta, pagination}）：`data*`: array<object{cache, collection, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, …}>；`meta*`: object{formats, stats}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
@@ -4680,7 +4680,7 @@ supersedes: []
 - `AggregateSpeedtestTriggerResponse`（object{data}）：`data*`: object{jobId, total}
 - `AggregateSpeedtestViewResponse`（object{data}）：`data*`: object{availability, lastMeasuredAt, lastRunSeq, nodes, status}
 - `AggregateStateResponse`（object{data}）：`data*`: object{aggregate}
-- `AggregateUpdate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, groups, …}；`enabled`: boolean；`expiresAt`: string；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
+- `AggregateUpdate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, fullConfig, …}；`enabled`: boolean；`expiresAt`: string；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
 - `AggregateVersionDetailResponse`（object{data}）：`data*`: object{actor, content, contentBytes, contentFormat, contentHash, createdAt, id, isCurrent, …}
 - `AggregateVersionListResponse`（object{data, meta, pagination}）：`data*`: array<object{actor, contentBytes, contentHash, createdAt, id, isCurrent, restoredFromVersionNo, source, …}>；`meta*`: object{currentVersionId, currentVersionNo, note, retention}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `AggregateVersionMeta`（object{actor, contentBytes, contentHash, createdAt, id, isCurrent, restoredFromVersionNo, source, …}）：`actor`: string；`contentBytes`: integer；`contentHash`: string；`createdAt`: string；`id`: integer；`isCurrent`: boolean；`restoredFromVersionNo`: integer；`source`: string；`sourceLabel`: string；`summary`: unknown；`versionNo`: integer
@@ -5043,7 +5043,7 @@ supersedes: []
 - `ResourceListResponse`（object{data, meta, pagination}）：`data*`: array<object{ai, behavior, createdAt, description, enabled, format, id, interval, …}>；`meta`: object{stats}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `ResourceMutationResponse`（object{data}）：`data*`: object{resource, warnings}
 - `ResourceRestoreResponse`（object{data}）：`data*`: object{resourceId, revision, updatedAt, version, warnings}
-- `ResourceRuleFormatQuery`（object{aggregateId, format, resourceId, strategy}）：`aggregateId`: integer；`format*`: enum("mihomo-text" | "mihomo-yaml" | "sing-box" | "adguard")；`resourceId`: integer；`strategy`: string
+- `ResourceRuleFormatQuery`（object{aggregateId, format, resourceId, strategy}）：`aggregateId`: integer；`format*`: enum("mihomo-text" | "mihomo-yaml" | "sing-box" | "adguard" | "quantumultx" | "qx" | "quantumultx-text")；`resourceId`: integer；`strategy`: string
 - `ResourceRulesAuditQuery`（object{resourceId}）：`resourceId*`: integer
 - `ResourceRulesAuditResponse`（object{data}）：`data*`: object{conflicts, duplicates, found, malformedLines, policyCounts, reason, resource, stats, …}
 - `ResourceStats`（object{bookSources, bytes, categories, duplicates, endpointTypes, entries, feeds, hasKey, …}）：`bookSources`: integer；`bytes`: integer；`categories`: integer；`duplicates`: integer；`endpointTypes`: array<string>；`entries`: integer；`feeds`: integer；`hasKey`: boolean；`lines`: integer；`lives`: integer；`missingName`: integer；`model`: string；…共 18 个字段
@@ -5305,10 +5305,10 @@ GET /api/v1/resources
       {}
     ],
     "nodeDrop": {},
+    "fullConfig": {},
     "options": {},
     "ruleType": "<string>",
-    "behavior": "<string>",
-    "format": "<string>"
+    "behavior": "<string>"
   },
   "accessToken": "<token>",
   "subscriptions": [

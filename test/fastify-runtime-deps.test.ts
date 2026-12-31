@@ -466,13 +466,13 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['holidays', 14],
   ['b4', 21],
   // 批次 6：新增 rules-audit.ts（+1）。
-  ['b3b', 153],
+  ['b3b', 155],
   ['b3c', 53],
   // 批次 5：b5a/ai-chat 2 个随旧助手删除（10 → 8）；tool-data 迁入 b5b/mcp（52 → 53）。
   ['b5a', 8],
   ['b5b', 57],
   // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
-  ['b6a', 32],
+  ['b6a', 38],
   // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
   ['ai-gateway', 66],
   // 批次 5：ai-assistant 目录删除；ai-workbench（批次 1–4 65 个 + 迁入 2 个）入表。
@@ -488,8 +488,8 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['legado', 6],
   ['notifications', 5],
   ['monitor-hosts', 5],
-  ['rule-formats', 1],
-  ['proxy', 1],
+  ['rule-formats', 2],
+  ['proxy', 2],
   ['plugin-host', 85],
 ] as Array<[string, number]>);
 
@@ -665,9 +665,9 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     // Phase 4 批 4：834 + 27 ai-workbench（179→206）= 861；批次 5：+13 = 874；
     // 批次 6：+22 ai-workbench（plans/tvbox/forensics 等）= 896；
     // Phase 4 批 7：+18（external 12 + runtime 2 + service-external 1 + dispatch 2 + b5b external-port 1）= 914；
-    // 4.39.0 遗留批次返工：+ roles/role-budget-sync.ts = 915。
-    915,
-    '915 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
+    // 4.39.0 遗留批次返工：+ roles/role-budget-sync.ts = 915；完整配置订阅：+10（b3b 2 + b6a 6 + proxy 1 + rule-formats 1）= 925。
+    925,
+    '925 个 modules .ts 必须全部纳入运行时依赖扫描（数量从目录实测，基线派生断言为准）',
   );
 });
 

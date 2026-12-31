@@ -263,6 +263,8 @@ const CONFIG_KEYS = {
   subscriptions: arr(anyObject),
   // 订阅聚合的节点骤降通知配置（默认关闭）。
   nodeDrop: anyObject,
+  // 订阅聚合的完整配置模板（六客户端 raw 模板 URL；归一化严格校验，见 b3b/aggregates/full-config）。
+  fullConfig: anyObject,
   // 旧数据/详情回写时 config 可能带 options（TVBox 等），接受为自由对象。
   options: anyObject,
   ruleType: str(),
@@ -325,8 +327,17 @@ const UPDATE_BODY = obj(
 );
 const ENABLED_BODY = obj({ enabled: bool() }, ['enabled']);
 const BUDGET_BODY = obj({ budget: anyObject }, ['budget']);
+const FULL_CONFIG_CLIENTS = [
+  'mihomo',
+  'loon',
+  'surge',
+  'singbox',
+  'shadowrocket',
+  'quantumultx',
+] as const;
 const LINK_BODY = obj({
   format: str(),
+  full: str({ enum: [...FULL_CONFIG_CLIENTS] }),
   includeUnsupportedProxy: bool(),
   prettyYaml: bool(),
   noFlow: bool(),

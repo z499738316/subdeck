@@ -205,3 +205,37 @@ describe('规则聚合成员顺序保存', () => {
     expect(mocks.updateAggregate.mock.calls[0][2]).toBe(3);
   });
 });
+
+describe('saveAggregateEditor 完整配置 422 行错误', () => {
+  it('解析 templates.<client> 路径透传 setter，错误列表保留全部 message', async () => {
+    const existing = aggregate({ kind: 'substore', subscriptions: ['节点'], ruleIds: [] });
+    const form = createAggregateForm(existing);
+    form.name = '订阅';
+    mocks.updateAggregate.mockRejectedValue(
+      new ApiError({
+        message: '请求参数校验未通过',
+        status: 422,
+        code: 'validation_failed',
+        fieldErrors: [
+          { path: 'body.config.fullConfig.templates.mihomo', message: '地址格式无效' },
+          { path: 'config.fullConfig.templates.loon', message: '地址过长（最多 2048 个字符）' },
+          { path: 'body.config.fullConfig', message: '完整配置无效' },
+          { path: 'body.name', message: '名称重复' },
+        ],
+      }),
+    );
+    const setFullConfigRowErrors = vi.fn();
+    const options = saveOptions(form, existing, { setFullConfigRowErrors });
+    await saveAggregateEditor(options);
+    expect(setFullConfigRowErrors).toHaveBeenLastCalledWith({
+      mihomo: '地址格式无效',
+      loon: '地址过长（最多 2048 个字符）',
+    });
+    expect(options.setErrors).toHaveBeenCalledWith([
+      '地址格式无效',
+      '地址过长（最多 2048 个字符）',
+      '完整配置无效',
+      '名称重复',
+    ]);
+  });
+});

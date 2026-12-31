@@ -8,6 +8,7 @@ import { sha1 } from './util.js';
 import type { PublicAggregate, PublicAggregateConfig } from './access.js';
 
 export const SUBSCRIPTION_CONTENT_CACHE_GENERATOR = 'subscription-content-v1';
+export const FULL_CONFIG_CACHE_GENERATOR = 'full-config-v1';
 export const SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS = 300 * 1000;
 /** 成功内容短 TTL：吸收客户端突发拉取，避免每个请求都打订阅引擎。 */
 export const SUBSCRIPTION_CONTENT_FRESH_MS = 30 * 1000;
@@ -70,7 +71,7 @@ export interface CacheFailureInput {
 }
 
 /** 快照检查结果：matched 为假时 row 必为 null 且 fresh/cooldownActive 恒为 false。 */
-type ContentCacheInspection = {
+export type ContentCacheInspection = {
   aggregateId: number;
   membership: ReturnType<typeof aggregateContentMembership>;
   signature: string;
@@ -135,6 +136,92 @@ function contentCacheSignature(
       members: members.map((name) => String(name)),
     }),
   );
+}
+
+/** 完整配置缓存键：`full:<client>` 与纯节点 `format_id` 物理隔离。 */
+export function fullConfigFormatId(client: string) {
+  return `full:${client}`;
+}
+
+export interface FullConfigTemplateSignature {
+  url: string;
+  contentHash: string;
+}
+
+/** 完整配置缓存签名：独立 generator + 既有聚合/格式/选项/成员维度 + 模板 URL/内容哈希。 */
+export function fullConfigCacheSignature(
+  aggregate: PublicAggregate | null | undefined,
+  client: string,
+  options: FormatOptions | null | undefined,
+  members: string[],
+  template: FullConfigTemplateSignature,
+) {
+  return sha1(
+    JSON.stringify({
+      generator: FULL_CONFIG_CACHE_GENERATOR,
+      aggregate: {
+        id: Number(aggregate?.id) || 0,
+        slug: String(aggregate?.slug || ''),
+        revision: Number(aggregate?.revision) || 0,
+        accessToken: String(aggregate?.accessToken || ''),
+        accessKeyId: Number(aggregate?.accessKeyId) || 0,
+      },
+      format: fullConfigFormatId(client),
+      options: {
+        includeUnsupportedProxy: Boolean(options?.includeUnsupportedProxy),
+        prettyYaml: Boolean(options?.prettyYaml),
+        noFlow: Boolean(options?.noFlow),
+      },
+      members: members.map((name) => String(name)),
+      template: {
+        url: String(template?.url || ''),
+        contentHash: String(template?.contentHash || ''),
+      },
+    }),
+  );
+}
+
+/** 完整配置缓存检查：只读 `full:<client>` 行；签名含模板 URL 与内容哈希。 */
+export function inspectFullConfigCache(
+  db: CacheDb,
+  aggregate: PublicAggregate,
+  client: string,
+  options: FormatOptions | null | undefined,
+  isSubscriptionEnabled: (name: string) => boolean,
+  template: FullConfigTemplateSignature,
+  now: number = Date.now(),
+): ContentCacheInspection {
+  const membership = aggregateContentMembership(aggregate, isSubscriptionEnabled);
+  const signature = fullConfigCacheSignature(
+    aggregate,
+    client,
+    options,
+    membership.enabled,
+    template,
+  );
+  const formatId = fullConfigFormatId(client);
+  const row = readRow(db, aggregate.id, formatId);
+  const matched = Boolean(row && String(row.content || '') !== '' && row.signature === signature);
+  if (!matched || !row) {
+    return {
+      aggregateId: Number(aggregate?.id) || 0,
+      membership,
+      signature,
+      row: null,
+      matched: false,
+      fresh: false,
+      cooldownActive: false,
+    };
+  }
+  return {
+    aggregateId: Number(aggregate?.id) || 0,
+    membership,
+    signature,
+    row,
+    matched: true,
+    fresh: isFresh(row.cached_at, now),
+    cooldownActive: isCooldownActive(row.last_failed_at, now),
+  };
 }
 
 function isCooldownActive(lastFailedAt: unknown, now: unknown) {

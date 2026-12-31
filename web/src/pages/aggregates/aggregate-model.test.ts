@@ -156,6 +156,7 @@ describe('节点骤降通知表单与载荷（4.9.0）', () => {
     form.nodeDrop = { enabled: true, minCount: '7', minPercent: '30', cooldownHours: '12' };
     expect(buildAggregatePayload(form).config).toEqual({
       nodeDrop: { enabled: true, minCount: 7, minPercent: 30, cooldownHours: 12 },
+      fullConfig: { templates: {} },
     });
   });
 
@@ -962,5 +963,89 @@ describe('书源聚合成员汇总', () => {
 
   it('非书源聚合返回 null', () => {
     expect(bookSourceMemberCount(aggregate({ kind: 'rules' }), resources)).toBeNull();
+  });
+});
+
+describe('完整配置模板表单回显', () => {
+  it('仅 substore 回显模板行，按固定顺序忽略未知键、非字符串与空串', () => {
+    const existingSubstore = aggregate({
+      kind: 'substore',
+      config: {
+        fullConfig: {
+          templates: {
+            quantumultx: 'https://example.com/qx.conf',
+            unknown: 'https://example.com/x',
+            loon: '',
+            mihomo: '/raw/file-a',
+          },
+        },
+      },
+    });
+    expect(createAggregateForm(existingSubstore).fullConfigTemplates).toEqual([
+      { id: 'row-mihomo', client: 'mihomo', url: '/raw/file-a' },
+      { id: 'row-quantumultx', client: 'quantumultx', url: 'https://example.com/qx.conf' },
+    ]);
+    expect(createAggregateForm(aggregate({ config: {} })).fullConfigTemplates).toEqual([]);
+    const existingRules = aggregate({
+      kind: 'rules',
+      ruleIds: [1],
+      config: existingSubstore.config,
+    });
+    expect(createAggregateForm(existingRules).fullConfigTemplates).toEqual([]);
+  });
+});
+
+describe('完整配置模板载荷', () => {
+  it('保存始终提交 fullConfig.templates：trim、丢空行、固定顺序、丢未知键', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '订阅';
+    form.subscriptions = ['a'];
+    expect(buildAggregatePayload(form).config).toMatchObject({ fullConfig: { templates: {} } });
+    form.fullConfigTemplates = [
+      { id: 'r1', client: 'quantumultx', url: '  https://example.com/qx.conf  ' },
+      { id: 'r2', client: 'loon', url: '   ' },
+      { id: 'r3', client: 'mihomo', url: '/raw/file-a?token=synthetic' },
+    ];
+    const config = buildAggregatePayload(form).config as {
+      fullConfig: { templates: Record<string, string> };
+    };
+    expect(Object.keys(config.fullConfig.templates)).toEqual(['mihomo', 'quantumultx']);
+    expect(config.fullConfig.templates).toEqual({
+      mihomo: '/raw/file-a?token=synthetic',
+      quantumultx: 'https://example.com/qx.conf',
+    });
+    const withUnknown = aggregate({
+      kind: 'substore',
+      config: {
+        subscriptions: ['节点'],
+        fullConfig: { templates: { clash: 'https://example.com/x', loon: '/raw/file-b' } },
+      },
+    });
+    const loaded = createAggregateForm(withUnknown);
+    loaded.name = '订阅';
+    expect(buildAggregatePayload(loaded, withUnknown).config).toMatchObject({
+      fullConfig: { templates: { loon: '/raw/file-b' } },
+    });
+  });
+});
+
+describe('完整配置模板校验', () => {
+  it('非法模板 URL 进入校验错误并用 "{label}：{message}"，空行不报错', () => {
+    const form = createAggregateForm(null, 'substore');
+    form.name = '订阅';
+    form.subscriptions = ['a'];
+    form.fullConfigTemplates = [
+      { id: 'r1', client: 'mihomo', url: 'ftp://bad.example' },
+      { id: 'r2', client: 'loon', url: '   ' },
+      { id: 'r3', client: 'quantumultx', url: 'https://example.com/qx.conf' },
+    ];
+    const errors = validateAggregateForm(form);
+    expect(errors).toContain('Clash / mihomo：仅支持 /raw/<slug> 或 http(s):// 地址');
+    expect(errors).toHaveLength(1);
+    form.fullConfigTemplates = [
+      { id: 'r1', client: 'mihomo', url: '/raw/file-a' },
+      { id: 'r2', client: 'loon', url: 'https://example.com/loon.conf' },
+    ];
+    expect(validateAggregateForm(form)).toEqual([]);
   });
 });

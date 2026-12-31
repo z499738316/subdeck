@@ -63,6 +63,7 @@ export function extensionForRuleFormat(format: string): string {
   if (format === 'mihomo-yaml') return 'yaml';
   if (format === 'sing-box') return 'sing-box.json';
   if (format === 'adguard') return 'adguard.txt';
+  if (format === 'quantumultx') return 'qx.txt';
   return 'list';
 }
 

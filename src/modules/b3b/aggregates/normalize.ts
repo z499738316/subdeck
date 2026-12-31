@@ -20,7 +20,7 @@ const SLUG_ERROR_MESSAGE = '公开链接只能包含小写字母、数字和短�
 const BEHAVIORS = ['classical', 'domain', 'ipcidr'];
 const FORMATS = ['text', 'yaml'];
 const CONFIG_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
-  substore: ['subscriptions', 'nodeDrop'],
+  substore: ['subscriptions', 'nodeDrop', 'fullConfig'],
   rules: ['ruleType', 'behavior', 'format'],
   tvbox: ['sources', 'customResourceIds', 'custom', 'options', 'version'],
   ai: ['mode', 'targets', 'budget', 'modelIds', 'strategy', 'failover', 'modelWeights'],

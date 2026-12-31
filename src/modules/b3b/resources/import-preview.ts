@@ -6,12 +6,14 @@ import {
   RULE_FORMAT_ADGUARD,
   RULE_FORMAT_INFO,
   RULE_FORMAT_MIHOMO_YAML,
+  RULE_FORMAT_QX,
   RULE_FORMAT_SING_BOX,
   convertRuleSources,
   normalizeRuleFormat,
   normalizeStrategy,
   parseRuleSource,
 } from '../../rule-formats/service.js';
+import { normalizeClassicalRuleLine } from '../../proxy/rules-normalize.js';
 import { BEHAVIORS, FORMATS, KINDS } from './constants.js';
 import {
   SOURCE_SYNC_DEFAULT_INTERVAL,
@@ -370,12 +372,29 @@ function requireFormat(value: unknown): keyof typeof RULE_FORMAT_INFO {
   return format as keyof typeof RULE_FORMAT_INFO;
 }
 
+function isConvertedFormat(format: keyof typeof RULE_FORMAT_INFO): boolean {
+  return (
+    format === RULE_FORMAT_SING_BOX || format === RULE_FORMAT_ADGUARD || format === RULE_FORMAT_QX
+  );
+}
+
 function depsFor(record: unknown, format: keyof typeof RULE_FORMAT_INFO, strategy: unknown) {
-  return {
-    format,
-    strategy,
-    newFormat: format === RULE_FORMAT_SING_BOX || format === RULE_FORMAT_ADGUARD,
-  };
+  return { format, strategy, newFormat: isConvertedFormat(format) };
+}
+
+/** 预览 mihomo 文本/YAML：classical 简写行先规范化，注释与空行保持原样。 */
+function normalizePreviewRuleText(content: unknown, behavior: unknown): string {
+  const text = String(content ?? '').replace(/\r\n?/g, '\n');
+  const effective = String(behavior ?? 'classical') || 'classical';
+  if (effective !== 'classical') return text;
+  return text
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || /^(?:#|\/\/|;)/.test(trimmed)) return line;
+      return normalizeClassicalRuleLine(trimmed);
+    })
+    .join('\n');
 }
 
 function resourcePreview(
@@ -392,8 +411,9 @@ function resourcePreview(
   const { newFormat } = depsFor(row, format, strategy);
   if (!newFormat) {
     const parsed = parseRuleSource(row.content, { behavior: row.behavior ?? undefined });
+    const normalized = normalizePreviewRuleText(row.content, row.behavior);
     const body =
-      format === RULE_FORMAT_MIHOMO_YAML ? toYamlPayload(row.content) : normalizeText(row.content);
+      format === RULE_FORMAT_MIHOMO_YAML ? toYamlPayload(normalized) : normalizeText(normalized);
     return {
       format,
       contentType: RULE_FORMAT_INFO[format].contentType,
@@ -481,7 +501,9 @@ function aggregatePreview(
   );
   const { newFormat } = depsFor(aggregate, format, strategy);
   if (!newFormat) {
-    const combined = normalizeText(rows.map((row) => row.content).join('\n'));
+    const combined = normalizeText(
+      rows.map((row) => normalizePreviewRuleText(row.content, row.behavior)).join('\n'),
+    );
     let total = 0;
     for (const row of rows) {
       const parsed = parseRuleSource(row.content, { behavior: row.behavior ?? undefined });

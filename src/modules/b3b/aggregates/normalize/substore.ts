@@ -4,6 +4,7 @@
  */
 import { normalizeNodeDropConfig } from '../../../../shared/aggregate-node-drop.js';
 import { DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
+import { normalizeSubstoreFullConfig } from './full-config.js';
 import type {
   AggregateNormalizeInputLike,
   ExistingAggregateLike,
@@ -84,5 +85,6 @@ export function normalizeSubstore(
 ): void {
   applySubstoreSource(ctx);
   applyNodeDropConfig(input, existing, ctx);
+  normalizeSubstoreFullConfig(input, existing, ctx);
   ctx.options = normalizeSubstoreOptions(input, existing, ctx.warnings);
 }

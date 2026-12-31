@@ -185,7 +185,17 @@ export const RESOURCE_RULES_AUDIT_QUERY = obj(
 
 export const RULE_FORMAT_PREVIEW_QUERY = obj(
   {
-    format: str({ enum: ['mihomo-text', 'mihomo-yaml', 'sing-box', 'adguard'] }),
+    format: str({
+      enum: [
+        'mihomo-text',
+        'mihomo-yaml',
+        'sing-box',
+        'adguard',
+        'quantumultx',
+        'qx',
+        'quantumultx-text',
+      ],
+    }),
     resourceId: int({ minimum: 1 }),
     aggregateId: int({ minimum: 1 }),
     strategy: str({ maxLength: 80 }),

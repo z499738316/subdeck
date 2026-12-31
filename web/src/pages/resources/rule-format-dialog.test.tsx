@@ -51,7 +51,11 @@ function makePreviewData(input: PreviewInput, overrides: Partial<PreviewData> = 
   const format = input.format || 'mihomo-text';
   const strategy = input.strategy;
   const content =
-    format === 'adguard' ? `! 策略：${strategy || 'REJECT'}\n||example.com^` : `# ${format} 内容`;
+    format === 'adguard'
+      ? `! 策略：${strategy || 'REJECT'}\n||example.com^`
+      : format === 'quantumultx'
+        ? 'host-suffix,example.com'
+        : `# ${format} 内容`;
   return {
     format,
     contentType: 'text/plain; charset=utf-8',
@@ -355,5 +359,40 @@ describe('单资源规则格式：服务端跳过项上限', () => {
     expect(screen.getByText('第 1 行 · 原因1')).toBeInTheDocument();
     expect(screen.queryByText(/原因201/)).toBeNull();
     expect(screen.queryByText(/原因500/)).toBeNull();
+  });
+});
+
+describe('单资源规则格式：Quantumult X', () => {
+  it('标签在既有四项之后，请求 format=quantumultx 并下载 .qx.txt', async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await screen.findByText('转换 2 条');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'mihomo 文本',
+      'mihomo YAML',
+      'sing-box',
+      'AdGuard',
+      'Quantumult X',
+    ]);
+    apiMocks.ruleFormatPreview.mockClear();
+    await user.click(screen.getByRole('tab', { name: 'Quantumult X' }));
+    await waitFor(() =>
+      expect(apiMocks.ruleFormatPreview).toHaveBeenLastCalledWith({
+        resourceId: 7,
+        format: 'quantumultx',
+      }),
+    );
+    expect(apiMocks.ruleFormatPreview.mock.calls[0]?.[0]).not.toHaveProperty('strategy');
+    await waitFor(() =>
+      expect(screen.getByTestId('code-preview').textContent).toBe('host-suffix,example.com'),
+    );
+    expect(screen.getByTestId('code-preview')).toHaveAttribute('data-language', 'text');
+    const button = screen.getByRole('button', { name: '下载 .qx.txt' });
+    expect(button).toHaveAttribute('title', 'my-res.qx.txt');
+    await user.click(button);
+    expect(downloadMocks.downloadText).toHaveBeenCalledWith(
+      'my-res.qx.txt',
+      'host-suffix,example.com',
+    );
   });
 });

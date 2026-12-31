@@ -1,12 +1,13 @@
 import { extensionForRuleFormat } from './editor/editor-utils';
 
-export type RuleFormatId = 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard';
+export type RuleFormatId = 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard' | 'quantumultx';
 
 export const RULE_FORMAT_TABS: ReadonlyArray<{ id: RuleFormatId; label: string }> = [
   { id: 'mihomo-text', label: 'mihomo 文本' },
   { id: 'mihomo-yaml', label: 'mihomo YAML' },
   { id: 'sing-box', label: 'sing-box' },
   { id: 'adguard', label: 'AdGuard' },
+  { id: 'quantumultx', label: 'Quantumult X' },
 ];
 
 export const DEFAULT_ADGUARD_STRATEGY = 'REJECT';

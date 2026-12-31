@@ -29,6 +29,8 @@ import {
   saveAggregateContentCache,
   touchAggregateContentCache,
 } from './cache.js';
+import { buildFullConfigContent, type FullConfigContentResult } from './full-config.js';
+import type { BuildFullConfigInput } from './full-config.js';
 import type { CacheDb, ContentCacheRow, FormatLike, FormatOptions } from './cache.js';
 import type {
   PublicAggregate,
@@ -92,6 +94,7 @@ export interface PublicContent {
     options: unknown,
     now?: number,
   ) => Promise<PublicSubContentResult>;
+  buildFullConfig: (input: BuildFullConfigInput) => Promise<FullConfigContentResult>;
   renderAggregateContent: (content: unknown, baseUrl: unknown) => string;
   tvboxBuilder: ReturnType<typeof createTvboxBuilder>;
 }
@@ -113,6 +116,11 @@ export interface PublicContentDeps {
     ) => Promise<unknown>;
   };
   log?: PublicContentLog;
+  /** 完整配置外部模板出站 seam（测试注入；生产默认统一安全出站）。 */
+  fullConfigFetch?: {
+    fetchImpl?: Parameters<typeof buildFullConfigContent>[0]['fetchImpl'];
+    resolveTarget?: (url: string) => Promise<URL>;
+  };
 }
 
 export interface FetchSubOptions {
@@ -146,6 +154,7 @@ interface PublicContentContext {
   links: ReturnType<typeof createResourceAggregateLinks>;
   nodeStats: PublicAggregates['nodeStats'];
   log: PublicContentLog;
+  fullConfigFetch?: PublicContentDeps['fullConfigFetch'];
 }
 
 function buildRules(ctx: PublicContentContext, aggregate: PublicAggregate) {
@@ -447,6 +456,40 @@ function latestUpdatedAt(list: PublicResource[]) {
   return latest;
 }
 
+/** 完整配置取引擎原样节点输出：不走纯节点缓存，也不做失效成员容错重试。 */
+async function fetchFullConfigEngine(
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  format: FormatLike,
+  options: FormatOptions,
+): Promise<string> {
+  const collectionName = await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx));
+  const result = await fetchSubBody(ctx, aggregate, format, options, { collectionName });
+  return String(result.body);
+}
+
+async function buildFullConfig(ctx: PublicContentContext, input: BuildFullConfigInput) {
+  return buildFullConfigContent(
+    {
+      db: ctx.db,
+      aggregates: ctx.aggregates,
+      buildFile: (aggregate) => {
+        const built = buildFile(ctx, aggregate);
+        return {
+          content: String(built.body ?? ''),
+          lastModified: String(built.lastModified ?? ''),
+        };
+      },
+      fetchEngine: (aggregate, format, options) =>
+        fetchFullConfigEngine(ctx, aggregate, format, options),
+      fetchImpl: ctx.fullConfigFetch?.fetchImpl,
+      resolveTarget: ctx.fullConfigFetch?.resolveTarget,
+      log: ctx.log,
+    },
+    input,
+  );
+}
+
 function looksLikeInvalidContent(content: unknown) {
   const text = String(content || '');
   const trimmed = text.trimStart();
@@ -472,6 +515,7 @@ export function createPublicContent({
   tvboxBuilder,
   publicSubstore,
   log,
+  fullConfigFetch,
 }: PublicContentDeps) {
   const findResourceById = (id: unknown) => aggregates.findPublicResource(id);
   const links = createResourceAggregateLinks({
@@ -493,6 +537,7 @@ export function createPublicContent({
     links,
     nodeStats: aggregates.nodeStats,
     log: log ?? moduleLogger('aggregate-public'),
+    fullConfigFetch,
   };
   return {
     buildRules: (aggregate: PublicAggregate) => buildRules(ctx, aggregate),
@@ -511,6 +556,7 @@ export function createPublicContent({
       options: FormatOptions,
       now?: number,
     ) => buildSub(ctx, aggregate, format, options, now),
+    buildFullConfig: (input: BuildFullConfigInput) => buildFullConfig(ctx, input),
     renderAggregateContent,
     tvboxBuilder,
   };

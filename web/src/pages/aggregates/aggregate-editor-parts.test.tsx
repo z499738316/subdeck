@@ -528,3 +528,120 @@ describe('订阅聚合节点骤降通知分区', () => {
     }
   });
 });
+
+describe('订阅聚合完整配置分区：位置与空态', () => {
+  it('substore 在节点骤降之后、发布开关之前渲染分区，空态摘要与编辑按钮', () => {
+    render(
+      <EditorBody
+        form={createAggregateForm(null, 'substore')}
+        patch={vi.fn()}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+      />,
+    );
+    const section = screen.getByTestId('full-config-fields');
+    expect(section.getAttribute('aria-labelledby')).toBe('full-config-title');
+    expect(screen.getByRole('heading', { name: '规则配置 / 完整配置' })).not.toBeNull();
+    expect(section.textContent).toContain(
+      '按客户端配置通用 raw 模板；未配置的客户端访问完整配置链接返回 404。',
+    );
+    expect(screen.getByTestId('full-config-summary').textContent).toBe('未配置完整配置模板');
+    expect(screen.getByTestId('action-full-config-edit')).toBeEnabled();
+    const nodeDrop = screen.getByTestId('node-drop-fields');
+    const publish = screen.getByLabelText('发布到公开链接');
+    expect(
+      nodeDrop.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      section.compareDocumentPosition(publish) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByText(/无法识别/)).toBeNull();
+  });
+});
+
+describe('订阅聚合完整配置分区：非订阅类型不渲染', () => {
+  it('非订阅聚合编辑器不渲染完整配置分区', () => {
+    for (const kind of ['rules', 'tvbox', 'book_source', 'file', 'profile', 'ai'] as const) {
+      const { unmount } = render(
+        <EditorBody
+          form={createAggregateForm(null, kind)}
+          patch={vi.fn()}
+          resources={[]}
+          subscriptions={[]}
+          errors={[]}
+        />,
+      );
+      expect(screen.queryByTestId('full-config-fields')).toBeNull();
+      unmount();
+    }
+  });
+});
+
+describe('订阅聚合完整配置分区：摘要与未知键', () => {
+  it('回显模板摘要并显示未知键警告（不回显未知键名与值）', () => {
+    const withTemplates = {
+      ...existing,
+      config: {
+        fullConfig: {
+          templates: {
+            loon: 'https://example.com/loon.conf',
+            unknownkey: 'https://secret-unknown.example/tpl',
+            mihomo: '/raw/file-a?token=hidden-token',
+          },
+        },
+      },
+    } as Aggregate;
+    const form = createAggregateForm(withTemplates);
+    render(
+      <EditorBody
+        form={form}
+        patch={vi.fn()}
+        existing={withTemplates}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+      />,
+    );
+    expect(screen.getByTestId('full-config-summary').textContent).toBe(
+      '2 个客户端：Clash / mihomo、Loon',
+    );
+    expect(screen.getByText('有无法识别的客户端模板')).not.toBeNull();
+    expect(screen.getByText('有 1 个模板键无法识别，保存后会移除。')).not.toBeNull();
+    const body = document.body.textContent ?? '';
+    expect(body).not.toContain('unknownkey');
+    expect(body).not.toContain('secret-unknown.example');
+  });
+});
+
+describe('订阅聚合完整配置分区：后端错误与保存中', () => {
+  it('后端 422 行错误按 label 列出；保存中禁用编辑入口', () => {
+    const form = createAggregateForm(null, 'substore');
+    const { unmount } = render(
+      <EditorBody
+        form={form}
+        patch={vi.fn()}
+        resources={[]}
+        subscriptions={[]}
+        errors={['模板地址无效']}
+        rowErrors={{ mihomo: '模板地址无效', loon: '地址格式无效' }}
+      />,
+    );
+    expect(screen.getByText('完整配置模板有误')).not.toBeNull();
+    expect(screen.getByText('Clash / mihomo：模板地址无效')).not.toBeNull();
+    expect(screen.getByText('Loon：地址格式无效')).not.toBeNull();
+    expect(screen.getByTestId('action-full-config-edit')).toBeEnabled();
+    unmount();
+    render(
+      <EditorBody
+        form={form}
+        patch={vi.fn()}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+        saving
+      />,
+    );
+    expect(screen.getByTestId('action-full-config-edit')).toBeDisabled();
+  });
+});

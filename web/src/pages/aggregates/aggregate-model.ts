@@ -41,12 +41,20 @@ import {
   nodeDropPayload,
   type NodeDropForm,
 } from './aggregate-node-drop-model';
+import {
+  fullConfigPayload,
+  fullConfigRowsFromConfig,
+  fullConfigValidationErrors,
+  type FullConfigTemplateRow,
+} from './full-config-model';
+import { generateSkAccessToken } from './aggregate-token-generator';
 import { formatBytes } from '@/lib/format';
 import { memberNameOf } from '@/lib/aggregate-error-copy';
 
 export * from './aggregate-options';
 export * from './ai-aggregate-model';
 export type { NodeDropForm } from './aggregate-node-drop-model';
+export { generateAccessToken, generateSkAccessToken } from './aggregate-token-generator';
 export { bookSourceMemberCount, tvboxMemberStats } from './aggregate-member-stats';
 // 聚合选择器与单测统一从本模块取多模型派生函数，避免页面重复实现。
 export { aiModelRows, enabledModelCountOf, modelCountOf, modelTypesOf, typeSummaryOf };
@@ -96,6 +104,8 @@ export interface AggregateFormState {
   budget: BudgetForm;
   /** 订阅聚合：节点骤降通知（字符串编辑值，保存转数字）。 */
   nodeDrop: NodeDropForm;
+  /** 订阅聚合：完整配置模板行（仅 substore 读取/提交；其它类型为空数组）。 */
+  fullConfigTemplates: FullConfigTemplateRow[];
   profileConfig: JsonObject;
 }
 
@@ -270,6 +280,7 @@ export function createAggregateForm(
     aiTargets: createAiTargets(config),
     budget: budgetFromConfig(config.budget),
     nodeDrop: nodeDropFromConfig(config.nodeDrop),
+    fullConfigTemplates: existing?.kind === 'substore' ? fullConfigRowsFromConfig(config) : [],
     profileConfig: existing?.kind === 'profile' ? config : {},
   };
 }
@@ -330,7 +341,12 @@ function kindConfig(form: AggregateFormState, existing?: Aggregate | null): Json
       budget: budgetPayload(form.budget),
     };
   }
-  if (form.kind === 'substore') return { nodeDrop: nodeDropPayload(form.nodeDrop) };
+  if (form.kind === 'substore') {
+    return {
+      nodeDrop: nodeDropPayload(form.nodeDrop),
+      fullConfig: fullConfigPayload(form.fullConfigTemplates),
+    };
+  }
   if (form.kind === 'profile') return form.profileConfig;
   return {};
 }
@@ -401,6 +417,7 @@ export function validateAggregateForm(
         (message): message is string => Boolean(message),
       ),
     );
+    errors.push(...fullConfigValidationErrors(form.fullConfigTemplates));
   }
   if (form.kind === 'file') errors.push(...fileValidationErrors(form, resources));
   if (form.kind === 'rules' && !form.ruleIds.length) {
@@ -424,34 +441,6 @@ export function validateAggregateForm(
   if (expiryError) errors.push(expiryError);
   errors.push(...tokenFormErrors(form, existing));
   return errors;
-}
-
-/** 订阅内部标识（`sub-` 前缀）仍用旧生成器；不得改为 sk- 格式。 */
-export function generateAccessToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(18));
-  const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-const SK_TOKEN_PREFIX = 'sk-';
-const SK_TOKEN_BODY_LENGTH = 48;
-const BASE62_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-
-/**
- * 统一访问密钥格式：`sk-` + 48 位 base62（总长 51）。
- * 拒绝采样：字节 < 248（62 的整数倍）才接受，避免取模偏差。
- */
-export function generateSkAccessToken(): string {
-  let body = '';
-  while (body.length < SK_TOKEN_BODY_LENGTH) {
-    const bytes = crypto.getRandomValues(new Uint8Array(SK_TOKEN_BODY_LENGTH));
-    for (const byte of bytes) {
-      if (byte >= 248) continue;
-      body += BASE62_ALPHABET[byte % 62];
-      if (body.length === SK_TOKEN_BODY_LENGTH) break;
-    }
-  }
-  return `${SK_TOKEN_PREFIX}${body}`;
 }
 
 export function aggregateMatches(

@@ -5,6 +5,8 @@
  * 转换矩阵见 01-requirements §5.9；无法等价表达的规则显式跳过并给出原因。
  */
 import { normalizeRuleProviderYaml, splitRuleFields } from '../proxy/service.js';
+import { normalizeClassicalRuleLine } from '../proxy/rules-normalize.js';
+import { renderQuantumultX } from './quantumultx.js';
 
 type RuleItem = {
   line: number;
@@ -54,6 +56,7 @@ type AdGuardState = {
 
 export const RULE_FORMAT_SING_BOX = 'sing-box';
 export const RULE_FORMAT_ADGUARD = 'adguard';
+export const RULE_FORMAT_QX = 'quantumultx';
 export const RULE_FORMAT_MIHOMO_TEXT = 'mihomo-text';
 export const RULE_FORMAT_MIHOMO_YAML = 'mihomo-yaml';
 export const RULE_FORMAT_IDS = [
@@ -61,6 +64,7 @@ export const RULE_FORMAT_IDS = [
   RULE_FORMAT_MIHOMO_YAML,
   RULE_FORMAT_SING_BOX,
   RULE_FORMAT_ADGUARD,
+  RULE_FORMAT_QX,
 ];
 export const DEFAULT_ADGUARD_STRATEGY = 'REJECT';
 export const MAX_STRATEGY_LENGTH = 80;
@@ -94,6 +98,12 @@ export const RULE_FORMAT_INFO = {
     ext: 'adguard.txt',
     contentType: 'text/plain; charset=utf-8',
   },
+  [RULE_FORMAT_QX]: {
+    label: 'Quantumult X',
+    short: 'QX',
+    ext: 'qx.txt',
+    contentType: 'text/plain; charset=utf-8',
+  },
 };
 
 export function normalizeRuleFormat(value: unknown): string {
@@ -111,6 +121,14 @@ export function normalizeRuleFormat(value: unknown): string {
   }
   if (raw === RULE_FORMAT_MIHOMO_YAML || raw === 'yaml' || raw === 'clash-yaml') {
     return RULE_FORMAT_MIHOMO_YAML;
+  }
+  if (
+    raw === RULE_FORMAT_QX ||
+    raw === 'qx' ||
+    raw === 'quantumultx-text' ||
+    raw === 'quantumult-x'
+  ) {
+    return RULE_FORMAT_QX;
   }
   return '';
 }
@@ -255,7 +273,9 @@ function parseIpCidrRule(trimmed: string, lineNumber: number, { rules }: ParseSt
 
 function parseClassicalRule(trimmed: string, lineNumber: number, state: ParseState) {
   const { rules } = state;
-  const fields = splitRuleFields(trimmed);
+  // 先做 classical 简写规范化（+.domain/裸域名/裸 IP/CIDR），再按完整规则解析。
+  const normalized = normalizeClassicalRuleLine(trimmed);
+  const fields = splitRuleFields(normalized);
   const type = String(fields[0] || '').toUpperCase();
   if (!type) return;
   if (isLogicRule(type)) {
@@ -268,7 +288,7 @@ function parseClassicalRule(trimmed: string, lineNumber: number, state: ParseSta
       type,
       payload: '',
       policy: String(fields[1] || ''),
-      raw: trimmed,
+      raw: normalized,
     });
     return;
   }
@@ -281,7 +301,7 @@ function parseClassicalRule(trimmed: string, lineNumber: number, state: ParseSta
     type,
     payload: String(fields[1] || '').trim(),
     policy: String(fields[2] || '').trim(),
-    raw: trimmed,
+    raw: normalized,
   });
 }
 
@@ -501,5 +521,16 @@ export function convertRuleSources(
   const target = normalizeRuleFormat(format);
   if (target === RULE_FORMAT_SING_BOX) return renderSingBox(list);
   if (target === RULE_FORMAT_ADGUARD) return renderAdGuard(list, strategy);
+  if (target === RULE_FORMAT_QX) {
+    return renderQuantumultX(list, {
+      parseRuleSource,
+      makeSkipped,
+      skippedRule,
+      pushBoundedSkipped,
+      mergeParsedSkipped,
+      sanitizeText,
+      contentType: RULE_FORMAT_INFO[RULE_FORMAT_QX].contentType,
+    });
+  }
   throw new Error(`不支持的规则输出格式：${format}`);
 }

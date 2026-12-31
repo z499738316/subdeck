@@ -19,6 +19,7 @@ import type { SubscriptionSummary } from './subscription-model';
 import { AggregateKindFields } from './aggregate-kind-fields';
 import { AggregateAccessKeySection } from './aggregate-access-key-section';
 import { AggregateNodeDropFields } from './aggregate-node-drop-fields';
+import { AggregateFullConfigFields } from './full-config-fields';
 import { ExpiryField } from './aggregate-expiry-field';
 import { FilePublicLinkNote } from './kind-fields-file';
 import {
@@ -41,6 +42,10 @@ export interface EditorBodyProps {
   subscriptions: SubscriptionSummary[];
   overview?: SubscriptionEngineEnvelope;
   errors: string[];
+  /** 聚合保存进行中：完整配置「编辑模板」入口禁用。 */
+  saving?: boolean;
+  /** 后端 422 的完整配置模板行错误（client → message）。 */
+  rowErrors?: Record<string, string>;
   resourcesState?: AggregateResourcesState;
   truncationNotes?: string[];
   onVersions?: (aggregate: Aggregate) => void;
@@ -190,6 +195,25 @@ function AiEditorBody({
   );
 }
 
+function substoreFullConfig(options: {
+  form: AggregateFormState;
+  patch: Patch;
+  existing?: Aggregate | null;
+  saving?: boolean;
+  rowErrors?: Record<string, string>;
+}) {
+  if (options.form.kind !== 'substore') return null;
+  return (
+    <AggregateFullConfigFields
+      form={options.form}
+      patch={options.patch}
+      existing={options.existing}
+      saving={options.saving}
+      rowErrors={options.rowErrors}
+    />
+  );
+}
+
 function GenericEditorBody({
   form,
   patch,
@@ -198,6 +222,8 @@ function GenericEditorBody({
   subscriptions,
   overview,
   errors,
+  saving,
+  rowErrors,
   resourcesState,
   truncationNotes,
   onVersions,
@@ -227,6 +253,7 @@ function GenericEditorBody({
           showErrors={errors.length > 0}
         />
         {form.kind === 'substore' ? <AggregateNodeDropFields form={form} patch={patch} /> : null}
+        {substoreFullConfig({ form, patch, existing, saving, rowErrors })}
         <label className="flex min-h-10 items-center justify-between gap-3 text-body text-text">
           <span>
             发布到公开链接

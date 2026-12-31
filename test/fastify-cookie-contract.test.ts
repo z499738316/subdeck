@@ -64,13 +64,13 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['holidays', 14],
     ['b4', 21],
     // 批次 6：新增 rules-audit.ts（+1）。
-    ['b3b', 153],
+    ['b3b', 155],
     ['b3c', 53],
     ['b5a', 8],
     ['b5b/mcp', 57],
     // 终审返工五：+tasks-runtime.ts。
     // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
-    ['b6a', 32],
+    ['b6a', 38],
     // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
     ['ai-gateway', 66],
     ['ai-tools', 42],
@@ -81,8 +81,8 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['legado', 6],
     ['notifications', 5],
     ['monitor-hosts', 5],
-    ['rule-formats', 1],
-    ['proxy', 1],
+    ['rule-formats', 2],
+    ['proxy', 2],
     ['plugin-host', 85],
   ] as Array<[string, number]>) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))

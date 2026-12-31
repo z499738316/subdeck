@@ -87,7 +87,11 @@ function makeRulePreviewData(
   const format = input.format || 'adguard';
   const strategy = input.strategy;
   const content =
-    format === 'adguard' ? `! 策略：${strategy || 'REJECT'}\n||example.com^` : `# ${format} 内容`;
+    format === 'adguard'
+      ? `! 策略：${strategy || 'REJECT'}\n||example.com^`
+      : format === 'quantumultx'
+        ? 'host-suffix,example.com'
+        : `# ${format} 内容`;
   return {
     format,
     contentType: 'text/plain; charset=utf-8',
@@ -113,15 +117,28 @@ beforeEach(() => {
   apiMocks.aggregate.mockClear();
   apiMocks.aggregateLink.mockReset();
   apiMocks.aggregateLink.mockImplementation(
-    async (_id: number, input: { format?: string } = {}) => ({
-      data: {
-        url: `https://deck.example.com/sub/demo${input.format && input.format !== 'mihomo' ? `?target=${input.format}` : ''}`,
-        publicPath: '/sub/demo',
-        kind: 'substore',
-        format: { id: input.format || 'mihomo', label: input.format || 'mihomo' },
-        hasAccessToken: false,
-      },
-    }),
+    async (_id: number, input: { format?: string; full?: string } = {}) => {
+      if (input.full) {
+        return {
+          data: {
+            url: `https://deck.example.com/sub/demo?full=1&target=${input.full}`,
+            publicPath: '/sub/demo',
+            kind: 'substore',
+            format: { id: input.full, label: input.full },
+            hasAccessToken: false,
+          },
+        };
+      }
+      return {
+        data: {
+          url: `https://deck.example.com/sub/demo${input.format && input.format !== 'mihomo' ? `?target=${input.format}` : ''}`,
+          publicPath: '/sub/demo',
+          kind: 'substore',
+          format: { id: input.format || 'mihomo', label: input.format || 'mihomo' },
+          hasAccessToken: false,
+        },
+      };
+    },
   );
   apiMocks.aggregate.mockResolvedValue({
     data: { id: 12, contentCache: [], quality: { latest: null, formats: [] } },
@@ -794,5 +811,203 @@ describe('规则聚合预览：复制内容与键盘', () => {
     );
     await user.keyboard('{Escape}');
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+});
+
+function fullAggregate(config: Record<string, unknown>, overrides: Partial<Aggregate> = {}) {
+  return aggregate({ config, ...overrides });
+}
+
+describe('完整配置分区：未配置空态', () => {
+  it('未配置模板显示提示与支持差异说明，无复制按钮且不生成链接', async () => {
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate()}
+        formats={formats()}
+      />,
+    );
+    const section = screen.getByTestId('full-config-links');
+    expect(section.getAttribute('aria-labelledby')).toBe('full-config-links-title');
+    expect(within(section).getByText('完整配置')).toBeInTheDocument();
+    expect(section.textContent).toContain(
+      '每条客户端一条链接：/sub/<slug>?full=1&target=<client>，返回节点与模板合并配置。',
+    );
+    expect(
+      within(section).getByText(
+        '未配置完整配置模板；在聚合编辑器「规则配置 / 完整配置」中编辑模板。',
+      ),
+    ).toBeInTheDocument();
+    expect(section.textContent).toContain(
+      'Surge、Quantumult X 的节点支持可能少于纯节点；Shadowrocket 内嵌节点未经真机验证。',
+    );
+    expect(within(section).queryAllByRole('button')).toHaveLength(0);
+    await waitFor(() => expect(apiMocks.aggregate).toHaveBeenCalled());
+    expect(apiMocks.aggregateLink).not.toHaveBeenCalled();
+  });
+});
+
+describe('完整配置分区：已配置顺序与掩码', () => {
+  it('仅列已配置客户端、固定顺序、掩码显示且不泄漏真实 token', () => {
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={fullAggregate(
+          {
+            fullConfig: {
+              templates: {
+                quantumultx: 'https://example.com/qx.conf',
+                bogus: 'https://example.com/bogus',
+                loon: 7,
+                mihomo: '/raw/file-a?token=real-secret',
+              },
+            },
+          },
+          { hasAccessToken: true },
+        )}
+        formats={formats()}
+      />,
+    );
+    const section = screen.getByTestId('full-config-links');
+    const labels = within(section)
+      .getAllByText(/^(Clash \/ mihomo|Quantumult X)$/)
+      .map((node) => node.textContent);
+    expect(labels).toEqual(['Clash / mihomo', 'Quantumult X']);
+    expect(section.textContent).toContain('/sub/demo?full=1&target=mihomo&token=****');
+    expect(section.textContent).toContain('/sub/demo?full=1&target=quantumultx&token=****');
+    expect(section.textContent).not.toContain('real-secret');
+    expect(section.textContent).not.toContain('example.com');
+    expect(screen.getByTestId('action-full-config-copy-mihomo')).toHaveAccessibleName(
+      '复制完整配置链接：Clash / mihomo',
+    );
+    expect(screen.getByTestId('action-full-config-copy-quantumultx')).toHaveAccessibleName(
+      '复制完整配置链接：Quantumult X',
+    );
+    expect(screen.getAllByRole('button', { name: /^复制链接：/ })).toHaveLength(14);
+  });
+});
+
+describe('完整配置分区：未启用密钥复制', () => {
+  it('未启用密钥时直接请求 { full } 并复制链接', async () => {
+    const user = userEvent.setup();
+    vi.mocked(copyText).mockResolvedValue({ ok: true });
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={fullAggregate({ fullConfig: { templates: { mihomo: '/raw/file-a' } } })}
+        formats={formats()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '复制完整配置链接：Clash / mihomo' }));
+    await waitFor(() =>
+      expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, { full: 'mihomo' }),
+    );
+    await waitFor(() =>
+      expect(copyText).toHaveBeenCalledWith(
+        'https://deck.example.com/sub/demo?full=1&target=mihomo',
+        { sensitive: false },
+      ),
+    );
+    expect(toastMocks.success).toHaveBeenCalledWith('已复制');
+    expect(screen.getByTestId('full-config-links').textContent).not.toContain('token=');
+  });
+});
+
+describe('完整配置分区：启用密钥受保护复制', () => {
+  it('启用密钥时二次确认后以 sensitive 复制完整链接且页面只显示掩码', async () => {
+    const user = userEvent.setup();
+    vi.mocked(copyText).mockResolvedValue({ ok: true });
+    const tokenUrl =
+      'https://deck.example.com/sub/demo?full=1&target=quantumultx&token=secret-token';
+    apiMocks.aggregateLink.mockResolvedValueOnce({
+      data: {
+        url: tokenUrl,
+        publicPath: '/sub/demo',
+        kind: 'substore',
+        format: { id: 'quantumultx', label: 'quantumultx' },
+        hasAccessToken: true,
+      },
+    });
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={fullAggregate(
+          { fullConfig: { templates: { quantumultx: 'https://example.com/qx' } } },
+          { hasAccessToken: true },
+        )}
+        formats={formats()}
+      />,
+    );
+    const section = screen.getByTestId('full-config-links');
+    expect(section.textContent).toContain('/sub/demo?full=1&target=quantumultx&token=****');
+    expect(section.textContent).not.toContain('secret-token');
+    await user.click(screen.getByRole('button', { name: '复制完整配置链接：Quantumult X' }));
+    expect(await screen.findByText('复制受保护的链接？')).toBeInTheDocument();
+    expect(copyText).not.toHaveBeenCalled();
+    expect(apiMocks.aggregateLink).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '复制链接' }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(tokenUrl, { sensitive: true }));
+    expect(apiMocks.aggregateLink).toHaveBeenCalledWith(12, { full: 'quantumultx' });
+    expect(document.body.textContent).not.toContain('secret-token');
+  });
+});
+
+describe('完整配置分区：生成失败', () => {
+  it('生成失败显示行内原因与 toast，不含 token', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregateLink.mockRejectedValueOnce(new Error('模板不存在'));
+    renderWithProviders(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={fullAggregate({ fullConfig: { templates: { loon: '/raw/file-a' } } })}
+        formats={formats()}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '复制完整配置链接：Loon' }));
+    await waitFor(() =>
+      expect(toastMocks.error).toHaveBeenCalledWith('生成链接失败', '模板不存在'),
+    );
+    expect(screen.getByTestId('full-config-links').textContent).toContain('模板不存在');
+    expect(document.body.textContent).not.toContain('token=');
+  });
+});
+
+describe('规则聚合预览：Quantumult X 标签与下载', () => {
+  it('标签在既有四项之后，请求 format=quantumultx 并下载 .qx.txt', async () => {
+    const user = userEvent.setup();
+    renderRulesDialog({ publicPath: '/rules/proxy/demo?token=secret-token' });
+    await screen.findByText('转换 2 条');
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'mihomo 文本',
+      'mihomo YAML',
+      'sing-box',
+      'AdGuard',
+      'Quantumult X',
+    ]);
+    apiMocks.ruleFormatPreview.mockClear();
+    await user.click(screen.getByRole('tab', { name: 'Quantumult X' }));
+    await waitFor(() =>
+      expect(apiMocks.ruleFormatPreview).toHaveBeenCalledWith({
+        aggregateId: 12,
+        format: 'quantumultx',
+      }),
+    );
+    expect(apiMocks.ruleFormatPreview.mock.calls.at(-1)?.[0]).not.toHaveProperty('strategy');
+    await waitFor(() =>
+      expect(screen.getByTestId('code-preview').textContent).toBe('host-suffix,example.com'),
+    );
+    expect(screen.getByTestId('code-preview')).toHaveAttribute('data-language', 'text');
+    const button = screen.getByRole('button', { name: '下载 .qx.txt' });
+    expect(button).toHaveAttribute('title', 'demo.qx.txt');
+    await user.click(button);
+    expect(downloadMocks.downloadText).toHaveBeenCalledWith(
+      'demo.qx.txt',
+      'host-suffix,example.com',
+    );
   });
 });

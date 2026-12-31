@@ -3,6 +3,7 @@
  * 旧 wrapper（./rules-content.js）注入旧 db/门面实现。
  */
 import { normalizeRuleProviderYaml } from '../../../proxy/service.js';
+import { normalizeClassicalRuleLine } from '../../../proxy/rules-normalize.js';
 import {
   RULE_TYPE_PROXY,
   isLegadoRuleType,
@@ -144,12 +145,14 @@ function collectProxyRules(
     for (const line of splitLines(yaml.converted ? yaml.content : resource.content)) {
       if (!isRuleLine(line)) continue;
       const trimmed = line.trim();
-      if (seen.has(trimmed)) {
+      // classical 输出前先规范化简写行（+.domain/裸域名/裸 IP/CIDR）；domain/ipcidr 与合法行不变。
+      const normalized = behavior === 'classical' ? normalizeClassicalRuleLine(trimmed) : trimmed;
+      if (seen.has(normalized)) {
         duplicates += 1;
         continue;
       }
-      seen.add(trimmed);
-      lines.push(trimmed);
+      seen.add(normalized);
+      lines.push(normalized);
       added += 1;
     }
     included.push({ name: resource.name, rules: added });

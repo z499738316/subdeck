@@ -114,7 +114,8 @@ export const settingsApi = {
   ruleFormatPreview: (params: Record<string, unknown>) =>
     request<RuleFormatPreviewResponse>('resourcesRuleFormatPreview', {
       query: {
-        format: params.format as 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard',
+        format: params.format as
+          'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard' | 'quantumultx',
         resourceId: params.resourceId as number | undefined,
         aggregateId: params.aggregateId as number | undefined,
         strategy: params.strategy as string | undefined,

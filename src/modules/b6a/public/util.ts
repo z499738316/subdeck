@@ -26,6 +26,13 @@ export function sha1(value: unknown) {
   return crypto.createHash('sha1').update(String(value)).digest('hex');
 }
 
+export function sha256(value: unknown) {
+  return crypto
+    .createHash('sha256')
+    .update(Buffer.from(String(value), 'utf8'))
+    .digest('hex');
+}
+
 export function safeEqual(left: unknown, right: unknown) {
   if (typeof left !== 'string' || typeof right !== 'string') return false;
   const a = Buffer.from(left);
@@ -146,4 +153,26 @@ const EXPIRED_BODIES: Readonly<Record<string, string>> = Object.freeze({
 
 export function buildExpiredSubscription(formatId: unknown): string {
   return EXPIRED_BODIES[String(formatId || '')] || EXPIRED_CLASH_YAML_BODY;
+}
+
+/** 布尔 query 开关（沿用既有口径：true/1/yes，大小写不敏感）。 */
+export function truthyFlag(value: unknown) {
+  return ['true', '1', 'yes'].includes(
+    String(value ?? '')
+      .trim()
+      .toLowerCase(),
+  );
+}
+
+/** 到期订阅聚合占位响应（纯节点与完整配置共用）。 */
+export function sendExpiredSubscription(
+  request: PublicRequest,
+  reply: PublicReply,
+  format: { id: string; contentType: string },
+) {
+  sendPublicContent(request, reply, buildExpiredSubscription(format.id), format.contentType, {
+    'X-SubDeck-Format': String(format.id),
+    'X-SubDeck-Mode': 'expired',
+    'X-SubDeck-Expired': '1',
+  });
 }

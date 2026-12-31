@@ -13,6 +13,7 @@ export function useAggregateEditorState(
 ) {
   const [form, setForm] = React.useState(() => createAggregateForm(existing, createKind));
   const [errors, setErrors] = React.useState<string[]>([]);
+  const [fullConfigRowErrors, setFullConfigRowErrors] = React.useState<Record<string, string>>({});
   const [saving, setSaving] = React.useState(false);
   const [conflictOpen, setConflictOpen] = React.useState(false);
   const [dirty, setDirty] = React.useState(false);
@@ -23,15 +24,18 @@ export function useAggregateEditorState(
     if (!open) return;
     setForm(createAggregateForm(existing, createKind));
     setErrors([]);
+    setFullConfigRowErrors({});
     setDirty(false);
     setConflictOpen(false);
   }, [open, existing, createKind]);
   const patch = (next: Partial<AggregateFormState>) => {
     setForm((current) => ({ ...current, ...next }));
+    if (next.fullConfigTemplates !== undefined) setFullConfigRowErrors({});
     setDirty(true);
   };
   const setKind = (kind: AggregateKind) => {
     setForm((current) => newFormForKind(current, kind));
+    setFullConfigRowErrors({});
     setDirty(true);
   };
   return {
@@ -41,6 +45,8 @@ export function useAggregateEditorState(
     setKind,
     errors,
     setErrors,
+    fullConfigRowErrors,
+    setFullConfigRowErrors,
     saving,
     setSaving,
     conflictOpen,
@@ -69,36 +75,24 @@ export function useAggregateEditorActions(options: {
   const { state, existing, onOpenChange, onSaved, onSwitchToMcp, resources } = options;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const save = () =>
-    void saveAggregateEditor({
-      form: state.form,
-      existing,
-      queryClient,
-      navigate,
-      onOpenChange,
-      onSaved,
-      setSaving: state.setSaving,
-      setErrors: state.setErrors,
-      setDirty: state.setDirty,
-      setConflictOpen: state.setConflictOpen,
-      resources,
-    });
+  const buildSaveOptions = (conflictRetry?: boolean) => ({
+    form: state.form,
+    existing,
+    conflictRetry,
+    queryClient,
+    navigate,
+    onOpenChange,
+    onSaved,
+    setSaving: state.setSaving,
+    setErrors: state.setErrors,
+    setFullConfigRowErrors: state.setFullConfigRowErrors,
+    setDirty: state.setDirty,
+    setConflictOpen: state.setConflictOpen,
+    resources,
+  });
+  const save = () => void saveAggregateEditor(buildSaveOptions());
   /** 冲突弹窗确认：基于最新 revision 重新保存，不发送 force。 */
-  const retryConflict = () =>
-    void saveAggregateEditor({
-      form: state.form,
-      existing,
-      conflictRetry: true,
-      queryClient,
-      navigate,
-      onOpenChange,
-      onSaved,
-      setSaving: state.setSaving,
-      setErrors: state.setErrors,
-      setDirty: state.setDirty,
-      setConflictOpen: state.setConflictOpen,
-      resources,
-    });
+  const retryConflict = () => void saveAggregateEditor(buildSaveOptions(true));
   const remove = () =>
     void deleteAggregateEditor({
       existing,

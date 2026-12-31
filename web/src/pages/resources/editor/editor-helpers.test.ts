@@ -93,6 +93,7 @@ describe('编辑器工具', () => {
     expect(extensionForRuleFormat('mihomo-yaml')).toBe('yaml');
     expect(extensionForRuleFormat('sing-box')).toBe('sing-box.json');
     expect(extensionForRuleFormat('adguard')).toBe('adguard.txt');
+    expect(extensionForRuleFormat('quantumultx')).toBe('qx.txt');
     expect(extensionForRuleFormat('mihomo-text')).toBe('list');
   });
 

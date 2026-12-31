@@ -127,6 +127,8 @@ function editorBodySection(options: EditorSectionOptions) {
       subscriptions={subscriptions}
       overview={overview}
       errors={state.errors}
+      saving={state.saving}
+      rowErrors={state.fullConfigRowErrors}
       truncationNotes={options.truncationNotes}
       onVersions={options.onVersions}
     />

@@ -1575,7 +1575,7 @@ supersedes: []
 | `aggregates.rule_ids` | JSON 数组（资源 id） |
 | `aggregates.rule_policies` | JSON 对象 |
 | `aggregates.options` | JSON 对象 |
-| `aggregates.config` | JSON 对象（按 kind 的配置） |
+| `aggregates.config` | JSON 对象（按 kind 的配置）；`substore` 可选 `fullConfig.templates`：键仅 `mihomo`/`loon`/`surge`/`singbox`/`shadowrocket`/`quantumultx`，值为同实例 `/raw/<slug>`（可带唯一 `?token=`）或 `http(s)://` 模板 URL（trim 后 1–2048 字符、无控制字符/空白/片段/userinfo）；旧聚合可无该键（无新表/无迁移） |
 | `aggregate_versions.summary` | JSON 对象 |
 | `aggregate_versions.config_json` | JSON 对象 |
 | `audit_logs.detail` | JSON 对象（脱敏摘要） |

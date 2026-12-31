@@ -440,7 +440,7 @@
       "js": 0
     },
     "src": {
-      "ts": 1194,
+      "ts": 1204,
       "topTs": 0,
       "js": 0
     },
@@ -480,7 +480,7 @@
       "js": 0
     },
     "src/modules": {
-      "ts": 915,
+      "ts": 925,
       "topTs": 0,
       "js": 0
     },
@@ -675,13 +675,13 @@
       "js": 0
     },
     "src/modules/b3b": {
-      "ts": 153,
+      "ts": 155,
       "topTs": 9,
       "js": 0
     },
     "src/modules/b3b/aggregates": {
-      "ts": 74,
-      "topTs": 18,
+      "ts": 76,
+      "topTs": 19,
       "js": 0
     },
     "src/modules/b3b/aggregates/access-keys": {
@@ -700,8 +700,8 @@
       "js": 0
     },
     "src/modules/b3b/aggregates/normalize": {
-      "ts": 11,
-      "topTs": 11,
+      "ts": 12,
+      "topTs": 12,
       "js": 0
     },
     "src/modules/b3b/aggregates/speedtest": {
@@ -875,13 +875,13 @@
       "js": 0
     },
     "src/modules/b6a": {
-      "ts": 32,
+      "ts": 38,
       "topTs": 25,
       "js": 0
     },
     "src/modules/b6a/public": {
-      "ts": 7,
-      "topTs": 7,
+      "ts": 13,
+      "topTs": 13,
       "js": 0
     },
     "src/modules/backup": {
@@ -1020,13 +1020,13 @@
       "js": 0
     },
     "src/modules/proxy": {
-      "ts": 1,
-      "topTs": 1,
+      "ts": 2,
+      "topTs": 2,
       "js": 0
     },
     "src/modules/rule-formats": {
-      "ts": 1,
-      "topTs": 1,
+      "ts": 2,
+      "topTs": 2,
       "js": 0
     },
     "src/modules/settings": {
@@ -1125,8 +1125,8 @@
       "js": 0
     },
     "test": {
-      "ts": 630,
-      "topTs": 572,
+      "ts": 633,
+      "topTs": 575,
       "js": 0
     },
     "test/fixtures": {
@@ -1155,7 +1155,7 @@
       "js": 0
     },
     "web/src": {
-      "ts": 476,
+      "ts": 479,
       "topTs": 2,
       "js": 0
     },
@@ -1200,13 +1200,13 @@
       "js": 0
     },
     "web/src/pages": {
-      "ts": 366,
+      "ts": 369,
       "topTs": 0,
       "js": 0
     },
     "web/src/pages/aggregates": {
-      "ts": 53,
-      "topTs": 48,
+      "ts": 56,
+      "topTs": 51,
       "js": 0
     },
     "web/src/pages/aggregates/keys": {
@@ -1387,8 +1387,8 @@
   },
   "counts": {
     "gateDevSteps": 15,
-    "testTestFiles": 572,
-    "testTopTsFiles": 572,
+    "testTestFiles": 575,
+    "testTopTsFiles": 575,
     "testHelpersTs": 54,
     "testFixturesTs": 4
   },
@@ -1397,7 +1397,7 @@
       "c": 10,
       "d": 10,
       "e": 3,
-      "f": 134,
+      "f": 135,
       "g": 3,
       "h": 2,
       "l": 11,
@@ -1405,14 +1405,14 @@
       "n": 15,
       "o": 9,
       "p": 68,
-      "r": 14,
+      "r": 15,
       "s": 35,
       "t": 9,
       "u": 2,
       "v": 13,
       "w": 14
     },
-    "migrated": 569,
+    "migrated": 572,
     "bPrefix": 46
   }
 }
