@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-26
+updated: 2027-01-01
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -308,7 +308,7 @@ async function handleCreateResource(request, reply) {
 
 ## 11. 后端测试
 
-- 使用 `node:test` + `node:assert/strict`；测试文件 `test/<module>.test.ts`（批次 8i 起 `test/**` 全部 `.ts`：323 个用例 + 43 个 helpers + 4 个 fixtures，`test/**` 的 `.js`/`.mjs` 为 0；`.json`/`.sql` 夹具不迁）。
+- 使用 `node:test` + `node:assert/strict`；测试文件 `test/<module>.test.ts`（批次 8i 起 `test/**` 全部 `.ts`：577 个用例 + 54 个 helpers + 4 个 fixtures，`test/**` 的 `.js`/`.mjs` 为 0；`.json`/`.sql` 夹具不迁）。
 - 每个新模块至少覆盖：正常路径、边界值、错误路径、权限/鉴权。
 - Bug 修复必须先补回归用例，再改代码。
 - 数据库测试使用临时目录/临时库；**禁止连接生产数据**。

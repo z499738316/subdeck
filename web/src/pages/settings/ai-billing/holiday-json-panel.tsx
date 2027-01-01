@@ -1,4 +1,5 @@
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
 import {
@@ -7,7 +8,6 @@ import {
   type HolidayCalendar,
   type HolidayErrorItem,
 } from './holiday-model';
-import { LazyCodeEditor } from './lazy-code-editor';
 import { useHolidayJsonActions } from './use-holiday-json-actions';
 import { useHolidayJsonDraft } from './use-holiday-json-draft';
 

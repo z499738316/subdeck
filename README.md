@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2027-01-01
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -10,7 +10,7 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**4.41.0**（以 `package.json` 为准
+当前版本：**4.42.0**（以 `package.json` 为准）
 
 - 单实例、单镜像、SQLite；运行时依赖以 `package.json` 的 `dependencies` 为准并受依赖治理门禁约束（锁文件一致、运行时 import 仅可解析到已声明依赖或 `node:` 内置、许可证/通知/SBOM/`npm audit`/公开树与生产镜像检查），逐项选型与重评条件见 `docs/dependency-decisions.md`。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
@@ -49,7 +49,7 @@ docker build --build-arg VERSION="$(node -p "require('./package.json').version")
 rm -rf "$KEY_DIR"
 ```
 
-- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.41.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.42.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
 
 `docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 
@@ -147,7 +147,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 - 后端测试：`npm test`（`node:test`，测试文件数量以脚本发现为准）
 - 前端测试：`npm run test:web`（Vitest + RTL）
 - 端到端：`npm run e2e`（Playwright）
-- 代码规范：[`docs/coding-standards.md`](docs/coding-standards.md) v3.4
+- 代码规范：[`docs/coding-standards.md`](docs/coding-standards.md) v3.6
 - 文档入口：[`AGENTS.md`](AGENTS.md) → [`docs/README.md`](docs/README.md)
 
 ## 公开端点（摘要）
@@ -169,6 +169,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 - 不代理视频流，不自动删除失效源；体检只代表网络层可达，不代表内容可用。
 - 服务监控允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；通知渠道的内网放行规则见 [`docs/usage.md`](docs/usage.md)。
 - 默认不做旧版兼容；公开链接/接口/字段变更会明确列为不兼容变更。
+- 升级前请读 [`docs/usage.md`](docs/usage.md) 的「跨版本升级说明（Phase 4 → 当前版本）」；已知限制与保留项见 [`docs/usage.md`](docs/usage.md)、[`docs/ai-workbench-mcp.md`](docs/ai-workbench-mcp.md) 与 [`docs/tech-debt.md`](docs/tech-debt.md)。
 - 中文优先：界面、操作/错误消息与文档以简体中文为主，英文仅保留 `README.en.md`、`docs/en/deployment.md`、`docs/en/security.md` 最小集；不做英文 UI 与翻译框架，详见 [`docs/i18n-policy.md`](docs/i18n-policy.md)。
 - 插件：L0 配置化扩展继续保留；L1 受限转换插件已于 4.26.0 移除，L2 受控插件宿主 + 插件管理为唯一插件系统；L2 无插件市场、无运行时 `npm install`（依赖仅安装/升级时一次性受控安装）、无多租户、无强沙箱，已支持插件包预览安装、启停/配置/升级/回滚/卸载、插件页面 iframe + 短期 token、数据/日志/快照备份与审计；更大范围的依赖替换与插件平台扩展（公共插件路由/流式能力、订阅内容写入 API 等）作为后续任务推进。决策、已知限制与后续边界见 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) 与 [`docs/plugin-host.md`](docs/plugin-host.md)。
 
@@ -191,7 +192,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 | [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) | 插件系统决策（L0 保留、L1 已于 4.26.0 移除、L2 为唯一插件系统、边界与重开条件） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南、CLA 与门禁命令 |
 | [`SECURITY.md`](SECURITY.md) | 漏洞私密报告与支持范围 |
-| [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.4 |
+| [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.6 |
 | [`DESIGN.md`](DESIGN.md) | UI 设计契约 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本历史 |
 

@@ -1220,3 +1220,50 @@ test('src/server.js/scripts 无 createRequire / require(...) 旧懒加载', () =
   }
   assert.deepEqual(hits, [], hits.join('\n'));
 });
+
+// Phase 5 批 1（D-8 / D-10）：已移除内部兼容项不得回流。
+const PHASE5_REMOVED_GATEWAY_WRAPPERS =
+  /\b(?:resolveNonChatCandidates|orderCandidates|normalCandidates|isNormalStrategy|NonChatResolveOptions)\b/;
+
+// 路径分段拼接，避免守卫测试自身命中「旧路径零残留」的 grep 断言。
+const PHASE5_SETTINGS_SHIM_DIR = ['pages', 'settings', 'ai-billing'].join('/');
+
+test('Phase 5 批 1 守卫：D-10 旧设置页 lazy-code-editor shim 已删除且无残留引用', () => {
+  const shimRel = `web/src/${PHASE5_SETTINGS_SHIM_DIR}/lazy-code-editor.tsx`;
+  assert.equal(fs.existsSync(path.join(root, shimRel)), false, `${shimRel} 已移除，不得恢复`);
+  const shimPattern = new RegExp(PHASE5_SETTINGS_SHIM_DIR + '/lazy-code-editor');
+  const relativePattern = new RegExp('from\\s+[\'"]\\./lazy-code-editor[\'"]');
+  const aiBillingDir = `web/src/${PHASE5_SETTINGS_SHIM_DIR}/`;
+  const webRoot = path.join(root, 'web', 'src');
+  const hits: string[] = [];
+  const webFiles = walk(webRoot).filter((file) => /\.(ts|tsx)$/.test(file));
+  for (const file of webFiles) {
+    const relPath = rel(file);
+    const source = fs.readFileSync(file, 'utf8');
+    if (shimPattern.test(source)) {
+      hits.push(`${relPath} 引用旧设置页 shim 路径`);
+    }
+    if (relPath.startsWith(aiBillingDir) && relativePattern.test(source)) {
+      hits.push(
+        `${relPath} 相对导入 ./lazy-code-editor（应直连 @/components/common/lazy-code-editor）`,
+      );
+    }
+  }
+  assert.deepEqual(hits, [], hits.join('\n'));
+});
+
+test('Phase 5 批 1 守卫：D-8 AI 网关 2.6.0 资源列表兼容导出已移除且不得回流', () => {
+  for (const file of [
+    'src/modules/ai-gateway/routing/candidates.ts',
+    'src/modules/ai-gateway/routing/target-candidates.ts',
+  ]) {
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    const match = source.match(PHASE5_REMOVED_GATEWAY_WRAPPERS);
+    assert.equal(match, null, `${file} 不得恢复 2.6.0 资源列表兼容导出：${match ? match[0] : ''}`);
+  }
+  // 保留的候选入口仍可被既有调用方与混沌演练允许清单使用。
+  assert.match(
+    fs.readFileSync(path.join(root, 'src/modules/ai-gateway/routing/candidates.ts'), 'utf8'),
+    /export\s*\{[\s\S]*\bbuildChatCandidates\b[\s\S]*\bbuildNonChatCandidates\b/,
+  );
+});

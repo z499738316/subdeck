@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2027-01-01
 canonical_for: ["open-source"]
 supersedes: []
 ---
@@ -47,7 +47,9 @@ supersedes: []
 - `.claude/**` 含内部流水线/部署上下文/任务产物，默认不发布；禁止直接公开。若未来要公开，必须先脱敏部署上下文、项目配置与历史任务并重跑 `public:check`。
 - `docs/archive/**` 为历史归档，可能含旧域名/路径；不发布。
 - git 历史仍含历史提交作者信息与旧域名/IP；本任务不重写历史。公开前必须由项目所有者确认“全新历史或历史清理”方案；本页不构成公开授权。
+- `.testdata/` 脱敏夹具仍为 2.10.2 结构（41 表、无 `schema_migrations`、工具 1.6.0），与当前工具（1.7.0 / 72 表）不匹配；缺生产只读快照源，待用户授权后随批次 5 发布窗口的备份环节由部署角色利用发布前在线备份执行（标准步骤与判定见 `docs/test-data-fixture.md` §2.1），不宣称已验证；当前按 `.gitignore` 排除且被 `public:check` 显式拒绝，不进入公开树，不改变公开授权口径。
 - 许可证/第三方通知不完整时不得公开；见 `THIRD_PARTY_NOTICES.md` 与 `licenses/`。
+- 供应链：`npm audit --omit=dev --audit-level=high` 既有 5 条公告（1 low / 4 moderate，0 high / 0 critical）已于 2027-01-01 复核，结论为保留且本批不升级（保持登记（不宣称已修）），逐条理由见 `docs/dependency-decisions.md`。
 
 ## 公开前命令
 

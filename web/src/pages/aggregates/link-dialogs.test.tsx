@@ -1483,6 +1483,55 @@ describe('二维码：父弹窗关闭与聚合切换', () => {
   });
 });
 
+describe('二维码：受保护确认随聚合切换重置', () => {
+  it('确认框打开时切换聚合 → 确认框关闭且不发起链接请求', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderLinkDialog(aggregate({ hasAccessToken: true }));
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(screen.getByText('显示受保护链接的二维码？')).toBeInTheDocument();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(0);
+
+    rerender(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate({ id: 13, slug: 'other', hasAccessToken: true })}
+        formats={formats()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.queryByText('显示受保护链接的二维码？')).toBeNull();
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(0);
+    expect(screen.queryByTestId('dialog-link-qr')).toBeNull();
+  });
+
+  it('切换聚合后再次点击二维码按钮 → 新确认框 → 确认后恰 1 次调用且参数为新聚合 id', async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderLinkDialog(aggregate({ hasAccessToken: true }));
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    await screen.findByRole('alertdialog');
+    rerender(
+      <AggregateLinkDialog
+        open
+        onOpenChange={vi.fn()}
+        aggregate={aggregate({ id: 13, slug: 'other', hasAccessToken: true })}
+        formats={formats()}
+      />,
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    mockProtectedLink(QR_SECRET_URL);
+    await user.click(qrTrigger('显示二维码：Clash.Meta (mihomo)'));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(0);
+    await user.click(within(confirm).getByRole('button', { name: '显示二维码' }));
+    await screen.findByTestId('dialog-link-qr');
+    expect(apiMocks.aggregateLink).toHaveBeenCalledTimes(1);
+    expect(apiMocks.aggregateLink).toHaveBeenCalledWith(13, FORMAT_QR_REQUEST);
+  });
+});
+
 describe('二维码：迟到响应与卸载清理', () => {
   it('关闭后到达的迟到响应被丢弃，不重开弹层也不报错', async () => {
     const user = userEvent.setup();

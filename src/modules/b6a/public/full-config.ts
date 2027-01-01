@@ -122,7 +122,6 @@ async function obtainTemplate(
   aggregate: PublicAggregate,
   client: FullConfigClient,
   templateUrl: string,
-  now: number,
 ): Promise<FullConfigTemplateResult> {
   const parsed = parseFullConfigTemplateUrl(templateUrl);
   if (!parsed.ok) throw new FullConfigUnavailableError();
@@ -133,7 +132,7 @@ async function obtainTemplate(
         buildFile: deps.buildFile,
         fetchImpl: deps.fetchImpl,
         resolveTarget: deps.resolveTarget,
-        now: () => now,
+        now: deps.now ?? Date.now,
         timeoutMs: deps.templateLimits?.timeoutMs,
         maxBytes: deps.templateLimits?.maxBytes,
       },
@@ -208,7 +207,7 @@ export async function buildFullConfigContent(
   assertMembership(deps, aggregate);
   const format = resolveAggregateFormat(client);
   if (!format || format.id !== client) throw new FullConfigUnavailableError();
-  const template = await obtainTemplate(deps, aggregate, client, templateUrl, now);
+  const template = await obtainTemplate(deps, aggregate, client, templateUrl);
   const cache = inspectFullConfigCache(
     deps.db,
     aggregate,

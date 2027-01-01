@@ -21,7 +21,7 @@ const toastMocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
-vi.mock('./lazy-code-editor', () => ({
+vi.mock('@/components/common/lazy-code-editor', () => ({
   LazyCodeEditor: ({
     value,
     onChange,

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-18
+updated: 2027-01-01
 canonical_for: ["release-policy"]
 supersedes: []
 ---
@@ -12,7 +12,7 @@ supersedes: []
 
 ## 1. 支持线与支持窗口
 
-- **当前支持线**：`4.41.x`（取 `package.json` 的 `major.minor`，即当前线 `major.minor.x`）。
+- **当前支持线**：`4.42.x`（取 `package.json` 的 `major.minor`，即当前线 `major.minor.x`）。
 - 新 `minor` 版本发布后，旧 `major.minor` 线停止安全支持；当前只维护一条支持线，**不设并行 LTS 分支**。若未来需要独立 LTS 分支或固定时长支持窗口，须由项目所有者单独确认并在本页更新。
 - 安全修复范围、漏洞报告方式与 best effort 响应目标（确认收到与评估节点）见 `SECURITY.md`；英文摘要见 `docs/en/security.md` 的 Supported versions。`SECURITY.md` 的支持版本表与 `docs/en/security.md` 的 `current <major.minor>.x line` 必须与本页支持线一致。
 - 预发布版本适合评估与受控自托管，不承诺生产支持；旧版本不再支持，升级前先备份。
@@ -28,6 +28,7 @@ supersedes: []
 - 弃用功能、配置项、公开路径/链接或公开契约前，必须在当前文档与未来版本的 CHANGELOG 中记录：弃用项、替代方式（**旧 → 新**）、影响范围与移除条件/目标版本；不静默移除。
 - 公开链接/公开接口/字段不承诺永久稳定；变更时必须在任务产物与 CHANGELOG 中逐条列出「旧 → 新」。
 - 默认不做旧版兼容层或双读双写；旧路径、旧字段与旧配置直接替换，并在变更说明中写明移除语义。
+- 跨版本升级说明（旧 → 新）见 `docs/usage.md` 的「跨版本升级说明（Phase 4 → 当前版本）」，英文最小要点见 `docs/en/deployment.md` 的 Upgrade notes；已知限制与保留项落点见 `docs/usage.md`、`docs/ai-workbench-mcp.md` 与 `docs/tech-debt.md`。
 - 本批不改写历史 CHANGELOG 段落与 `docs/archive/**`。
 
 ## 4. 发布顺序与前置检查
@@ -53,6 +54,7 @@ supersedes: []
 - 逐来源输出仍为 `[source] …（期望=…，实际=…）`，消息标明取值依据（`Release` 或 `tag 回退`）；退出码：`0` 仅当三来源均一致且末行 `release-consistency: PASSED`；`1` 任一来源「不一致（落后/领先）」「缺失」或「无法查询」（含 Gitee 404、GitHub 回退后仍缺失、DNS 守卫拒绝、超时、限流、非法响应），末行 `release-consistency: FAILED`；`2` 参数非法、缺必填参数或本地版本读取/解析失败。不得把缺参或查询失败当作通过，不回显响应体、凭据或内部地址。
 - Docker Hub 校验要求存在与本地版本同名的版本 tag；`latest` 仅作附加信息，不能替代版本 tag。
 - 测试通过注入 fetch stub 覆盖一致、落后、领先、缺失、错误、限流、超时、非法响应、GitHub 404 回退（一致/落后/领先、回退缺失/限流/非法结构、非 404 不回退）与 DNS/SSRF 拒绝，不发起真实网络请求。
+- **流程与供应链登记项（仅登记）**：公开 CI 与 Docker Hub 多架构镜像 index digest 待后续发布任务在发布记录中补记；Gitee 公开 API 环境阻塞按上文不修登记；`npm audit` 既有 5 条公告已于 2027-01-01 复核（0 high / 0 critical，逐条理由与「本批不升级」结论见 `docs/dependency-decisions.md`），本页不改变审计门禁口径。
 
 ## 6. 镜像签名、SBOM/provenance 与 digest 绑定
 
@@ -103,6 +105,7 @@ node --no-warnings scripts/verify-release-image.ts z499738316/subdeck@sha256:<di
 - **写/推送必须显式确认**：`--write --confirm <branch>` 才允许在目标分支上创建快进提交（`--push --push-remote <https-url 或临时本地路径>` 另需同一确认）；缺失、值不匹配或冲突即拒绝，默认拒绝。写/推送模式在写入前强制对候选公开树运行导出树门禁（与 `public:check` 同源的 `docs:check`/内部引用/脱敏扫描 + `EXPORT_STRUCTURE_TESTS` 结构测试），要求 `hits=0` 且 `export_failures=0`；任一门禁失败即拒绝写入与推送（fail-closed），无法运行导出树测试同样拒绝。脚本绝不 force-push、不重写公开历史、不强制添加 gitignore 文件；非快进推送由 git 拒绝并失败停止；不执行真实推送或同步。
 - **符号链接与危险路径**：候选树、源文件与写入目标逐级校验路径组件，拒绝父目录符号链接（含悬空链接）、末级符号链接、路径穿越（`..`/绝对路径/反斜杠/控制字符）以及以 `-` 开头的路径段；不跟随链接读取或复制仓库外文件。
 - **同步前人工确认**：先在私有 `main` 运行 `npm run public:check`，末行必须为 `scanned=<n> hits=0 export_failures=0`；确认没有内部目录/敏感文件/未公开内容后，再按需执行写模式并由人工确认边界。本任务不实际同步、不推送 public 仓库。
+- 公开快照同步前仍以 `public:check` 为准；公开树内的已知排除项见 `docs/open-source.md`，发布后 digest 与公开 CI 结果按 §5 登记项补记。
 
 ## 8. 失败与回滚
 

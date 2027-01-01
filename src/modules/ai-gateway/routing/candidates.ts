@@ -1,7 +1,7 @@
 /*
- * 路由候选公开入口（2.6.0）：保留既有导出名，语义全部改为 target/模型行。
- * 新代码优先直接使用 target-candidates 的 {resource,row} 候选；这里的
- * orderCandidates / normalCandidates / resolveNonChatCandidates 仅作兼容包装。
+ * 路由候选公开入口（2.6.0）：语义为 target/模型行候选；新代码直接使用
+ * target-candidates 的 {resource,row} 候选。2.6.0 的资源列表兼容包装
+ * （非对话候选、候选顺序、按名称取候选）与模式判断包装已于 Phase 5 批 1（D-8）移除。
  */
 import {
   AI_TARGET_WEIGHT_DEFAULT,
@@ -17,11 +17,7 @@ export {
   buildChatCandidates,
   buildNonChatCandidates,
   enabledAiResources,
-  isNormalStrategy,
-  normalCandidates,
-  orderCandidates,
   orderCandidatesByMode,
-  resolveNonChatCandidates,
   selectUpstreamEndpoint,
   targetPool,
 } from './target-candidates.js';

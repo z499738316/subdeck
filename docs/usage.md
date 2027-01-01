@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-29
+updated: 2027-01-01
 canonical_for: ["usage"]
 supersedes: []
 ---
@@ -124,6 +124,8 @@ docker compose up -d
 ```
 
 > 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`（恢复用 `dist/scripts/db-restore.js`）。
+
+> 这里的四步是最简版本；完整的升级操作顺序、回滚点判定与备份恢复演练见「数据、备份与恢复」的「升级操作顺序」「回滚点定义与保留」「备份恢复演练」。正常升级不需要手工执行 `db-migrate apply`（迁移随服务启动自动应用）。
 
 内置转换核心固定在上游发布版本，升级时修改 `Dockerfile`（build args）中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，重新构建镜像后再启动 `docker compose up -d`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
 
@@ -406,7 +408,7 @@ legado://import/txtTocRule?src=<URL 编码后的订阅地址>
 
 三个规则子类型都通过各自聚合的访问密钥校验。旧资源 token 在升级迁移时先拷贝到自动创建的单资源聚合，再从资源表清空；资源旧直链 404。
 
-代理规则聚合除了 `/rules/proxy/<slug>`（text / YAML）外，还在同一路径下提供两种附加输出：`/rules/proxy/<slug>.sing-box.json`（sing-box / SFA 规则集）与 `/rules/proxy/<slug>.adguard.txt`（AdGuard DNS 过滤器）。两者沿用聚合访问密钥、ETag / 304 与 CORS；登录后可在聚合编辑器「更多格式」中预览转换结果、跳过项与原因。书源净化规则聚合与书源目录规则聚合只提供无后缀路径；旧 `.list`/其他后缀统一 404。公开 AdGuard 输出与预览共用同一策略归一：缺省 / 空白 / `strategy=merge` / `strategy=dedupe` 均回落 `REJECT` 且不会命中策略名为 `MERGE` / `DEDUPE` 的规则；公开响应仍只含计数头，不加入跳过明细、来源名称、token 或管理端预览数据。
+代理规则聚合除了 `/rules/proxy/<slug>`（text / YAML）外，还在同一路径下提供三种附加输出：`/rules/proxy/<slug>.sing-box.json`（sing-box / SFA 规则集）、`/rules/proxy/<slug>.adguard.txt`（AdGuard DNS 过滤器）与 `/rules/proxy/<slug>.qx.txt`（Quantumult X 规则）。三者沿用聚合访问密钥、ETag / 304 与 CORS；登录后可在聚合编辑器「更多格式」中预览转换结果、跳过项与原因。书源净化规则聚合与书源目录规则聚合只提供无后缀路径；旧 `.list`/其他后缀统一 404。公开 AdGuard 输出与预览共用同一策略归一：缺省 / 空白 / `strategy=merge` / `strategy=dedupe` 均回落 `REJECT` 且不会命中策略名为 `MERGE` / `DEDUPE` 的规则；公开响应仍只含计数头，不加入跳过明细、来源名称、token 或管理端预览数据。
 
 **规则规范化（输出时）**：`behavior=classical` 的代理规则聚合在输出（text / YAML）、`.sing-box.json`、`.qx.txt`、规则格式预览（mihomo 文本/YAML、sing-box、Quantumult X）与完整配置链路中，先对可识别简写行做规范化再按规范化后的行精确去重（保留首次；幂等）：`+.example.com` / `*.example.com` / `.example.com` / 裸域名 `example.com` → `DOMAIN-SUFFIX,example.com`；裸 IPv4 或 IPv4 CIDR → `IP-CIDR,<值>`（裸 IPv4 补 `/32`）；裸 IPv6 或 IPv6 CIDR → `IP-CIDR6,<值>`（裸 IPv6 补 `/128`）；**不自动加 `no-resolve`**。已带逗号的规则行（含策略/附加参数/大小写）逐字保留，注释与空行按既有处理，未知裸串保持原样不猜测不丢弃；`behavior=domain` / `ipcidr` 与 Legado 规则不变，存量资源原文与保存校验口径不改（资源保存时仍按原样告警，输出时自动规范化）。`X-SubDeck-Rules` / `stats.rules` / `stats.duplicates` 按规范化后口径统计。
 
@@ -509,7 +511,7 @@ https://subdeck.example.com/sub/<slug>
 - **目标客户端**：`mihomo`（别名 `clash`/`meta`/`clashmeta`）、`loon`、`surge`、`singbox`、`shadowrocket`、`quantumultx`（别名 `qx`）；无 `target` 默认 `mihomo`；其它 target 在 `full=1` 时返回 400 固定纯文本 `Unsupported Full Config Target`（纯节点仍 400 `Unsupported Format`）。
 - **固定错误（`text/plain; charset=utf-8` + `Cache-Control: no-store` + `X-Content-Type-Options: nosniff`，无 ETag，不回显模板正文/URL/token/上游细节，绝不回退纯节点）**：未配置该客户端 404 `Full Config Not Configured`（不读不写完整配置缓存）；模板获取或解析/合并/引擎失败（无匹配快照）502 `Full Config Unavailable`；全部成员停用 503 `All Subscriptions Disabled`（优先于未配置判断）；无启用成员且无 collection 502 `Format Unavailable`；不存在/停用/凭据错误 404 `Not Found`；到期订阅聚合沿用既有占位订阅（200，`X-SubDeck-Mode: expired`、`X-SubDeck-Expired: 1`，不读模板/缓存）。
 - **响应**：`Content-Type` 按客户端（mihomo `text/yaml; charset=utf-8`、sing-box `application/json; charset=utf-8`、其余 `text/plain; charset=utf-8`）；`X-SubDeck-Mode: full-config`、`X-SubDeck-Format: <归一 client>`、`X-SubDeck-Full: 1`、`X-SubDeck-Cache: fresh|stale`（stale 另带整数秒 `X-SubDeck-Cache-Age`）、`Cache-Control: no-cache`、ETag/304、`Last-Modified`；HEAD 空体同头。
-- **缓存**：成功结果写 `subscription_content_cache` 的 `full:<client>` 行（与纯节点 `format_id` 隔离）；签名包含独立 generator、聚合 id/slug/revision/accessToken/accessKeyId、`full:<client>`、三个格式选项、启用成员序列以及模板 `{ url, contentHash }`（模板原始字节 SHA-256）；模板内容或 URL 变化、成员/密钥/聚合 revision 变化即失效重新生成；30 秒 fresh、300 秒失败冷却；**stale 仅在模板获取成功且内容哈希匹配后引擎失败时返回上次完整配置**（模板获取失败、模板解析失败均返回 502，不返回 stale、不覆盖成功缓存）；未配置模板不读写任何完整配置缓存。
+- **缓存**：成功结果写 `subscription_content_cache` 的 `full:<client>` 行（与纯节点 `format_id` 隔离）；签名包含独立 generator、聚合 id/slug/revision/accessToken/accessKeyId、`full:<client>`、三个格式选项、启用成员序列以及模板 `{ url, contentHash }`（模板原始字节 SHA-256）；模板内容或 URL 变化、成员/密钥/聚合 revision 变化即失效重新生成；30 秒 fresh、300 秒失败冷却；**stale 仅在模板获取成功且内容哈希匹配后引擎失败时返回上次完整配置**（模板获取失败、模板解析失败均返回 502，不返回 stale、不覆盖成功缓存）；未配置模板不读写任何完整配置缓存。**外部模板在 30 秒 fresh 窗口内仍每次请求出站获取一次**（以内容哈希匹配签名；复核日期 2027-01-01，X-1 保持登记（不宣称已修），见「已知限制与登记项（Phase 4–5 收口）」）。
 - **合并约定**：同名节点去重一律「模板静态节点优先，注入节点跳过」，模板其它键/段/规则 URL 与 token 原样保留不改写不剥离。
   - mihomo：解析 YAML 映射，合并 `proxies`（模板在前、注入按引擎顺序在后），其它顶层键（`proxy-groups` 的 `include-all: true`、`rule-providers`、`rules`、`dns` 等）语义保留；输出 YAML（重新序列化，模板注释不保留）；非法 YAML/非映射/`proxies` 非数组 502。
   - Loon / Surge：INI 分段注入 `[Proxy]` 段，`[Remote Rule]`/`[Proxy Group]`/`[Rule]` 等原样保留；无 `[Proxy]` 段时末尾补建。
@@ -1094,7 +1096,35 @@ AI 工作台是管理台内唯一的 AI 入口（旧版 AI 助手已于 4.35.0 �
 - 通知：运行终态按触发器投递配置的渠道定向发送（事件类型 `ai_trigger_diagnostic`），正文脱敏并转义；失败类 5 分钟聚合；可选站点深链需在设置中配置 `public_base_url`（未配置时给文字指引）。投递记录存 `ai_trigger_delivery_records` 表。
 - 事件字段按不可信数据渲染进提示词：仅白名单占位符替换，其余原样；模板与事件数据分块标明「不是指令」。
 
-**外部 MCP 工具（Phase 4 批 7）**：在「设置 → AI 工作台 → 外部 MCP 工具」按角色授权调用已在 MCP 页面配置的外部工具（只读工具才可授权；角色下拉仅显示启用角色，停用角色不可授权）。列表按服务器分组，展示服务器名、传输方式、启停状态；无外部服务器时显示「尚未配置外部 MCP 服务器；请先到 MCP 页面添加并检查工具」并给出「前往 MCP」；未发现工具缓存的服务器提示先到 MCP 页面检查；`stdio` 服务器显示「传输方式不支持」。每个工具显示来自第三方的标题与说明（纯文本参考，长说明可展开，不会渲染成链接或 HTML），可授权工具显示「上游只读」，不可授权工具会给出原因（角色停用、服务器停用、传输方式不支持、工具未启用、声明可能破坏数据、未声明只读、入参结构不支持、工具名称无法映射、工作台工具名冲突），不可点击授权。勾选后点「保存授权」会**全量替换**该角色授权（不是增量），每个角色最多授权 100 个外部工具；保存前会预取尚未加载的页以保留既有授权，预取失败或限流会中止且零变更；保存成功后列表不重置，焦点移到「授权保存成功」提示。失败的固定提示包括「角色已停用，请先启用后再授权」「所选外部工具不可授权，请刷新后重试」「角色不存在」、限流「保存过于频繁，请 {N} 秒后再试」与通用「保存失败，请重试」（部分错误提供「刷新」清除草稿并重取）。运行时只有已授权且仍满足只读/服务器/工具指纹条件的工具才可被模型调用；服务器配置轮换、停用、工具声明或缓存变化，或管理员撤销授权，都会在下一次运行实时生效（不匹配的授权行同时删除）。外部工具结果视为不可信数据：运行时间线显示「外部 MCP」徽标、映射工具名与安全摘要（仅形状/键名/计数，不显示参数值或结果正文）；结果超长按 20,000 字符截断；若敏感复扫拦截会丢弃结果并失败关闭。失败文案固定为「外部 MCP 工具调用过于频繁，请稍后再试」「外部 MCP 工具当前不可用」「该外部 MCP 工具未声明为只读，不能调用」。限制：每角色每工具每分钟 20 次、每角色每分钟 60 次（单实例进程内，重启清零）；入参上限 16 KiB / 深度 4 / 总键 64 / 顶层键 32 / 数组 64 / 字符串 4000 码点。已知限制：不支持 `stdio` 外部服务器，不支持写入或破坏性外部工具，不自动刷新外部工具缓存，不做界面上的服务器筛选，限流不跨实例共享；外部服务器超过 100 个时界面只加载前 100 个，此时保存将仅保留已显示服务器的授权（未显示服务器上的既有授权会被移除，方向为收紧权限）；配置字面量剥离与复检为严格大小写、逐字符串匹配（仅长度 ≥4 的 header/env 值参与），上游若主动做大小写/编码变形或跨字段拆分回显则不会命中原样字面量剥离（信封层脱敏与凭据样式复扫仍生效）；运行时间线展示的外部结果摘要为前端二次过滤后的 ≤6 键 / ≤120 码点，后端事件仅存 ≤12 键 / 单键 ≤64；外部 schema 属性名须无控制/不可见字符且 ≤64 码点，否则 `schema_invalid`/不可授权；`argumentCount` / `argumentBytes` 在事件与审计 detail 均夹取到 0–10,000 / 0–10,000,000。
+**外部 MCP 工具（Phase 4 批 7）**：在「设置 → AI 工作台 → 外部 MCP 工具」按角色授权调用已在 MCP 页面配置的外部工具（只读工具才可授权；角色下拉仅显示启用角色，停用角色不可授权）。列表按服务器分组，展示服务器名、传输方式、启停状态；无外部服务器时显示「尚未配置外部 MCP 服务器；请先到 MCP 页面添加并检查工具」并给出「前往 MCP」；未发现工具缓存的服务器提示先到 MCP 页面检查；`stdio` 服务器显示「传输方式不支持」。每个工具显示来自第三方的标题与说明（纯文本参考，长说明可展开，不会渲染成链接或 HTML），可授权工具显示「上游只读」，不可授权工具会给出原因（角色停用、服务器停用、传输方式不支持、工具未启用、声明可能破坏数据、未声明只读、入参结构不支持、工具名称无法映射、工作台工具名冲突），不可点击授权。勾选后点「保存授权」会**全量替换**该角色授权（不是增量），每个角色最多授权 100 个外部工具；保存前会预取尚未加载的页以保留既有授权，预取失败或限流会中止且零变更；保存成功后列表不重置，焦点移到「授权保存成功」提示。失败的固定提示包括「角色已停用，请先启用后再授权」「所选外部工具不可授权，请刷新后重试」「角色不存在」、限流「保存过于频繁，请 {N} 秒后再试」与通用「保存失败，请重试」（部分错误提供「刷新」清除草稿并重取）。运行时只有已授权且仍满足只读/服务器/工具指纹条件的工具才可被模型调用；服务器配置轮换、停用、工具声明或缓存变化，或管理员撤销授权，都会在下一次运行实时生效（不匹配的授权行同时删除）。外部工具结果视为不可信数据：运行时间线显示「外部 MCP」徽标、映射工具名与安全摘要（仅形状/键名/计数，不显示参数值或结果正文）；结果超长按 20,000 字符截断；若敏感复扫拦截会丢弃结果并失败关闭。失败文案固定为「外部 MCP 工具调用过于频繁，请稍后再试」「外部 MCP 工具当前不可用」「该外部 MCP 工具未声明为只读，不能调用」。限制：每角色每工具每分钟 20 次、每角色每分钟 60 次（单实例进程内，重启清零）；入参上限 16 KiB / 深度 4 / 总键 64 / 顶层键 32 / 数组 64 / 字符串 4000 码点。已知限制：不支持 `stdio` 外部服务器，不支持写入或破坏性外部工具，不自动刷新外部工具缓存，不做界面上的服务器筛选（API 支持可选 `serverId` 参数收窄，登记 L-8），限流不跨实例共享；外部服务器超过 100 个时界面只加载前 100 个，此时保存将仅保留已显示服务器的授权（未显示服务器上的既有授权会被移除，方向为收紧权限）；配置字面量剥离与复检为严格大小写、逐字符串匹配（仅长度 ≥4 的 header/env 值参与），上游若主动做大小写/编码变形或跨字段拆分回显则不会命中原样字面量剥离（信封层脱敏与凭据样式复扫仍生效）；运行时间线展示的外部结果摘要为前端二次过滤后的 ≤6 键 / ≤120 码点，后端事件仅存 ≤12 键 / 单键 ≤64；外部 schema 属性名须无控制/不可见字符且 ≤64 码点，否则 `schema_invalid`/不可授权；`argumentCount` / `argumentBytes` 在事件与审计 detail 均夹取到 0–10,000 / 0–10,000,000。
+
+### 已知限制与登记项（Phase 4–5 收口）
+
+本段登记 Phase 4–5 收口时确认的已知限制与保留项（仅登记 / 保留 / 环境阻塞，不宣称修复）；技术细节、只读核查 SQL 与移除条件见 `docs/ai-workbench-mcp.md` 的「Phase 5 归口」与 `docs/tech-debt.md` 的「AI 工作台 Phase 5 保留项与移除条件」；升级影响见下方「跨版本升级说明（Phase 4 → 当前版本）」。
+
+**保留项与开关（保留不动）**
+
+- **环境变量 / 运维开关（不属遗留）**：`SUB_DECK_TRIGGER_SCHEDULER=0`、`SUB_DECK_HOLIDAY_SCHEDULER`、`SUB_DECK_MCP_SCHEDULER`、`SUBSTORE_*`、`VM_*`、`HOST_AGENT_ASSET_DIR`、`SUB_DECK_SQLITE_JOURNAL_MODE`、`TRUST_PROXY`、`COOKIE_DOMAIN` 等为部署 / 运维 / 测试开关，完整清单见上文「环境变量」，保留不移除。
+- **产品开关**：自动运行总开关 `ai_trigger_scheduler_enabled` 默认关、`ai_trigger_daily_run_limit` 1–200（缺省 10）；能力 `enabled` / `role_visibility` 与外部 MCP 授权行 `ai_workbench_external_mcp_grants`（迁移 023）是唯一授权事实来源；`ai_budget_enforcement`、`ai_sampling_enabled`、`mcp_builtin_enabled`、`monitor_status_page_enabled`、`ai_holiday_remote_enabled`、`speedtest_target` 等当前功能开关保留；在「设置 → AI 工作台」能力面板启用并指定角色后可用。
+- **火山 TTS `authMode='legacy'`**：火山 v3 两段 Key 鉴权模式名称，属外部协议枚举，不适用遗留清理，不得删除。
+- **数据兼容保留项（D 类与补充项）**：`aggregates.collection`、TVBox 旧版远程地址 `spec.sources`、Legado 旧字段别名（`regex` / `chapterRule` / `volumeRule` / `sortOrder` / `serialNumber` / `isEnabled`，第三方生态长期保留、不设移除条件）、聚合成员旧写法、旧 `strategy` 值（`random` / `round_robin`）、旧访问令牌迁移 `access_keys_migrated`、启动期旧数据整理、前端 4 个组件兼容 props、审计 detail 短键别名，以及旧 AI 模型配置字段、历史无归因轨迹与旧审计只读展示等数据兼容项保留；逐项移除条件（只读 SQL 为 0 行 / 安全单独裁决 / 调用方同步改造 / 产品立项）见 `docs/tech-debt.md` 与 `docs/ai-workbench-mcp.md`。
+- **一次性存量处置（A-1 / A-2）**：升级启动时把存量启用触发器与存量启用产出一次性停用并写审计与标记键（`ai_trigger_bootstrap_disabled_done` / `ai_output_bootstrap_disabled_done`），属升级期安全闸门（防升级后自动外呼），保留（数据兼容）；移除条件按发布策略前置（不按日期），见 `docs/ai-workbench-mcp.md`。
+
+**Phase 4–5 未修、仅登记（不宣称修复）**
+
+- **F5–F10 登记项（复核日期 2027-01-01）**：已随 4.39.1 改判 / 闭环：F5 P2-4（`diff_config_version` / `get_config_changes` / `analyze_config_impact` 出参键 `change` / `cut` / `origin`）、F5 P2-6（`TIMELINE_EVENT_LIMIT` / `buildTimelineEventsSql` 与 R-23 耗时断言）、F6 m-2（执行器外层异常收口为固定 `internal_error`）、F6 m-4（未迁移聚合凭据窄端口 `unavailable`）、F6 m-5（组合根 inject 端口 POST 仅 `/mcp` 与固定探针）、F7 `target.kind`（旧 `target.type` 不再输出）、F8 m-7（组合根注入 `now`）与 9.6-5a/5b（轮询 `last_fired_at` 与三域提案详情真实 HTTP）；F6 m-6 / m-7 部分闭环（12 项长期用例落库，残余 AC-14 ①⑩⑬ 保持登记（不宣称已修））；F8 9.6-4 已接受（不适用）；保持登记（不宣称已修）：F6 m-3（同步解析不在预算）、F10 #3（非 Cc/Cf 不可见字符属冻结范围）、F10 #4（否定词表封闭）、F9 m-02（配置字面量剥离严格匹配边界）、`get_object_history` / `diagnose_issue` 保留键（清单外）、5 端点 422 矩阵与 3 项未长期化用例保留现有替代证据口径。
+- **批 6 两处文案与 U+202E 归类差异**（复核日期 2027-01-01：已闭环，批次 2 已回写与归类）：两处文案为裁决 4 文案（「执行完成的步骤不会自动撤销」「计划停在某个步骤，请先处理该步骤或取消剩余步骤」）；TVBox 批量合并 / 删除中，U+202E 由逐字段不可见字符校验拒绝（固定文案「名称包含不支持的字符」），不产生提案（零提案），属非保真固定文案。
+- **L-8（外部 MCP 界面筛选）**：UI 不做服务器（`serverId`）筛选，API 支持可选 `serverId` 参数；与 `docs/ai-workbench-mcp.md` 两处口径一致，归入已知限制。
+- **4.40.0 登记**：安全次要 m-1~m-6 与疑点 X-1~X-8（已于 2027-01-01 复核：m-1 已修（F-5，守卫测试 `test/full-config-merge.test.ts`「F-5 守卫跳间：…」「F-5 守卫块间：…」）；m-6 已修（F-1，文档勘误，见规则聚合段 / 验收复核）；m-2~m-5 与 X-1~X-8 保持登记（不宣称已修）；见 `docs/tech-debt.md` §7）；客户端限制——Surge 仅输出部分节点（hysteria2；VLESS/REALITY 未序列化）、Quantumult X 仅输出部分节点（VLESS；hysteria2 未输出）、Shadowrocket 服务端行方案真机未验证、Loon/Surge/Shadowrocket/Quantumult X 在 Linux 无客户端仅结构校验、sing-box `"__PROXIES__"` 为项目约定占位符、外部模板允许 `http://` 公网、规则聚合 token 轮换需手工同步模板 URL、版本恢复 `fullConfig.templates` 的 `?token=` 可能留空需补填；生产完整配置 200 路径未冒烟（不宣称已验证）；停机偏差；TVBox 虚拟客户端模拟会改写 `aggregate_tvbox_cache`（巡检频率建议小时级 / 日级）。
+- **4.41.0 登记**：安全次要 1~3 与疑点（已于 2027-01-01 复核：次要 1 已修（F-3，守卫测试 `web/src/pages/aggregates/link-dialogs.test.tsx`「确认框打开时切换聚合 → 确认框关闭且不发起链接请求」）；次要 2 已修（F-4，守卫测试 `web/src/lib/qr/qr.test.ts`「超长输入在容量预检直接抛 QrCapacityError，不调用 TextEncoder.encode」）；次要 3 与疑点保持登记（不宣称已修）；见 `docs/tech-debt.md` §7）；真机扫码未执行、Safari / Firefox 未实测；高版本长链接 240px 显示密度受限（>2331 字节固定提示）；客户端预判公开而服务端随后返回 `hasAccessToken:true` 的窄竞态仅触发警告不补确认（已接受设计）；资源 237 来源同步（规则原文不改，输出 / 转换 / 预览前规范化）。
+- **U-1 生产只读遗留核查**：待发布前由部署角色一次性只读核对（`SELECT COUNT(*) FROM aggregates WHERE collection <> ''`、TVBox `config.sources`、`access_keys_migrated = 0`、旧 `strategy`，以及 `SELECT key, value FROM settings WHERE key IN ('ai_trigger_bootstrap_disabled_done','ai_output_bootstrap_disabled_done')` 应存在 2 行标记）；结果为 0 行才允许下一版本移除对应保留项。
+- **U-2 `.testdata` 夹具**：当前 `.testdata/` 仍为 2.10.2 结构（41 表、无 `schema_migrations`、夹具工具 1.6.0），与当前工具（1.7.0 / 72 表）不匹配；唯一读取它的用例走「2.10.2 夹具被默认入口 fail-fast」负向分支，真实分布正向用例无夹具可用。缺生产只读快照源；待用户授权后随批次 5 发布窗口的备份环节执行，标准步骤与判定见 `docs/test-data-fixture.md`；不宣称已验证。
+- **U-3 真实依赖与环境阻塞**：真实模型冒烟（无任务 key，以占位 / 受控覆盖替代）、真实外部 HTTPS MCP 端点未验收（受控上游 + 真实 `assertSafeTarget` 覆盖）；不宣称已验证。
+- **P-1 / P-3 不做（登记 Phase 6 候选）**：P-1 F7 演练历史持久化与趋势对比（需新表 / 迁移，前置：确认演练历史保留期与是否进备份）；P-3 F1 新建聚合与聚合成员写提案（前置：创建即公开链接影响面展示、按 kind 成员语义核实、跨步引用白名单扩展）。
+
+**口径说明**
+
+- P-2：预算管家临时限流 / 冻结的恢复口径见上文「AI 预算管家」段（系统不自动恢复；恢复需再次提案或到管理端操作），不提供定时调度器。
 
 ### 7. 资源格式校验
 
@@ -1493,7 +1523,7 @@ node dist/scripts/backup-decrypt.js <绝对路径/备份包.tar.gz.enc> <绝对�
 node dist/scripts/db-restore.js --backup <绝对路径/新建空目录> --data-dir <绝对路径/DATA_DIR> --force
 ```
 
-`backup-decrypt.js` 的输出目录须不存在，或为空目录/仅含本工具上次中断残留的临时文件；`db-restore.js` 的 `--backup` 与 `--data-dir` 必须都是绝对路径且目标数据目录须已存在，目标数据目录非空时默认拒绝（退出码 2；拒绝判定在任何目录权限修改之前完成，原有权限与文件字节不变，且不产生 `backups/` 或临时目录），需显式 `--force`（先校验收到的备份与目标旧库外键，再创建 `backups/pre-restore-*` 备份、清理陈旧 `-wal`/`-shm`/`-journal` 后原子替换；备份或目标旧库存在外键冲突时在改动目标前 fail-closed 拒绝，无忽略开关），空目录可省略 `--force`；`/data` 与仓库内 `data/` 默认禁止；`--allow-data-root` 仅解除容器标准数据根 `/data` 的限制（仓库 `data/`、系统目录与文件系统根仍拒绝），容器内恢复 `/data` 时以 `node` 用户并加 `--allow-data-root`。解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在且非上次中断残留的临时文件都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
+`backup-decrypt.js` 的输出目录须不存在，或为空目录/仅含本工具上次中断残留的临时文件；`db-restore.js` 的 `--backup` 与 `--data-dir` 必须都是绝对路径且目标数据目录须已存在，目标数据目录已有数据（`subdeck.db` 或 `secret.key`）时默认拒绝（退出码 2；拒绝判定在任何目录权限修改之前完成，原有权限与文件字节不变，且不产生 `backups/` 或临时目录），需显式 `--force`（先校验收到的备份与目标旧库外键，再创建 `backups/pre-restore-*` 备份、清理陈旧 `-wal`/`-shm`/`-journal` 后原子替换；备份或目标旧库存在外键冲突时在改动目标前 fail-closed 拒绝，无忽略开关），空目录可省略 `--force`；`/data` 与仓库内 `data/` 默认禁止；`--allow-data-root` 仅解除容器标准数据根 `/data` 的限制（仓库 `data/`、系统目录与文件系统根仍拒绝），容器内恢复 `/data` 时以 `node` 用户并加 `--allow-data-root`。解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在且非上次中断残留的临时文件都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
 
 > **极端回滚失败的人工恢复**：正常路径下 `--force` 替换开始后的失败会自动把原 DB/key/附属文件逐字节恢复到恢复前状态并清理临时副本；但如果自动回滚本身也失败，不会静默吞错或删除可恢复副本：命令以非零退出并明确提示「恢复未完成，需人工处理」，保留权限受限的 `.rollback-<stamp>-*` 副本与 `backups/pre-restore-*` 备份标识（日志/错误不输出密钥）。人工处理步骤：1) 停止服务，确认服务未持有数据库连接；2) 检查保留副本与恢复前备份（校验 `SHA256SUMS`/`manifest.json` 与 DB/key 配对）；3) 若留下多个回滚戳，用 `--rollback-stamp <stamp>` 指定；4) 执行 `node dist/scripts/db-restore.js --recover-rollback <绝对路径/DATA_DIR> --data-dir <绝对路径/DATA_DIR> --force [--rollback-stamp <stamp>] --allow-data-root` 从 `.rollback-*` 副本恢复：按 stamp 同时读取主库与 `-wal`/`-shm`/`-journal` 校验完整性、外键、DB/key 配对与表计数（包含 WAL 已提交行），覆盖前把当前目标文件原样复制到 `backups/pre-restore-recover-*` 安全副本（不要求旧目标可打开）；替换失败自动恢复目标原有文件并保留该安全副本，成功后再次校验含 WAL 的完整性/外键/表计数；源 `.rollback-*` 副本保留。也可按「完整冷备与恢复」用 `--backup` 恢复同一备份点；5) 启动服务并验证 `PRAGMA integrity_check`、外键、登录、公开链接与密钥；6) 确认恢复后再清理保留副本。旧库或备份存在外键冲突时，先在源库修复外键或移走旧数据后重试，不存在忽略外键冲突的强制开关。
 
@@ -1546,6 +1576,167 @@ docker compose start
 
 监控数据同样保存在 `subdeck.db`：`hosts` / `host_samples`（主机与原始采样，采样保留 24 小时）、`service_monitors` / `service_heartbeats`（服务监控与心跳，心跳保留 30 天）、`monitor_maintenance_windows` / `monitor_maintenance_notify_state`（维护窗口与待补发状态）、`status_page_events` / `status_page_event_updates`（状态页事件与时间线，已恢复事件自恢复时间起保留 90 天、时间线一并删）、`resource_change_notify_state`（资源变更摘要冷却），以及 `monitor_status_page_*` 设置键与 `resource_change_cooldown_hours`。主机 token、服务目标/摘要与状态页 token 均依赖 `secret.key`，备份必须与 DB 成对；删除主机会级联删除采样，删除监控项会级联删除心跳。
 
+#### 升级操作顺序
+
+升级按下面的顺序执行；先让回滚点成立，再切换镜像（完整冷备细节见上一节「完整冷备与恢复」，「快速开始」的四步是最简版，实际升级以本节为准）：
+
+0. **读升级说明、确认上一版镜像**：先读「跨版本升级说明（Phase 4 → 当前版本）」与 `CHANGELOG.md` 对应版本段，确认上一版镜像 tag / digest 仍可拉取（回滚点第三要件）。
+1. **运行中生成在线备份并校验**：容器仍在运行时执行 `db-backup` 生成 bundle，再执行 `db-backup-verify`，退出码必须为 0；校验不通过就重新生成并再校验，或暂缓升级——没通过校验的 bundle 不算回滚点。
+2. **停止服务**：`docker compose stop`，确认没有进程再写 `subdeck.db`。
+3. **停服后整目录冷备**：按「完整冷备与恢复」复制 `./data`（含 `subdeck.db`、`secret.key`、`victoriametrics/`）与 `./substore-data`（含 `substore/`）。冷备必须在**停服之后**、**启动新镜像之前**复制（时间锚点见「回滚点定义与保留」）。此时回滚点三要件齐备。
+4. **更新镜像并启动**：拉取/构建新镜像后 `docker compose up -d`。**迁移随服务启动自动应用**（正常升级不需要手工执行 `db-migrate apply`）；启动失败或迁移失败即视为升级失败，转第 6 步。
+5. **冒烟**：检查 `/health` 版本号、登录、任一公开链接、AI 网关、监控页；发现异常不要继续在故障版本上改动数据，按第 6 步回滚。
+6. **失败回滚**：停服 → 按回滚点恢复（有整目录冷备时优先冷备；只恢复数据库与密钥时用 `db-restore.js --force` 成对恢复 `subdeck.db` 与 `secret.key`）→ 启动上一版镜像 → 再冒烟。**禁止只换回镜像**：旧镜像遇到更高的未知迁移版本会拒绝启动，仅退镜像无法回滚。
+
+##### `db-migrate apply` 何时需要
+
+- 正常升级与回滚都**不需要**手工执行：迁移随服务启动由同一迁移引擎自动应用；回滚是按回滚点恢复备份，不是跑迁移。
+- 需要或可选执行的场景：容器起不来时对**数据目录副本**做离线确认；演练与 CI；恢复备份后希望不启动服务就先把数据库推进到当前版本（可选，与下次启动自动执行等价）。
+- 它**只前进不回退**：对已应用更高迁移的数据库配旧迁移目录会被拒绝（退出 1，提示「已应用迁移 … 缺少迁移文件」），这正是「回滚不能只退镜像」的机制。
+- 执行前须有与数据库配对的 `secret.key`：库内已有密文而缺 key 时退出 1，且不应用任何迁移。
+- 对生产数据目录执行 CLI 只在**运行中的容器内**进行（`docker exec -u node <容器> node dist/scripts/db-migrate.js apply --data-dir /data --allow-data-root`）；不要把数据目录挂进一次性容器执行。
+
+#### 回滚点定义与保留
+
+回滚点由三件东西组成，缺一不成立：
+
+1. **经校验的在线 bundle**：升级前在运行中的容器内用 `db-backup` 生成、并经 `db-backup-verify` 退出 0 的备份包（含成对的 `subdeck.db` 与 `secret.key`）。判定条件：校验退出 0，且输出 `migrations=<条数> last_version=<升级前末位>`。
+2. **停服后的整目录冷备**：`./data`（含 `subdeck.db`、`secret.key`、`victoriametrics/`）与 `./substore-data`（含 `substore/`），时间戳**晚于停服、早于启动新镜像**（冷备只能在停服后复制才与切换时刻一致；在线 bundle 则需在容器运行中经 `docker exec` 生成，因此取停服前紧邻的一份）。
+3. **上一版镜像 tag / digest**：已在发布记录或本地留存，仍可拉取。
+
+默认保留策略：至少保留最近 3 次升级的回滚点，不自动删除；确认新版本稳定（建议不少于一周）且更新的回滚点已校验通过后，再手工清理更旧的回滚点。系统不提供回滚点自动清理。
+
+#### 备份恢复演练
+
+适用时机：建议每次升级前利用升级前生成的在线 bundle 演练一次，或至少每月一次——备份文件「存在」不代表能恢复，演练就是验证回滚点可用、可恢复、恢复后完整。
+
+以下以 Docker 部署为主。`<备份目录>` 指 `db-backup` 默认写出的 `DATA_DIR/backups/backup-<时间戳>`（容器内 `DATA_DIR=/data`）；恢复目标刻意放在容器内临时目录，**不指向 `/data`**：
+
+```bash
+# 0) 容器运行中生成在线备份（默认写入 DATA_DIR/backups/backup-<时间戳>）
+docker exec -u node <容器> node dist/scripts/db-backup.js --data-dir /data
+
+# 1) 只读校验：退出 0 才算通过
+docker exec -u node <容器> node dist/scripts/db-backup-verify.js --bundle <备份目录> \
+  --expect-table schema_migrations --min-rows schema_migrations=<迁移条数>
+
+# 2) 恢复到容器内临时目录（不是 /data）；用变量保证 mkdir 与 rm 指向同一路径
+DRILL=/tmp/drill-restore-$(date +%Y%m%d%H%M%S)
+docker exec -u node <容器> mkdir -m 700 "$DRILL"
+docker exec -u node <容器> node dist/scripts/db-restore.js --backup <备份目录> --data-dir "$DRILL"
+
+# 3) 清理临时恢复目录（含 secret.key，演练结束必须删除）
+docker exec -u node <容器> rm -rf "$DRILL"
+```
+
+宿主机 CLI 等价写法（数据目录与仓库在宿主机、仓库根执行）：
+
+```bash
+node dist/scripts/db-backup.js --data-dir <绝对路径/DATA_DIR> --out <绝对路径/新目录>
+node dist/scripts/db-backup-verify.js --bundle <绝对路径/新目录> --expect-table schema_migrations --min-rows schema_migrations=<迁移条数>
+mkdir -m 700 <绝对路径/临时恢复目录>
+node dist/scripts/db-restore.js --backup <绝对路径/新目录> --data-dir <绝对路径/临时恢复目录>
+rm -rf <绝对路径/临时恢复目录>
+```
+
+每步的预期退出码与关键输出（表数、迁移条数以当前版本为准，当前为 `tables=72`、`migrations=23 last_version=023`）：
+
+| 步骤 | 预期退出码 | 关键输出关键字 |
+| --- | --- | --- |
+| `db-backup` | 0 | `backup=`、`tables=72 db_bytes=`、`db_sha256=`、`key_sha256=`、`warnings=0` |
+| `db-backup-verify` | 0 | `result=pass`、`manifest=ok db=ok`、`integrity=ok foreign_keys=ok`、`tables=72`、`migrations=23 last_version=023`、`key_present=true key=ok`、`sums=ok entries=3`、`assertions=pass`、`issues=0` |
+| `db-restore` | 0 | `restored=true integrity=ok`、`pre_restore=-`（空目标）、`tables=72` |
+
+校验层次：`db-backup-verify` 通过只证明备份包完整（必需文件、`SHA256SUMS`、`integrity_check`、迁移/表/行数断言）且 `secret.key` 与 `manifest.json` 一致（`key=ok`）；密文能否用该 key 解密由恢复（`db-restore`）与服务启动校验，因此演练必须包含一次恢复，不能只看校验结果。
+
+失败判定：
+
+| 退出码 / 现象 | 含义 | 怎么办 |
+| --- | --- | --- |
+| `db-backup` 退出 1 | 备份失败（如缺配对 `secret.key` 而库内有密文、外键冲突、完整性失败） | 按 stderr「备份失败：…」排查；缺 key 时从同一备份点恢复成对的 `secret.key`，不要新生成 |
+| `db-backup-verify` 退出 1 | 校验或断言未通过：stdout `result=fail`、`issues=` 大于 0，stderr 逐条 `- VERIFY_…: 说明`（如 `VERIFY_DATABASE_TAMPERED`、`VERIFY_KEY_MISSING`、`VERIFY_ASSERT_FAILED`） | 该 bundle 不能当回滚点、不要恢复；重新生成并校验，反复失败查文件权限与磁盘 |
+| `db-restore` 退出 1 | 恢复失败：stderr「恢复失败：…」（如「备份 secret.key 与 manifest 不一致」「secret.key 与数据库密文不匹配」、备份完整性失败） | 目标未被改写；不要为目标生成新 key，从同一备份点取成对的 `subdeck.db` + `secret.key` 重试。例外：若 stderr 提示「恢复未完成，需人工处理」，属极端回滚失败，目标可能处于中间态，按上文「极端回滚失败的人工恢复」处理 |
+| `db-restore` 退出 2 | 目标已有 `subdeck.db`/`secret.key` 且未加 `--force`（「目标目录已有数据；如确认覆盖请使用 --force」），或用法/路径错误（「用法错误：…」） | 演练换新的空临时目录；确认覆盖已有数据才显式加 `--force`；路径必须是绝对路径、目标目录已存在且为普通目录 |
+
+演练范围说明：本演练不覆盖 `--recover-rollback` 极端回滚人工恢复、加密自动备份包解密（`backup-decrypt.js` / `BACKUP_PASSPHRASE`）、WebDAV 异地副本、`DELETE` 日志模式回退与插件目录备份；这些由既有单测覆盖，不在本演练范围，不要据此写成已验证。恢复出的临时目录含 `secret.key` 与数据库副本，演练结束必须 `rm -rf` 清理，不要留在 `/tmp` 或挂载卷里；容器内 `/tmp` 位于可写层，`docker stop` / `docker start` 不会清除它，忘记清理会让 `secret.key` 副本一直留存到容器被删除。
+
+## 跨版本升级说明（Phase 4 → 当前版本）
+
+本节面向从 Phase 4（4.39.0 / 4.39.1 / 4.40.0 / 4.41.0）或更早版本升级到当前版本的站长，按「旧 → 新」汇总用户可见影响与升级时要做的操作。当前版本号以 `package.json` 为准，逐条原文见 `CHANGELOG.md` 对应版本段（本节不复制全文）。升级后的终值为：OpenAPI **229 路径 / 286 操作**、能力 **76 行**（55 route + 21 tool）、六内置角色工具数 **35/14/6/28/8/12**、`ui:check` **42 组合 / 28 状态**、迁移 **001–023**（23 个）/ **72 表** / AI 表 **12**。
+
+### 升级前必读
+
+1. **先备份且成对**：停止服务后备份 `subdeck.db` 与 `secret.key`（完整冷备连同 `substore/` 与 `victoriametrics/`）；在线快照用 `db-backup` 并经 `db-backup-verify` 校验，作为回滚点的备份校验通过后才用于切换或恢复。
+2. **迁移 023 必跑**：4.39.0 新增迁移 023（`ai_workbench_external_mcp_grants`，迁移 001–023 / 72 表 / AI 表 12），从 4.38.0 及更早升级必须让迁移跑完；回滚须成对恢复 `subdeck.db` + `secret.key`（`db-restore.js --force`），恢复后迁移随服务启动自动应用，不需要手工执行迁移（`db-migrate apply` 只前进不回退），禁止只退镜像。
+3. **自动运行总开关保持原值**：升级前后不切换（默认关）；需要无人值守运行请到「设置 → AI 工作台 → 自动运行」手动开启。
+4. **待审批提案可能失败，需要重新发起**：启动期幂等同步内置角色工具策略与预算会使角色 `revision` 递增（4.39.0 批 5/批 6 与 4.39.1 预算同步各触发 `revision + 1`，合计 2 → 3）；升级前已存在且尚未批准的 `update_role_budget` 提案，批准时可能因版本号不匹配以 `target_revision_conflict` / `target_changed` 失败，系统不会自动重放，请重新发起；升级前打开的编辑表单保存时可能提示 409 冲突，请刷新后重新提交。
+5. **旧 AI 助手已下线**：`POST /api/v1/ai/chat`、`POST /api/v1/settings/ai/test`、`POST /api/v1/settings/secrets/ai-key/reveal` 返回 404 `not_found`；设置三键 `aiBaseUrl` / `aiModel` / `aiApiKey` 已移除，带旧字段更新设置返回 422；旧助手页面与设置弹窗下线，唯一入口为侧栏「AI 工作台」（`#/ai`）与「设置 → AI 工作台」；旧助手会话历史不迁移。该下线自 4.35.0 起生效，从更早版本升级时请一并按此处理。
+
+### 4.39.0
+
+详情见 `CHANGELOG.md` 的 `### 4.39.0` 段。本版合入 AI 工作台 Phase 4 批 1–7（F5 配置时光机与影响分析、F6 虚拟客户端模拟器、F7 混沌自检、F8 AI 预算管家、F10 多角色预设与会话管理、F1 计划编排完整版、F9 外部 MCP 接入），新增迁移 023。
+
+| 影响面 | 旧 | 新 | 升级时你要做什么 |
+| --- | --- | --- | --- |
+| 迁移与回滚 | 迁移 022（4.38.0） | 迁移 023 必跑（`ai_workbench_external_mcp_grants`，001–023 / 72 表 / AI 表 12）；回滚须成对恢复 `subdeck.db` + `secret.key`（恢复后迁移随服务启动自动应用，不需要手工执行迁移），禁止只退镜像 | 升级前成对备份并用 `db-backup-verify` 校验；回滚时停服执行 `db-restore.js --force`（迁移随服务启动自动应用） |
+| 角色与版本号（`revision`） | 同步前版本号 | 启动期幂等同步工具策略与预算，确有变化时 `revision + 1`（合计 2 → 3） | 待审批 `update_role_budget` 批准失败后重新发起；编辑表单遇 409 刷新 |
+| 六内置角色工具数 | 旧值 | 终值 35/14/6/28/8/12（全部含 `search_knowledge`） | 启动期自动同步内置角色（只改精确等于旧值的行，不覆盖自定义）；自定义角色不动 |
+| 角色管理与会话（F10） | `GET /roles` 仅返回启用角色的简要信息；无会话搜索、导出与反馈 | 角色管理 4 操作（`GET /api/v1/ai-workbench/roles` 全字段含停用、`POST` / `PATCH` / `DELETE`）；`GET /api/v1/ai-workbench/conversations?q=` 搜索；会话导出；反馈 3 操作；自然语言否定词扩展（不能用 / 无需用 / 无须用 / 不必用 / 别再用 / 不是用 不再误判为指定角色，疑问结构不误判）；导出 / 展示清洗链扩展剥除 variation selectors（U+FE00–FE0F、U+E0100–E01EF）、U+2800、U+034F 等导出专用不可见字符（共享全局集合不变）；停用角色点名返回 422 `agent_not_found` | 需要时在「设置 → AI 工作台 → 角色管理」维护角色与查看反馈；导出前按新清洗范围理解脱敏结果 |
+| 预算管家（F8） | 无预算管家能力 | 3 个只读工具（`analyze_ai_usage` / `detect_ai_spend_anomaly` / `get_ai_budget_status`）+ 4 个写提案（`update_aggregate_key_limits` / `toggle_aggregate_key` / `update_aggregate_routing` / `update_role_budget`），默认停用、无角色可达；`ai_cost` 报表追加调用质量 / 预算执行 / 按角色用量三段 | 需要时在「设置 → AI 工作台」能力面板启用并指定角色；临时限流 / 冻结为立即生效配置，执行后立即生效；系统不自动恢复；恢复需再次提案或到管理端操作 |
+| 外部 MCP（F9） | 工作台不能调用外部 MCP | 设置页「外部 MCP 工具」按角色显式授权只读外部工具；严格双条件 `readOnlyHint===true ∧ destructiveHint!==true`；`ToolFailureCode` 8→11；4 个审计动作 `ai.external_mcp.called` / `ai.external_mcp.denied` / `ai.external_mcp.rate_limited` / `ai.external_mcp.grant_updated`；2 条 Cookie-only 管理路径（`GET /api/v1/ai-workbench/external-tools`、`PUT /api/v1/ai-workbench/external-tools/grants`）；`stdio` 不支持；不刷新工具缓存；超过 100 个服务器截断保存会移除不可见授权；限流每角色每工具每分钟 20 次 + 每角色每分钟 60 次；不新增菜单 / 路由，UI 无 `serverId` 筛选（登记 L-8） | 先在 MCP 页面配置并检查服务器，再到「设置 → AI 工作台 → 外部 MCP 工具」勾选并保存授权 |
+| 计划编排与批 6（F1） | 单步提案 | `propose_plan`（2–8 步、默认停用、整体确认最长 160 秒、停点后可取消剩余步骤、已完成步骤不回滚）；`adopt_output_draft`；TVBox 合并 / 删除提案（保真拒绝、版本记录尽力而为、条件式恢复路径）；`list_notification_channels`；触发器 `promptTemplate` 放行 LF（CR / TAB / 其他控制字符仍拒）；`origin[].seq` 写真实序号；`create_status_event` 回写目标编号；`create_output(postmortem)` 为触发器写件唯一例外；非法会话引用 409→422（4.38.0 已发，适用该版本起） | 需要时在能力面板启用计划编排与 TVBox 批量写件并指定角色；计划整体确认在 160 秒内同步执行，超时后刷新以服务端状态为准 |
+| 能力与审计 | 既有能力与审计动作 | 新增能力默认停用、无角色可达，需管理员在能力面板启用并指定角色；4.38.0 起触发器四写件与产出三写件声明逾期 `stale=1` 需重新确认启用；审计新增 `ai.agent.created/updated/deleted`、`ai.conversation.exported`、`ai.agent.budget_update`、`ai.plan.approved`、`resource.tvbox_merge`、`resource.tvbox_sites_remove`、`ai.external_mcp.called/denied/rate_limited/grant_updated` 等动作 | 升级后到能力面板重新确认受影响的启用项并指定角色 |
+
+### 4.39.1
+
+详情见 `CHANGELOG.md` 的 `### 4.39.1` 段。本版统一预算默认与硬上限、改判 F5 / F6 / F7 报告键名、修复预算超限块展示并清理遗留项。
+
+| 影响面 | 旧 | 新 | 升级时你要做什么 |
+| --- | --- | --- | --- |
+| 四维预算默认 | `{rounds:10,toolCalls:30,durationSeconds:300,maxTokens:200000}` | `{rounds:20,toolCalls:50,durationSeconds:600,maxTokens:400000}`（空 / 非法 / 超上限回落时生效） | 无需操作；自定义值保留 |
+| 预算硬上限与范围 | 硬上限 `30/100/600/400000`；前端与 API 范围 `1–30 / 1–100 / 1–600 / 1–400000` | 硬上限 `50/200/1800/1000000`；范围 `1–50 / 1–200 / 1–1800 / 1–1000000`；日 / 月 Token 配额 `dailyTokens` / `monthlyTokens` 范围 `0–1,000,000,000`（缺省不限、0 为零额度），超限 HTTP 429 `agent_budget_exceeded` | 此前被旧上限阻断的预算值现在可保存 / 提案；按需为角色设置日 / 月用量上限 |
+| 六内置角色默认预算 | 各角色旧默认 | 统一 `20/50/600/400000`；启动期仅精确等于旧默认的内置角色更新（`revision+1`），不覆盖自定义 / 额外键 | 待审批 `update_role_budget` 可能 `target_revision_conflict` 失败，需重新发起；打开中的编辑表单保存遇 409 冲突请刷新 |
+| 预算超限块展示 | 展示 `exceeded` 原始键 / 英文维度 / 假行 | 只列触达维度（中文名、时长秒、Token 空格、空态仅标题与建议） | 无需操作 |
+| F5 配置取证键名 | `diff_config_version.lines[].type`、`counts.truncated`、`from/to.source`；`get_config_changes.events[].source`、顶层 `truncated`；`analyze_config_impact.truncated` | `diff_config_version.lines[].change`、`counts.cut`、`from/to.origin`；`get_config_changes.events[].origin`、顶层 `cut`；`analyze_config_impact.cut`；回滚提案 `diff_json` 保持 `type` / `truncated` 不变；超限摘要与空态文案更新（「影响面未统计（聚合数量超过扫描上限）」「未执行全量引用扫描」「当前内容无版本记录，无法显示差异」）；回滚提案需管理员启用并指定角色、批准时二次确认 | 按新键名读取模型 / HTTP 出参；需要回滚时先在能力面板启用并指定角色 |
+| F7 报告目标键 | `target.type` | `target.kind`（旧 `target.type` 被信封保留键剥除） | 按 `target.kind` 读取报告 |
+| F6 模拟器报告与行为 | `errors[].code`、`headerMatch`、`authSimulated`；未知异常抛错；未迁移访问密钥聚合提示与 404 并存；POST 经 inject 任意路径 | `errors[].errorCode`、`countsConsistent`、`virtualIdentity`；`m-2` 未知异常收口为固定 `internal_error`（HTTP 仍 200）；`m-4` 未迁移访问密钥聚合凭据返回 `unavailable`；`m-5` 模拟端口 POST 仅 `/mcp` 或 `/mcp/...` 且 body 须等于固定探针常量；TVBox 模拟会改写 `aggregate_tvbox_cache`（巡检频率建议小时级 / 日级） | 按新键名读取报告 |
+| F10 清洗 / 否定词 / 校验顺序 | 导出清洗仅共享不可见字符集合；否定词表较窄；`DELETE .../feedback` 无限流 | 导出 / 展示清洗链扩展剥除 variation selectors（U+FE00–FE0F / U+E0100–E01EF）、U+2800、U+034F 等；否定词扩展（不能用 / 无需用 / 无须用 / 不必用 / 别再用 / 不是用，疑问结构不误判）；反馈删除补 60 次 / 分钟限流；角色创建 / 更新校验顺序调整为字段 422 → 内置改名 / 名称冲突 → 可见性残留 409 | 无需操作 |
+
+### 4.40.0
+
+详情见 `CHANGELOG.md` 的 `### 4.40.0` 段。本版新增带规则的完整配置订阅与规则规范化 / Quantumult X 输出。
+
+| 影响面 | 旧 | 新 | 升级时你要做什么 |
+| --- | --- | --- | --- |
+| 完整配置链接 | 无（`/sub/<slug>` 仅纯节点） | `/sub/<slug>?full=1&target=<client>` 输出合并完整配置，六客户端 `mihomo` / `loon` / `surge` / `singbox` / `shadowrocket` / `quantumultx`；无 `full=1` 时纯节点逐字节不变 | 在订阅聚合编辑器「规则配置 / 完整配置」配置模板 URL 后使用 |
+| `full=1` 固定错误 | 无该分支 | 未配置该客户端 404 `Full Config Not Configured`（不回退纯节点）；不支持 target 400 `Unsupported Full Config Target`；模板获取 / 解析 / 合并失败 502 `Full Config Unavailable` | 配置模板后验证；未配置时不要依赖 `full=1` 回退 |
+| 规则聚合输出（`classical`） | 简写行原样输出 / 转换时跳过 | 输出 / 转换 / 预览前规范化 `+.domain` / `*.domain` / `.domain` / 裸域名 / 裸 IP / CIDR 简写；新增 `.qx.txt` 与预览 `quantumultx`（别名 `qx`） | 规则原文不改；依赖输出格式的客户端请验证 |
+| 管理端链接接口 | `POST /api/v1/aggregates/:id/links` 仅订阅格式 | 新增 `full: '<client>'` 请求字段（未配置客户端 / 其它 kind 422） | 按需在前端订阅链接弹窗「完整配置」分区复制 |
+| 前端入口 | 无完整配置编辑 | 订阅聚合编辑器新增「规则配置 / 完整配置」弹窗、订阅链接弹窗新增「完整配置」分区、规则格式预览新增 Quantumult X 标签与下载 | 重新打开编辑器 / 链接弹窗即可看到新入口 |
+
+### 4.41.0
+
+详情见 `CHANGELOG.md` 的 `### 4.41.0` 段。本版新增聚合订阅链接二维码按钮。
+
+| 影响面 | 旧 | 新 | 升级时你要做什么 |
+| --- | --- | --- | --- |
+| 订阅链接弹窗 | 仅复制按钮 | 四类复制入口（格式行、完整配置行、固定链接、底部总复制）旁新增二维码按钮，打开只读二维码弹层（无复制 / 下载）；受保护链接先二次确认并警告含访问密钥，公开链接直接展示 | 无需操作；手机扫码即可导入 |
+| 二维码生成 | 无 | 浏览器本地生成，零新增依赖、零第三方请求；超长链接（>2331 字节）给出固定提示；`ui:check` 交互状态 27 → 28 | 超长链接请改用复制 |
+| 已知限制 | — | 真机扫码未执行、Safari / Firefox 未实测（见下方「已知限制索引」） | 按已知限制理解验证范围 |
+
+### 回滚与迁移
+
+- **4.39.0** 带迁移 023（建表类，001–023 / 72 表 / AI 表 12）：升级必须让迁移跑完；回滚须停服并用同一备份点的 `subdeck.db` 与 `secret.key` 成对恢复（`node dist/scripts/db-restore.js --backup <备份目录> --data-dir <绝对路径/DATA_DIR> --force`），恢复后不需要手工执行迁移（迁移随服务启动自动应用；`db-migrate apply` 只前进不回退，详见上文「`db-migrate apply` 何时需要」）；**禁止只退镜像**（旧镜像遇到更高的未知迁移版本会拒绝启动）。
+- **4.39.1 / 4.40.0 / 4.41.0 无新增迁移**（保持 001–023 / 72 表 / AI 表 12）：因无 schema 变更，仅回退镜像至对应 4.39.x / 4.40.x 可运行，但新聚合的 `fullConfig.templates`、`.qx.txt` / 完整配置链接在旧版不识别，回退后不可用；推荐成对恢复发布前备份（在线 bundle 经 `db-backup-verify` 校验 + 冷备含 `subdeck.db` / `secret.key` / `substore-data/`），数据回滚须单独确认。
+- 回滚点镜像与 digest 以对应版本 `CHANGELOG.md` 的「版本与回滚」段与发布记录为准；升级前后「自动运行」总开关保持原值（默认关，不切换）。
+
+### 已知限制索引
+
+- 本页「已知限制与登记项（Phase 4–5 收口）」：面向站长的用户可见限制、保留项与移除条件摘要。
+- `docs/ai-workbench-mcp.md` 的「Phase 5 归口：保留项与移除条件（仅登记）」：技术细节、只读核查 SQL 与移除条件。
+- `docs/tech-debt.md` 的「AI 工作台 Phase 5 保留项与移除条件（仅登记）」：数据兼容保留项与只读 SQL 口径。
+- 重点登记项：F5–F10 未修仅登记项、批 6 两处文案（裁决 4 文案）与 U+202E 归类差异（逐字段不可见字符校验拒绝、零提案、非保真固定文案）、L-8（UI 无 `serverId` 筛选、API 支持可选 `serverId` 参数）、外部 MCP 限制、完整配置客户端限制、二维码真机 / Safari / Firefox 未实测、P-1 / P-3 登记 Phase 6 候选、`.testdata` 夹具仍为 2.10.2 结构（41 表 / 工具 1.6.0，与当前工具 1.7.0 / 72 表不匹配，缺生产只读快照源，待授权后随批次 5 发布窗口的备份环节执行，步骤见 `docs/test-data-fixture.md`）、真实模型 / 真实外部 MCP 环境阻塞（不宣称已验证）。
+
 ## 密码找回
 
 如果忘记密码，在 `.env` 或 `docker-compose.yml` 中设置 `ADMIN_PASSWORD`，重启容器：
@@ -1593,7 +1784,7 @@ docker compose up -d
 
 **AI 工作台编排步骤与确认（Phase 4 批 6）**：站长在对话中描述目标后，AI 可生成一份有序多步计划（2–8 步，每步仍是一张可审阅的提案，渲染在运行卡片内的计划区）。每一步按顺序确认：前序步骤未完成时后续步骤主按钮不可点，原因行常显「前序步骤尚未执行完成，请按顺序确认」；计划停点后原因行显示「计划停在某个步骤，请先处理该步骤或取消剩余步骤」。也可点区尾「按顺序执行剩余 N 步」一次性整体确认：弹窗逐步列出标题、动作类别、风险与需二次确认项，确认后同步按顺序执行（最长 160 秒）；任一步失败即停，执行完成的步骤不会自动撤销；并发整体确认（另一个窗口正在执行）返回「计划正在执行中，请稍后再试」，不重复执行；前端超时（180 秒）后提示「仍在执行，稍后刷新查看结果」，刷新以服务端状态为准，不自动重发。引擎暂时不可用的可重试失败步骤可单独重试后再继续按顺序执行；停点以下步骤可「取消剩余步骤」（逐张取消 / 拒绝，无二次确认）。计划内步骤不能乱序确认；删除类工具不进入计划；计划停点仅由步骤执行失败触发；每一步独立写审计，整体确认结束时写一条「整体确认计划」审计。触发器中可继续使用既有单步提案审批。
 
-**TVBox 批量合并与删除（Phase 4 批 6）**：对话里可让 AI 生成合并站点 / 直播源到单仓 TVBox 资源的提案，或按站点标识 / 接口地址 / 名称批量删除站点（只删站点不删直播源，不允许删空，单次上限 100 个站点 / 50 个直播源 / 100 个删除匹配项）。接口地址与直播地址在提案卡与确认弹窗中以纯文本显示（不可点），扩展预览展示前 120 字与总字数；服务器对凭据样式、userinfo、敏感 query 参数做显式保真检查，任何疑似凭据或敏感残留都会整单拒绝、不会掩码后执行（既有其它工具的掩码行为不变）；不拦截家庭局域网等私网地址，新域零出站。合并 / 删除前会说明条件式恢复路径：「执行成功后记录资源版本；若版本记录成功，可在资源页版本历史或对话中回滚；版本保留受资源版本策略限制」；版本记录为尽力而为，未生成时执行结果会提示「本次保存未生成资源版本，无法经版本历史回滚」。站点删除提案不显示「不可恢复」，确认弹窗完整列出将删除的站点与重名提示；只按名称匹配时会警告「只按名称匹配，重名站点会同时删除」。
+**TVBox 批量合并与删除（Phase 4 批 6）**：对话里可让 AI 生成合并站点 / 直播源到单仓 TVBox 资源的提案，或按站点标识 / 接口地址 / 名称批量删除站点（只删站点不删直播源，不允许删空，单次上限 100 个站点 / 50 个直播源 / 100 个删除匹配项）。接口地址与直播地址在提案卡与确认弹窗中以纯文本显示（不可点），扩展预览展示前 120 字与总字数；服务器对凭据样式、userinfo、敏感 query 参数做显式保真检查，任何疑似凭据或敏感残留都会整单拒绝、不会掩码后执行（既有其它工具的掩码行为不变）；不拦截家庭局域网等私网地址，新域零出站。合并 / 删除前会说明条件式恢复路径：「执行成功后记录资源版本；若版本记录成功，可在资源页版本历史或对话中回滚；版本保留受资源版本策略限制」；版本记录为尽力而为，未生成时执行结果会提示「本次保存未生成资源版本，无法经版本历史回滚」。站点删除提案不显示「不可恢复」，确认弹窗完整列出将删除的站点与重名提示；只按名称匹配时会警告「只按名称匹配，重名站点会同时删除」。TVBox 批量合并 / 删除中，U+202E 等不可见字符由逐字段不可见字符校验拒绝（固定文案「名称包含不支持的字符」），不产生提案（零提案），属非保真固定文案；该归类差异登记见「已知限制与登记项（Phase 4–5 收口）」。
 
 **通知渠道清单与配通知（Phase 4 批 6）**：AI 可以只读方式列出通知渠道（编号、名称、类型、启用状态、是否可发送），用于在配置触发器 / 产出投递时选择渠道。清单不包含渠道地址、主机、邮箱与凭据；渠道名可能因清洗失败显示为占位「（已清洗）」；`sendable` 只表示当前是否可发送（不区分具体原因，如停用或类型不支持）。该只读能力仅预置给配置师角色，管理员可在能力面板授权其他角色；若把触发器可达的角色加入通知渠道可见范围，则无人值守运行时可读取渠道名称与可发送状态。通知渠道写操作不在本批范围。
 

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2027-01-01
 canonical_for: ["en-deployment"]
 supersedes: []
 ---
@@ -28,7 +28,7 @@ docker run -d --name subdeck \
   z499738316/subdeck:latest
 ```
 
-- Published image: Docker Hub `z499738316/subdeck` (`4.41.0` / `latest`).
+- Published image: Docker Hub `z499738316/subdeck` (`4.42.0` / `latest`).
 - The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
 - `data/secret.key` is not created automatically on first initialization: an empty database without ciphertext runs without it. When the administrator first saves data that needs encryption (AI Workbench key, AI model upstream keys, notification channels, aggregate access keys, subscription access tokens, MCP server/aggregation configuration, host tokens, service-monitor targets/summaries, status-page token, TOTP secrets, or off-site backup WebDAV credentials), a missing key fails closed and no new key is generated. A database that already contains ciphertext must be started with the paired `secret.key` restored from backup; a new instance may provision a 32-byte `0600` `secret.key` in `DATA_DIR` before the first encrypted save. `secret.key` encrypts those secrets and resource version payloads, and is also the HMAC key for 2FA recovery-code hashes and login challenges, aggregate access-key digests and deriving the video task signing key. Aggregate and MCP aggregate version snapshots (`aggregate_versions.config_json` / `mcp_aggregation_versions.config_json`) are redacted plaintext (shared structured redaction with fail-closed handling for detected residual sensitive forms, covering known structured forms only; the database stores the internal placeholder `⟦••••⟧`), contain no access keys, tokens, budget or member credentials, and do not depend on `secret.key`. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
@@ -69,7 +69,7 @@ rm -rf "$KEY_DIR"
 docker compose up -d
 ```
 
-- The temporary Ed25519 key is a development/test key. Collectors built with it cannot auto-upgrade; this build path must not be used for a production release. See section 8.
+- The temporary Ed25519 key is a development/test key. Collectors built with it cannot auto-upgrade; this build path must not be used for a production release. See section 9.
 - To use an already published image instead, set `SUB_DECK_IMAGE`:
 
 ```bash
@@ -233,7 +233,22 @@ The CLI writes the decrypted stream to a `0600` temporary file with a `.partial`
 - Use `db-backup` (`VACUUM INTO`) or automated backups for online snapshots; the package contains only `subdeck.db` without `-wal`/`-shm`. Do not copy a live `subdeck.db` as a backup. Stop the service before cold backup or restore, and never keep stale `-wal`/`-shm`/`-journal` files next to a restored database (`db-restore.js --force` clears them and rolls back on normal failure; if the rollback itself fails, kept `.rollback-*`/pre-restore copies require the manual recovery steps above, where `--recover-rollback` restores the matching sidecars together with the database after validating WAL-inclusive row counts).
 - Rollback to `DELETE`: stop the service, run `PRAGMA wal_checkpoint(TRUNCATE)` then `PRAGMA journal_mode=DELETE` on `DATA_DIR/subdeck.db` via `node:sqlite`, and confirm no `-wal`/`-shm` sidecar remains. To keep running in `DELETE` mode set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` when starting the service (default `wal`, still `synchronous=FULL`). Data, ciphertext, `db-backup`, `db-restore` and `db-migrate` keep working after the switch.
 
-## 6. Rollback
+## 6. Upgrade notes (Phase 4 to current)
+
+The Chinese upgrade notes in [`docs/usage.md`](../usage.md) ("跨版本升级说明（Phase 4 → 当前版本）") are authoritative; this is the minimal English summary for upgrading from 4.39.0–4.41.0 or earlier:
+
+- Back up first: stop the service and back up `subdeck.db` together with its paired `secret.key` (a full cold backup also includes `substore/` and `victoriametrics/`), and verify the rollback point with `db-backup-verify` before switching.
+- Built-in role tool/budget sync runs at startup and increments role `revision` (2 → 3 in total); pending `update_role_budget` proposals may fail with `target_revision_conflict` / `target_changed` and are not replayed, so re-submit them; edit forms opened before the upgrade may return 409 and need a refresh.
+- Budget defaults changed to 20/50/600/400000 and hard limits to 50/200/1800/1000000 (range 1–50 / 1–200 / 1–1800 / 1–1000000); optional daily/monthly token quotas (`dailyTokens` / `monthlyTokens`, 0–1,000,000,000; 0 = zero quota, unset = unlimited) are enforced with HTTP 429 `agent_budget_exceeded`.
+- The legacy AI assistant is gone (three old endpoints return 404 and writing the old settings keys returns 422); the only AI entry is the AI Workbench at `#/ai` (Settings → AI Workbench). Old assistant conversation history is not migrated.
+- Migration 023 must run; rollback requires restoring `subdeck.db` and `secret.key` as a pair from the same backup point (`db-restore.js --force`); migrations apply automatically when the service starts and no manual migration step is needed (`db-migrate apply` only moves forward) — swapping the image alone is not enough. The auto-run scheduler master switch keeps its previous value (off by default) across the upgrade.
+- Upgrade order: while the container is running create a backup bundle and verify it with `db-backup-verify` (exit code 0 required, otherwise do not upgrade) → stop the service → copy the cold backup after stopping and before starting the new image → start the new image (migrations apply automatically at startup; no manual `db-migrate apply`) → smoke test (`/health` version, login, a public link, AI gateway, monitoring) → on failure stop, restore the rollback point, start the previous image and smoke test again. Never roll back by swapping the image alone.
+- A rollback point has three parts and is incomplete without any of them: an online bundle that passed `db-backup-verify` (paired `subdeck.db` + `secret.key`), a cold copy taken after stopping and before switching, and the previous image tag/digest. Keep at least the last 3 rollback points; nothing is pruned automatically.
+- `db-backup-verify` proves the bundle is complete and that `secret.key` matches `manifest.json`; whether the ciphertext really decrypts with that key is verified by a restore (and by service startup), so a drill must include one restore. The step-by-step backup/restore drill is in `docs/usage.md` ("备份恢复演练").
+- `db-migrate apply` only moves forward: an older migration directory against a database that already applied a newer migration is rejected (exit code 1, missing migration file), which is the mechanism behind "rollback cannot be done by swapping the image alone".
+- External MCP, full-config links, QR codes and other registered limitations are listed in `docs/usage.md`, `docs/ai-workbench-mcp.md` and `docs/tech-debt.md`.
+
+## 7. Rollback
 
 - 3.0 does not support an in-place downgrade. Rollback means restoring the 2.10.2 database and `secret.key` and running the 2.10.2 image again.
 - **Stop the container/service before restoring.** Never restore into a live data directory.
@@ -248,12 +263,13 @@ docker exec -u node <container> node /app/scripts/db-restore.js \
   --backup <BACKUP_DIR> --data-dir /data --force --allow-data-root
 ```
 
-`--allow-data-root` only lifts the container data-root `/data` restriction; the repository `data/` directory, system directories and the filesystem root remain rejected. Restore validates the path, target state and `--force` before changing any directory permissions; without `--force`, restoring into a non-empty directory exits with code `2`, leaves directory permissions and file bytes unchanged and creates no `backups/` or temporary directories. `--force` first checks the backup and existing target database for foreign-key conflicts, creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. A foreign-key conflict in the backup or old database fails closed before any change; there is no ignore switch. Normal failures after replacement starts restore the previous database, key and sidecars byte-for-byte and clean up temporary copies. If that automatic rollback also fails, the command exits non-zero and reports that recovery is incomplete and requires manual handling, keeping restricted `.rollback-<stamp>-*` and `backups/pre-restore-*` copies with a locatable backup identifier (no secrets in logs or errors). Manual recovery: stop the service, verify the kept copies (`SHA256SUMS`/`manifest.json` and DB/key pairing), choose a stamp if several exist, then run `node dist/scripts/db-restore.js --recover-rollback <DATA_DIR> --data-dir <DATA_DIR> --force [--rollback-stamp <stamp>] --allow-data-root`; alternatively restore the same backup point with `--backup`. `--recover-rollback` restores the database together with any kept `-wal`/`-shm`/`-journal` sidecars, validates integrity/foreign keys/key pairing/row counts with WAL included, saves the current target files byte-for-byte under `backups/pre-restore-recover-*` before replacing them, rolls the target back if replacement or verification fails, and keeps the source `.rollback-*` copies. Start the service and verify integrity, foreign keys, login and keys before removing kept copies.
+`--allow-data-root` only lifts the container data-root `/data` restriction; the repository `data/` directory, system directories and the filesystem root remain rejected. Restore validates the path, target state and `--force` before changing any directory permissions; without `--force`, restoring into a directory that already holds `subdeck.db` or `secret.key` exits with code `2`, leaves directory permissions and file bytes unchanged and creates no `backups/` or temporary directories. `--force` first checks the backup and existing target database for foreign-key conflicts, creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. A foreign-key conflict in the backup or old database fails closed before any change; there is no ignore switch. Normal failures after replacement starts restore the previous database, key and sidecars byte-for-byte and clean up temporary copies. If that automatic rollback also fails, the command exits non-zero and reports that recovery is incomplete and requires manual handling, keeping restricted `.rollback-<stamp>-*` and `backups/pre-restore-*` copies with a locatable backup identifier (no secrets in logs or errors). Manual recovery: stop the service, verify the kept copies (`SHA256SUMS`/`manifest.json` and DB/key pairing), choose a stamp if several exist, then run `node dist/scripts/db-restore.js --recover-rollback <DATA_DIR> --data-dir <DATA_DIR> --force [--rollback-stamp <stamp>] --allow-data-root`; alternatively restore the same backup point with `--backup`. `--recover-rollback` restores the database together with any kept `-wal`/`-shm`/`-journal` sidecars, validates integrity/foreign keys/key pairing/row counts with WAL included, saves the current target files byte-for-byte under `backups/pre-restore-recover-*` before replacing them, rolls the target back if replacement or verification fails, and keeps the source `.rollback-*` copies. Start the service and verify integrity, foreign keys, login and keys before removing kept copies.
 
 - Image rollback alone is not sufficient after a successful 3.0 migration: restore the matching database and key as a pair.
 - If migration fails, the target is not published and the source remains unchanged; continue using 2.10.2.
+- Before rolling back, make sure the rollback point is complete (verified online bundle + cold copy taken after stopping and before switching + previous image tag/digest); the definition, retention and the backup/restore drill are in `docs/usage.md` ("回滚点定义与保留" / "备份恢复演练").
 
-## 7. Multi-architecture builds
+## 8. Multi-architecture builds
 
 The published Docker Hub image supports `linux/amd64` and `linux/arm64`. The agent stage is pinned to `FROM --platform=$BUILDPLATFORM ... AS agent`, so it runs on the amd64 builder and cross-compiles both collector binaries; all other stages follow the target platform. Building arm64 on an amd64 host requires QEMU/binfmt support (for example `docker run --privileged --rm tonistiigi/binfmt --install arm64`). VictoriaMetrics is copied from its official multi-architecture image, and the Node.js base image supports both architectures. Node.js/Alpine and VictoriaMetrics base images are pinned by digest in the `Dockerfile`.
 
@@ -280,7 +296,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   -t z499738316/subdeck:<version> .
 ```
 
-## 8. Collector signing paths
+## 9. Collector signing paths
 
 The image build always requires the BuildKit secret `agent_signing_key`; an unsigned collector build fails.
 
@@ -310,14 +326,14 @@ rm -rf "$KEY_DIR"
 - Official builds are performed only by maintainers, with `VERSION` and `REVISION` build arguments.
 - This repository does not sign or push a production image without an explicit maintainer release.
 
-## 9. Non-root execution
+## 10. Non-root execution
 
 - The image entrypoint starts as root only to validate `DATA_DIR` (absolute, under `/data` by default, no `/`, `.` or `..` segments), create it, fix ownership of the resolved path and prepare the optional `PROXY_SOCKET` under `/run/subdeck-proxy`. The allowed roots can be narrowed or replaced with `SUB_DECK_DATA_ROOTS` / `SUB_DECK_PROXY_SOCKET_DIRS` (colon-separated absolute paths).
 - It then runs the application as the unprivileged `node` user through `su-exec`.
 - PID 1 is the `subdeck-vm-start` supervisor; with `VM_ENABLED=0` it directly executes Node.
 - The application creates the proxy socket with mode `0666` so nginx workers running as another user can connect.
 
-## 10. OCI labels
+## 11. OCI labels
 
 The image sets the following OCI labels:
 
@@ -330,7 +346,7 @@ The image sets the following OCI labels:
 | `org.opencontainers.image.version` | `VERSION` build argument |
 | `org.opencontainers.image.revision` | `REVISION` build argument |
 
-## 11. Image signing, SBOM and provenance (keyless)
+## 12. Image signing, SBOM and provenance (keyless)
 
 Release images are signed with **Sigstore keyless** via GitHub Actions OIDC; no long-lived signing private key or extra repository secret is stored. The repository secrets remain `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `AGENT_SIGNING_KEY`; `AGENT_SIGNING_KEY` is used only as the BuildKit secret for collector builds and is never reused for image signing.
 
@@ -357,7 +373,7 @@ docker buildx imagetools inspect --format '{{json .SBOM}}' z499738316/subdeck@sh
 - **Failure, retry, rollback and push-before-sign residual risk**: any signature or attestation failure fails the workflow and the release is not announced; steps are fail-closed with no silent skip. Re-signing the same digest is idempotent; if OIDC, tools or network are unavailable, the workflow blocks and requires manual handling. There is no long-lived signing key to rotate or revoke. Residual risk: the `publish` job pushes the `:<version>` and `:latest` tags before the separate `sign` job signs and verifies the digest; if signing or verification fails, the workflow fails and the release must not be announced, but the pushed tags are not withdrawn automatically. Treat a release as valid only after the `sign` job and verification succeed; rollback is reverting the workflow change or, by a later release task with explicit user confirmation, withdrawing or correcting the image tag; transparency-log records remain.
 - **Licenses check and SBOM scope**: the read-only `license-check` job runs `npm run licenses:check` before push/sign and generates the release CycloneDX SBOM with `npm sbom --omit=dev --sbom-format=cyclonedx`. The license inventory (`THIRD_PARTY_NOTICES.md`, enforced by `licenses:check`) covers the production npm dependency closure plus the `web/src` runtime import closure bundled into the image (including frontend packages that are devDependencies); the `npm sbom --omit=dev` SBOM covers only the production npm dependency tree and does not include the frontend bundling closure. The two scopes differ and must not be treated as equivalent: do not present the SBOM as a complete license inventory or the license inventory as the full SBOM component set. `licenses:check` remains the blocking license gate and stays green without new dependencies.
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Symptom | Action |
 | --- | --- |

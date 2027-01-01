@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-19
+updated: 2027-01-01
 canonical_for: ["en-security"]
 supersedes: []
 ---
@@ -150,7 +150,7 @@ Please do not open a public issue for a security vulnerability.
 
 ## 11. Supported versions
 
-- Security fixes are provided for the current 4.41.x line. The support window, version semantics and deprecation process are defined in the Chinese release policy [`docs/release-policy.md`](../release-policy.md); only the current `major.minor` line is supported and no parallel LTS branch is maintained.
+- Security fixes are provided for the current 4.42.x line. The support window, version semantics and deprecation process are defined in the Chinese release policy [`docs/release-policy.md`](../release-policy.md); only the current `major.minor` line is supported and no parallel LTS branch is maintained.
 - Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
 - Older versions are not supported after the supported upgrade path is published.
 
@@ -172,3 +172,5 @@ Subdeck is licensed under AGPL-3.0-only. The corresponding source is available a
 - Sessions are stored in SQLite and survive process restarts, but only a single instance is supported. Login/2FA rate-limit counters, PAT rate-limit counters, AI quota counters and 2FA challenge state are process-local and reset on restart; horizontal scaling or multiple replicas are not supported.
 - The web UI and built-in operational messages are currently Simplified Chinese only.
 - The application stores encrypted secrets that are decryptable by anyone with the data directory and `secret.key`; filesystem permissions and backup handling are part of the security boundary.
+- External MCP tools for the AI Workbench are granted explicitly per role and only read-only tools are eligible (strict `readOnlyHint === true` and `destructiveHint !== true`); `stdio` servers are unsupported, external tool caches are not refreshed automatically, rate limits are per-instance in-process, and the UI has no server filter (the API accepts an optional `serverId`; registered as L-8).
+- Phase 4–5 registered limitations and retained compatibility items are tracked in the Chinese docs `docs/usage.md`, `docs/ai-workbench-mcp.md` and `docs/tech-debt.md`; real-device QR scanning and Safari/Firefox rendering have not been exercised, real-model and real external HTTPS MCP smoke tests are environment-blocked (not claimed as verified), and production read-only legacy checks are pending the next release task.

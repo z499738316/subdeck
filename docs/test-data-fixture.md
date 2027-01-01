@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-29
+updated: 2027-01-01
 canonical_for: ["test-data-fixture"]
 supersedes: []
 ---
@@ -22,6 +22,13 @@ supersedes: []
 
 目录本身必须是 700。manifest 的 `tool.name`/`tool.version`/`masking_rules_version` 是测试断言的版本依据。
 
+## 1.1 当前状态（实况，不宣称已验证）
+
+- 仓库内 `.testdata/` 仍是 **2026-12-05 生成的 2.10.2 结构夹具**：DB 为 **41 表**、**无 `schema_migrations`**，manifest 的 `tool.version=1.6.0`、`masking_rules_version=2026-12-03.1`；当前工具常量为 `TOOL_VERSION=1.7.0` / `MASKING_RULES_VERSION=2026-12-28.1` / `SCAN_PATTERNS_VERSION=2026-11-10.7`，全链 **72 表（001–023）**。两者**不匹配**。
+- 因此 `test/helpers/fixture-instance.ts` 的版本校验会拒绝该夹具；仓库内唯一读取 `.testdata/` 的用例（`test/fixture-instance.test.ts`）走的是「2.10.2 夹具被默认入口 fail-fast」的**负向分支**。仓库内**没有**使用真实分布夹具的正向用例，真实分布正向验证当前**无夹具可用、不宣称已验证**。
+- 未重生成的原因：本机没有任何 72 表 / 23 迁移的 3.0 源库，唯一可用源是生产实例的一致快照，属生产侧操作，需用户明确授权；**禁止**用合成库 / 空库 / `test/helpers/fixture-source.ts` 的合成源冒充真实分布（§9 红线、§8 引用口径）。
+- 归属：待生产只读快照源；获用户授权后可在发布窗口由部署角色利用发布前在线备份顺路执行，标准步骤与判定见 §2.1。
+
 ## 2. 生成
 
 先决条件：P0 备份或生产侧导出的**单文件一致快照** `subdeck.db`。有非空 `-wal`/`-shm`/`-journal` 时工具会拒绝，请先：
@@ -29,6 +36,22 @@ supersedes: []
 ```bash
 sqlite3 /path/to/live.db "VACUUM INTO '/tmp/subdeck-snapshot.db'"
 ```
+
+### 2.1 生产快照 → 重生成（标准步骤与判定）
+
+仅在用户明确授权且由部署角色执行时使用；全部动作对生产只读，且不把任何真实值带入仓库：
+
+1. **前置**：用户明确授权生产只读快照；由部署角色执行；在**运行中的容器内**以 `node` 用户生成在线 bundle（不把数据目录挂进一次性容器、不改文件权限）。
+2. 用 `db-backup-verify` 校验该 bundle，退出 0，且 `migrations=<末位>` 与发布记录一致（当前为 `migrations=23 last_version=023`）。
+3. **只取回** bundle 内的 `subdeck.db`（单文件一致快照，无 `-wal`/`-shm`）到仓库外 `0600` 临时文件；`secret.key` 留在生产主机，**不复制、不读取**。
+4. 通过环境变量 `SUBDECK_FIXTURE_DENY_DOMAINS` 注入生产域名 denylist（逗号分隔，不写仓库）；日志只输出计数，不输出域名值。
+5. **生成到新目录**：`node tools/fixture-snapshot.ts --source <快照> --out <新目录>`；预期退出 0、输出 `tables=72 scan_hits=0 equality_hits=0`。precheck 拒绝（表集合不等于 72 / 缺列 / 非空 sidecar）出现即停止，**不得改造源库**去迁就工具。
+6. 复核：`node tools/fixture-audit.ts --db <新目录>/subdeck.db --manifest <新目录>/manifest.json` 退出 0 且 `ok=true`。
+7. 核对 manifest 的 `tool.version` / `masking_rules_version` / `patterns_version` 等于 `tools/fixture/constants.ts` 当前常量后，再替换 `.testdata`；`test/fixture-instance.test.ts` 应走正向分支并通过。
+8. 清理仓库外快照与临时文件；确认 `.testdata` 仍被 gitignore、`git status --short` 不出现夹具文件；任务产物只记 bundle 时间戳与计数，不记任何值。
+
+判定：以上任一步不满足（未获授权、校验非 0、`scan_hits`/`equality_hits` 非 0、audit 非 0、版本常量不符）→ **不替换 `.testdata`**，保持现状并在当前任务产物登记原因与阻塞点，仍不宣称已验证。
+
 
 生成命令：
 
@@ -154,6 +177,7 @@ if (!fixtureExists()) {
 
 ## 6. 刷新、失效与删除
 
+- 当前 `.testdata/` 的处置与重生成前置（缺生产只读快照源、待授权后随发布窗口的备份环节执行）见 §1.1 与 §2.1。
 - 以下情况必须重新生成：3.0 schema（`src/platform/migrations` / `docs/schema-3.0.md`）或 2.10.2 合成夹具 schema（`test/fixtures/2.10.2/schema.sql`）变化（表数/列名）、脱敏矩阵或 `MASKING_RULES_VERSION`/`SCAN_PATTERNS_VERSION` 变化、需要新的真实分布。
 - 刷新建议先生成到新目录并核对 manifest，再替换：
 

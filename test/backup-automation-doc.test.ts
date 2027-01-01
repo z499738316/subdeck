@@ -196,3 +196,35 @@ test('AC-10 恢复/回滚文档：非 --force、FK 冲突与极端回滚失败�
     ),
   );
 });
+
+test('Phase 5 批 3 文档：升级操作顺序、备份恢复演练、回滚点定义与 db-migrate 定位', () => {
+  const usage = read('docs/usage.md');
+  for (const term of [
+    '升级操作顺序',
+    '回滚点定义与保留',
+    '备份恢复演练',
+    '`db-migrate apply` 何时需要',
+    '停服之后',
+    '启动新镜像之前',
+    '缺少迁移文件',
+    '只前进不回退',
+    '目标目录已有数据；如确认覆盖请使用 --force',
+    '不要据此写成已验证',
+  ]) {
+    assert.ok(usage.includes(term), `usage.md 缺少 Phase 5 批 3 口径：${term}`);
+  }
+  assert.ok(!usage.includes('之后按需执行迁移'), 'usage.md 的回滚与迁移仍残留旧措辞');
+  const enDeployment = read('docs/en/deployment.md');
+  for (const term of ['Upgrade order', 'rollback point', 'only moves forward']) {
+    assert.ok(enDeployment.includes(term), `docs/en/deployment.md 缺少 Phase 5 批 3 要点：${term}`);
+  }
+  const fixture = read('docs/test-data-fixture.md');
+  for (const term of [
+    '当前状态',
+    '生产快照 → 重生成（标准步骤与判定）',
+    '待生产只读快照源',
+    'SUBDECK_FIXTURE_DENY_DOMAINS',
+  ]) {
+    assert.ok(fixture.includes(term), `test-data-fixture.md 缺少 Phase 5 批 3 口径：${term}`);
+  }
+});

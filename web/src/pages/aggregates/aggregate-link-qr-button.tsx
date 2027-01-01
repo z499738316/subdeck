@@ -106,6 +106,9 @@ export function AggregateLinkQrButton({
 }: AggregateLinkQrButtonProps) {
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  React.useEffect(() => {
+    setConfirmOpen(false);
+  }, [aggregate?.id]);
   const qr = useAggregateLinkQr(aggregate, { request, protected: protectedMode });
   const ariaLabel = `显示二维码：${objectLabel}`;
   const requestQr = () => {

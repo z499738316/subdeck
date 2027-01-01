@@ -5,7 +5,7 @@
  * - 独立解码器（不 import 实现内部）：读格式/版本信息、去掩码、按标准顺序取码字、
  *   反交织、RS 校验子为 0、解析模式/计数/UTF-8 还原原文，并核对功能图案。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   alignmentPositions,
   blockGroups,
@@ -376,6 +376,41 @@ describe('encodeQr：版本选择与容量边界', () => {
     expect(a.rows.map((row) => Array.from(row))).toEqual(b.rows.map((row) => Array.from(row)));
     expect(a.mask).toBeGreaterThanOrEqual(0);
     expect(a.mask).toBeLessThanOrEqual(7);
+  });
+});
+
+describe('encodeQr：容量预检（F-4 守卫）', () => {
+  it('超长输入在容量预检直接抛 QrCapacityError，不调用 TextEncoder.encode', () => {
+    const spy = vi.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      for (const text of ['a'.repeat(QR_MAX_BYTES + 1), '😀'.repeat(1200), 'x'.repeat(5000)]) {
+        let caught: unknown;
+        try {
+          encodeQr(text);
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(QrCapacityError);
+        expect((caught as QrCapacityError).code).toBe('qr_capacity');
+        expect((caught as Error).message).toBe('链接过长，无法生成二维码');
+      }
+      expect(spy).not.toHaveBeenCalled();
+      expect(encodeQr('a'.repeat(QR_MAX_BYTES)).version).toBe(40);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('字符数 ≤2331 但 UTF-8 字节数超限仍抛 QrCapacityError（预检不放宽字节语义）', () => {
+    const wide = '中'.repeat(778);
+    expect(wide.length).toBeLessThanOrEqual(QR_MAX_BYTES);
+    expect(new TextEncoder().encode(wide).length).toBeGreaterThan(QR_MAX_BYTES);
+    expect(() => encodeQr(wide)).toThrow(QrCapacityError);
+    const emoji = '😀'.repeat(600);
+    expect(emoji.length).toBeLessThanOrEqual(QR_MAX_BYTES);
+    expect(new TextEncoder().encode(emoji).length).toBeGreaterThan(QR_MAX_BYTES);
+    expect(() => encodeQr(emoji)).toThrow('链接过长，无法生成二维码');
   });
 });
 

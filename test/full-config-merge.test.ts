@@ -17,6 +17,7 @@ import {
   FULL_CONFIG_TIMEOUT_MS,
 } from '../src/modules/b6a/public/full-config-template.js';
 import { parseFullConfigTemplateUrl } from '../src/modules/b3b/aggregates/full-config.js';
+import { buildFullConfigContent } from '../src/modules/b6a/public/full-config.js';
 import { resolveSafeTarget } from '../src/infra/outbound-http.js';
 import { readSafeTarget } from '../src/shared/safe-target.js';
 
@@ -754,4 +755,167 @@ test('外部模板出站：每跳重新解析并固定地址，第二跳私网/D
     FullConfigUnavailableError,
   );
   assert.equal(fetches, 1, '重定向后的私网解析必须在第二跳连接前阻断');
+});
+
+/* ---------------- F-5 守卫：完整配置模板获取的 deadline 使用注入实时时钟 ---------------- */
+
+interface GuardHarness {
+  clock: { value: number };
+  counts: { fetch: number; resolve: number; engine: number; db: number; cancel: number };
+  logs: Array<{ message: string; fields?: Record<string, unknown> }>;
+  result?: unknown;
+}
+
+const GUARD_AGGREGATE = {
+  id: 41,
+  slug: 'guard-full-config',
+  kind: 'substore',
+  collection: 'default',
+  config: { subscriptions: ['节点'] },
+  enabled: true,
+  revision: 1,
+  updatedAt: '2026-12-30T00:00:00.000Z',
+};
+
+function guardHarness(): GuardHarness {
+  return {
+    clock: { value: 1_000_000 },
+    counts: { fetch: 0, resolve: 0, engine: 0, db: 0, cancel: 0 },
+    logs: [],
+  };
+}
+
+function guardDeps(
+  harness: GuardHarness,
+  fetchImpl: (input: unknown, init: Record<string, unknown>) => Promise<unknown>,
+  options: { timeoutMs?: number; now?: () => number } = {},
+) {
+  return {
+    db: {
+      prepare: () => {
+        harness.counts.db += 1;
+        return { get: () => undefined, run: () => ({ changes: 0 }) };
+      },
+    },
+    aggregates: {
+      findInternalBySlug: () => null,
+      isSubscriptionEnabled: () => true,
+      accessKeyAuth: null,
+    },
+    buildFile: () => ({ content: '' }),
+    fetchEngine: async () => {
+      harness.counts.engine += 1;
+      return MIHOMO_ENGINE;
+    },
+    fetchImpl: (input: unknown, init: Record<string, unknown>) => {
+      harness.counts.fetch += 1;
+      return fetchImpl(input, init);
+    },
+    resolveTarget: async (url: string) => {
+      harness.counts.resolve += 1;
+      return new URL(url);
+    },
+    now: options.now ?? (() => harness.clock.value),
+    log: {
+      warn: (message: string, fields?: Record<string, unknown>) =>
+        harness.logs.push({ message, fields }),
+    },
+    templateLimits: { timeoutMs: options.timeoutMs ?? 30 },
+  };
+}
+
+function guardInput() {
+  return {
+    aggregate: GUARD_AGGREGATE,
+    client: 'mihomo',
+    templateUrl: 'https://templates.example.test/guard.yaml',
+    options: {},
+  };
+}
+
+async function expectGuardReject(promise: Promise<unknown>) {
+  await assert.rejects(promise, (err: unknown) => {
+    assert.ok(err instanceof FullConfigUnavailableError);
+    assert.equal(err.message, 'full_config_unavailable');
+    return true;
+  });
+}
+
+function expectGuardLog(harness: GuardHarness) {
+  assert.equal(harness.logs.length, 1);
+  assert.equal(harness.logs[0].message, '完整配置模板获取失败');
+  assert.deepEqual(harness.logs[0].fields, {
+    slug: 'guard-full-config',
+    client: 'mihomo',
+    category: 'template_fetch',
+  });
+}
+
+test('F-5 守卫对照组：时钟不推进时经 buildFullConfigContent 成功合并返回', async () => {
+  const harness = guardHarness();
+  const deps = guardDeps(harness, async () => fakeResponse({ chunks: [MIHOMO_TEMPLATE] }));
+  const result = await buildFullConfigContent(deps as never, guardInput() as never);
+  assert.equal(result.cache, 'fresh');
+  assert.match(result.body, /node-a/);
+  assert.equal(harness.counts.fetch, 1);
+  assert.equal(harness.counts.resolve, 1);
+  assert.equal(harness.counts.engine, 1);
+  assert.equal(harness.logs.length, 0);
+});
+
+test('F-5 守卫：未注入 deps.now 时使用实时时钟（成功路径不变）', async () => {
+  const harness = guardHarness();
+  const deps = {
+    ...guardDeps(harness, async () => fakeResponse({ chunks: [MIHOMO_TEMPLATE] }), {
+      timeoutMs: 5_000,
+    }),
+    now: undefined,
+  };
+  const result = await buildFullConfigContent(deps as never, guardInput() as never);
+  assert.equal(result.cache, 'fresh');
+  assert.equal(harness.counts.fetch, 1);
+  assert.equal(harness.counts.engine, 1);
+});
+
+test('F-5 守卫跳间：首跳 3xx 后时钟越过 deadline 拒绝且不发起后续 fetch', async () => {
+  const harness = guardHarness();
+  const deps = guardDeps(harness, async () => {
+    harness.clock.value += 100;
+    return fakeResponse({ status: 302, headers: { location: '/next' } });
+  });
+  await expectGuardReject(buildFullConfigContent(deps as never, guardInput() as never));
+  assert.equal(harness.counts.fetch, 1, '超 deadline 不得发起第二跳 fetch');
+  assert.equal(harness.counts.resolve, 1);
+  assert.equal(harness.counts.engine, 0);
+  assert.equal(harness.counts.db, 0);
+  expectGuardLog(harness);
+});
+
+test('F-5 守卫块间：reader 读数推进时钟越过 deadline 时取消 reader 并拒绝', async () => {
+  const harness = guardHarness();
+  let reads = 0;
+  const deps = guardDeps(harness, async () => ({
+    status: 200,
+    headers: { get: () => null },
+    body: {
+      getReader: () => ({
+        read: async () => {
+          reads += 1;
+          if (reads > 1) return { done: true };
+          harness.clock.value += 100;
+          return { done: false, value: new TextEncoder().encode('proxies: []\n') };
+        },
+        cancel: async () => {
+          harness.counts.cancel += 1;
+        },
+      }),
+    },
+  }));
+  await expectGuardReject(buildFullConfigContent(deps as never, guardInput() as never));
+  assert.equal(harness.counts.fetch, 1);
+  assert.equal(harness.counts.resolve, 1);
+  assert.equal(harness.counts.cancel, 1, '块间超时必须 cancel reader');
+  assert.equal(harness.counts.engine, 0);
+  assert.equal(harness.counts.db, 0);
+  expectGuardLog(harness);
 });

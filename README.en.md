@@ -2,7 +2,7 @@
 
 Subdeck is a self-hosted subscription aggregation and AI gateway console. It manages proxy rules, TVBox sources, Legado book sources, proxy subscriptions, AI models, MCP endpoints and host/service monitoring in one instance, and publishes fixed public URLs for clients such as Nikki/mihomo, TVBox, Legado/Reader and Claude Code/CC Switch.
 
-Current version: **4.41.0** (source of truth: `package.json`).
+Current version: **4.42.0** (source of truth: `package.json`).
 
 - One Node.js process, one Docker image, SQLite storage. Runtime dependencies are declared in `package.json` `dependencies` and governed by lockfile parity, runtime import resolution (declared dependencies or `node:` builtins only), license/notice/SBOM/`npm audit`/public-tree checks and production-image dependency checks; see `docs/dependency-decisions.md`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.
@@ -103,7 +103,7 @@ Monitoring endpoints, collector artifacts, one-time install links and status pag
 
 | Document | Content |
 | --- | --- |
-| [`docs/en/deployment.md`](docs/en/deployment.md) | Docker, Compose, reverse proxy, backup, 2.10.2 to 3.0 upgrade, rollback, multi-architecture builds, signing and OCI metadata |
+| [`docs/en/deployment.md`](docs/en/deployment.md) | Docker, Compose, reverse proxy, backup, upgrade notes, rollback, multi-architecture builds, signing and OCI metadata |
 | [`docs/en/security.md`](docs/en/security.md) | Threat model, transport, cookies, CSRF, security headers, rate limits, public endpoint exposure, SSRF boundaries, disclosure |
 | [`docs/i18n-policy.md`](docs/i18n-policy.md) | Chinese-first language policy, English minimal set boundary and non-goals (Chinese) |
 | [`docs/usage.md`](docs/usage.md) | Full usage guide (Chinese; source of truth): deployment, resources, aggregates, MCP, AI gateway, plugins, monitoring, reverse proxy, backup and security advice |

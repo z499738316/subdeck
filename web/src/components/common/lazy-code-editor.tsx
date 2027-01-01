@@ -5,7 +5,7 @@ import { LazyErrorPanel, LazyLoadBoundary, useRetryableLazy } from './lazy-bound
 
 /*
  * 共享编辑器懒加载包装：CodeMirror 基础包只在编辑器真实渲染时按需 import；
- * 语言包继续由 code-editor-setup 动态加载。旧设置页路径 re-export 本文件保持兼容。
+ * 语言包继续由 code-editor-setup 动态加载。
  */
 const loadCodeEditor = () =>
   import('./code-editor').then((module) => ({ default: module.CodeEditor }));

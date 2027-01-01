@@ -105,6 +105,7 @@ function addErrorCorrection(data: Uint8Array, version: number): Uint8Array {
 
 /** 将字符串编码为 QR 矩阵（字节模式、UTF-8、纠错级 M）；超容量抛 QrCapacityError。 */
 export function encodeQr(text: string): QrMatrix {
+  if (text.length > QR_MAX_BYTES) throw new QrCapacityError();
   const bytes = new TextEncoder().encode(text);
   const version = selectVersion(bytes.length);
   const built = buildMatrix(

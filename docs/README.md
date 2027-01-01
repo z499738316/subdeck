@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-26
+updated: 2027-01-01
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -66,6 +66,7 @@ supersedes: []
 4. 版本号只从 `package.json` 读取；测试文件数量由脚本统计，不写死。
 5. 代码地图只描述当前结构；已删除的旧路径/旧门面只在历史归档中追溯。
 6. 变更后运行 `npm run docs:check`；公开树运行 `npm run public:check`。
+7. 跨版本升级说明位于 `docs/usage.md` 的「跨版本升级说明（Phase 4 → 当前版本）」；已知限制与保留项落点：`docs/usage.md`「已知限制与登记项（Phase 4–5 收口）」、`docs/ai-workbench-mcp.md`「Phase 5 归口」、`docs/tech-debt.md`「AI 工作台 Phase 5 保留项与移除条件」。
 
 ## 维护
 
