@@ -166,21 +166,15 @@ function renderFields(
   return { patch, view };
 }
 
-function legacyAggregate(): Aggregate {
+function existingAggregate(): Aggregate {
   return {
     id: 90,
-    slug: 'legacy-ai',
-    name: '旧聚合',
+    slug: 'existing-ai',
+    name: '既有聚合',
     kind: 'ai',
-    config: {
-      modelIds: [61, 62],
-      strategy: 'weighted',
-      failover: false,
-      modelWeights: { 61: 50 },
-      scene: 'chat',
-    },
+    config: { mode: 'primary_backup', targets: [] },
     enabled: true,
-    publicPath: '/ai/legacy-ai',
+    publicPath: '/ai/existing-ai',
     stats: {},
   } as unknown as Aggregate;
 }
@@ -552,41 +546,10 @@ describe('AI 编辑器密钥/预算/发布/旧配置', () => {
     expect(patch).toHaveBeenCalledWith({ enabled: false });
   });
 
-  it('旧配置只读块仅在旧键存在时显示，含中文映射与零目标 warn', () => {
-    const view = renderFields(formWith(), {});
-    expect(screen.queryByTestId('ai-legacy-note')).toBeNull();
-    view.view.unmount();
-    const legacy = legacyAggregate();
-    renderFields({ ...createAggregateForm(legacy), name: '旧聚合' }, { existing: legacy });
-    const note = screen.getByTestId('ai-legacy-note');
-    expect(note.textContent).toContain('旧版配置（只读）');
-    expect(note.textContent).toContain('权重 → 常规');
-    expect(note.textContent).toContain('2 个资源');
-    expect(note.textContent).toContain('旧故障转移关闭已忽略；两种模式都带故障转移。');
-    expect(note.textContent).not.toContain('默认筛选');
-    expect(note.textContent).not.toContain('旧默认筛选');
-    expect(note.textContent).not.toContain('场景');
-    expect(note.textContent).not.toMatch(/#\d/);
-    expect(note.textContent).toContain('旧配置未生成可用目标，请添加目标后保存。');
-  });
-
-  it('旧配置块在已有目标时不显示零目标 warn', () => {
-    const legacy = legacyAggregate();
-    renderFields(
-      {
-        ...createAggregateForm(legacy),
-        name: '旧聚合',
-        aiTargets: [target()],
-      },
-      { existing: legacy },
-    );
-    expect(screen.getByTestId('ai-legacy-note').textContent).not.toContain('旧配置未生成可用目标');
-  });
-
   it('编辑态在基础分区显示固定公开地址', () => {
-    const existing = { ...legacyAggregate(), publicPath: '/ai/legacy-ai' } as Aggregate;
-    renderFields({ ...createAggregateForm(existing), name: '旧聚合' }, { existing });
-    expect(screen.getByText('/ai/legacy-ai')).not.toBeNull();
+    const existing = existingAggregate();
+    renderFields({ ...createAggregateForm(existing), name: '既有聚合' }, { existing });
+    expect(screen.getByText('/ai/existing-ai')).not.toBeNull();
     expect(screen.getByText(/创建后固定/)).not.toBeNull();
   });
 });

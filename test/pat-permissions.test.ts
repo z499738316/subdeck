@@ -498,31 +498,24 @@ async function assertPatAggregateCreateDenied(ctx: PatContext, patToken: string)
 async function assertPatAggregateUpdateDenied(ctx: PatContext, patToken: string) {
   const aggregate = await createRulesAggregate(ctx);
   const keysBefore = ctx.db.prepare(AGGREGATE_KEY_ROWS).all(aggregate.id);
-  const tokenBefore = ctx.db
-    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
-    .get(aggregate.id).access_token;
+  const detail = await ctx.request('GET', `/api/v1/aggregates/${aggregate.id}`);
+  const body = {
+    name: 'PAT 改名',
+    config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+  };
+  // 更新接口不再接受 accessToken 字段，带该字段（含 null/''）一律 schema 422 且无副作用。
   for (const accessToken of ['attacker-rotated-token', null, '']) {
-    const response = await ctx.inject('PUT', `/api/v1/aggregates/${aggregate.id}`, {
-      headers: patAuth(patToken),
-      body: {
-        name: `PAT 改名 ${String(accessToken)}`,
-        config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
-        accessToken,
-      },
+    const legacyField = await ctx.inject('PUT', `/api/v1/aggregates/${aggregate.id}`, {
+      headers: { ...patAuth(patToken), 'if-match': detail.headers.etag },
+      body: { ...body, accessToken },
     });
-    assert.equal(response.statusCode, 403, `${String(accessToken)}: ${response.body}`);
-    assert.equal(json(response).error.code, 'forbidden');
+    assert.equal(legacyField.statusCode, 422, `${String(accessToken)}: ${legacyField.body}`);
   }
   assert.deepEqual(ctx.db.prepare(AGGREGATE_KEY_ROWS).all(aggregate.id), keysBefore);
-  assert.equal(
-    ctx.db.prepare('SELECT access_token FROM aggregates WHERE id = ?').get(aggregate.id)
-      .access_token,
-    tokenBefore,
-  );
   return { aggregate, keysBefore };
 }
 
-async function assertCookieAggregateTokenRotation(
+async function assertCookieAggregateTokenRejected(
   ctx: PatContext,
   aggregate: AggregateRow,
   keysBefore: SqlRow[],
@@ -536,19 +529,16 @@ async function assertCookieAggregateTokenRotation(
       accessToken: 'cookie-rotated-token',
     },
   });
-  assert.equal(cookieUpdate.statusCode, 200, cookieUpdate.body);
-  const keysAfter = ctx.db.prepare(AGGREGATE_KEY_ROWS).all(aggregate.id);
-  assert.equal(keysAfter.length, 1);
-  assert.notEqual(keysAfter[0].key_cipher, keysBefore[0].key_cipher);
+  assert.equal(cookieUpdate.statusCode, 422, cookieUpdate.body);
+  assert.deepEqual(ctx.db.prepare(AGGREGATE_KEY_ROWS).all(aggregate.id), keysBefore);
 }
 
-test('S-01 聚合 accessToken 写入旁路：PAT 创建/更新 403 且不落库', async (t) => {
+test('S-01 聚合 accessToken 写入旁路：PAT 创建 403；更新与 Cookie 均拒绝旧 accessToken 字段', async (t) => {
   const ctx = await createPatContext(t);
   const rw = await ctx.createToken({ name: 'W-agg', permission: 'readwrite' });
   await assertPatAggregateCreateDenied(ctx, rw.token);
   const { aggregate, keysBefore } = await assertPatAggregateUpdateDenied(ctx, rw.token);
-  // Cookie 对照：同一字段仍可轮换访问密钥
-  await assertCookieAggregateTokenRotation(ctx, aggregate, keysBefore);
+  await assertCookieAggregateTokenRejected(ctx, aggregate, keysBefore);
 });
 
 async function assertProfilePreviewMasked(

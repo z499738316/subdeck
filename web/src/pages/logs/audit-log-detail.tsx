@@ -265,15 +265,6 @@ function AuditDenied({ log }: { log: AuditLog }) {
   );
 }
 
-function AuditLegacy({ log }: { log: AuditLog }) {
-  return (
-    <section className="mt-3">
-      <h3 className="mb-1 text-title-sm font-semibold text-text">操作详情</h3>
-      <p className="text-meta text-muted">{log.summary || '旧版日志未记录结构化明细。'}</p>
-    </section>
-  );
-}
-
 export function AuditLogDetail({
   log,
   onOpenChange,
@@ -307,9 +298,7 @@ export function AuditLogDetail({
                 log.action === 'resource.tvbox_merge' ||
                 log.action === 'resource.tvbox_sites_remove' ? (
                 <AuditAiDetail log={log} />
-              ) : log.action.startsWith('pat.') ? null : (
-                <AuditLegacy log={log} />
-              )}
+              ) : null}
               {log.content ? <AuditContentBlock content={log.content} /> : null}
               {!log.changes.length && !log.content && log.structured ? (
                 <p className="mt-2 text-meta text-muted">本次操作没有字段级变化。</p>

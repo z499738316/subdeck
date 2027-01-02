@@ -262,16 +262,24 @@ function scanUrlHosts(
     if (line[end] === '\\') continue;
     // `'http://printer.' + 'local/'` 这类拼接会在点号处截断；不以残缺 host 判定。
     if (line[end - 1] === '.' && /["'`]/.test(line[end] || '')) continue;
-    if (/[${}<>'"`]/.test(url)) continue;
+    // 占位符只放宽 path/query 与端口/userinfo：host 部分含 ${}/{} 等占位符时无法判定 host 才跳过；
+    // host 是真实域名时（即使路径/查询/端口含模板占位符）仍必须校验 host。
+    const rest = url.slice(url.indexOf('://') + 3);
+    const authorityEnd = rest.search(/[/?#]/);
+    const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
+    const at = authority.lastIndexOf('@');
+    const hostPort = at >= 0 ? authority.slice(at + 1) : authority;
+    const colon = hostPort.startsWith('[') ? -1 : hostPort.indexOf(':');
+    const hostPart = colon >= 0 ? hostPort.slice(0, colon) : hostPort;
+    if (/[${}<>'"`\\]/.test(hostPart)) continue;
     let host;
     let parsed = true;
     try {
       host = new URL(url).hostname.toLowerCase();
     } catch {
       parsed = false;
-      const rest = url.slice(url.indexOf('://') + 3);
       if (rest.startsWith('[')) continue;
-      host = (rest.split(/[/:?#]/, 1)[0] || '').toLowerCase();
+      host = (hostPart || '').toLowerCase();
     }
     host = host.replace(/^\[|\]$/g, '');
     if (!host || !/^[a-z0-9._-]+$/.test(host)) continue;

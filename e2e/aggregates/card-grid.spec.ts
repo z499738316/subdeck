@@ -123,6 +123,13 @@ async function seedResources(): Promise<Record<string, ResourceFixture>> {
   return { ruleProxy, ruleReplace, tvbox, aiModel };
 }
 
+function aiAggregateConfig(resourceId: number) {
+  return {
+    mode: 'primary_backup',
+    targets: [{ resourceId, model: 'r6-test-model', type: 'chat', mapping: 'r6-test-model' }],
+  };
+}
+
 async function seedCore(seeds: Record<string, ResourceFixture>): Promise<void> {
   const suffix = compactSuffix();
   core = {
@@ -151,7 +158,7 @@ async function seedCore(seeds: Record<string, ResourceFixture>): Promise<void> {
       name: `${CORE}AI聚合`,
       slug: `r6t${suffix}agg-ai`,
       kind: 'ai',
-      config: { modelIds: [seeds.aiModel.id] },
+      config: aiAggregateConfig(seeds.aiModel.id),
     }),
     profile: await trackAggregate({
       name: `${CORE}整包配置`,
@@ -357,6 +364,8 @@ test('断点 1/2/3 列、同断点等宽且无页面横向溢出', async ({ page
     { width: 390, height: 844, columns: 1 },
     { width: 719, height: 900, columns: 1 },
     { width: 720, height: 900, columns: 2 },
+    { width: 800, height: 900, columns: 2 },
+    { width: 1024, height: 900, columns: 2 },
     { width: 1199, height: 900, columns: 2 },
     { width: 1200, height: 900, columns: 3 },
     { width: 1440, height: 900, columns: 3 },

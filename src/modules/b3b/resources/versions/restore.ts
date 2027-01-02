@@ -20,7 +20,7 @@ import {
   normalizeAiModelEntry,
 } from '../../../../shared/ai/models.js';
 import type { PlatformDatabase } from '../../../../types/db.js';
-import type { AiModelEntry, AiRowPricing } from '../../../../types/ai.js';
+import type { AiModelEntry } from '../../../../types/ai.js';
 import type { ResourceRow } from '../repository.js';
 import type { AiView, ResourceView } from '../view.js';
 import type { BuildVersionRowInput, VersionMeta, VersionRow } from '../versions.js';
@@ -97,7 +97,7 @@ type RestoreState = {
   revisionValue: number;
 };
 
-/** 物化行端点结果（旧快照无 models 时为 null）。 */
+/** 物化行端点结果。 */
 type MaterializedTarget = {
   models: AiModelEntry[];
   mirrorEndpoints: unknown[];
@@ -114,15 +114,6 @@ function restoreWarnings(
   const currentAi: Partial<AiView> = currentResource?.ai || {};
   if (flags?.requiresAuth && !currentAi.hasKey) {
     warnings.push('当前没有 API Key，恢复后需重新填写才能调用');
-  }
-  const pricing = targetPayload.ai?.pricing;
-  if (
-    !pricing ||
-    typeof pricing !== 'object' ||
-    pricing.mode === undefined ||
-    pricing.expression === undefined
-  ) {
-    warnings.push('该版本早于表达式计费，计费方式已恢复为按量，表达式已清空');
   }
   return warnings;
 }
@@ -155,64 +146,24 @@ function restoreNonAiResource(
   ).run(String(payload.content ?? ''), now, resource.id);
 }
 
-/**
- * 恢复旧快照时归一 AI 鉴权方式：旧值 / 缺失 / 空 / 未知值 → auto，none 保持。
- * 只作用于本次恢复写入的资源行与新建快照，不修改被恢复的旧版本行。
- */
-function normalizeRestorePayload(payload: VersionPayload) {
-  if (!payload || payload.kind !== 'ai_model' || !payload.ai) return payload;
-  const auth = normalizeAiAuthMode(payload.ai.auth);
-  if (payload.ai.auth === auth) return payload;
-  return { ...payload, ai: { ...payload.ai, auth } };
-}
-
 /*
- * 恢复模型列表：快照有 models 用 models；旧快照用快照 model 单条，
- * 避免恢复旧版本后残留当前的多模型列。行端点按「行端点 → 快照资源级兼容子集
- * → 该行类型默认端点」物化，保证恢复后每行都有实际生效端点。
+ * 恢复模型列表：逐条 normalizeAiModelEntry；行端点按「行端点 → 该行类型默认端点」
+ * 物化，保证恢复后每行都有实际生效端点。
  */
 function restoredRowEndpoints(ai: PayloadAi, entry: AiModelEntry, resourceType: string) {
   if (entry.endpoints.length) return entry;
   const rowType = normalizeAiModelType(entry.type || resourceType);
   return {
     ...entry,
-    endpoints: aiFallbackEndpointsForType(
-      {
-        endpoints: Array.isArray(ai.endpoints) ? ai.endpoints : [],
-        protocol: ai.protocol,
-      },
-      rowType,
-    ),
+    endpoints: aiFallbackEndpointsForType({ protocol: ai.protocol }, rowType),
   };
 }
 
-/** 旧快照行没有行价时，把快照资源级 configured=true 的 pricing 复制到该行。 */
-function withLegacyPricing(entry: AiModelEntry, legacyPricing: AiRowPricing | null) {
-  if (!legacyPricing || entry.pricing?.configured === true) return entry;
-  return { ...entry, pricing: { ...legacyPricing } };
-}
-
-/**
- * 恢复模型列表：
- * - 快照有 models：逐条 normalizeAiModelEntry（旧条目 upstream→model/mappings），
- *   行缺价时复制快照资源级配置价；
- * - 旧快照无 models：用快照 model 单条 `{model, mappings:[model]}`，同样复制旧价；
- * - 行端点按「行端点 → 快照资源级兼容子集 → 该行类型默认端点」物化。
- */
+/** 恢复模型列表：只消费当前快照的 models 数组。 */
 function restoreAiModels(ai: PayloadAi) {
   const modelType = normalizeAiModelType(ai.modelType);
-  const legacyPricing = ai.pricing?.configured === true ? ai.pricing : null;
-  const list = Array.isArray(ai.models) && ai.models.length ? ai.models : null;
-  if (list) {
-    return list.map((item) => {
-      const entry = withLegacyPricing(normalizeAiModelEntry(item), legacyPricing);
-      return restoredRowEndpoints(ai, entry, modelType);
-    });
-  }
-  const model = String(ai.model || '').trim();
-  if (!model) return [];
-  const entry = withLegacyPricing(normalizeAiModelEntry({ model }), legacyPricing);
-  return [restoredRowEndpoints(ai, entry, modelType)];
+  const list = Array.isArray(ai.models) ? ai.models : [];
+  return list.map((item) => restoredRowEndpoints(ai, normalizeAiModelEntry(item), modelType));
 }
 
 function restoredBillingUnits(pricing: Record<string, unknown>, modelType: string) {
@@ -241,14 +192,13 @@ function restoreAiResource(
   const modelType = normalizeAiModelType(ai.modelType);
   const models = restoreAiModels(ai);
   const modelColumn = aiModelMirror({ models, modelType });
-  // ai_endpoints / ai_protocol 兼容镜像：按首启用行（无启用取首行）重算，
-  // 而不是照抄快照顶层 endpoints（旧快照顶层只是旧代码镜像）。
+  // ai_endpoints / ai_protocol 镜像：按首启用行（无启用取首行）重算，顶层 endpoints 只是镜像。
   const mirrorEndpoints = aiModelMirrorEndpoints({ models, modelType });
   const { billingUnit, billingUnitSize } = restoredBillingUnits(pricing, modelType);
   db.prepare(
     `UPDATE resources SET
        ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_models = ?, ai_auth = ?,
-       ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
+       ai_model_type = ?, ai_type_config = ?, ai_limits = ?,
        ai_thinking_policy = ?,
        ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
        ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
@@ -263,9 +213,7 @@ function restoreAiResource(
     modelColumn,
     JSON.stringify(models),
     normalizeAiAuthMode(ai.auth),
-    // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置恢复。
     modelType,
-    '[]',
     JSON.stringify(clonePlainObject(ai.typeConfig)),
     JSON.stringify(clonePlainObject(ai.limits)),
     String(ai.thinkingPolicy || 'auto'),
@@ -276,7 +224,6 @@ function restoreAiResource(
     Number(pricing.request) || 0,
     pricing.multiplier === undefined ? 1 : Number(pricing.multiplier) || 0,
     pricing.configured ? 1 : 0,
-    // 1.27 / 1.33.0 之前的快照没有这些字段：按量 + 空表达式 + 默认单位。
     pricing.mode === 'per_request' || pricing.mode === 'per_unit' || pricing.mode === 'expression'
       ? pricing.mode
       : 'usage',
@@ -332,17 +279,15 @@ function prepareRestore(
 }
 
 /*
- * 恢复后的新版本 payload：目标快照其余字段保持原样（含旧计费缺省），
+ * 恢复后的新版本 payload：目标快照其余字段保持原样，
  * 只把行端点物化结果与首启用行镜像写回 models/endpoints，使新快照与资源实际
  * 状态一致，避免「当前版本」标记与内容哈希因端点物化而失配。
- * 旧快照（无 models）保持原样，不改变历史 payload 形状。
  */
 function materializeRestoredPayload(
   targetPayload: VersionPayload,
   { models, mirrorEndpoints }: MaterializedTarget,
 ) {
   const ai = targetPayload?.ai || {};
-  if (!Array.isArray(ai.models) || !ai.models.length) return targetPayload;
   return {
     ...targetPayload,
     ai: {
@@ -356,12 +301,10 @@ function materializeRestoredPayload(
   };
 }
 
-/* 快照行端点的物化结果；旧快照（无 models）返回 null，保持原始 payload 语义。 */
+/* 快照行端点的物化结果。 */
 function materializedTarget(targetPayload: VersionPayload | null | undefined) {
-  const ai = targetPayload?.ai || {};
-  if (targetPayload?.kind !== 'ai_model' || !Array.isArray(ai.models) || !ai.models.length) {
-    return null;
-  }
+  if (targetPayload?.kind !== 'ai_model') return null;
+  const ai = targetPayload.ai || {};
   const models = restoreAiModels(ai);
   const modelType = normalizeAiModelType(ai.modelType);
   return { models, mirrorEndpoints: aiModelMirrorEndpoints({ models, modelType }) };
@@ -376,8 +319,8 @@ function executeRestore(
 ) {
   const { resource, targetRow, storedTargetPayload } = restore;
   const { db, findResourceRowById, rowToResource } = deps;
-  const targetPayload = normalizeRestorePayload(storedTargetPayload);
-  // no_change 与恢复写入都按物化后的行端点比较/保存（旧快照无 models 保持原样）。
+  const targetPayload = storedTargetPayload;
+  // no_change 与恢复写入都按物化后的行端点比较/保存。
   const targetMaterialized = materializedTarget(storedTargetPayload);
   const comparedPayload = targetMaterialized
     ? materializeRestoredPayload(storedTargetPayload, targetMaterialized)
@@ -519,7 +462,7 @@ export function createRestoreResourceVersion(deps: RestoreDeps) {
   ) {
     const restore = prepareRestore(resourceId, versionId, revision, deps);
     /*
-     * no_change 用旧快照的原始内容比较：旧快照里的 x-api-key / bearer 与当前
+     * no_change 用快照内容比较：
      * auto 在原始内容上不同，仍视为一次有效恢复并归一后写入；真正相同的快照
      * 依旧返回 409。
      */

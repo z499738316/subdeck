@@ -76,7 +76,19 @@ async function createAiAggregate(
       slug,
       kind: 'ai',
       accessToken: token,
-      config: { modelIds: [resourceId], failover: true },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId,
+            model: 'key-state-model',
+            type: 'chat',
+            mapping: 'key-state-model',
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(response.statusCode, 201, response.payload);
@@ -163,12 +175,6 @@ function keyRows(context: Context, aggregateId: number): KeyRow[] {
     .all(aggregateId) as unknown as KeyRow[];
 }
 
-function aggregateMirror(context: Context, aggregateId: number) {
-  return context.db
-    .prepare('SELECT access_token, access_keys_migrated FROM aggregates WHERE id = ?')
-    .get(aggregateId) as { access_token: string | null; access_keys_migrated: number } | undefined;
-}
-
 async function setupEnabled(context: Context) {
   const resourceId = await createAiResource(context);
   const id = await createAiAggregate(context, 'key-enabled', KEY_A, resourceId);
@@ -242,7 +248,7 @@ test('R16-01 启用密钥：有效凭据正常；缺失/错误/停用统一 401�
 test('R16-02 全部停用：非探活 401 与错误密钥逐字节一致（含 OpenAI/Anthropic 信封）', async (t) => {
   const { context, calls } = await createContext(t);
   await setupEnabled(context);
-  const disabledId = await setupAllDisabled(context);
+  await setupAllDisabled(context);
   const baselineGet = await gateway(context, 'GET', '/ai/key-enabled/v1/models', {
     'x-api-key': WRONG,
   });
@@ -289,7 +295,6 @@ test('R16-02 全部停用：非探活 401 与错误密钥逐字节一致（含 O
     );
     assertSame401(response, baselinePost, `POST ${JSON.stringify(headers)}`);
   }
-  assert.equal(aggregateMirror(context, disabledId)?.access_token, null, '全停用镜像保持 NULL');
   assert.equal(calls.length, 0, '全停用拒绝不触达上游');
 });
 
@@ -362,9 +367,6 @@ test('R16-04 全部停用：不记密钥 ID / 使用统计 / 配额，镜像保�
     n: number;
   };
   assert.equal(Number(usage.n), 0, '全停用拒绝不得写 AI 用量/配额');
-  const mirror = aggregateMirror(context, disabledId);
-  assert.equal(mirror?.access_token, null);
-  assert.equal(Number(mirror?.access_keys_migrated), 1);
   flushAppAccessLogs(context.app);
   const logs = context.db
     .prepare('SELECT detail, slug FROM access_logs WHERE slug = ?')
@@ -441,9 +443,6 @@ test('R16-05 零密钥：所有路径含探活/HEAD/带凭据均 404；停用/�
   const resourceId = await createAiResource(context);
   const zeroId = await createAiAggregate(context, 'key-zero', KEY_E, resourceId);
   await deleteAllKeys(context, zeroId);
-  const mirror = aggregateMirror(context, zeroId);
-  assert.equal(mirror?.access_token, null);
-  assert.equal(Number(mirror?.access_keys_migrated), 1);
   assert.equal(keyRows(context, zeroId).length, 0);
   await assertZeroKeyPaths(context);
   await assertZeroKeyProbe(context);

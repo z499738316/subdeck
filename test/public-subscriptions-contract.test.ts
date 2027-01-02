@@ -804,9 +804,9 @@ function seedShadowConflictRows(): void {
   );
   const insertAggregate = db.prepare(
     `INSERT INTO aggregates
-       (slug, name, collection, kind, config, rule_ids, rule_policies, options,
-        access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
-     VALUES (?, ?, '', 'tvbox', ?, '[]', '{}', '{}', ?, 1, ?, 0, 1, ?, ?)`,
+       (slug, name, kind, config, rule_ids, rule_policies, options,
+        enabled, hidden, revision, created_at, updated_at)
+     VALUES (?, ?, 'tvbox', ?, '[]', '{}', '{}', ?, 0, 1, ?, ?)`,
   );
   const key = fs.readFileSync(path.join(path.dirname(getInstance().dbPath), 'secret.key'));
   const content = JSON.stringify({ sites: [{ name: 'Shadow', api: 'https://shadow.example' }] });
@@ -816,7 +816,6 @@ function seedShadowConflictRows(): void {
       'shadow-off',
       'Shadow Off Agg',
       JSON.stringify({ sources: [] }),
-      null,
       0,
       now,
       now,
@@ -830,7 +829,6 @@ function seedShadowConflictRows(): void {
           sources: [],
           customResourceIds: [getFixtures().resources.tvboxResource.id],
         }),
-        null,
         1,
         now,
         now,

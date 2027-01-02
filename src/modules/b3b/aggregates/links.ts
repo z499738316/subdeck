@@ -46,7 +46,6 @@ export interface AggregateLinkInput {
   slug?: unknown;
   kind?: unknown;
   name?: unknown;
-  collection?: string;
   config?: Record<string, unknown> | null;
   accessToken?: unknown;
 }

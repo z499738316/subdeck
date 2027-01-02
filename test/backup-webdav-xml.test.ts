@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
-import { createWebdavClient, parsePropfindHrefs } from '../src/modules/backup/webdav/client.js';
+import { createWebdavClient } from '../src/modules/backup/webdav/client.js';
+import { parsePropfindHrefs } from '../src/modules/backup/webdav/propfind.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DAV_DIR = 'https://dav.example.test/dav/backups/';
@@ -218,16 +219,18 @@ test('深嵌套：5000 层可提取，超安全上限 fail-closed 不崩溃', ()
 test('传输层静态边界：https/固定地址/逐跳重定向，不引入 webdav 包或全局 fetch', () => {
   const dir = path.join(ROOT, 'src/modules/backup/webdav');
   const clientSource = fs.readFileSync(path.join(dir, 'client.ts'), 'utf8');
+  const propfindSource = fs.readFileSync(path.join(dir, 'propfind.ts'), 'utf8');
   const transportSource = fs.readFileSync(path.join(dir, 'transport.ts'), 'utf8');
   const urlSource = fs.readFileSync(path.join(dir, 'url.ts'), 'utf8');
   assert.match(clientSource, /import https from 'node:https'/);
   assert.ok(clientSource.includes('https.request'));
   assert.ok(clientSource.includes('requestWithRedirects'));
+  assert.ok(propfindSource.includes('XMLParser'));
   assert.ok(transportSource.includes('pinAddress'));
   assert.ok(transportSource.includes('requestWithRedirects'));
   assert.ok(transportSource.includes('maxRedirects = 3'));
   assert.ok(urlSource.includes('export async function pinAddress'));
-  const combined = `${clientSource}\n${transportSource}\n${urlSource}`;
+  const combined = `${clientSource}\n${propfindSource}\n${transportSource}\n${urlSource}`;
   for (const forbidden of [
     "from 'webdav'",
     'from "webdav"',

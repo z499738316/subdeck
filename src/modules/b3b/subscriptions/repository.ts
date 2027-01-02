@@ -4,7 +4,7 @@
  * 读取接口只暴露 hasAccessToken。所有 SQL 参数化。
  */
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
-import { syncHiddenAggregateAccessKey } from '../aggregates/access-keys/migrate.js';
+import { syncHiddenAggregateAccessKey } from '../aggregates/access-keys/default-key.js';
 import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger } from '../../../infra/logger.js';
 import { allocateSlug } from '../../../shared/slug.js';
@@ -414,9 +414,9 @@ function createHiddenLink(
     const result = db
       .prepare(
         `INSERT INTO aggregates
-           (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-            access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
-         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, NULL, 1, 1, 1, 1, ?, ?)`,
+           (slug, name, kind, rule_ids, rule_policies, options, config,
+            enabled, hidden, revision, created_at, updated_at)
+         VALUES (?, ?, 'substore', '[]', '{}', '{}', ?, 1, 1, 1, ?, ?)`,
       )
       .run(slug, displayName, JSON.stringify({ subscriptions: [String(name)] }), now, now);
     const insertedId = Number(result.lastInsertRowid);

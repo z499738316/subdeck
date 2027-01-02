@@ -263,7 +263,7 @@ const B3A_SERVICE_FILES = [
   // 批次 5c：aggregates 顶层 13 + access-keys 6 + config-build 6 服务入口已迁 .ts（只增不减）。
   // 批次 5d：node-stats/normalize/stats/tvbox-index 29 个入口已迁 .ts（只增不减）。
   'src/modules/b3b/aggregates/access-keys/auth.ts',
-  'src/modules/b3b/aggregates/access-keys/migrate.ts',
+  'src/modules/b3b/aggregates/access-keys/default-key.ts',
   'src/modules/b3b/aggregates/access-keys/model.ts',
   'src/modules/b3b/aggregates/access-keys/repository.ts',
   'src/modules/b3b/aggregates/access-keys/service.ts',
@@ -300,7 +300,6 @@ const B3A_SERVICE_FILES = [
   'src/modules/b3b/aggregates/node-stats/service.ts',
   'src/modules/b3b/aggregates/node-stats/summarize.ts',
   'src/modules/b3b/aggregates/node-stats/view.ts',
-  'src/modules/b3b/aggregates/normalize/ai-weights.ts',
   'src/modules/b3b/aggregates/normalize/ai.ts',
   'src/modules/b3b/aggregates/normalize/book-source.ts',
   'src/modules/b3b/aggregates/normalize/common.ts',

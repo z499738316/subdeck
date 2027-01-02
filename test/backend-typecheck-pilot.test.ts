@@ -29,7 +29,7 @@ const PUBLIC_TREE =
     cwd: ROOT,
     stdio: 'ignore',
   }).status === 0;
-// 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts，tools .mjs 归零；scripts+tools program 随脚本增长，2026-12-26 复核为 115。
+// 批次 9c：tools/** 47 个 .ts 全部纳入 typecheck:scripts，tools .mjs 归零；scripts 74 + tools 47 = program 121（2027-01-02 复核）。
 const STRICT_FAMILY_KEYS: readonly string[] = [
   'strict',
   'strictNullChecks',
@@ -767,12 +767,12 @@ function assertBackupMigrationState() {
   assert.equal(
     BACKUP_FILES.length,
     dirTs('src/modules/backup'),
-    'backup 受检 TS 必须恰为 19（含 L2 插件备份条目）',
+    'backup 受检 TS 必须与磁盘一致（当前含 L2 插件备份条目与 webdav/propfind.ts）',
   );
   assert.deepEqual(
     listModuleSourceFiles('backup').filter((rel) => rel.endsWith('.ts')),
     [...BACKUP_FILES].sort(),
-    'backup 19 个受检 .ts 必须与磁盘一致（批次 10f 收口）',
+    'backup 受检 .ts 必须与磁盘一致（批次 10f 收口后新增文件随目录扫描）',
   );
   assert.deepEqual(
     listModuleSourceFiles('backup').filter((rel) => rel.endsWith('.js')),
@@ -1075,7 +1075,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   const testConfig = readJson('tsconfig.test.json');
   assertTestTypecheckContract(testConfig);
   assertEffectiveStrict('tsconfig.test.json', 'tsconfig.test 有效配置');
-  // 批次 9a/9c：program 含 scripts 44 + tools 41 个 .ts；tools .mjs 归零。
+  // 批次 9a/9c：program 含 scripts 74 + tools 47 个 .ts；tools .mjs 归零。
   assert.equal(pkg.scripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
   const scriptsConfig = readJson('tsconfig.scripts.json');
   assert.equal(scriptsConfig.extends, './tsconfig.base.json');
@@ -1143,7 +1143,7 @@ function assertCheckedFileTotals(): void {
   assert.equal(ROUTES_FILES.length, dirTs('src/http/fastify/routes'), 'routes 受检数');
 }
 
-test('受检计数冻结：963 受检 TS = 根入口 server.ts + 76 shared + 21 platform + 710 modules + 129 http（57 contracts + 50 routes + 22 fastify 顶层）+ 26 infra/composition/entry（12 + 13 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-tools/ai-workbench/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/plugin-host 全在集合（L1 plugins 已于 4.26.0 移除；批次 5 删 ai-assistant 8 + b5a/ai-chat 2；批次 6 增 rules-audit）；0 个传递 JS', () => {
+test('受检计数冻结：受检 TS 为根入口 server.ts + 各域 .ts 之和（数量从结构基线目录派生）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-tools/ai-workbench/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/plugin-host 全在集合；0 个传递 JS', () => {
   const raw = readJson('tsconfig.backend.json');
   assertCheckedFileTotals();
   assertModuleFileCounts();
@@ -1401,7 +1401,7 @@ function assertIncluded(repoFiles: string[], files: string[]): void {
   }
 }
 
-test('受检范围冻结：--listFiles = 受检 TS（根入口 server.ts + 各域 .ts 之和）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS（数量从目录派生）', () => {
+test('受检范围冻结：--listFiles = 受检 TS（根入口 server.ts + 各域 .ts 之和）+ src/types 骨架 + 本地声明 + 0 个传递加载 JS（数量从目录派生）', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = listRepoFilesFromTsc(result.stdout);

@@ -1,21 +1,19 @@
 /*
- * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 226 条操作（B3a 39 + B3b 69 + B3c 19 + B4 36 + B5a 1 + B5b 41 + 插件宿主 L2 20 + PAT purge 1；L1 10 操作已于 4.26.0 移除）、公开集合 5、无 csrf:false、
+ * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。根路由操作数与结构基线一致、
+ * 公开集合 5（与契约 auth:false 镜像一致）、无 csrf:false、
  * 旧路径 404、405+Allow、响应 schema 严格。4.1 起只注册根路径，无 /deck 副本。
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { BuiltApp, RouteManifestEntry } from '../src/composition/fastify-app.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
+import { isCookieOnlyRoute } from '../src/modules/auth/pat/policy.js';
 import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
-import { API_ROUTES_COUNT, OPENAPI_OPERATIONS } from './helpers/structure-baseline.ts';
+import { API_ROUTES_COUNT } from './helpers/structure-baseline.ts';
 
 type InjectedResponse = {
   statusCode: number;
@@ -142,21 +140,10 @@ const OLD_PATHS = [
   '/api/monitors/status/reset-slug',
 ];
 
-function sha256(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 // find-my-way 数字约束注册的 manifest url 形如 `/api/v1/mcp/servers/:id(^[0-9]{1,12}$)`；
 // registry 的 path 不含约束，查表前只对 manifest url 去掉 `(...)`。
 function stripConstraint(url: string): string {
   return url.replace(/\([^)]*\)/g, '');
-}
-
-function generate(outDir: string) {
-  return spawnSync(process.execPath, ['scripts/contract/generate.ts', '--out', outDir], {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-  });
 }
 
 function strictObjectExceptions(propertyName: string | undefined, trail: string[]): boolean {
@@ -223,51 +210,6 @@ function expandedMethods(routeManifest: ManifestRoute[], prefix: string): string
     .flatMap((route) => route.methods.map((method) => String(method).toUpperCase()));
 }
 
-test('生成器两次逐字节一致且与 committed 生成物一致', () => {
-  const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b3a-contract-')));
-  try {
-    const runs = dirs.map((dir) => {
-      const result = generate(dir);
-      assert.equal(result.status, 0, result.stderr);
-      return {
-        openapi: fs.readFileSync(path.join(dir, 'openapi.json'), 'utf8'),
-        types: fs.readFileSync(path.join(dir, 'generated.ts'), 'utf8'),
-      };
-    });
-    assert.equal(sha256(runs[0].openapi), sha256(runs[1].openapi));
-    assert.equal(sha256(runs[0].types), sha256(runs[1].types));
-    assert.equal(
-      runs[0].openapi,
-      fs.readFileSync(path.join(REPO_ROOT, 'contracts/openapi.json'), 'utf8'),
-      'contracts/openapi.json 与重新生成不一致，请运行 npm run contract:generate',
-    );
-    assert.equal(
-      runs[0].types,
-      fs.readFileSync(path.join(REPO_ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8'),
-      'generated.ts 与重新生成不一致，请运行 npm run contract:generate',
-    );
-    const doc: {
-      paths: Record<string, Record<string, unknown>>;
-      servers?: unknown;
-      info: { version: string };
-    } = JSON.parse(runs[0].openapi);
-    const operations = Object.values(doc.paths).reduce(
-      (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
-      0,
-    );
-    assert.equal(operations, OPENAPI_OPERATIONS);
-    assert.equal(doc.servers, undefined);
-    const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-    assert.equal(doc.info.version, pkg.version);
-    assert.equal(
-      Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
-      false,
-    );
-  } finally {
-    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 function assertRootManifest(app: { routeManifest: ManifestRoute[] }): ManifestRoute[] {
   const apiRoutes = app.routeManifest.filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
@@ -294,11 +236,53 @@ function assertRootManifest(app: { routeManifest: ManifestRoute[] }): ManifestRo
     publicRoutes.every((route) => route.url.includes('/auth/')),
     true,
   );
+  const publicRegistry = new Set(
+    API_ROUTES.filter((route) => (route as { auth?: boolean }).auth === false).map(
+      (route) => `${route.method.toUpperCase()} ${route.path}`,
+    ),
+  );
+  const publicManifest = new Set(
+    publicRoutes.flatMap((route) =>
+      route.methods
+        .map((method) => String(method).toUpperCase())
+        .filter((method) => method !== 'HEAD')
+        .map((method) => `${method} ${stripConstraint(route.url)}`),
+    ),
+  );
+  assert.deepEqual(
+    [...publicManifest].sort(),
+    [...publicRegistry].sort(),
+    '公开路由与契约 auth:false 镜像一致',
+  );
   assert.equal(
     apiRoutes.some((route) => route.config?.csrf === false),
     false,
   );
   return root;
+}
+
+function toOpenApiPath(url: string): string {
+  return stripConstraint(url).replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+}
+
+function assertRouteSecurity(root: ManifestRoute[]): void {
+  const doc = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, 'contracts', 'openapi.json'), 'utf8'),
+  ) as { paths: Record<string, Record<string, { security?: unknown } | undefined>> };
+  for (const route of root) {
+    const routePath = stripConstraint(route.url);
+    for (const method of route.methods.map((item) => String(item).toUpperCase())) {
+      const operation = doc.paths[toOpenApiPath(route.url)]?.[method.toLowerCase()];
+      if (!operation) continue; // HEAD 别名不在 OpenAPI 操作内
+      const expected =
+        route.config?.auth === false
+          ? []
+          : isCookieOnlyRoute(routePath, method)
+            ? [{ sessionCookie: [] }]
+            : [{ sessionCookie: [] }, { patBearer: [] }];
+      assert.deepEqual(operation.security, expected, `${method} ${route.url} security 不一致`);
+    }
+  }
 }
 
 function assertResponseSchemas(root: ManifestRoute[]): void {
@@ -335,11 +319,12 @@ function assertResponseSchemas(root: ManifestRoute[]): void {
   }
 }
 
-test('路由集合：根 228（226 操作 + 2 HEAD 别名）、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：根路由与契约操作数一致、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
   const context = (await createB3aApp()) as B3aContext;
   t.after(() => closeB3a(context));
   const root = assertRootManifest(context.app);
   assertResponseSchemas(root);
+  assertRouteSecurity(root);
 });
 
 async function assertMethodNotAllowed(app: ManifestApp, cookie: string): Promise<void> {

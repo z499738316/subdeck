@@ -41,6 +41,11 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
   const exclude: RegExp[] = excludes.map((entry: ManifestExclusion) => globToRegExp(entry.pattern));
   const excluded = [
     `${internalPrefix}/pipeline/x/03-dev.md`,
+    '01-requirements.md',
+    '02-ui.md',
+    '03-dev.md',
+    '04-test.md',
+    '05-deploy.md',
     'docs/archive/old.md',
     'tools/feishu-pipeline.ts',
     'tools/feishu-pipeline-metrics.ts',

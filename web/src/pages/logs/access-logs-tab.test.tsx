@@ -7,8 +7,6 @@ import {
   makeAccessLog,
   makeAccessPage,
   makeAiAccessLog,
-  makeAttribution,
-  makeAttributionLegacy,
   makeSettingsResponse,
   makeTraffic,
 } from './logs-fixtures';
@@ -81,7 +79,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.trafficStats.mockResolvedValue(makeTraffic());
   apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [makeAccessLog()] }));
-  apiMocks.accessLogAttribution.mockResolvedValue(makeAttributionLegacy());
+  apiMocks.accessLogAttribution.mockRejectedValue(
+    new ApiError({ message: '该日志没有失败链路归因数据', status: 422 }),
+  );
   apiMocks.settings.mockResolvedValue(makeSettingsResponse('90'));
 });
 
@@ -1178,7 +1178,9 @@ describe('openAttribution 采样跳转自动打开', () => {
     apiMocks.accessLogs.mockResolvedValue(
       makeAccessPage({ items: [makeAiAccessLog({ id: 701 })] }),
     );
-    apiMocks.accessLogAttribution.mockResolvedValue(makeAttribution());
+    apiMocks.accessLogAttribution.mockRejectedValue(
+      new ApiError({ message: '该日志没有失败链路归因数据', status: 422 }),
+    );
     renderAccess('/logs?tab=access&range=24h&accessQ=req-1&fromSample=1&openAttribution=1');
 
     const sheet = await screen.findByTestId('sheet-access-log');

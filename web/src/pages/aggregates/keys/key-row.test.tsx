@@ -10,7 +10,6 @@ function view(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     remark: '客厅平板',
     mask: 'sk-…abcd',
     enabled: true,
-    isLegacy: false,
     lastUsedAt: null,
     requestCount: 1234,
     createdAt: '2026-12-01T12:00:00Z',
@@ -46,12 +45,11 @@ function renderRow(overrides: Partial<AggregateKeyView> = {}, props: Record<stri
 }
 
 describe('KeyRow 内容', () => {
-  it('显示状态、名称、旧密钥、卡片默认、掩码、备注与统计', () => {
-    renderRow({ isLegacy: true }, { isCardDefault: true });
+  it('显示状态、名称、卡片默认、掩码、备注与统计', () => {
+    renderRow({}, { isCardDefault: true });
     const row = screen.getByTestId('key-row-7');
     expect(row.textContent).toContain('启用');
     expect(row.textContent).toContain('手机');
-    expect(row.textContent).toContain('旧密钥');
     expect(row.textContent).toContain('卡片默认');
     expect(row.textContent).toContain('sk-…abcd');
     expect(row.textContent).toContain('客厅平板');

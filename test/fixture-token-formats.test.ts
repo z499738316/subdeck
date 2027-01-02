@@ -52,9 +52,10 @@ before(async () => {
   const writer = new Database(fixtureSource);
   try {
     // 合成源同时含旧 sdk_ 与新 sk- 真实值，以及新格式的 MCP 前缀。
-    // 旧锚点 resources.access_token（3.0 已删列）→ 新锚点 aggregates.access_token(id=1)。
-    writer.prepare('UPDATE aggregates SET access_token = ? WHERE id = 1').run(OLD_REAL);
-    writer.prepare('UPDATE aggregates SET access_token = ? WHERE id = 2').run(NEW_REAL);
+    // 注入隐藏聚合 config 的敏感键（S 类 JSON，脱敏后写入夹具哨兵）。
+    writer
+      .prepare('UPDATE aggregates SET config = ? WHERE id = 2')
+      .run(JSON.stringify({ subscriptions: ['真实订阅'], token: OLD_REAL, secret: NEW_REAL }));
     writer.prepare('UPDATE mcp_tokens SET token_prefix = ?').run(NEW_PREFIX);
   } finally {
     writer.close();
@@ -148,7 +149,9 @@ test('AC-06 等值检查：精确哨兵不进入源 token 集，输出哨兵 0 �
   const sentinelSourcePath = copyDb(ctx.source, 'token-formats-sentinel-source.db');
   const writer = new Database(sentinelSourcePath);
   try {
-    writer.prepare('UPDATE aggregates SET access_token = ? WHERE id = 1').run(SK_SENTINEL);
+    writer
+      .prepare('UPDATE aggregates SET config = ? WHERE id = 2')
+      .run(JSON.stringify({ subscriptions: ['真实订阅'], token: SK_SENTINEL }));
   } finally {
     writer.close();
   }
@@ -205,12 +208,12 @@ test('AC-06 夹具生成：新旧真实值均被替换，自检 0 命中，token
       output.prepare('SELECT token_prefix FROM mcp_tokens').get() as { token_prefix: string }
     ).token_prefix;
     assert.match(prefix, /^sdk_[0-9a-f]{8}$/);
-    const aggregateToken = (
-      output.prepare('SELECT access_token FROM aggregates WHERE id = 2').get() as {
-        access_token: string;
-      }
-    ).access_token;
-    assert.match(aggregateToken, /^sdtest_[0-9a-f]{16}$/, '聚合访问密钥仍为 sdtest_ 哨兵');
+    const aggregateConfig = (
+      output.prepare('SELECT config FROM aggregates WHERE id = 2').get() as { config: string }
+    ).config;
+    assert.ok(!aggregateConfig.includes(OLD_REAL), '输出不得含旧真实值');
+    assert.ok(!aggregateConfig.includes(NEW_REAL), '输出不得含新真实值');
+    assert.match(aggregateConfig, /fixture-token-/, '敏感键替换为夹具 token 哨兵');
   } finally {
     output.close();
   }

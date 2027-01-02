@@ -26,7 +26,6 @@ type AggregateValue = {
   id: number;
   kind: string;
   hidden: boolean;
-  collection: string;
   config: { subscriptions: string[]; nodeDrop: NodeDropConfig };
   name?: string;
   slug?: string;
@@ -66,7 +65,6 @@ function aggregate(
     id,
     kind: 'substore',
     hidden: false,
-    collection: '',
     config: { subscriptions: ['m1'], nodeDrop: config, ...extra },
   };
 }
@@ -83,7 +81,7 @@ function createContext(
     calls: [],
   };
   db.prepare(
-    "INSERT INTO aggregates (id, slug, name, kind, collection, created_at, updated_at) VALUES (1, 'nqs-1', '节点聚合', 'substore', '', datetime('now'), datetime('now'))",
+    "INSERT INTO aggregates (id, slug, name, kind, created_at, updated_at) VALUES (1, 'nqs-1', '节点聚合', 'substore', datetime('now'), datetime('now'))",
   ).run();
   const service = createNodeStatsService({
     db,

@@ -1,8 +1,8 @@
 /*
  * 产出域审计常量与 detail 白名单（Phase 3 批次 1 建立；批次 2 启用生成 / 投递五个动作）：
- * - 动作名以本常量为单一事实来源（测试逐字锁定恰十项，防拼写漂移）：既有五动作
+ * - 动作名以本常量为单一事实来源（测试逐字锁定恰九项，防拼写漂移）：既有五动作
  *   created / updated / deleted / enabled / disabled + 引擎新增 generated / generate_failed /
- *   delivered / deliver_failed / bootstrap_disabled（与 `ai.trigger.*` 同构）；
+ *   delivered / deliver_failed；
  * - 产出服务方法不写审计；提案执行链在业务成功时补写一次；执行引擎在生成 / 投递 /
  *   存量处置时各按条数规则写恰一条；
  * - detail 只允许显式标量白名单，禁止展开入参、行、diff 或生成正文（不含复盘正文、
@@ -18,7 +18,6 @@ export const OUTPUT_AUDIT_ACTIONS = Object.freeze({
   generateFailed: 'ai.output.generate_failed',
   delivered: 'ai.output.delivered',
   deliverFailed: 'ai.output.deliver_failed',
-  bootstrapDisabled: 'ai.output.bootstrap_disabled',
 });
 
 /** 生成来源枚举（审计 detail.source 的封闭值）。 */
@@ -129,11 +128,4 @@ export function outputDeliverFailedAuditDetail(input: {
     attempts: input.attempts,
     errorKind: input.errorKind,
   };
-}
-
-export function outputBootstrapAuditDetail(input: {
-  disabledCount: number;
-  reason: string;
-}): Record<string, unknown> {
-  return { disabledCount: input.disabledCount, reason: input.reason };
 }

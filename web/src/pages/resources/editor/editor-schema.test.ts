@@ -96,9 +96,8 @@ describe('validateEditorForm', () => {
 });
 
 describe('buildUpdatePayload', () => {
-  it('资源保存不再提交 accessToken；修订号走 ETag 而非请求体', () => {
+  it('资源保存不再提交 accessToken/修订号（修订号走 ETag/If-Match）', () => {
     const payload = buildUpdatePayload({
-      resource: detail(),
       form: formFromResource(detail({ sourceInterval: 3600 })),
       content: 'abc',
     });
@@ -109,13 +108,6 @@ describe('buildUpdatePayload', () => {
     expect(payload).not.toHaveProperty('force');
     expect(payload).not.toHaveProperty('override');
     expect(payload.content).toBe('abc');
-  });
-
-  it('force 不再写入请求体（3.0 用 If-Match 前置条件）', () => {
-    const base = { resource: detail(), form: formFromResource(detail()), content: '' };
-    expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('force');
-    expect(buildUpdatePayload({ ...base, force: false })).not.toHaveProperty('force');
-    expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('override');
   });
 });
 

@@ -1,5 +1,5 @@
 /*
- * B3b-AC-10 通用契约：189 操作/58 B3b 路由、认证/CSRF/404/405/422/429、分页边界、
+ * B3b-AC-10 通用契约：B3b 路由契约、认证/CSRF/404/405/422/429、分页边界、
  * no-store/requestId、限流集合、OpenAPI 产物一致。
  */
 import assert from 'node:assert/strict';
@@ -114,7 +114,7 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：根 228（226 操作 + 2 HEAD 别名）、B3b 恰 69、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：根路由与契约操作数一致（+2 HEAD 别名）、B3b 子集、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = (await createB3bApp()) as Context;
   t.after(() => closeB3b(ctx));
   const apiRoutes = (ctx.app.routeManifest as ManifestRoute[]).filter(

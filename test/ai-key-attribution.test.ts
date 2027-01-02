@@ -327,9 +327,8 @@ function keyRequestCount(db: PlatformDatabase, keyId: number) {
 }
 
 function defaultKeyId(db: PlatformDatabase) {
-  const row = db
-    .prepare('SELECT id FROM aggregate_access_keys WHERE is_legacy = 1 LIMIT 1')
-    .get() as { id: number } | undefined;
+  const row = db.prepare('SELECT id FROM aggregate_access_keys ORDER BY id ASC LIMIT 1').get() as
+    { id: number } | undefined;
   assert.ok(row);
   return Number(row.id);
 }

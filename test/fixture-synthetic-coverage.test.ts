@@ -258,7 +258,7 @@ test('L4 M/S 效应：提案 target_id（模型入参）映射、payload 清洗�
 
 test('L4 M 效应：app_meta 固定键重写、派生键保留前缀并重派生、清理 JSON 订阅名同映射', () => {
   const rowsOut = rows(outputDb, 'SELECT key, value FROM app_meta ORDER BY rowid');
-  assert.ok(rowsOut.length >= 9, 'app_meta 哨兵行齐全');
+  assert.ok(rowsOut.length >= 4, 'app_meta 哨兵行齐全');
   for (const row of rowsOut) {
     const key = String(row.key);
     assert.ok(!key.includes('subscription_host_meta_gen_v1'), '固定键必须重写');

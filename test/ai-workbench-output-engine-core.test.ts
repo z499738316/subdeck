@@ -1,6 +1,5 @@
 /*
  * 产出执行引擎核心用例（Phase 3 批次 2）：
- * - AC-01 存量启用产出一性次处置（同事务、幂等、0 条也写、失败回滚）；
  * - AC-02 启用闸门与引用存在性（渠道/事件存在与启用、保真、非法表达式）；
  * - AC-03 调度游标（注入时钟：准点、跳过不补跑、总开关关闭不生成、回拨不生成）、
  *   内容上限与复扫、失败隔离与独立最小间隔。
@@ -13,11 +12,6 @@ import test from 'node:test';
 import type { PlatformDatabase } from '../src/types/db.js';
 import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
-import {
-  bootstrapLegacyOutputs,
-  OUTPUT_BOOTSTRAP_REASON,
-  OUTPUT_BOOTSTRAP_SETTING_KEY,
-} from '../src/modules/ai-workbench/outputs/bootstrap.js';
 import {
   outputGateErrors,
   channelMissingMessage,
@@ -94,165 +88,6 @@ function collectAudit(): {
   const entries: Array<Record<string, unknown>> = [];
   return { entries, writer: { write: (entry) => entries.push(entry) } };
 }
-
-function allRows(db: PlatformDatabase): Array<Record<string, unknown>> {
-  return db.prepare('SELECT * FROM ai_workbench_outputs ORDER BY id').all() as Array<
-    Record<string, unknown>
-  >;
-}
-
-function seedLegacy(db: PlatformDatabase): {
-  report: number;
-  pm: number;
-  widget: number;
-  off: number;
-} {
-  return {
-    report: addOutput(db, {
-      type: 'report',
-      title: '存量启用报表',
-      definition: { reportKind: 'traffic', period: 'day' },
-      schedule: '* * * * *',
-      delivery: { channelIds: [99] },
-    }),
-    pm: addOutput(db, {
-      type: 'postmortem',
-      title: '存量启用复盘',
-      definition: { markdown: '# 复盘', sourceEventId: 999 },
-    }),
-    widget: addOutput(db, {
-      type: 'widget',
-      title: '存量启用看板',
-      definition: { metrics: ['traffic.requests'], display: { chart: 'line' } },
-    }),
-    off: addOutput(db, {
-      type: 'widget',
-      title: '存量停用看板',
-      definition: { metrics: ['traffic.requests'], display: { chart: 'line' } },
-      enabled: 0,
-    }),
-  };
-}
-
-test('AC-01 存量启用产出一性次处置：停用全部启用行、只改 enabled、幂等、0 条也写、失败回滚', (t) => {
-  const db = makeDb(t);
-  const ids = seedLegacy(db);
-  const before = allRows(db);
-  const audit = collectAudit();
-  const warns: string[] = [];
-  const run = (ms: number) =>
-    bootstrapLegacyOutputs(
-      db,
-      () => ms,
-      audit.writer,
-      (m) => warns.push(m),
-    );
-  const first = run(1000);
-  assert.deepEqual(first, { executed: true, disabled: 3 });
-  const after = allRows(db);
-  assert.deepEqual(
-    after.map((r) => r.enabled),
-    [0, 0, 0, 0],
-  );
-  for (let i = 0; i < before.length; i += 1) {
-    for (const key of Object.keys(before[i])) {
-      if (key === 'enabled') continue;
-      assert.deepEqual(after[i][key], before[i][key], `列 ${key} 处置前后零变化`);
-    }
-  }
-  assert.equal(audit.entries.length, 1, '汇总审计恰 1 条');
-  assert.equal(audit.entries[0].action, OUTPUT_AUDIT_ACTIONS.bootstrapDisabled);
-  assert.deepEqual(audit.entries[0].detail, { disabledCount: 3, reason: OUTPUT_BOOTSTRAP_REASON });
-  assert.ok(db.prepare('SELECT 1 FROM settings WHERE key = ?').get(OUTPUT_BOOTSTRAP_SETTING_KEY));
-  assert.deepEqual(run(2000), { executed: false, disabled: 0 });
-  assert.equal(audit.entries.length, 1);
-  db.prepare('UPDATE ai_workbench_outputs SET enabled = 1 WHERE id = ?').run(ids.report);
-  assert.equal(run(3000).executed, false);
-  assert.equal(getOutputRow(db, ids.report)?.enabled, 1, '重新启用不被再停用');
-  assert.equal(getOutputRow(db, ids.pm)?.enabled, 0);
-  assert.equal(getOutputRow(db, ids.widget)?.enabled, 0);
-  assert.equal(getOutputRow(db, ids.off)?.enabled, 0);
-  assert.deepEqual(warns, []);
-});
-
-test('AC-01 处置失败整体回滚并下次重试', (t) => {
-  const db = makeDb(t);
-  const id = addOutput(db, {
-    type: 'widget',
-    title: '回滚看板',
-    definition: { metrics: ['traffic.requests'], display: { chart: 'line' } },
-  });
-  db.exec(
-    `CREATE TRIGGER out_boot_fail BEFORE INSERT ON settings
-     WHEN NEW.key = '${OUTPUT_BOOTSTRAP_SETTING_KEY}'
-     BEGIN SELECT RAISE(ABORT, 'boom'); END`,
-  );
-  const audit = collectAudit();
-  const warns: string[] = [];
-  const failed = bootstrapLegacyOutputs(
-    db,
-    () => 100,
-    audit.writer,
-    (m) => warns.push(m),
-  );
-  assert.deepEqual(failed, { executed: false, disabled: 0 });
-  assert.equal(getOutputRow(db, id)?.enabled, 1, '失败回滚：启用状态不变');
-  assert.equal(audit.entries.length, 0);
-  assert.equal(
-    db.prepare('SELECT 1 FROM settings WHERE key = ?').get(OUTPUT_BOOTSTRAP_SETTING_KEY),
-    undefined,
-  );
-  assert.ok(warns.some((m) => m.includes('存量处置失败')));
-  db.exec('DROP TRIGGER out_boot_fail');
-  assert.deepEqual(
-    bootstrapLegacyOutputs(
-      db,
-      () => 200,
-      audit.writer,
-      (m) => warns.push(m),
-    ),
-    { executed: true, disabled: 1 },
-  );
-});
-
-test('AC-01 停用条数为 0 也写标记与审计；审计失败保留业务', (t) => {
-  const emptyDb = makeDb(t);
-  const emptyAudit = collectAudit();
-  const zero = bootstrapLegacyOutputs(
-    emptyDb,
-    () => 300,
-    emptyAudit.writer,
-    () => undefined,
-  );
-  assert.deepEqual(zero, { executed: true, disabled: 0 });
-  assert.equal(emptyAudit.entries.length, 1);
-  assert.deepEqual(emptyAudit.entries[0].detail, {
-    disabledCount: 0,
-    reason: OUTPUT_BOOTSTRAP_REASON,
-  });
-  assert.ok(
-    emptyDb.prepare('SELECT 1 FROM settings WHERE key = ?').get(OUTPUT_BOOTSTRAP_SETTING_KEY),
-  );
-  const failDb = makeDb(t);
-  addOutput(failDb, {
-    type: 'widget',
-    title: '审计失败看板',
-    definition: { metrics: ['traffic.requests'], display: { chart: 'line' } },
-  });
-  const failWarns: string[] = [];
-  const result = bootstrapLegacyOutputs(
-    failDb,
-    () => 400,
-    {
-      write: () => {
-        throw new Error('audit down');
-      },
-    },
-    (m) => failWarns.push(m),
-  );
-  assert.equal(result.executed, true);
-  assert.ok(failWarns.some((m) => m.includes('汇总审计写入失败')));
-});
 
 function rowOf(db: PlatformDatabase, id: number) {
   const row = getOutputRow(db, id);

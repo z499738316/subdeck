@@ -103,20 +103,18 @@ function insertAggregate(
     kind?: string;
     enabled?: number;
     expiresAt?: string | null;
-    collection?: string;
     config?: unknown;
     hidden?: number;
   } = {},
 ): number {
   const row = db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, config, enabled, revision, expires_at, created_at, updated_at, kind, hidden)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+      `INSERT INTO aggregates (slug, name, config, enabled, revision, expires_at, created_at, updated_at, kind, hidden)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
     )
     .run(
       `${PREFIX}agg-${Math.random().toString(36).slice(2, 10)}`,
       overrides.name ?? `${PREFIX}聚合`,
-      overrides.collection ?? '',
       typeof overrides.config === 'string'
         ? overrides.config
         : JSON.stringify(overrides.config ?? {}),
@@ -206,14 +204,12 @@ function seedSub(
     name?: string;
     members?: Array<[string, number]>;
     snapshot?: boolean;
-    collection?: string;
   } = {},
 ): number {
   const members = options.members ?? [[`${PREFIX}m-${Math.random().toString(36).slice(2, 7)}`, 1]];
   const id = insertAggregate(db, {
     name: options.name,
     kind: 'substore',
-    collection: options.collection ?? '',
     config: { subscriptions: members.map((item) => item[0]) },
   });
   for (const [name, enabled] of members) {
@@ -1385,7 +1381,7 @@ function assertDocsAndCounts(): void {
   assert.equal(OPENAPI_PATHS, 229);
   assert.equal(OPENAPI_OPERATIONS, 286);
   assert.equal(AI_WORKBENCH_CHAOS_ROUTES.length, 3);
-  assert.equal(MIGRATION_LATEST, '023');
+  assert.equal(MIGRATION_LATEST, '024');
   assert.equal(FULL_CHAIN_TABLE_COUNT, 72);
   assertChaosDocContent();
 }

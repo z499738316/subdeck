@@ -510,6 +510,22 @@ export const rollbackConflictFixture904: Record<string, unknown> = {
   execResult: { ok: false, failureKind: 'target_changed' },
 };
 
+/** 回滚提案：执行超时失败（exec_timeout → 结果未确认、重新生成、禁用重试与主按钮）。 */
+export const rollbackTimeoutFixture905: Record<string, unknown> = {
+  ...rollbackResourceFixture901,
+  id: 905,
+  number: 'PB-000905',
+  runId: 7,
+  conversationId: 1,
+  status: 'failed',
+  statusLabel: '执行失败',
+  proposalRevision: 2,
+  failureKind: 'exec_timeout',
+  retryable: false,
+  executedAt: OUTPUT_FIXTURE_NOW - 10_000,
+  execResult: { ok: false, failureKind: 'exec_timeout', message: '执行超时，结果未确认' },
+};
+
 /** 运行视图回滚夹具运行（id=43；独立于 42 避免 15s 查询缓存复用旧提案）。 */
 export const rollbackRunFixture43: Record<string, unknown> = {
   ...runFixture42,

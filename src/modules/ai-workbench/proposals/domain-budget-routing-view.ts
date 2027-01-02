@@ -121,14 +121,11 @@ export function loadRoutingAggregate(
   };
 }
 
-export function routingState(
-  config: Record<string, unknown>,
-  lookup: LookupFn,
-): { mode: string; targets: RouteTarget[] } {
-  const resolved = resolveAggregateTargets(config, (id) => {
-    const resource = lookup(Number(id));
-    return resource ? { id: resource.id, kind: resource.kind, ai: resource.ai ?? undefined } : null;
-  });
+export function routingState(config: Record<string, unknown>): {
+  mode: string;
+  targets: RouteTarget[];
+} {
+  const resolved = resolveAggregateTargets(config);
   const targets = resolved.targets.map((target) => ({
     resourceId: Number(target.resourceId),
     model: String(target.model ?? ''),
@@ -161,7 +158,6 @@ export function normalizeRouting(
     warnings: [] as string[],
     fieldErrors: [] as Array<{ field: string; message: string }>,
     deps: { findResourceById: lookup, generateAccessToken: () => '' },
-    collection: '',
     ruleIds: [],
     rulePolicies: {},
     options: {},

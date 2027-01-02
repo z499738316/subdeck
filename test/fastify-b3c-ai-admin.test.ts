@@ -91,10 +91,7 @@ function seedUsageWorld(ctx: B3cContext) {
     name: 'AI 聚合',
     config: { budget: { enabled: true, dailyCost: 10, softPercent: 80, hardAction: 'warn' } },
   });
-  const modelId = seedAiModel(ctx.db, {
-    name: '模型一',
-    budget: { enabled: true, dailyCost: 5, softPercent: 80, hardAction: 'reject' },
-  });
+  const modelId = seedAiModel(ctx.db, { name: '模型一' });
   const periodKey = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
   seedUsageCounter(ctx.db, {
     scopeId: aggregateId,
@@ -179,7 +176,6 @@ async function assertUsageReadOnly(ctx: B3cContext, before: unknown) {
   const model = await ctx.request('GET', '/api/v1/ai/usage?scope=model&period=day');
   assert.equal(model.statusCode, 200, model.payload);
   assert.deepEqual(json(model).data, [], '资源级旧预算不再读回');
-  ctx.db.prepare("UPDATE resources SET ai_budget = ''").run();
   ctx.db.prepare("UPDATE aggregates SET config = '{}'").run();
   const empty = await ctx.request('GET', '/api/v1/ai/usage?scope=model&period=month');
   assert.equal(empty.statusCode, 200);
@@ -218,9 +214,9 @@ function insertTestAccessKey(
   const info = db
     .prepare(
       `INSERT INTO aggregate_access_keys
-         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
           budget_json, created_at, updated_at)
-       VALUES (?, ?, '', 'cipher', ?, ?, ?, 0, ?, ?, ?)`,
+       VALUES (?, ?, '', 'cipher', ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.aggregateId,
@@ -240,7 +236,7 @@ function seedScopeKeyAggregates(ctx: B3cContext) {
     name: 'AI 密钥聚合',
     config: { budget: { enabled: true, dailyCost: 10 } },
   });
-  seedAiModel(ctx.db, { name: '密钥模型', budget: { enabled: true, dailyCost: 5 } });
+  seedAiModel(ctx.db, { name: '密钥模型' });
   const nonAi = seedAggregate(ctx.db, { name: '非 AI 聚合', kind: 'rules' });
   return { aggId, nonAi };
 }

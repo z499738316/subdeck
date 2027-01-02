@@ -295,7 +295,6 @@ function ResourceCardInner({
       testId={`card-${resource.kind}-${resource.id}`}
       kind={resource.kind}
       style={style}
-      container
     >
       <CardHead
         left={<ResourceCardBadges resource={resource} />}

@@ -56,9 +56,7 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'ai_billing_unit',
       'ai_billing_unit_size',
       'ai_billing_unit_price',
-      'ai_budget',
       'ai_model_type',
-      'ai_capabilities',
       'merged_into',
     ],
     reason:
@@ -90,10 +88,8 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'kind',
       'hidden',
       'expires_at',
-      'access_keys_migrated',
     ],
-    reason:
-      '主键/资源引用/开关/时间戳/类型/到期时刻/多密钥迁移标记位；collection/name/slug 已映射，config 等已按 S 处理',
+    reason: '主键/资源引用/开关/时间戳/类型/到期时刻；name/slug 已映射，config 等已按 S 处理',
   },
   aggregate_versions: {
     columns: [
@@ -112,7 +108,6 @@ export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
       'id',
       'aggregate_id',
       'enabled',
-      'is_legacy',
       'last_used_at',
       'request_count',
       'quota_enabled',

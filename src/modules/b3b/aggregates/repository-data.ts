@@ -7,7 +7,7 @@ import {
 import { chunksOf, cleanIds, parseJson } from './repository.js';
 import { versionRowFns } from './version-repository.js';
 import { bindRepo } from './bind.js';
-import { syncHiddenAggregateAccessKey } from './access-keys/migrate.js';
+import { syncHiddenAggregateAccessKey } from './access-keys/default-key.js';
 import type { B3bCrypto } from '../crypto.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
@@ -65,7 +65,6 @@ export interface ResourceRow extends SqlRow {
   ai_models: string;
   ai_model_type: string;
   ai_endpoints: string;
-  ai_capabilities: string;
   ai_type_config: string;
   ai_limits: string;
   ai_auth: string;
@@ -138,7 +137,7 @@ function hiddenRows(db: PlatformDatabase): HiddenAggregateRow[] {
       `SELECT a.id, a.slug, a.name, a.config, a.revision,
               (SELECT k.key_cipher FROM aggregate_access_keys k
                 WHERE k.aggregate_id = a.id AND k.enabled = 1
-                ORDER BY k.is_legacy DESC, k.created_at ASC, k.id ASC LIMIT 1) AS key_cipher
+                ORDER BY k.created_at ASC, k.id ASC LIMIT 1) AS key_cipher
          FROM aggregates a
         WHERE a.hidden = 1 AND a.kind = 'substore'
         ORDER BY a.id ASC`,
@@ -228,9 +227,9 @@ function insertHiddenLink(
     const result = db
       .prepare(
         `INSERT INTO aggregates
-          (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-           access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
-         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, NULL, 1, 1, 1, 1, ?, ?)`,
+          (slug, name, kind, rule_ids, rule_policies, options, config,
+           enabled, hidden, revision, created_at, updated_at)
+         VALUES (?, ?, 'substore', '[]', '{}', '{}', ?, 1, 1, 1, ?, ?)`,
       )
       .run(slug, name, JSON.stringify({ subscriptions: [subscriptionName] }), now, now);
     const id = Number(result.lastInsertRowid);

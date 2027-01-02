@@ -13,8 +13,8 @@ export function OneTimeTokenBanner({
   return (
     <div className="mb-3">
       <OneTimeSecret
-        value={token.value}
-        label={token.label}
+        title={token.label}
+        items={[{ label: token.label, value: token.value }]}
         description="保存成功后仅显示一次；关闭后无法再次查看。"
         onClose={onDismiss}
       />

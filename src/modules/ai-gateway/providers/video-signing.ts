@@ -118,7 +118,7 @@ interface VideoPayloadView {
   data?: VideoDurationBodyView | null;
 }
 
-type LookupResourceFn = Parameters<typeof resolveAggregateTargets>[1];
+type LookupResourceFn = (resourceId: number) => unknown;
 
 /** 从 secret.key 原始 32 字节派生视频签名密钥：HMAC-SHA256 全 32 字节（HS256 最小强度，DEP-P2 F4）。 */
 export function deriveVideoSigningKey(secretKey: string | Buffer | null | undefined) {
@@ -314,7 +314,6 @@ export async function verifyVideoId(
   if (!row.mappings.includes(parsed.mapping) && parsed.mapping !== row.model) return null;
   const targets = resolveAggregateTargets(
     (aggregate as AggregateConfigView | null)?.config,
-    lookup,
   ).targets;
   // 方案 B：签发时的对外名必须仍是聚合的 video 目标（四元组归属），行内即够不再通过。
   const targeted = targets.some(

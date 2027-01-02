@@ -261,7 +261,6 @@ function AiClusterCardInner({
       testId={`ai-cluster-card-${resource.id}`}
       kind={resource.kind}
       style={style}
-      container
     >
       <ClusterCardHead resource={resource} handlers={handlers} />
       <CardIdentity

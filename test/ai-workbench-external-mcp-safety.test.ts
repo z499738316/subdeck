@@ -1,6 +1,6 @@
 /*
  * Phase 4 批 7 外部 MCP 接入安全 / 契约 / 文档 / 计数守卫：
- * - 计数 43/33/23/21/71、OpenAPI 229/286、迁移 023 / 表 72 / AI 表 12；
+ * - 计数 43/33/23/21/71、OpenAPI 229/286、迁移 024 / 表 72 / AI 表 12；
  * - 错误码两枚固定文案且无 details；PAT Cookie-only 两条；
  * - 审计 4 动作标签/tone/23 detail 标签与 AuditAiDetail 仅外部放行 truncated；
  * - 旧 FAILURE_TEXT 8 条 / TOOL_SOURCE_BY_NAME 16 项保留；新失败码 3 条；
@@ -130,8 +130,8 @@ function assertBaselineCounts(): void {
       aiNonRouteCapabilityTools: string[];
     };
   }>('.quality/structure-baseline.json');
-  assert.equal(baseline.migrations.count, 23);
-  assert.equal(baseline.migrations.latest, '023');
+  assert.equal(baseline.migrations.count, 24);
+  assert.equal(baseline.migrations.latest, '024');
   assert.equal(baseline.tables.fullChainCount, 72);
   assert.equal(baseline.routes.openapiPaths, 229);
   assert.equal(baseline.routes.openapiOperations, 286);
@@ -139,18 +139,18 @@ function assertBaselineCounts(): void {
   assert.equal(baseline.routes.aiNonRouteCapabilityTools.length, 21);
 }
 
-test('计数与契约：43/33/23/21/71、OpenAPI 229/286、迁移 023/表 72/AI 表 12、PAT +2', () => {
+test('计数与契约：43/33/23/21/71、OpenAPI 229/286、迁移 024/表 72/AI 表 12、PAT +2', () => {
   assert.equal(TOOL_NAMES.length, 43);
   assert.equal(WRITE_TOOL_NAMES.length, 33);
   assert.equal(AI_WORKBENCH_CAPABILITY_EXCEPTIONS.length, 23);
   assert.equal(nonRouteDeclaredCapabilities().length, 21);
   assert.equal(OPENAPI_PATHS, 229);
   assert.equal(OPENAPI_OPERATIONS, 286);
-  assert.equal(MIGRATION_LATEST, '023');
-  assert.equal(MIGRATION_COUNT, 23);
+  assert.equal(MIGRATION_LATEST, '024');
+  assert.equal(MIGRATION_COUNT, 24);
   assert.equal(FULL_CHAIN_TABLE_COUNT, 72);
   assert.equal(tablesAt('022'), 71);
-  assert.equal(tablesAt('023'), 72);
+  assert.equal(tablesAt('024'), 72);
   assert.ok(FULL_CHAIN_TABLES.includes('ai_workbench_external_mcp_grants'));
   const aiTables = FULL_CHAIN_TABLES.filter(
     (name) => name.startsWith('ai_workbench_') || name === 'ai_trigger_delivery_records',
@@ -458,7 +458,7 @@ test('文档针（一）：mcp / usage / architecture 计数与安全边界', ()
     '外部 MCP 接入与角色扩展（Phase 4 批 7）',
     '229 路径 / 286 操作',
     '只读 43 / 写 33 / 工作台前缀例外 23 / 非路由 21',
-    '迁移 023 / 表 72',
+    '迁移 024 / 表 72',
     'tool_fingerprint',
     'state_fingerprint',
     'allowPrivate:false',
@@ -482,7 +482,7 @@ test('文档针（一）：mcp / usage / architecture 计数与安全边界', ()
   assertDocNeedles('docs/architecture.md', [
     '229 路径 / 286 操作',
     '72 张表',
-    '001–023',
+    '001–024',
     'ai_workbench_external_mcp_grants',
     'external-port.ts',
     'allowPrivate=false',
@@ -492,8 +492,8 @@ test('文档针（一）：mcp / usage / architecture 计数与安全边界', ()
 
 test('文档针（二）：schema / fixture / DESIGN / coding-standards', () => {
   assertDocNeedles('docs/schema-3.0.md', [
-    '001–023',
-    '### 迁移清单（001–023）',
+    '001–024',
+    '### 迁移清单（001–024）',
     'ai_workbench_external_mcp_grants',
     '弱引用',
     'tool_fingerprint',
@@ -502,7 +502,7 @@ test('文档针（二）：schema / fixture / DESIGN / coding-standards', () => 
     '### ai_workbench_external_mcp_grants',
   ]);
   assertDocNeedles('docs/test-data-fixture.md', [
-    '001–023',
+    '001–024',
     '72 表',
     'AI 工作台十二表',
     'ai_workbench_external_mcp_grants',

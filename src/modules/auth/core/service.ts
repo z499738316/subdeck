@@ -23,6 +23,8 @@ const DEFAULT_USERNAME = 'admin';
 interface SettingsStore {
   get(key: string): string;
   set(key: string, value: string): void;
+  /** 可选事务能力（3.0 组合根注入的 settings store 提供）；缺失时退化为顺序写入。 */
+  transaction?<T>(fn: () => T): T;
 }
 
 interface PasswordTools {
@@ -131,8 +133,12 @@ async function ensureAdminPassword(
   const envPassword = env.ADMIN_PASSWORD;
   if (envPassword !== undefined && envPassword !== '') {
     if (!hash || !(await passwords.verifyPassword(envPassword, hash))) {
-      settings.set('password_hash', await passwords.hashPassword(envPassword));
-      log('[auth] 管理员密码已同步为 ADMIN_PASSWORD 环境变量的值');
+      const nextHash = await passwords.hashPassword(envPassword);
+      settings.set('password_hash', nextHash);
+      // 密码找回/重置后必须作废既有会话（与 setAdminPassword 同口径），否则旧 Cookie 仍可继续访问。
+      ctx.sessions.destroyAll();
+      removeAdminPasswordFile(ctx);
+      log('[auth] 管理员密码已同步为 ADMIN_PASSWORD 环境变量的值，既有会话已失效');
     }
     return;
   }
@@ -145,6 +151,21 @@ async function ensureAdminPassword(
   }
 }
 
+function writeSettingsAtomically(settings: SettingsStore, write: () => void): void {
+  const transaction = settings.transaction;
+  if (typeof transaction === 'function') transaction.call(settings, write);
+  else write();
+}
+
+function removeAdminPasswordFile(ctx: AuthCtx): void {
+  if (!ctx.dataDir) return;
+  try {
+    fs.rmSync(path.join(ctx.dataDir, 'admin-password.txt'), { force: true });
+  } catch {
+    /* 忽略 */
+  }
+}
+
 async function initializeAdmin(
   ctx: AuthCtx,
   username: unknown,
@@ -154,8 +175,14 @@ async function initializeAdmin(
   ctx.state.initializing = true;
   try {
     if (isInitialized(ctx.settings)) return false;
-    setAdminUsername(ctx, username);
-    await setAdminPassword(ctx, password);
+    // 先完成密码哈希，再在同一事务内写用户名与密码哈希；失败不留下半初始化状态。
+    const passwordHash = await ctx.passwords.hashPassword(password);
+    writeSettingsAtomically(ctx.settings, () => {
+      setAdminUsername(ctx, username);
+      ctx.settings.set('password_hash', passwordHash);
+    });
+    ctx.sessions.destroyAll();
+    removeAdminPasswordFile(ctx);
     return true;
   } finally {
     ctx.state.initializing = false;
@@ -191,15 +218,10 @@ function setAdminUsername(ctx: AuthCtx, username: unknown): void {
 }
 
 async function setAdminPassword(ctx: AuthCtx, newPassword: unknown): Promise<void> {
-  ctx.settings.set('password_hash', await ctx.passwords.hashPassword(newPassword));
+  const passwordHash = await ctx.passwords.hashPassword(newPassword);
+  writeSettingsAtomically(ctx.settings, () => ctx.settings.set('password_hash', passwordHash));
   ctx.sessions.destroyAll();
-  if (ctx.dataDir) {
-    try {
-      fs.rmSync(path.join(ctx.dataDir, 'admin-password.txt'), { force: true });
-    } catch {
-      /* 忽略 */
-    }
-  }
+  removeAdminPasswordFile(ctx);
 }
 
 function buildSessions({ db, settings, now, passwords }: BuildSessionsOptions): SessionStore {

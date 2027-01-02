@@ -39,6 +39,7 @@ export const FAILURE_VALIDATION = 'validation_failed';
 export const FAILURE_PAYLOAD_SANITIZED = 'payload_sanitized';
 export const FAILURE_CAPABILITY_DISABLED = 'capability_disabled';
 export const FAILURE_ENGINE_UNAVAILABLE = 'engine_unavailable';
+export const FAILURE_EXEC_TIMEOUT = 'exec_timeout';
 /** 可重试失败类别（T13-05：创建与删除类操作不可重试；启停 / 配置以绝对目标值表达可重试）。 */
 export const RETRYABLE_FAILURES: ReadonlySet<string> = new Set([FAILURE_ENGINE_UNAVAILABLE]);
 

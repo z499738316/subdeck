@@ -76,7 +76,6 @@ function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'demo-ai',
     name: '家庭 AI 聚合',
     kind: 'ai',
-    collection: 'default',
     config: {
       mode: 'primary_backup',
       scene: 'all',

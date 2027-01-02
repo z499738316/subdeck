@@ -112,7 +112,7 @@ function assertMembership(deps: FullConfigRuntimeDeps, aggregate: PublicAggregat
   if (membership.allDisabled) {
     throw new HttpError(503, 'All Subscriptions Disabled', { code: ALL_MEMBERS_DISABLED_CODE });
   }
-  if (!membership.enabled.length && !membership.hasCollection) {
+  if (!membership.enabled.length) {
     throw new HttpError(502, 'Format Unavailable', { code: 'format_unavailable' });
   }
 }

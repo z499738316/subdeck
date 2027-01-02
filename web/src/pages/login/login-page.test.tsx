@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
  * DEV-only 一键登录：Vitest 的 import.meta.env.DEV 为 true，可稳定断言 DEV 分支。
- * 生产构建是否移除凭据/按钮由 `build:web` 后的 grep 证据覆盖（03-dev.md）。
+ * 生产构建是否移除凭据/按钮由 `build:web` 后的 grep 证据覆盖（发布预检/发布记录）。
  */
 const DEV_USERNAME = 'admin';
 const DEV_PASSWORD = 'subdeck-dev-2026';

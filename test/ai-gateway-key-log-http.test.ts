@@ -636,44 +636,41 @@ async function setupNoKeyAndNameResources() {
   }
 }
 
+function primaryTarget(resourceId: number, model: string, mapping: string, type = 'chat') {
+  return { mode: 'primary_backup', targets: [{ resourceId, model, mapping, type }] };
+}
+
 async function setupSimpleAggregates() {
-  aggChat = await createAggregate('T22 Agg Chat', `${RUN}-agg-chat`, {
-    modelIds: [chat.id],
-    strategy: 'first',
-    failover: false,
-  });
-  aggEmbed = await createAggregate('T22 Agg Embed', `${RUN}-agg-embed`, {
-    modelIds: [embed.id],
-    strategy: 'first',
-    failover: false,
-  });
-  aggNoneChat = await createAggregate('T22 Agg None Chat', `${RUN}-agg-none-chat`, {
-    mode: 'primary_backup',
-    targets: [
-      { resourceId: none.id, model: 't22-none-chat-model', mapping: 'client-model', type: 'chat' },
-    ],
-  });
-  aggNoneEmbed = await createAggregate('T22 Agg None Embed', `${RUN}-agg-none-embed`, {
-    mode: 'primary_backup',
-    targets: [
-      {
-        resourceId: none.id,
-        model: 't22-none-embed-model',
-        mapping: 't22-none-embed-model',
-        type: 'embedding',
-      },
-    ],
-  });
-  aggKeyFail = await createAggregate('T22 Agg KeyFail', `${RUN}-agg-keyfail`, {
-    modelIds: [keyFail.id],
-    strategy: 'first',
-    failover: false,
-  });
-  aggThink = await createAggregate('T22 Agg Think', `${RUN}-agg-think`, {
-    modelIds: [think.id],
-    strategy: 'first',
-    failover: false,
-  });
+  aggChat = await createAggregate(
+    'T22 Agg Chat',
+    `${RUN}-agg-chat`,
+    primaryTarget(chat.id, 't22-chat-model', 'client-model'),
+  );
+  aggEmbed = await createAggregate(
+    'T22 Agg Embed',
+    `${RUN}-agg-embed`,
+    primaryTarget(embed.id, 't22-embed-model', 't22-embed-model', 'embedding'),
+  );
+  aggNoneChat = await createAggregate(
+    'T22 Agg None Chat',
+    `${RUN}-agg-none-chat`,
+    primaryTarget(none.id, 't22-none-chat-model', 'client-model'),
+  );
+  aggNoneEmbed = await createAggregate(
+    'T22 Agg None Embed',
+    `${RUN}-agg-none-embed`,
+    primaryTarget(none.id, 't22-none-embed-model', 't22-none-embed-model', 'embedding'),
+  );
+  aggKeyFail = await createAggregate(
+    'T22 Agg KeyFail',
+    `${RUN}-agg-keyfail`,
+    primaryTarget(keyFail.id, 't22-keyfail-model', 'client-model'),
+  );
+  aggThink = await createAggregate(
+    'T22 Agg Think',
+    `${RUN}-agg-think`,
+    primaryTarget(think.id, 't22-think-model', 'client-model'),
+  );
 }
 
 async function setupPrimaryBackupAggregates() {
@@ -733,20 +730,38 @@ async function setupPrimaryBackupAggregates() {
 async function setupScenarioAggregates() {
   await setupPrimaryBackupAggregates();
   aggNokey = await createAggregate('T22 Agg NoKey', `${RUN}-agg-nokey`, {
-    modelIds: [nokey.id],
-    strategy: 'first',
-    failover: false,
+    mode: 'primary_backup',
+    targets: [
+      {
+        resourceId: nokey.id,
+        model: 't22-nokey-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
+    ],
   });
   aggBudget = await createAggregate('T22 Agg Budget', `${RUN}-agg-budget`, {
-    modelIds: [chat.id],
-    strategy: 'first',
-    failover: false,
+    mode: 'primary_backup',
+    targets: [
+      {
+        resourceId: chat.id,
+        model: 't22-chat-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
+    ],
     budget: { enabled: true, dailyTokens: 1, hardAction: 'reject' },
   });
   aggName = await createAggregate('T22 Agg Name', `${RUN}-agg-name`, {
-    modelIds: [nameRes.id],
-    strategy: 'first',
-    failover: false,
+    mode: 'primary_backup',
+    targets: [
+      {
+        resourceId: nameRes.id,
+        model: 't22-name-model',
+        mapping: 'client-model',
+        type: 'chat',
+      },
+    ],
   });
   seedBudgetCounter(aggBudget.id);
 }

@@ -3,11 +3,9 @@
  *
  * 目标身份 = resourceId + 上游 model + type + mapping（对外名）；目标直接指向
  * 资源的模型行，且只服务该行 mappings 中的一个对外名。一个聚合地址按客户端
- * model + 入站接口选行，目标池覆盖全部模型类型；旧配置的 scene 只按旧键读取，
- * 不参与校验/路由/展示（缺失或任意值等价 all）。
+ * model + 入站接口选行，目标池覆盖全部模型类型。
  * 本模块不 import db：资源由调用方注入 lookupResource(id)，读写路径共用同一套
- * 归一与旧配置派生逻辑；旧键 modelIds/strategy/failover/modelWeights 只在
- * deriveTargetsFromLegacyConfig 里读取一次（派生结果同样每个对外名一条）。
+ * 归一逻辑。
  */
 import { AI_MODEL_TYPES } from './protocol/index.js';
 import { aiModelRows } from './models.js';
@@ -52,11 +50,7 @@ interface TargetLike {
 interface ResourceLike {
   kind?: unknown;
   id?: unknown;
-  ai?: AiModelResource;
-}
-
-interface LegacyConfigLike {
-  modelIds?: unknown;
+  ai?: AiModelResource | null;
 }
 
 function trimText(value: unknown) {
@@ -183,132 +177,17 @@ export function resolveTargetRow(
   return { ok: true, resource, row: rows[0] };
 }
 
-function legacyIdsOf(config: LegacyConfigLike | null | undefined) {
-  const ids: number[] = [];
-  const seen = new Set<number>();
-  for (const raw of Array.isArray(config?.modelIds) ? config.modelIds : []) {
-    const id = Number(raw);
-    if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
-    seen.add(id);
-    ids.push(id);
-  }
-  return ids;
-}
-
-function hasLegacyKeys(config: object) {
-  return ['modelIds', 'strategy', 'failover', 'modelWeights'].some((key) =>
-    Object.hasOwn(config, key),
-  );
-}
-
-function clampLegacyWeight(value: unknown) {
-  if (value === undefined || value === null || value === '') return AI_TARGET_WEIGHT_DEFAULT;
-  const number = typeof value === 'string' ? Number(value.trim()) : Number(value);
-  if (!Number.isFinite(number)) return AI_TARGET_WEIGHT_DEFAULT;
-  return Math.min(AI_TARGET_WEIGHT_MAX, Math.max(AI_TARGET_WEIGHT_MIN, Math.round(number)));
-}
-
-function targetsForResource(
-  resource: ResourceLike,
-  { priority, weight, seen }: { priority: number; weight: number; seen: Set<string> },
-): AggregateTarget[] {
-  const out: AggregateTarget[] = [];
-  for (const row of aiModelRows(resource.ai)) {
-    if (!row.model) continue;
-    for (const mapping of row.mappings.length ? row.mappings : [row.model]) {
-      const target: AggregateTarget = {
-        resourceId: Number(resource.id),
-        model: row.model,
-        type: row.effectiveType,
-        mapping,
-        priority,
-        weight,
-      };
-      const key = targetKeyOf(target);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(target);
-    }
-  }
-  return out;
-}
-
-/**
- * 旧配置一次性派生（§4 映射表）：
- * - first → primary_backup，按 modelIds 顺序 priority 100, 99…（最低 1），weight 10；
- * - normal → regular，priority 同 first，weight 10；
- * - weighted/random/round_robin/未知 → regular，全部 priority 10，
- *   weight=clamp(modelWeights[resourceId] ?? 10, 1, 100)；
- * - scene 只按旧键读取并忽略：每个成员资源按对外名展开全部模型行
- *   （目标池覆盖全部类型；一行 mappings=N 展开为 N 条，priority/weight 同值）；
- * - 停用行/资源保留为 target，是否可用由路由层判断。
- */
-export function deriveTargetsFromLegacyConfig(
-  config: unknown,
-  lookupResource: (resourceId: number) => ResourceLike | null | undefined,
-): { mode: string; targets: AggregateTarget[]; legacy: boolean } {
+/** 聚合配置 → 目标视图：读取 mode 与 targets 并逐项归一；失效目标由路由层逐项解析并排除。 */
+export function resolveAggregateTargets(config: unknown): {
+  mode: string;
+  targets: AggregateTarget[];
+} {
   const source: Record<string, unknown> = isPlainObject(config) ? config : {};
-  const strategy = trimText(source.strategy).toLowerCase();
-  const mode = strategy === 'first' ? 'primary_backup' : 'regular';
-  const decreasing = mode === 'primary_backup' || strategy === 'normal';
-  const weights: Record<string, unknown> = isPlainObject(source.modelWeights)
-    ? source.modelWeights
-    : {};
-  const seen = new Set<string>();
-  const targets: AggregateTarget[] = [];
-  legacyIdsOf(source).forEach((resourceId, index) => {
-    const resource = lookupResource(resourceId);
-    if (!resource || resource.kind !== 'ai_model') return;
-    const priority = decreasing
-      ? Math.max(AI_TARGET_PRIORITY_MIN, AI_TARGET_PRIORITY_MAX - index)
-      : AI_TARGET_PRIORITY_DEFAULT;
-    const weight =
-      mode === 'regular' && !decreasing
-        ? clampLegacyWeight(weights[String(resourceId)])
-        : AI_TARGET_WEIGHT_DEFAULT;
-    targets.push(...targetsForResource(resource, { priority, weight, seen }));
-  });
-  return { mode, targets, legacy: true };
-}
-
-/**
- * 聚合配置 → 有效目标视图：有 targets 用 targets；否则按旧键一次性派生。
- * 返回 { mode, targets, legacy }；targets 可能含失效目标（资源删除等），
- * 由路由层逐项解析并排除。旧 scene 不读取、不回显。
- */
-export function resolveAggregateTargets(
-  config: unknown,
-  lookupResource: (resourceId: number) => ResourceLike | null | undefined,
-): { mode: string; targets: AggregateTarget[]; legacy: boolean } {
-  const source: Record<string, unknown> = isPlainObject(config) ? config : {};
-  const hasTargets = Array.isArray(source.targets);
-  const legacyIds = legacyIdsOf(source);
-  if (hasTargets && ((source.targets as unknown[]).length > 0 || !legacyIds.length)) {
-    const targets = (source.targets as unknown[])
-      .filter(isPlainObject)
-      .map((item) => normalizeTarget(item).target);
-    return {
-      mode: normalizeAiAggregateMode(source.mode),
-      targets,
-      legacy: false,
-    };
-  }
-  if (hasLegacyKeys(source) || legacyIds.length) {
-    return deriveTargetsFromLegacyConfig(source, lookupResource);
-  }
+  const targets = Array.isArray(source.targets)
+    ? source.targets.filter(isPlainObject).map((item) => normalizeTarget(item).target)
+    : [];
   return {
     mode: normalizeAiAggregateMode(source.mode),
-    targets: [],
-    legacy: false,
+    targets,
   };
-}
-
-/** 旧键原值（迁移/保存时原样保留，不参与新读写事实源）。 */
-export function legacyAiConfigKeys(config: unknown) {
-  const source: Record<string, unknown> = isPlainObject(config) ? config : {};
-  const out: Record<string, unknown> = {};
-  for (const key of ['modelIds', 'strategy', 'failover', 'modelWeights']) {
-    if (Object.hasOwn(source, key)) out[key] = source[key];
-  }
-  return out;
 }

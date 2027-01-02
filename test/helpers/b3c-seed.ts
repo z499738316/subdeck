@@ -25,7 +25,6 @@ type SeedResourceOptions = {
   ai_model?: string;
   ai_model_type?: string;
   ai_models?: string;
-  ai_budget?: string;
   ai_auth?: string;
   [key: string]: unknown;
 };
@@ -59,7 +58,6 @@ type SeedAiModelOptions = {
   name?: string;
   baseUrl?: string;
   models?: AiModelEntry[];
-  budget?: Record<string, unknown> | null;
 };
 
 type SeedAggregateOptions = {
@@ -101,8 +99,8 @@ export function insertResource(db: SeedDatabase, overrides: SeedResourceOptions 
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, content, enabled, created_at, updated_at, source_url,
-         ai_protocol, ai_base_url, ai_model, ai_model_type, ai_models, ai_budget, ai_auth)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ai_protocol, ai_base_url, ai_model, ai_model_type, ai_models, ai_auth)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       value.slug,
@@ -118,7 +116,6 @@ export function insertResource(db: SeedDatabase, overrides: SeedResourceOptions 
       value.ai_model || '',
       value.ai_model_type || '',
       value.ai_models || '[]',
-      value.ai_budget || '',
       value.ai_auth || '',
     );
   return Number(info.lastInsertRowid);
@@ -158,12 +155,7 @@ export function seedTvboxResource(
 
 export function seedAiModel(
   db: SeedDatabase,
-  {
-    name = 'AI 模型',
-    baseUrl = 'http://127.0.0.1:1',
-    models = [],
-    budget = null,
-  }: SeedAiModelOptions = {},
+  { name = 'AI 模型', baseUrl = 'http://127.0.0.1:1', models = [] }: SeedAiModelOptions = {},
 ): number {
   const aiModels = models.length ? models : [{ model: 'm', mappings: ['m'], enabled: true }];
   return insertResource(db, {
@@ -175,7 +167,6 @@ export function seedAiModel(
     ai_model: aiModels[0].model,
     ai_model_type: 'chat',
     ai_models: JSON.stringify(aiModels),
-    ai_budget: budget ? JSON.stringify(budget) : '',
   });
 }
 
@@ -205,8 +196,8 @@ export function seedAggregate(
   const now = new Date().toISOString();
   const info = db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, kind, config, created_at, updated_at)
-       VALUES (?, ?, 'x', ?, ?, ?, ?)`,
+      `INSERT INTO aggregates (slug, name, kind, config, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     )
     .run(
       `agg-${Math.random().toString(36).slice(2, 10)}`,

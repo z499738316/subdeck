@@ -2,7 +2,6 @@
  * 访问密钥列表区（02 §2.3.2/§3.1）：条件提示 + 加载/错误/空/列表。
  * 从 aggregate-keys-panel 拆出以维持单文件规模；操作仍由面板控制器提供。
  */
-import type { AggregateKeyView } from '@/lib/contracts/generated';
 import type { AggregateKind } from '@/pages/aggregates/aggregate-types';
 import { errorMessage } from '@/lib/errors';
 import { Alert } from '../ui-bits';
@@ -16,26 +15,18 @@ import type { AggregateKeysPanelController } from './use-aggregate-keys-panel';
 
 export function KeysHints({
   data,
-  keys,
   isAi,
   usable,
   limitReached,
 }: {
   data: AggregateKeysData | null;
-  keys: AggregateKeyView[];
   isAi: boolean;
   usable: boolean;
   limitReached: boolean;
 }) {
-  const legacyHint = keys.some((item) => item.isLegacy && item.enabled);
   const noEnabled = Boolean(data && data.keyCount > 0 && data.enabledKeyCount === 0);
   return (
     <>
-      {legacyHint ? (
-        <p data-testid="keys-legacy-hint" className="text-meta text-dim">
-          旧链接继续可用；建议新建并切换后再停用。
-        </p>
-      ) : null}
       {noEnabled && usable ? (
         <div data-testid="keys-none-enabled">
           <Alert tone="warn">
@@ -139,10 +130,9 @@ export function KeysListBody({
   expired: boolean;
   limitReached: boolean;
 }) {
-  const keys = data?.keys ?? [];
   return (
     <>
-      <KeysHints data={data} keys={keys} isAi={isAi} usable={usable} limitReached={limitReached} />
+      <KeysHints data={data} isAi={isAi} usable={usable} limitReached={limitReached} />
       <KeysList panel={panel} isAi={isAi} usable={usable} expired={expired} />
     </>
   );

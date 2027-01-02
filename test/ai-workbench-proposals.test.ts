@@ -424,6 +424,52 @@ test('AC-06/S4/S5/S12：取消仅 pending、拒绝仅 awaiting_approval；其他
   );
 });
 
+test('执行超时标记 exec_timeout 且不可重试，迟到写不得再次执行', async (t) => {
+  const f = makeFixture(t);
+  const late = { resolve: () => {} };
+  f.executor.domains.toggle_aggregate = {
+    ...f.executor.domains.toggle_aggregate,
+    execute: () => {
+      f.executed.push({ timedOut: true });
+      return new Promise((resolve) => {
+        late.resolve = () => resolve({ ok: true });
+      });
+    },
+  };
+  f.executor.executeTimeoutMs = 20;
+  const row = draft(f, { risk: 'write', elevated: true });
+  const rev = getProposal(f.db, row.proposal.id)?.proposal_revision ?? 1;
+  const result = await f.service.approve(
+    row.proposal.id,
+    { proposalRevision: rev, confirm: true },
+    { username: 'admin' },
+  );
+  assert.equal((result as { data: { status: string } }).data.status, 'failed');
+  const failed = getProposal(f.db, row.proposal.id);
+  assert.equal(failed?.status, 'failed');
+  assert.equal(failed?.failure_kind, 'exec_timeout', '超时归因为结果未确认类别');
+  assert.equal(failed?.retryable, 0, '超时不可重试');
+  assert.match(String(failed?.exec_result), /结果未确认/);
+
+  const executedBeforeRetry = f.executed.length;
+  await assert.rejects(
+    () =>
+      f.service.approve(
+        row.proposal.id,
+        { proposalRevision: failed?.proposal_revision ?? 1, confirm: true },
+        { username: 'admin' },
+      ),
+    (err: { status?: number; extra?: { code?: string } }) =>
+      err.status === 409 && err.extra?.code === 'proposal_revision_conflict',
+    '超时失败提案不得重试',
+  );
+  assert.equal(f.executed.length, executedBeforeRetry, '拒绝重试时不得再次调用写域');
+
+  late.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(getProposal(f.db, row.proposal.id)?.status, 'failed', '迟到完成不得改写终态');
+});
+
 test('AC-06/S9：可重试失败再次批准成功；不可重试失败拒绝；启动收敛为「执行被中断」', async (t) => {
   const f = makeFixture(t);
   const retry = draft(f, { risk: 'write', elevated: true });

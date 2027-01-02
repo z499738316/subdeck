@@ -28,7 +28,6 @@ type Aggregate = {
   id: number;
   kind: string;
   hidden: boolean;
-  collection: string;
   config: {
     subscriptions: string[];
     nodeDrop: NodeDropConfig;
@@ -103,15 +102,13 @@ function aggregate(
   id: number,
   {
     subscriptions = ['m1', 'm2'],
-    collection = '',
     config = {},
-  }: { subscriptions?: string[]; collection?: string; config?: Record<string, unknown> } = {},
+  }: { subscriptions?: string[]; config?: Record<string, unknown> } = {},
 ): Aggregate {
   return {
     id,
     kind: 'substore',
     hidden: false,
-    collection,
     config: {
       subscriptions,
       nodeDrop: { enabled: false, minCount: 5, minPercent: 20, cooldownHours: 6 },
@@ -126,7 +123,7 @@ function createContext(t: TestContext, options: ServiceOptions = {}) {
   t.after(() => db.close());
   for (let id = 1; id <= 3; id += 1) {
     db.prepare(
-      "INSERT INTO aggregates (id, slug, name, kind, collection, created_at, updated_at) VALUES (?, ?, ?, 'substore', '', datetime('now'), datetime('now'))",
+      "INSERT INTO aggregates (id, slug, name, kind, created_at, updated_at) VALUES (?, ?, ?, 'substore', datetime('now'), datetime('now'))",
     ).run(id, `nqs-seed-${id}`, `seed ${id}`);
   }
   const state: ServiceContextState = {
@@ -338,8 +335,6 @@ test('S-05 改名/到期/密钥/选项/通知配置不重置序列，成员变�
   }
   const added = aggregate(1, { subscriptions: ['m1', 'm2', 'm3'] });
   assert.notEqual(memberSequence(added, isEnabled), sequence);
-  const collection = { ...base, collection: 'other' };
-  assert.notEqual(memberSequence(collection, isEnabled), sequence);
 });
 
 test('S-07b 删除被引用订阅：序列换代、旧统计保留、新序列首点不比较不通知', async (t) => {

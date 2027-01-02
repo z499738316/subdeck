@@ -61,17 +61,21 @@ function columns(db: Database, table: string): string[] {
     .map((row) => String(row.name));
 }
 
-function seedBaselineRows(db: Database, key: Buffer) {
+function seedBaselineRows(db: Database, key: Buffer, legacySchema = false) {
   db.prepare(
-    `INSERT INTO aggregates
-       (id, slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
-     VALUES (1, 'm009-agg', '迁移聚合', 'ai', '', '[]', '{}', '{}', '{"mode":"primary_backup"}', 1, 0, 3, ?, ?)`,
+    legacySchema
+      ? `INSERT INTO aggregates
+           (id, slug, name, collection, kind, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+         VALUES (1, 'm009-agg', '迁移聚合', '', 'ai', '[]', '{}', '{}', '{"mode":"primary_backup"}', 1, 0, 3, ?, ?)`
+      : `INSERT INTO aggregates
+           (id, slug, name, kind, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+         VALUES (1, 'm009-agg', '迁移聚合', 'ai', '[]', '{}', '{}', '{"mode":"primary_backup"}', 1, 0, 3, ?, ?)`,
   ).run(NOW, NOW);
   db.prepare(
     `INSERT INTO aggregate_access_keys
-       (id, aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy, request_count,
+       (id, aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, request_count,
         quota_enabled, quota_rpm, quota_tpm, quota_concurrency, created_at, updated_at)
-     VALUES (1, 1, '默认密钥', '', ?, '****abcd', 'digest-m009', 1, 0, 7, 1, 60, 200000, 4, ?, ?)`,
+     VALUES (1, 1, '默认密钥', '', ?, '****abcd', 'digest-m009', 1, 7, 1, 60, 200000, 4, ?, ?)`,
   ).run(encryptCiphertext(key, 'token-m009-sentinel'), NOW, NOW);
   db.prepare(
     `INSERT INTO aggregate_versions
@@ -109,8 +113,10 @@ function projection(db: Database, table: string, columnsList: string[]) {
 
 function oldSchemaColumns(db: Database) {
   const skip = new Map([
-    ['aggregate_access_keys', new Set(['budget_json'])],
+    ['aggregate_access_keys', new Set(['budget_json', 'is_legacy'])],
     ['mcp_aggregations', new Set(['revision'])],
+    ['aggregates', new Set(['collection', 'access_token', 'access_keys_migrated'])],
+    ['resources', new Set(['ai_budget', 'ai_capabilities'])],
   ]);
   const out: Record<string, string[]> = {};
   for (const table of tableNames(db)) {
@@ -126,7 +132,7 @@ function seed008(t: TestContext) {
   const key = generateSecretKey(path.join(dataDir, 'secret.key'));
   const before = initDb({ dataDir, migrationsDir: oldMigrationsDir(t) });
   try {
-    seedBaselineRows(before.db, key);
+    seedBaselineRows(before.db, key, true);
     assert.equal(tableNames(before.db).length, tablesAt('008'));
     assert.equal(columns(before.db, 'aggregate_access_keys').includes('budget_json'), false);
     assert.equal(columns(before.db, 'mcp_aggregations').includes('revision'), false);
@@ -395,7 +401,7 @@ test('AC-16 迁移 SQL 与文档：009/010 登记、非破坏、无事务/PRAGMA
     'key_budgets_mcp_versions',
     '010_plugins.sql',
     '012_drop_l1_plugins.sql',
-    '001–023',
+    '001–024',
     '### mcp_aggregation_versions',
     '### host_plugins',
     'budget_json',

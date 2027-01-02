@@ -100,7 +100,6 @@ export const CONFIG_CHANGE_ACTIONS: readonly string[] = Object.freeze([
   OUTPUT_AUDIT_ACTIONS.deleted,
   OUTPUT_AUDIT_ACTIONS.enabled,
   OUTPUT_AUDIT_ACTIONS.disabled,
-  OUTPUT_AUDIT_ACTIONS.bootstrapDisabled,
   TRIGGER_AUDIT_ACTIONS.created,
   TRIGGER_AUDIT_ACTIONS.updated,
   TRIGGER_AUDIT_ACTIONS.deleted,

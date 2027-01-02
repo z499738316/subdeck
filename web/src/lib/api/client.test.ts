@@ -629,3 +629,52 @@ describe('超时与取消：重复调用与清理', () => {
     await expectSlowBodyNoUnhandledRejection();
   });
 });
+
+describe('CSRF 预取超时与取消', () => {
+  it('CSRF 预取挂起时受同一请求预算约束并返回 timeout', async () => {
+    vi.resetModules();
+    const fresh = await import('./client');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    const started = Date.now();
+    const error = await fresh
+      .request('aggregateUpdate', {
+        method: 'PUT',
+        params: { id: 1 },
+        body: { name: 'x' },
+        timeoutMs: 60,
+      })
+      .then(
+        () => null,
+        (err: { code?: string }) => err,
+      );
+    expect(error?.code).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('CSRF 预取期间外部取消立即返回 aborted', async () => {
+    vi.resetModules();
+    const fresh = await import('./client');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => {})),
+    );
+    const controller = new AbortController();
+    const pending = fresh.request('aggregateUpdate', {
+      method: 'PUT',
+      params: { id: 1 },
+      body: { name: 'x' },
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 20);
+    const started = Date.now();
+    const error = await pending.then(
+      () => null,
+      (err: { code?: string }) => err,
+    );
+    expect(error?.code).toBe('aborted');
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});

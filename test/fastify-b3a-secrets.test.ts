@@ -72,7 +72,7 @@ test('资源级揭示保留：Cookie 200、PAT 403、ai.key_reveal 仍由网关�
   assert.equal(unauthorized.statusCode, 401, '未登录 401 先于 404（鉴权守卫覆盖该路由）');
 });
 
-test('AC-11：旧审计记录保留可查、标签可读、新运行零 ai.chat 写入', async (t) => {
+test('AC-11：旧审计记录保留可查、ai.key_reveal 标签可读、新运行零 ai.chat 写入', async (t) => {
   const context = (await createB3aApp()) as unknown as Parameters<typeof closeB3a>[0] & {
     app: { inject: (options: unknown) => Promise<{ statusCode: number; payload: string }> };
     db: {
@@ -96,14 +96,14 @@ test('AC-11：旧审计记录保留可查、标签可读、新运行零 ai.chat 
     .get() as { n: number };
   assert.equal(before.n, 2, '预置 2 条旧记录');
 
-  // 标签映射：ai.chat 改「旧版 AI 对话」（无 AI 助手字样）；ai.key_reveal 保留「查看 AI 密钥」（T24-04）。
+  // 标签映射：ai.chat 无专用标签（回退原文）；ai.key_reveal 保留「查看 AI 密钥」。
   const { readFileSync } = await import('node:fs');
   const path = await import('node:path');
   const labels = readFileSync(
     path.join(process.cwd(), 'web/src/pages/logs/logs-labels.ts'),
     'utf8',
   );
-  assert.match(labels, /'ai\.chat': '旧版 AI 对话'/);
+  assert.doesNotMatch(labels, /'ai\.chat':/);
   assert.match(labels, /'ai\.key_reveal': '查看 AI 密钥'/);
 
   // 新运行：采样清除 + 资源级揭示不产生 ai.chat；ai.key_reveal 仅由网关路径写入（此处无资源行→不写）。

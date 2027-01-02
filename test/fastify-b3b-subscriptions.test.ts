@@ -466,9 +466,6 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
           .get() as { n: number }
       ).n,
     );
-  const hiddenBefore = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
-  assert.ok(hiddenBefore);
-  assert.equal(hiddenBefore.access_token, null, '隐藏链接不写旧列明文');
   assert.equal(keysForHidden(), 1, '令牌只写密钥表');
 
   const cleared = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
@@ -477,9 +474,6 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   assert.equal(cleared.statusCode, 200, cleared.payload);
   assert.equal(json(cleared).data.subscription.hasAccessToken, false);
   assert.equal(tableCount(ctx.db, 'subscription_access_tokens'), 0);
-  const hiddenAfter = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
-  assert.ok(hiddenAfter);
-  assert.equal(hiddenAfter.access_token, null);
   assert.equal(keysForHidden(), 0, '清空令牌删除密钥表行');
 
   const set = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
@@ -488,10 +482,6 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   assert.equal(set.statusCode, 200, set.payload);
   assert.equal(json(set).data.subscription.hasAccessToken, true);
   assert.ok(!set.payload.includes('fixture-new-token'));
-  const hiddenSet = ctx.db
-    .prepare('SELECT access_token FROM aggregates WHERE hidden = 1')
-    .get() as { access_token: string | null };
-  assert.equal(hiddenSet.access_token, null);
   assert.equal(keysForHidden(), 1, '新令牌只写密钥表');
   const toggle = await ctx.request('PUT', `/api/v1/subscriptions/${id}/enabled`, {
     body: { enabled: false },
@@ -514,9 +504,8 @@ test('S7 delete：204、清 states/tokens/隐藏链接/体检/引用缓存，审
   ctx.db
     .prepare(
       `INSERT INTO aggregates
-         (slug, name, kind, collection, rule_ids, rule_policies, options, config, access_token,
-          enabled, hidden, revision, created_at, updated_at)
-       VALUES ('normal-agg', 'Normal', 'substore', '', '[]', '{}', '{}', ?, NULL, 1, 0, 1, ?, ?)`,
+         (slug, name, kind, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES ('normal-agg', 'Normal', 'substore', '[]', '{}', '{}', ?, 1, 0, 1, ?, ?)`,
     )
     .run(
       JSON.stringify({ subscriptions: ['overview'] }),
@@ -669,12 +658,10 @@ function hiddenLinkEnabledKeyCount(ctx: Context): number {
 function assertHiddenLinkStorage(ctx: Context): void {
   const hidden = ctx.db.prepare('SELECT * FROM aggregates WHERE hidden = 1').all() as Array<{
     kind: string;
-    access_token: string | null;
     config: string;
   }>;
   assert.equal(hidden.length, 1);
   assert.equal(hidden[0].kind, 'substore');
-  assert.equal(hidden[0].access_token, null, '创建隐藏链接不写旧列明文');
   assert.deepEqual(JSON.parse(hidden[0].config), { subscriptions: ['overview'] });
   assert.equal(hiddenLinkEnabledKeyCount(ctx), 1, '隐藏链接令牌写入密钥表');
 }

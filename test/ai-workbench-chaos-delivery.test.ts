@@ -83,19 +83,17 @@ function insertAggregate(
     name?: string;
     kind?: string;
     enabled?: number;
-    collection?: string;
     config?: unknown;
   } = {},
 ): number {
   const row = db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, config, enabled, revision, created_at, updated_at, kind, hidden)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 0)`,
+      `INSERT INTO aggregates (slug, name, config, enabled, revision, created_at, updated_at, kind, hidden)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, 0)`,
     )
     .run(
       `${PREFIX}agg-${Math.random().toString(36).slice(2, 10)}`,
       overrides.name ?? `${PREFIX}聚合`,
-      overrides.collection ?? '',
       JSON.stringify(overrides.config ?? {}),
       overrides.enabled ?? 1,
       iso(FIXED_NOW),
@@ -739,8 +737,8 @@ function assertReadOnlySqlPhase(sqls: string[], label: string): void {
   assert.ok(sqls.length > 0, `${label} SQL spy 捕获到语句`);
   const evalPattern = new RegExp(`FROM\\s+(?:${EVAL_TABLES.join('|')})\\b`, 'i');
   assert.ok(
-    sqls.some((sql) => /FROM aggregates\b/i.test(sql) && /\bcollection\b/.test(sql)),
-    `${label} 评估读取 aggregates（含 collection 列）`,
+    sqls.some((sql) => /FROM aggregates\b/i.test(sql) && /\bconfig\b/.test(sql)),
+    `${label} 评估读取 aggregates（含 config 列）`,
   );
   assert.ok(
     sqls.some((sql) => /FROM resources\b/i.test(sql)),

@@ -251,8 +251,6 @@ export function createAggregateForm(
         };
       })
     : [];
-  const weights = asRecord(config.modelWeights);
-  void weights;
   return {
     kind: existing?.kind ?? createKind ?? 'substore',
     name: existing?.name ?? '',

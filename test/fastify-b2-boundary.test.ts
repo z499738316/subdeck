@@ -210,7 +210,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/substore-client.ts',
   'src/modules/b3b/text.ts',
   'src/modules/b3b/aggregates/access-keys/auth.ts',
-  'src/modules/b3b/aggregates/access-keys/migrate.ts',
+  'src/modules/b3b/aggregates/access-keys/default-key.ts',
   'src/modules/b3b/aggregates/access-keys/model.ts',
   'src/modules/b3b/aggregates/access-keys/repository.ts',
   'src/modules/b3b/aggregates/access-keys/service.ts',
@@ -247,7 +247,6 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/aggregates/node-stats/service.ts',
   'src/modules/b3b/aggregates/node-stats/summarize.ts',
   'src/modules/b3b/aggregates/node-stats/view.ts',
-  'src/modules/b3b/aggregates/normalize/ai-weights.ts',
   'src/modules/b3b/aggregates/normalize/ai.ts',
   'src/modules/b3b/aggregates/normalize/book-source.ts',
   'src/modules/b3b/aggregates/normalize/common.ts',
@@ -695,8 +694,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    522,
-    '批次 4a–10h 与 B 批 2/3、C2 新增、4.30 体检批 1 新增、批次 5 迁移/删除后的 522 个 modules .ts 必须全部被扫描（批次 5：ai-assistant 8 + b5a/ai-chat 2 删除、context/kind-info 删除，新增 upstream-client / connectivity / b5b tool-data）',
+    521,
+    '批次 4a–10h 与 B 批 2/3、C2 新增、4.30 体检批 1 新增、批次 5/清洁删除后的 521 个 modules .ts 必须全部被扫描（批次 5：ai-assistant 8 + b5a/ai-chat 2 删除、context/kind-info 删除；清理：ai-weights 删除、access-keys migrate 删除与 default-key 新增同属清单内）',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

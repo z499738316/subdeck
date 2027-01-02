@@ -1,6 +1,14 @@
 import { ApiError } from '../errors';
 import { API_OPERATIONS, type ApiOperationId } from '../contracts/generated';
-import { isRecord, readBody, readResponseBlob, requestAbortedError, send } from './client-body';
+import {
+  DEFAULT_TIMEOUT_MS,
+  isRecord,
+  readBody,
+  readResponseBlob,
+  requestAbortedError,
+  send,
+  type SendOptions,
+} from './client-body';
 
 type PathValue = string | number;
 type QueryScalar = string | number | boolean;
@@ -172,20 +180,32 @@ function buildInit(options: RequestOptions, body: string | undefined): RequestIn
   };
 }
 
-/** 写请求前确保已有 CSRF token；未初始化时通过 auth/me 获取（GET 不递归）。 */
-async function ensureCsrfToken(): Promise<void> {
+interface RequestBudget {
+  next(): SendOptions;
+}
+
+/** 一次调用共享的总 deadline：CSRF 预取与正式请求各自只拿到剩余预算。 */
+function startBudget(options: RequestOptions, defaultTimeoutMs: number): RequestBudget {
+  const deadline = Date.now() + (options.timeoutMs ?? defaultTimeoutMs);
+  return {
+    next: () => ({ signal: options.signal, timeoutMs: Math.max(1, deadline - Date.now()) }),
+  };
+}
+
+/** 写请求前确保已有 CSRF token；未初始化时通过 auth/me 获取（GET 不递归），复用统一超时/取消管线。 */
+async function ensureCsrfToken(budget: SendOptions): Promise<void> {
   if (csrfToken) return;
   try {
-    const response = await fetch(apiUrl('authMe'), {
-      credentials: 'same-origin',
-      cache: 'no-store',
-    });
-    if (!response.ok) return;
-    const payload = await response.json().catch(() => null);
+    const payload = await send(
+      apiUrl('authMe'),
+      { method: 'GET', credentials: 'same-origin', cache: 'no-store' },
+      budget,
+      (response, guard) => (response.ok ? readBody(response, guard) : Promise.resolve(undefined)),
+    );
     const token = isRecord(payload) && isRecord(payload.data) ? payload.data.csrfToken : null;
     if (typeof token === 'string' && token) csrfToken = token;
   } catch {
-    // 获取失败时仍发出请求，由服务端返回 403。
+    // 获取失败/超时/取消时仍发出请求，由正式请求在同一预算内收敛错误。
   }
 }
 
@@ -200,11 +220,13 @@ export async function requestWithHeaders<T>(
   options: RequestOptions = {},
 ): Promise<ResponseWithHeaders<T>> {
   if (options.signal?.aborted) throw requestAbortedError();
-  if (WRITE_METHODS.has((options.method || 'GET').toUpperCase())) await ensureCsrfToken();
+  const budget = startBudget(options, DEFAULT_TIMEOUT_MS);
+  if (WRITE_METHODS.has((options.method || 'GET').toUpperCase()))
+    await ensureCsrfToken(budget.next());
   const url = appendQuery(apiUrl(op, options.params), options.query);
   const body =
     options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
-  return send(url, buildInit(options, body), options, async (response, guard) => {
+  return send(url, buildInit(options, body), budget.next(), async (response, guard) => {
     if (!response.ok) {
       const data = await readBody(response, guard);
       handleUnauthorized(response.status, options);
@@ -243,7 +265,8 @@ export async function requestMultipart<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   if (options.signal?.aborted) throw requestAbortedError();
-  await ensureCsrfToken();
+  const budget = startBudget(options, FILE_TIMEOUT_MS);
+  await ensureCsrfToken(budget.next());
   const headers: Record<string, string> = { ...(options.headers ?? {}) };
   if (csrfToken) headers['x-csrf-token'] = csrfToken;
   const url = appendQuery(apiUrl(op, options.params), options.query);
@@ -251,7 +274,7 @@ export async function requestMultipart<T>(
   return send(
     url,
     { method, credentials: 'same-origin', cache: 'no-store', headers, body: form },
-    { signal: options.signal, timeoutMs: options.timeoutMs ?? FILE_TIMEOUT_MS },
+    budget.next(),
     async (response, guard) => {
       if (!response.ok) {
         const data = await readBody(response, guard);

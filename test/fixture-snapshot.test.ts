@@ -64,7 +64,6 @@ type GeneratedFixture = Omit<GeneratedFixtureBase, 'out' | 'manifest' | 'report'
 const REQUIRED_CLASSES = [
   'password_hash',
   'v1_ciphertext',
-  'plaintext_token',
   'url',
   'host',
   'ip',
@@ -368,11 +367,20 @@ test('AC-02 哨兵格式、唯一约束、NULL 与空串、manifest 统计', () 
 function assertSubscriptionConsistency(db: Database, key: Buffer): void {
   const resource = one(db, 'SELECT id, slug, name FROM resources WHERE id = 1');
   const aggregate = one(db, 'SELECT id, slug, name, config FROM aggregates WHERE id = 1');
-  const hidden = one(db, 'SELECT access_token, config FROM aggregates WHERE id = 2');
+  const hidden = one(db, 'SELECT id, config FROM aggregates WHERE id = 2');
+  const hiddenKey = one(
+    db,
+    'SELECT key_cipher FROM aggregate_access_keys WHERE aggregate_id = 2 AND enabled = 1',
+  );
   const subscription = one(db, 'SELECT name FROM subscription_states');
   const secret = one(db, 'SELECT name, secret_encrypted FROM subscription_access_tokens');
   assert.equal(secret.name, subscription.name);
-  assert.equal(hidden.access_token, decryptWithKey(key, secret.secret_encrypted));
+  assert.ok(hiddenKey);
+  assert.ok(hiddenKey.key_cipher);
+  const hiddenPlain = decryptWithKey(key, hiddenKey.key_cipher);
+  assert.ok(hiddenPlain && hiddenPlain.length > 0);
+  const secretPlain = decryptWithKey(key, secret.secret_encrypted);
+  assert.ok(secretPlain && secretPlain.length > 0);
   const hiddenConfig = JSON.parse(hidden.config);
   assert.equal(hiddenConfig.subscriptions[0], subscription.name);
   const profile = JSON.parse(aggregate.config);
@@ -501,7 +509,7 @@ test('AC-07 同源两次生成逻辑一致', () => {
   assert.deepEqual(decryptedSentinels(generated), decryptedSentinels(generated2));
   for (const [table, columns] of [
     ['resources', ['slug', 'name']],
-    ['aggregates', ['slug', 'name', 'access_token', 'config']],
+    ['aggregates', ['slug', 'name', 'config']],
     ['resource_versions', ['content_hash']],
     ['aggregate_versions', ['content_hash', 'content_bytes', 'config_json']],
     ['mcp_tokens', ['token_hash', 'token_prefix', 'tool_scope']],

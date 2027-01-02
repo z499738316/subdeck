@@ -46,7 +46,6 @@ function SubscriptionBadges({ subscription }: { subscription: SubscriptionSummar
       <TypeBadge
         code={sourceKindTitle(kind, subscription.mergeSources)}
         label={sourceKindLabel(kind)}
-        mono={false}
         className="shrink-0 overflow-hidden"
       />
       {subscription.hasAccessToken ? (
@@ -209,7 +208,6 @@ function SubscriptionRow({
       testId={`subscription-card-${subscription.name}`}
       kind="subscription"
       style={style}
-      container
     >
       <CardHead
         left={<SubscriptionBadges subscription={subscription} />}

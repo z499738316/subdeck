@@ -351,9 +351,21 @@ async function createMultiResource() {
   return created.json.data.resource;
 }
 
-function createAggregate(slug: string, id: number): Promise<void>;
-function createAggregate(slug: string, id: number, scene: string): Promise<void>;
+function multiModelAggregateTargets(resourceId: number) {
+  return [
+    { resourceId, model: 'chat-up', type: 'chat', mapping: 'chat-logical' },
+    { resourceId, model: 'chat-alt-up', type: 'chat', mapping: 'chat-alt-logical' },
+    { resourceId, model: 'chat-alt-up', type: 'chat', mapping: 'chat-alt-alias' },
+    { resourceId, model: 'emb-up', type: 'embedding', mapping: 'emb-logical' },
+    { resourceId, model: 'off-up', type: 'chat', mapping: 'off-logical' },
+  ].map((target, index) => ({ ...target, priority: 100 - index, weight: 10 }));
+}
+
 async function createAggregate(slug: string, id: number) {
+  const targets =
+    multiResource && id === multiResource.id
+      ? multiModelAggregateTargets(id)
+      : [{ resourceId: id, model: 'legacy-model', type: 'chat', mapping: 'legacy-model' }];
   const created = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
@@ -362,7 +374,14 @@ async function createAggregate(slug: string, id: number) {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [id], strategy: 'normal', failover: false },
+      config: {
+        mode: 'regular',
+        targets: targets.map((target, index) => ({
+          ...target,
+          priority: 100 - index,
+          weight: 10,
+        })),
+      },
     },
   });
   assert.equal(created.response.status, 201, created.text);
@@ -411,10 +430,10 @@ let multiResource: { id: number };
 
 async function assertMultiResourceSaved() {
   multiResource = await createMultiResource();
-  await createAggregate(AGG, multiResource.id, 'chat');
-  await createAggregate('ai-models-emb', multiResource.id, 'embedding');
+  await createAggregate(AGG, multiResource.id);
+  await createAggregate('ai-models-emb', multiResource.id);
   const legacy = await createLegacyResource();
-  await createAggregate('ai-models-legacy-agg', legacy.id, 'chat');
+  await createAggregate('ai-models-legacy-agg', legacy.id);
   assert.equal(legacy.ai.models.length, 1);
   assert.equal(legacy.ai.models[0].model, 'legacy-model');
   assert.equal(legacy.ai.model, 'legacy-model');

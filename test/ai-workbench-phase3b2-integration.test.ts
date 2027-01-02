@@ -34,7 +34,6 @@ import { createProposalDomains } from '../src/modules/ai-workbench/proposals/dom
 import { getProposal } from '../src/modules/ai-workbench/proposals/state.js';
 import {
   OUTPUT_AUDIT_ACTIONS,
-  outputBootstrapAuditDetail,
   outputDeliverFailedAuditDetail,
   outputDeliveredAuditDetail,
   outputGeneratedAuditDetail,
@@ -138,8 +137,8 @@ function seedReferenceObjects(db: PlatformDatabase): void {
      VALUES (1, 'r1', '资源甲', 'rules', '2026-01-01', '2026-01-01')`,
   ).run();
   db.prepare(
-    `INSERT INTO aggregates (id, slug, name, collection, created_at, updated_at)
-     VALUES (1, 'a1', '聚合甲', 'subscription', '2026-01-01', '2026-01-01')`,
+    `INSERT INTO aggregates (id, slug, name, created_at, updated_at)
+     VALUES (1, 'a1', '聚合甲', '2026-01-01', '2026-01-01')`,
   ).run();
   db.prepare(
     `INSERT INTO service_monitors (id, name, name_key, type, target_cipher, target_summary_cipher, created_at, updated_at)
@@ -496,22 +495,15 @@ test('AC-13 投递与处置类审计动作 detail 只含标量白名单（无渠
     ).sort(),
     ['attempts', 'channelId', 'errorKind', 'outputId', 'title', 'type'],
   );
-  assert.deepEqual(
-    Object.keys(
-      outputBootstrapAuditDetail({ disabledCount: 3, reason: 'legacy_outputs_disabled_once' }),
-    ).sort(),
-    ['disabledCount', 'reason'],
-  );
 });
 
-test('AC-13 五个新动作名在单一常量来源中', () => {
+test('AC-13 四个新动作名在单一常量来源中', () => {
   const actions = new Set(Object.values(OUTPUT_AUDIT_ACTIONS));
   for (const action of [
     'ai.output.generated',
     'ai.output.generate_failed',
     'ai.output.delivered',
     'ai.output.deliver_failed',
-    'ai.output.bootstrap_disabled',
   ]) {
     assert.ok(actions.has(action as never), `${action} 在单一常量来源中`);
   }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
 import { createB3bCrypto } from '../../src/modules/b3b/crypto.js';
-import { syncHiddenAggregateAccessKey } from '../../src/modules/b3b/aggregates/access-keys/migrate.js';
+import { syncHiddenAggregateAccessKey } from '../../src/modules/b3b/aggregates/access-keys/default-key.js';
 import { subscriptionIdForName } from '../../src/modules/b3b/subscription-id.js';
 
 export const SCF_PREFIX = 'scf-';
@@ -215,13 +215,11 @@ export function insertLegacyAggregateRow(
     name,
     kind = 'substore',
     config = {},
-    collection = '',
   }: {
     slug: string;
     name: string;
     kind?: string;
     config?: Record<string, unknown>;
-    collection?: string;
   },
 ): number {
   const db = openDb(instance.dbPath);
@@ -230,19 +228,11 @@ export function insertLegacyAggregateRow(
     const result = db
       .prepare(
         `INSERT INTO aggregates
-           (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-            access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '[]', '{}', '{}', ?, NULL, 1, 1, 0, 1, ?, ?)`,
+           (slug, name, kind, rule_ids, rule_policies, options, config,
+            enabled, hidden, revision, created_at, updated_at)
+         VALUES (?, ?, ?, '[]', '{}', '{}', ?, 1, 0, 1, ?, ?)`,
       )
-      .run(
-        String(slug),
-        String(name),
-        String(kind),
-        String(collection),
-        JSON.stringify(config),
-        now,
-        now,
-      );
+      .run(String(slug), String(name), String(kind), JSON.stringify(config), now, now);
     return Number(result.lastInsertRowid);
   } finally {
     db.close();

@@ -41,7 +41,7 @@ function measure(times: number, fn: (run: number) => void): { medianMs: number; 
 
 function seedAggregates(db: PlatformDatabase, count: number): void {
   const insert = db.prepare(
-    "INSERT INTO aggregates (id, slug, name, collection, created_at, updated_at) VALUES (?, ?, ?, '', ?, ?)",
+    'INSERT INTO aggregates (id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
   );
   for (let id = 1; id <= count; id += 1) {
     insert.run(id, `bench-aggregate-${id}`, `Bench Aggregate ${id}`, NOW, NOW);

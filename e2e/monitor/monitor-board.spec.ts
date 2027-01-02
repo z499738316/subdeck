@@ -209,7 +209,7 @@ test('服务 tab 不请求也不渲染看板；回到主机 tab 才加载', asyn
   expect(urls.filter((url) => /\/outputs$/.test(url))).toHaveLength(1);
 });
 
-test('403 静默不渲染；区级 500 显示错误且重试可恢复、不拖累主机列表', async ({ page }) => {
+test('403 静默不渲染，不请求详情且不显示错误', async ({ page }) => {
   await installOutputRoutes(page, {
     list: { status: 403, json: { error: { code: 'forbidden', message: '无权限' } } },
   });

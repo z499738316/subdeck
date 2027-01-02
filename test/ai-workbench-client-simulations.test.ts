@@ -1049,34 +1049,6 @@ test('F6 m-2：DB/纯代码异常外层收口为固定 internal_error 封闭报�
   }
 });
 
-test('F6 m-4：未迁移访问密钥聚合凭据端口返回 unavailable，报告不出现匿名可读与 404 矛盾', async (t) => {
-  const world = await setupWorld(t);
-  const services = servicesOf(world);
-  const legacyId = seedAggregate(world.ctx.db, {
-    slug: `${PREFIX}unmigrated-tvbox`,
-    name: `${PREFIX}未迁移TVBox`,
-    kind: 'tvbox',
-    access_token: `${PREFIX}legacy-token-value`,
-    access_keys_migrated: 0,
-    config: JSON.stringify({ customResourceIds: [] }),
-  });
-  const credential = services.clientSimulation.credential?.(legacyId);
-  assert.equal(credential?.kind, 'unavailable');
-  const report = await services.aiWorkbench.runClientSimulationTool('simulate_tvbox_client', {
-    aggregateId: legacyId,
-  });
-  assert.equal(report.ok, false);
-  assert.equal((report.notes as string[]).includes(CLIENT_NOTES.anonymousReadable), false);
-  const errors = report.errors as Array<Record<string, unknown>>;
-  assert.ok(errors.length > 0);
-  assert.ok(
-    errors.some(
-      (error) => error.errorCode === 'credential_unavailable' || error.httpStatus === 404,
-    ),
-    JSON.stringify(errors),
-  );
-});
-
 test('F6 m-5：inject 端口 POST 仅允许 MCP 路径且 body 必须逐字等于固定探针常量', async () => {
   const calls: Array<{ method: string; url: string; payload?: string }> = [];
   const fakeApp = {

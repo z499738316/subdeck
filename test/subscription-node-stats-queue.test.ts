@@ -24,7 +24,6 @@ type Aggregate = {
   id: number;
   kind: string;
   hidden: boolean;
-  collection: string;
   name: string;
   slug: string;
   config: {
@@ -77,7 +76,6 @@ function aggregate(id: number, extra: Partial<Aggregate> = {}): Aggregate {
     id,
     kind: 'substore',
     hidden: false,
-    collection: '',
     name: `r26-聚合-${id}`,
     slug: `r26-agg-${id}`,
     config: {
@@ -116,7 +114,7 @@ function stateRows(db: Database): number {
 function seedAggregates(db: Database): void {
   for (let id = 1; id <= 20; id += 1) {
     db.prepare(
-      "INSERT INTO aggregates (id, slug, name, kind, collection, created_at, updated_at) VALUES (?, ?, ?, 'substore', '', datetime('now'), datetime('now'))",
+      "INSERT INTO aggregates (id, slug, name, kind, created_at, updated_at) VALUES (?, ?, ?, 'substore', datetime('now'), datetime('now'))",
     ).run(id, `r26-agg-${id}`, `r26 ${id}`);
   }
 }

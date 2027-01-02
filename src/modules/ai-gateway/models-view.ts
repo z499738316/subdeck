@@ -82,11 +82,7 @@ export function resolvedAggregateTargets(
   aggregate: AggregateView | null | undefined,
   lookupResource: LookupResource,
 ) {
-  const resolved = resolveAggregateTargets(
-    // 边界：网关运行时注入的资源查找器返回 b3b 资源视图；下游按 ResourceView 只读字段使用。
-    aggregate?.config,
-    lookupResource as (resourceId: number) => ResourceView | null | undefined,
-  );
+  const resolved = resolveAggregateTargets(aggregate?.config);
   const entries: ResolvedTargetEntry[] = [];
   for (const target of resolved.targets) {
     const resource = lookupResource(target.resourceId) as ResourceView | null | undefined;

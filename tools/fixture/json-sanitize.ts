@@ -68,7 +68,6 @@ export const PRESERVE_KEYS = new Set(
     'scope',
     'action',
     'kind',
-    'collection',
     'transport',
     'profile',
     'scopes',

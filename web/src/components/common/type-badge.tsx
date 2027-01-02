@@ -31,15 +31,12 @@ export function typeLabelOf(code?: string): string {
 export function TypeBadge({
   code,
   label,
-  mono,
   className,
   icon: Icon,
   iconLabel,
 }: {
   code?: string;
   label?: string;
-  /** 兼容保留：2.6.0 类型徽标统一中文，不再用大写 mono 代码。 */
-  mono?: boolean;
   className?: string;
   /** 可选 12px 图标（如到期卡上的钥匙），默认不渲染。 */
   icon?: LucideIcon;
@@ -53,7 +50,6 @@ export function TypeBadge({
       className={cn(
         'inline-flex h-7 items-center rounded-xs border border-border-strong bg-surface-sunken px-2 text-hint text-text-soft',
         Icon && 'gap-1',
-        mono && 'font-mono',
         className,
       )}
       title={title}

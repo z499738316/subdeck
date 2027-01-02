@@ -3,7 +3,7 @@
  * 3.0 数据库初始化/迁移 CLI（B2-AC-02）。
  *
  * 用法：node scripts/db-migrate.js apply --data-dir <绝对临时目录> [--migrations <目录>] [--busy-timeout <ms>]
- * 退出码：0 成功/幂等；1 迁移/校验/key 失败；2 用法/路径错误。
+ * 退出码：0 成功/幂等；1 迁移/校验/key/数据目录锁占用失败；2 用法/路径错误。
  * 输出只含 version_name 与计数，不含绝对路径/密钥/SQL/数据值。
  */
 import fs from 'node:fs';
@@ -87,6 +87,34 @@ function assertDataDirAllowed(dataDir: string, allowDataRoot = false): void {
   }
 }
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** 生命周期锁被其他迁移/恢复短暂持有时按 busy_timeout 等待重试；服务常驻占用则在超时后明确失败。 */
+function openMigrateConnection(options: MigrateCliOptions): InitDbResult {
+  const waitMs = options.busyTimeoutMs ?? 5000;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      return initDb({
+        dataDir: options.dataDir,
+        migrationsDir: options.migrationsDir,
+        busyTimeoutMs: options.busyTimeoutMs,
+        allowDataRoot: options.allowDataRoot,
+        holdLifecycleLock: true,
+        lifecycleLockRole: 'migrate',
+      });
+    } catch (err) {
+      if (err instanceof PlatformError && err.code === 'DATA_DIR_BUSY' && Date.now() < deadline) {
+        sleepSync(25);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 function printResult(result: InitDbResult): void {
   for (const entry of result.applied) console.log(`applied ${entry.version}_${entry.name}`);
   for (const entry of result.skipped) console.log(`skipped ${entry.version}_${entry.name}`);
@@ -111,16 +139,15 @@ function main(argv: string[]): void {
       throw new UsageError('--migrations 必须是已存在的目录');
     }
   }
-  const result = initDb({
-    dataDir: options.dataDir,
-    migrationsDir: options.migrationsDir,
-    busyTimeoutMs: options.busyTimeoutMs,
-    allowDataRoot: options.allowDataRoot,
-  });
+  const result = openMigrateConnection(options);
   try {
     printResult(result);
   } finally {
-    result.db.close();
+    try {
+      result.db.close();
+    } finally {
+      result.lifecycleLock?.release();
+    }
   }
 }
 

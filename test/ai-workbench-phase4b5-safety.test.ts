@@ -1,6 +1,6 @@
 /*
  * Phase 4 批 5 安全 / 契约 / 文档 / 计数守卫（AC-12 / AC-26 / AC-27 / AC-29 / AC-30）：
- * - OpenAPI 229 路径 / 286 操作，能力 43/33/23/21/71、迁移 023 / 表 72 不变；
+ * - OpenAPI 229 路径 / 286 操作，能力 43/33/23/21/71、迁移 024 / 表 72 不变；
  * - 4 条新路径 Cookie-only、x-ai:false + 固定理由、PAT 登记 4 行、不进能力表；
  * - 新错误码 7 个 + agent_not_found 固定文案入 ERROR_MESSAGES 且不带 details；
  * - 新审计动作标签/tone/detail 标签；文档同步与知识来源口径负向断言；
@@ -120,7 +120,7 @@ test('AC-26/AC-29：OpenAPI 229/286、能力与迁移计数不变、x-ai:false �
   assert.equal(TOOL_NAMES.length, 43);
   assert.equal(WRITE_TOOL_NAMES.length, 33);
   assert.equal(AI_WORKBENCH_CAPABILITY_EXCEPTIONS.length, 23);
-  assert.equal(MIGRATION_LATEST, '023');
+  assert.equal(MIGRATION_LATEST, '024');
   assert.equal(FULL_CHAIN_TABLE_COUNT, 72);
 
   const doc = readJson<OpenApiDoc>('contracts/openapi.json');

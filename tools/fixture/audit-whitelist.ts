@@ -65,7 +65,6 @@ const BUSINESS_KEYS = [
   'customresourceids',
   'sources',
   'source',
-  'collection',
   'healthfilter',
   'ruletype',
   'behavior',

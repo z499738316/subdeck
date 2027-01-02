@@ -230,8 +230,6 @@ function resolveShapeModels(
   fallbackAi: AiModelResource,
   shapeCtx: AiShapeContext,
 ) {
-  const legacyPricing =
-    modelsInput.legacyInput && existingAi?.pricing?.configured === true ? existingAi.pricing : null;
   const modelErrors: AiErrorDetail[] = [];
   const modelsResult = normalizeAiModels(
     modelsInput,
@@ -241,8 +239,6 @@ function resolveShapeModels(
       fallbackAi,
       existingModels: existingAi?.models,
       validatePricing: shapeCtx.validatePricing,
-      copyLegacyPricing: modelsInput.legacyInput,
-      legacyPricing,
     },
     (message, field, extra) => {
       if (String(field).includes('.endpoints')) {
@@ -259,7 +255,6 @@ function resolveShapeModels(
 /*
  * 错误顺序保持：端点错误先于 baseUrl，模型名/类型等错误留在原位
  * （baseUrl 之后）。因此这里一次归一，把端点类错误提前、其余延后合并。
- * 旧客户端只提交单模型时，把资源级已配置价格复制到迁移行（01 §3.4）。
  */
 function resolveAiModelShape(
   raw: AiConfigInput,

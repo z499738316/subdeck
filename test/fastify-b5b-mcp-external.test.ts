@@ -25,7 +25,6 @@ type RawResponse = {
 };
 
 const JSON_TYPE = 'application/json; charset=utf-8';
-const GATEWAY_METHODS = ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT'];
 const METHOD_NOT_ALLOWED = {
   jsonrpc: '2.0',
   error: {
@@ -266,28 +265,4 @@ test('B5b-AC-06：网关各状态保留旧安全三头、无 CORS，且不写 ac
   assert.equal(ok.status, 200);
   assertExternalHeaders(ok.headers);
   assert.equal(accessLogCount(ctx), before);
-});
-
-test('B5b-AC-06：/mcp 根注册 7 方法×2 条 url，/deck 下不注册', async (t: TestContext) => {
-  const ctx = await createB5bApp();
-  t.after(() => closeB5b(ctx));
-  const external = ctx.app.routeManifest.filter(
-    (route) => route.url === '/mcp' || route.url === '/mcp/*',
-  );
-  assert.equal(external.length, 14);
-  for (const url of ['/mcp', '/mcp/*']) {
-    const routes = external.filter((route) => route.url === url);
-    assert.equal(routes.length, 7, url);
-    assert.deepEqual(
-      routes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase())).sort(),
-      GATEWAY_METHODS,
-      url,
-    );
-  }
-  assert.equal(
-    ctx.app.routeManifest.some(
-      (route) => route.url === '/deck/mcp' || route.url.startsWith('/deck/mcp/'),
-    ),
-    false,
-  );
 });

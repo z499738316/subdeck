@@ -352,6 +352,10 @@ test('密钥 fail-fast 先于 WAL：DELETE 模式错 key 后库头与 sidecar �
   } finally {
     check.close();
   }
+  // 库头第 18/19 字节仍为 rollback journal 的 1/1（未改写为 WAL）。
+  const bytes = fs.readFileSync(dbPath);
+  assert.equal(bytes[18], 1);
+  assert.equal(bytes[19], 1);
 });
 
 test('CLI：db-migrate apply 新库/幂等，旧非 3.0 库拒绝且不改库', (t) => {

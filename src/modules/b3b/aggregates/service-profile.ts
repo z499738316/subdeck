@@ -420,21 +420,6 @@ export async function resolveExistingSubscriptionNames(
   return result;
 }
 
-export function appendPublicLinkDisabledWarning(
-  updated: InternalAggregate,
-  accessToken: unknown,
-  warnings: string[],
-): void {
-  const clearedToken = accessToken === null || accessToken === '';
-  if (
-    !updated.accessToken &&
-    clearedToken &&
-    (updated.kind === 'profile' || updated.kind === 'ai')
-  ) {
-    warnings.push('public_link_disabled：公开链接将不可用，请重新设置访问密钥');
-  }
-}
-
 /** 保存成功后统一生成版本：profile 先准备隐藏链接，其余类型直接记录快照版本。 */
 export async function prepareUpdatedProfileVersion(args: {
   content: Pick<ProfileContentApi, 'configuredSubscriptionNames' | 'prepareLinks'>;

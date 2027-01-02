@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2027-01-01
+updated: 2027-01-02
 canonical_for: ["usage"]
 supersedes: []
 ---
@@ -49,7 +49,7 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 工�
   - **文件聚合**：把 1 个或多个同格式的 OPML/raw 资源发布成一个公开文件，路径为 `/opml/<file-slug>` 或 `/raw/<file-slug>`，访问密钥可选；单资源也可以发布。
 - **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/ai/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
 - **AI 工作台 · 触发器与值班总结（4.37.0）**：工作台右栏显示启用中的触发器（紧凑 3 条，「查看全部」列出全部、每批 20 条）；点条目打开只读详情抽屉（触发 / 角色 / 内容（提示词纯文本，200 字截断可展开）/ 过滤条件 / 投递（渠道名）/ 去重 / 最近触发 / 创建时间；最近运行 10 行）——修改一律经对话与提案（底部「在对话中修改」只预填）。右栏开关不直接写库：点开关先弹「启停经提案」说明，确认后把「停用 / 启用触发器「名称」：」预填进输入框并带引用，发送后生成启停提案、批准后生效。通知里的深链：诊断 `#/ai?trigger=<编号>&run=<编号>`，提案 `#/ai?proposal=<提案主键>`（数字主键）；未登录打开会在登录后回到同一目标。值班总结（每日 / 每周）在对话里口述创建（内置模板不可修改、同周期至多一个），运行零工具只读聚合，通知标题带周期。**开启步骤**：① 设置 → AI 工作台 → 写能力开关：启用四个触发器工具、`create_digest_trigger` 与只读列表 `list_triggers`，并指定可用角色；② 在对话里口述创建触发器或值班总结，审批提案；③ 设置 → AI 工作台 → 自动运行：开启总开关（触发器才会到点运行；默认关），按需调整单触发器 / 单产出日上限（1–200，默认 10）；④ 如需通知里的可点链接先配置站点基址，如需通知先建通知渠道。
-- **AI 工作台 · 产出执行与取证诊断（随 4.38.0 生效）**：升级后存量启用产出全部自动停用（一次性处置，汇总审计 `ai.output.bootstrap_disabled` 恰 1 条，`reason=legacy_outputs_disabled_once`），需逐个经修改/启停提案重新启用；**升级后触发器四写件（`create_trigger` / `update_trigger` / `toggle_trigger` / `create_digest_trigger`）因能力声明更新会逾期一次（`stale=1`，共 4 行），原已启用的触发器写工具需管理员在能力面板重新确认启用；产出三写件（`create_output` / `update_output` / `toggle_output`）为首次落库、默认停用、不逾期（`stale=0`）；升级前待审批的此类提案批准时会失败关闭（需重新发起）**；开启步骤：① 在能力面板启用产出三写件与 `list_outputs`（按需启用 `create_output` 并指定角色；触发器五件与产出四件默认停用），审批一次创建 / 修改提案（渠道须存在且启用、复盘关联事件须存在）；② 设置 → AI 工作台 → 自动运行：开启总开关（同时覆盖触发器与产出执行引擎，默认关）；按需调整单触发器 / 单产出日上限（1–200，默认 10，同时约束单个产出每日生成次数）；③ 按需配置站点基址与通知渠道（报表推送为摘要 ≤1000 字，全文在工作台「产出」详情；复盘草稿写入生成物 `content`，不覆盖人工正文 `definition.markdown`，二者并存）；产出执行使用独立预算与名额池，不占触发器最小间隔 / 并发 / 未决提案配额；总开关关闭时报表错过的触发点不补跑，复盘在事件恢复后由事件入口与周期兜底生成。看板组件读数按需只读查询（6 指标键 × 4 窗口，Cookie-only，不受总开关与启停影响）。工作台右栏「产出」段与产出详情抽屉（只读）：抽屉按类型展示只读定义列表（看板的指标 / 时间窗口 / 展示方式 / 单位；报表的报表种类 / 周期 / 生成计划 / 投递，只显示服务端派生渠道名与是否附深链；复盘关联事件三态），报表全文在抽屉内查看并导出，复盘正文与取证草稿并存、「正文｜取证草稿」分段查看（默认正文），看板读数只在抽屉内展示（按定义渲染折线 / 柱状 / 单值，缺数据断点不补零，停用后不展示读数、不请求读数，提供图表 / 数据表切换，不提供导出 / 复制）；修改一律经「在对话中修改」预填后走对话与提案。生成失败保留上一次正文、以生成时间为准，失败记录见审计日志（日志页显示为「产出生成失败」；行级预检失败（非法时间表达式 / 非法定义 / 关联事件不存在）每段连续失效期内每进程每行每类别至多 1 条，跳过不占调度预算，行恢复后再次失效可再记 1 条，审计写入成功才计为记录）。同一时刻到点的多个报表，按创建顺序只生成最早的一个，其余本次不生成也不补跑；建议把多个报表的计划时间错开。导出为本地 Markdown（控制字符与不可见字符清洗，其余原文不改写），不写审计（导出的 Markdown 若含 HTML 样式文本，部分第三方查看器可能渲染）。深链 `#/ai?output=<编号>` 进入即打开对应产出抽屉，关闭后地址清参；未登录打开会在登录后回到同一目标，未登录往返白名单为 conversation / run / trigger / proposal / output 五键（正整数重新序列化，编号不含前导零，其余参数与 fragment 剥离）；日志页对既有工作台审计动作显示中文标签与键值明细（产出十动作标签不变）。设置页「AI 工作台 → 自动运行」面板说明与状态行同步说明报表 / 复盘草稿的生成条件与看板读数不受总开关影响，日上限同时约束单产出每日生成次数。日志页十个产出审计动作显示中文标签：新建产出 / 更新产出 / 删除产出 / 启用产出 / 停用产出 / 生成产出 / 产出生成失败 / 投递产出 / 产出投递失败 / 停用存量产出。7 个新只读取证 / 诊断工具（`diagnose_issue` + 6 取证）默认启用，值班诊断员与事故复盘员开箱可达；诊断只给确定性判定与修复建议，写操作仍走提案。
+- **AI 工作台 · 产出执行与取证诊断（随 4.38.0 生效）**：存量启用产出不再自动停用（2027-01-02 起移除一次性存量处置，按当前启停状态运行，需由管理员按需启停）；**升级后触发器四写件（`create_trigger` / `update_trigger` / `toggle_trigger` / `create_digest_trigger`）因能力声明更新会逾期一次（`stale=1`，共 4 行），原已启用的触发器写工具需管理员在能力面板重新确认启用；产出三写件（`create_output` / `update_output` / `toggle_output`）为首次落库、默认停用、不逾期（`stale=0`）；升级前待审批的此类提案批准时会失败关闭（需重新发起）**；开启步骤：① 在能力面板启用产出三写件与 `list_outputs`（按需启用 `create_output` 并指定角色；触发器五件与产出四件默认停用），审批一次创建 / 修改提案（渠道须存在且启用、复盘关联事件须存在）；② 设置 → AI 工作台 → 自动运行：开启总开关（同时覆盖触发器与产出执行引擎，默认关）；按需调整单触发器 / 单产出日上限（1–200，默认 10，同时约束单个产出每日生成次数）；③ 按需配置站点基址与通知渠道（报表推送为摘要 ≤1000 字，全文在工作台「产出」详情；复盘草稿写入生成物 `content`，不覆盖人工正文 `definition.markdown`，二者并存）；产出执行使用独立预算与名额池，不占触发器最小间隔 / 并发 / 未决提案配额；总开关关闭时报表错过的触发点不补跑，复盘在事件恢复后由事件入口与周期兜底生成。看板组件读数按需只读查询（6 指标键 × 4 窗口，Cookie-only，不受总开关与启停影响）。工作台右栏「产出」段与产出详情抽屉（只读）：抽屉按类型展示只读定义列表（看板的指标 / 时间窗口 / 展示方式 / 单位；报表的报表种类 / 周期 / 生成计划 / 投递，只显示服务端派生渠道名与是否附深链；复盘关联事件三态），报表全文在抽屉内查看并导出，复盘正文与取证草稿并存、「正文｜取证草稿」分段查看（默认正文），看板读数只在抽屉内展示（按定义渲染折线 / 柱状 / 单值，缺数据断点不补零，停用后不展示读数、不请求读数，提供图表 / 数据表切换，不提供导出 / 复制）；修改一律经「在对话中修改」预填后走对话与提案。生成失败保留上一次正文、以生成时间为准，失败记录见审计日志（日志页显示为「产出生成失败」；行级预检失败（非法时间表达式 / 非法定义 / 关联事件不存在）每段连续失效期内每进程每行每类别至多 1 条，跳过不占调度预算，行恢复后再次失效可再记 1 条，审计写入成功才计为记录）。同一时刻到点的多个报表，按创建顺序只生成最早的一个，其余本次不生成也不补跑；建议把多个报表的计划时间错开。导出为本地 Markdown（控制字符与不可见字符清洗，其余原文不改写），不写审计（导出的 Markdown 若含 HTML 样式文本，部分第三方查看器可能渲染）。深链 `#/ai?output=<编号>` 进入即打开对应产出抽屉，关闭后地址清参；未登录打开会在登录后回到同一目标，未登录往返白名单为 conversation / run / trigger / proposal / output 五键（正整数重新序列化，编号不含前导零，其余参数与 fragment 剥离）；日志页对既有工作台审计动作显示中文标签与键值明细（产出十动作标签不变）。设置页「AI 工作台 → 自动运行」面板说明与状态行同步说明报表 / 复盘草稿的生成条件与看板读数不受总开关影响，日上限同时约束单产出每日生成次数。日志页十个产出审计动作显示中文标签：新建产出 / 更新产出 / 删除产出 / 启用产出 / 停用产出 / 生成产出 / 产出生成失败 / 投递产出 / 产出投递失败 / 停用存量产出。7 个新只读取证 / 诊断工具（`diagnose_issue` + 6 取证）默认启用，值班诊断员与事故复盘员开箱可达；诊断只给确定性判定与修复建议，写操作仍走提案。
 - **AI 工作台**：管理台内唯一的 AI 入口（侧栏「AI 工作台」）。在「设置 → AI 工作台」配置上游模型（地址 / 模型 / API Key，改地址须重填密钥），在对话里排障、查询配置、读取用量与审计，并对资源 / 聚合类修改生成待审批提案（审批后才落库）。只读工具纯本地执行、不出站；写能力走提案审批；运行计入 AI 用量的 `workbench` 维度。与内置 MCP（Bearer Token、只暴露非写工具）是两个独立入口，详见 [`docs/ai-workbench-mcp.md`](ai-workbench-mcp.md）。
 - **代理订阅**：在「资源配置 → 代理订阅」中直接管理单条代理订阅，支持远程 URL、本地内容、来源合并、请求 UA、标签、缓存与流量开关。订阅列表使用统一的资源卡片外框与操作槽；编辑/新建为独立页面，聚合管理里的订阅编辑器仍用 Sheet，二者分「基本 / 来源 / 高级」三个分区（访问密钥在基本、预览解析在来源、标签与处理流程在高级），字段、校验与保存行为不变。新建时只需填写「名称」；内部标识由系统自动生成并在界面隐藏，链接与聚合引用使用内部标识并保持稳定。聚合配置可以直接引用这些代理订阅，成员变化后公开链接保持不变。转换使用容器内的官方 Sub-Store 后端，不再运行独立的 Sub-Store 容器或前端。
 - **书源体检**：资源配置 → 书源合集与体检在同一个页面；顶部汇总条和每张合集卡片显示体检结论，点「体检详情」在宽弹窗内查看单条书源明细，历史与设置也在同一弹窗内切换，并可按当前筛选导出 CSV（只含 host 与网络层结果，需人工确认后再清理）。对启用中的书源合集做网络层体检。L1 探测 `bookSourceUrl`，L2 在 `searchUrl` 可构造时把 `{{key}}` 替换为「测试」、`{{page}}` 替换为 1 后再探测；只发送显式 UA（取书源 `header` 中合法的 `User-Agent`，否则使用 `Sub-Deck-HealthCheck/1.0`），不发送 Cookie / Authorization / Referer，不执行 `@js` / `<js>`。通过只代表站点与搜索地址返回了非空 2xx 内容，不代表内容可用。默认关闭自动体检，可在书源体检看板的设置弹窗中选择 24 / 72 / 168 小时；手动批次和单条复检均 5 分钟限频，同一时间只允许一个批次。看板支持状态 / 合集筛选、每页 20 条（统一翻页控件）、详情抽屉、最近 10 次历史、进度与取消；取消 / 超时未开始的条目不写入结果，不会覆盖上一次结论。
@@ -57,7 +57,7 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 工�
 - **TVBox / 直播源体检与 EPG / 台标模板**：资源配置 → TVBox 筛选项顶部提供体检面板，可手动体检 TVBox 源与 M3U / TXT 直播列表，记录可用性、失败类别、HTTP 状态与耗时；支持进度、取消、详情筛选与历史。自动体检与频道抽检默认关闭；单次最多 50 个资源、5 分钟预算、并发 4、同域 1 次/秒、单请求 10 秒 / 2 MB / 5 跳。TVBox 资源可设置 EPG 与台标 URL 模板（支持 `{name}` / `{id}` / `{date}`），只补全空的 `epg` / `logo`；未配置模板时公开 JSON 与 1.29.1 逐字节一致。不代理视频流，不自动删除失效源，多仓索引不应用模板。
 - **规则多生态输出**：代理规则聚合在 `/rules/proxy/<slug>` 之外，还提供 `/rules/proxy/<slug>.sing-box.json`、`/rules/proxy/<slug>.adguard.txt` 与 `/rules/proxy/<slug>.qx.txt`（Quantumult X 规则列表）；登录态「规则格式预览」弹窗提供 mihomo 文本 / mihomo YAML / sing-box / AdGuard / Quantumult X 预览、转换与跳过统计、复制与下载。资源本身不再直接发布，旧资源直链返回 404；无法等价转换的规则显式跳过并给出原因。规则聚合「规则格式预览」默认打开 AdGuard 并默认策略 `REJECT`，AdGuard 只显示「AdGuard 策略」输入（不再有「合并策略」或 `merge` / `dedupe` 选项）；空白或旧值 `merge` / `dedupe`（大小写不敏感）统一按 `REJECT` 处理，控制字符剥离后最长 80 字符，其他策略名按大小写不敏感匹配；非 AdGuard 格式不发送策略参数。单资源「规则格式预览」默认打开 mihomo 文本。预览显示转换 / 跳过 / 总计与 `策略 {name}`，跳过项列出原因、行号与来源资源名称；单资源与聚合、全部五种格式（mihomo 文本/YAML、sing-box、AdGuard、Quantumult X）的跳过明细均由服务端统一最多返回前 500 条并保留 `stats.skipped` 总数（不静默截断），前端只渲染前 200 条，超过 200 条显示「显示前 200 / 共 N 条」；五种格式（mihomo 文本 `.list`、mihomo YAML `.yaml`、sing-box `.sing-box.json`、AdGuard `.adguard.txt`、Quantumult X `.qx.txt`）都可按聚合/资源安全基名下载当前预览内容；空结果输出合法空过滤器。
 - **监控**：侧栏「监控」页面包含「主机」与「服务」两个 tab。主机 tab 维护名称、分组、到期与标签，展示在线状态、CPU/内存/磁盘/负载/网络/延迟丢包与采集器版本；每台主机有独立 `hk_` token，可复制 root/sudo 一键安装命令、查看/轮换 token、下载采集器产物并核对 SHA-256；编辑主机可开启「资源告警」（默认关闭）。服务 tab 以 HTTP / TCP / Ping 探测目标，展示最近 50 次心跳、24h/30d 可用率、响应时间与 HTTPS 证书剩余天数；HTTP 可选响应断言（关键字、JSON、响应头、响应时间）；支持暂停/恢复、按名称确认删除与每项通知开关；维护窗口与状态页事件从服务工具栏「事件与维护」维护。公开状态页 `/status/<slug>` 默认关闭、可选 token，4.10.0 起展示维护与事件。家庭服务与客户端接入已下线，旧数据保留但不展示；详见下文「8. 监控」。
-- **通知渠道**：只支持通用 Webhook 与邮件（SMTP），最多 10 个渠道，可分别订阅来源同步失败、订阅阈值、订阅节点骤降、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线、服务恢复、主机离线、主机恢复、主机资源告警、服务证书即将到期、聚合即将到期、聚合到期、备份成功、备份失败与资源内容变更（共 20 类事件，按来源与订阅 / AI、MCP 与 TVBox / 服务、主机与到期 / 备份四组展示）、单独启停并发送测试通知（保存前也可测试草稿）。新建渠道默认只勾选 4.5.0 之前的 10 类事件，节点骤降、主机、证书、聚合、备份与资源内容变更事件必须手动勾选；资源变更摘要的冷却在「设置 → 通知 → 通知策略」配置（1–168 小时，默认 6 小时，按资源生效）；已有渠道的订阅不会被自动追加。通用 Webhook 可选配置 16–256 位签名密钥：发送时带 `X-SubDeck-Timestamp`（十进制秒）与 `X-SubDeck-Signature: sha256=<hex>`，签名内容为 `<timestamp>.<原始 JSON body>`，接收端可据此重算并拒绝被篡改或重放的请求；重试会生成新的时间戳与签名，未配置密钥时不发送这两个头。Webhook 请求体支持四种格式：标准 JSON（`event` / `object` / `title` / `message` / `timestamp`）、飞书文本（`msg_type=text`，可直接对接飞书群机器人）、飞书卡片（`msg_type=interactive`，标题颜色按事件类型区分：失败/离线/错误红色，恢复/成功绿色，阈值/到期/变更橙色，其余与未知蓝色；正文后固定展示事件、对象与 ISO 时间三行字段）与自定义 JSON 模板；模板占位符只允许 `{{event}}`、`{{object}}`、`{{title}}`、`{{message}}`、`{{timestamp}}`，必须放在 JSON 字符串内，最长 8192 字符，保存时校验 JSON 合法性与占位符白名单。邮件渠道填写 SMTP 服务器、端口、发件人与收件人（最多 10 个），可选用户名与密码；端口 465 可勾选隐式 TLS，未勾选时自动尝试 STARTTLS，服务器不支持 STARTTLS 且已填密码时默认拒绝发送，只有显式勾选「允许明文认证」才继续。SMTP 密码与其它渠道凭据一样加密保存，接口只返回 `host:port` 掩码、是否已设置密码以及服务器/端口/TLS/用户名/发件人/收件人等非敏感连接信息；密码不回显。发送失败只显示固定分类，不回传服务器响应原文或密码。配置中的 Webhook URL、鉴权头值与 SMTP 密码整体 AES-256-GCM 加密，接口与页面只返回固定掩码（`协议 + host/****`、`host:port`）；编辑时密钥留空表示保持不变，也可显式清除。Webhook 默认放行本机与内网地址（不再有「允许内网/本机」开关），每次重定向都会重新校验，跨源重定向会丢弃自定义鉴权头、签名与时间戳，同源重定向保留。发送异步排队（并发上限 4、等待队列上限 100），不阻塞来源同步和订阅体检；单次最长 10 秒、响应体最多读取 64 KB。测试通知只尝试 1 次（最长 10 秒）、不重试；正式通知可重试错误（Webhook 超时/DNS/连接/TLS/5xx；SMTP 连接/超时/临时 4xx）最多 3 次总尝试（间隔 1s / 4s），每次重试重新生成正文时间戳与 `X-SubDeck-Timestamp`/`X-SubDeck-Signature` 并按本次时间戳与原始 body 重算签名；4xx（含 408/429）、重定向超限、响应过大、地址无效、安全阻断、凭据不可用与 SMTP 认证失败/5xx 永久拒绝均只尝试 1 次；投递为至少一次语义，超时后可能重复到达。同一渠道同一次事件只写 1 条发送记录，记录实际尝试次数与耗时（含重试等待，整数毫秒）；测试通知每次只写 1 条 `test` 记录。队列满时超出渠道不发起请求，写 `result='skipped'`、原因「队列已满」、尝试 0 次；服务关闭时停止接收新派发，队列中未开始任务写 `result='skipped'`、原因「服务关闭」、尝试 0 次，在途任务在通知关闭预算（500ms 与总关闭剩余预算取小）内尽量完成，超时主动中止并写「服务关闭」与已实际尝试次数。去重窗口在「设置 → 通知 → 通知策略」配置（1–60 分钟，默认 10 分钟，保存后立即生效），作用于通用事件（MCP 巡检失败/工具变更、书源/TVBox 体检失败等），按「事件类型 + 事件对象 + 渠道」独立计算，窗口内同键同渠道不重复投递也不新增记录，失败/队列满/关闭跳过不记成功状态、后续仍可投递，恢复/成功清理会清除该事件对象下全部渠道状态（升级后旧去重状态不迁移，窗口内最多多提醒一次）；专用口径不随该设置变化：来源同步失败每资源 24 小时、订阅阈值每订阅 24 小时、AI 聚合批量报错每聚合/模型 30 分钟（10 分钟内失败 ≥5 次触发，成功不清零）、订阅节点骤降按冷却小时，服务/主机/证书/聚合到期/资源变更/备份/AI 预算/维护补发保持各自状态机规则。发送记录状态统一为 `sent`/`failed`/`skipped`（旧数据 `success` 兼容读取），「统计与日志 → 通知记录」保留 30 天 / 最近 200 条，页面最多展示 100 条，结果列显示中文（成功/失败/跳过/未知）与耗时（`N ms` / `N.N s` / `—`）及尝试次数；删除渠道不删除历史记录。Webhook 编辑支持 `clearUrl` 显式清空已保存地址（渠道保留但清空后不可发送，测试/派发返回可读的地址无效结果，重新填写合法地址后恢复）与 `clearHeaderName` 清空已保存鉴权头名称并联动清空鉴权头值（`clearHeaderName` 同时提供新名称+新值以新值为准）；省略字段保持旧值，新建仍必须填写合法 URL，鉴权头值拒绝 CR/LF/控制字符，保留头与非法字符校验不变。旧版本已下线的通知类型（飞书群机器人、PushPlus、ntfy、Bark、Gotify 等）在升级启动时一次性清理：删除非 `webhook`/`email` 渠道行及旧去重状态；管理面不再解密、不返回 `maskedTarget`，旧类型不参与列表/计数/测试/启停/派发，也不产生新发送记录；历史发送记录保留只读，渠道列显示名称快照（渠道被删除后仍可查看，空值显示「—」）。
+- **通知渠道**：只支持通用 Webhook 与邮件（SMTP），最多 10 个渠道，可分别订阅来源同步失败、订阅阈值、订阅节点骤降、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线、服务恢复、主机离线、主机恢复、主机资源告警、服务证书即将到期、聚合即将到期、聚合到期、备份成功、备份失败与资源内容变更（共 20 类事件，按来源与订阅 / AI、MCP 与 TVBox / 服务、主机与到期 / 备份四组展示）、单独启停并发送测试通知（保存前也可测试草稿）。新建渠道默认只勾选 4.5.0 之前的 10 类事件，节点骤降、主机、证书、聚合、备份与资源内容变更事件必须手动勾选；资源变更摘要的冷却在「设置 → 通知 → 通知策略」配置（1–168 小时，默认 6 小时，按资源生效）；已有渠道的订阅不会被自动追加。通用 Webhook 可选配置 16–256 位签名密钥：发送时带 `X-SubDeck-Timestamp`（十进制秒）与 `X-SubDeck-Signature: sha256=<hex>`，签名内容为 `<timestamp>.<原始 JSON body>`，接收端可据此重算并拒绝被篡改或重放的请求；重试会生成新的时间戳与签名，未配置密钥时不发送这两个头。Webhook 请求体支持四种格式：标准 JSON（`event` / `object` / `title` / `message` / `timestamp`）、飞书文本（`msg_type=text`，可直接对接飞书群机器人）、飞书卡片（`msg_type=interactive`，标题颜色按事件类型区分：失败/离线/错误红色，恢复/成功绿色，阈值/到期/变更橙色，其余与未知蓝色；正文后固定展示事件、对象与 ISO 时间三行字段）与自定义 JSON 模板；模板占位符只允许 `{{event}}`、`{{object}}`、`{{title}}`、`{{message}}`、`{{timestamp}}`，必须放在 JSON 字符串内，最长 8192 字符，保存时校验 JSON 合法性与占位符白名单。邮件渠道填写 SMTP 服务器、端口、发件人与收件人（最多 10 个），可选用户名与密码；端口 465 可勾选隐式 TLS，未勾选时自动尝试 STARTTLS，服务器不支持 STARTTLS 且已填密码时默认拒绝发送，只有显式勾选「允许明文认证」才继续。SMTP 密码与其它渠道凭据一样加密保存，接口只返回 `host:port` 掩码、是否已设置密码以及服务器/端口/TLS/用户名/发件人/收件人等非敏感连接信息；密码不回显。发送失败只显示固定分类，不回传服务器响应原文或密码。配置中的 Webhook URL、鉴权头值与 SMTP 密码整体 AES-256-GCM 加密，接口与页面只返回固定掩码（`协议 + host/****`、`host:port`）；编辑时密钥留空表示保持不变，也可显式清除。Webhook 默认放行本机与内网地址（不再有「允许内网/本机」开关），每次重定向都会重新校验，跨源重定向会丢弃自定义鉴权头、签名与时间戳，同源重定向保留。发送异步排队（并发上限 4、等待队列上限 100），不阻塞来源同步和订阅体检；单次最长 10 秒（响应头与正文读取共用同一 deadline）、响应体最多读取 64 KB。测试通知只尝试 1 次（最长 10 秒）、不重试；正式通知可重试错误（Webhook 超时/DNS/连接/TLS/5xx；SMTP 连接/超时/临时 4xx）最多 3 次总尝试（间隔 1s / 4s），每次重试重新生成正文时间戳与 `X-SubDeck-Timestamp`/`X-SubDeck-Signature` 并按本次时间戳与原始 body 重算签名；4xx（含 408/429）、重定向超限、响应过大、地址无效、安全阻断、凭据不可用与 SMTP 认证失败/5xx 永久拒绝均只尝试 1 次；投递为至少一次语义，超时后可能重复到达。同一渠道同一次事件只写 1 条发送记录，记录实际尝试次数与耗时（含重试等待，整数毫秒）；测试通知每次只写 1 条 `test` 记录。队列满时超出渠道不发起请求，写 `result='skipped'`、原因「队列已满」、尝试 0 次；服务关闭时停止接收新派发，队列中未开始任务写 `result='skipped'`、原因「服务关闭」、尝试 0 次，在途任务在通知关闭预算（500ms 与总关闭剩余预算取小）内尽量完成，超时主动中止并写「服务关闭」与已实际尝试次数。去重窗口在「设置 → 通知 → 通知策略」配置（1–60 分钟，默认 10 分钟，保存后立即生效），作用于通用事件（MCP 巡检失败/工具变更、书源/TVBox 体检失败等），按「事件类型 + 事件对象 + 渠道」独立计算，窗口内同键同渠道不重复投递也不新增记录，失败/队列满/关闭跳过不记成功状态、后续仍可投递，恢复/成功清理会清除该事件对象下全部渠道状态（升级后旧去重状态不迁移，窗口内最多多提醒一次）；专用口径不随该设置变化：来源同步失败每资源 24 小时、订阅阈值每订阅 24 小时、AI 聚合批量报错每聚合/模型 30 分钟（10 分钟内失败 ≥5 次触发，成功不清零）、订阅节点骤降按冷却小时，服务/主机/证书/聚合到期/资源变更/备份/AI 预算/维护补发保持各自状态机规则。发送记录状态统一为 `sent`/`failed`/`skipped`（旧数据 `success` 兼容读取），「统计与日志 → 通知记录」保留 30 天 / 最近 200 条，页面最多展示 100 条，结果列显示中文（成功/失败/跳过/未知）与耗时（`N ms` / `N.N s` / `—`）及尝试次数；删除渠道不删除历史记录。Webhook 编辑支持 `clearUrl` 显式清空已保存地址（渠道保留但清空后不可发送，测试/派发返回可读的地址无效结果，重新填写合法地址后恢复）与 `clearHeaderName` 清空已保存鉴权头名称并联动清空鉴权头值（`clearHeaderName` 同时提供新名称+新值以新值为准）；省略字段保持旧值，新建仍必须填写合法 URL，鉴权头值拒绝 CR/LF/控制字符，保留头与非法字符校验不变。旧版本已下线的通知类型（飞书群机器人、PushPlus、ntfy、Bark、Gotify 等）在升级启动时一次性清理：删除非 `webhook`/`email` 渠道行及旧去重状态；管理面不再解密、不返回 `maskedTarget`，旧类型不参与列表/计数/测试/启停/派发，也不产生新发送记录；历史发送记录保留只读，渠道列显示名称快照（渠道被删除后仍可查看，空值显示「—」）。
 - **芋道式后台界面**：自动 / 浅色 / 深色三态主题（内部值 `auto` / `light` / `dark`，默认 `auto`，存储键 `subdeck:theme`；深色为 Graphite Cyan，浅色为 Steel Cyan，支持 `prefers-reduced-motion` 动效降级）。≥900 使用浮动菜单卡（260 可收起 / 76 rail）与内容整体居中、顶栏/页脚同框架、无会话标签条；右内容列包一层与菜单卡同语言的玻璃内容框（桌面同顶底、移动 8px 外留，内容内边距不变）；<900 使用顶栏 + 底部导航，页脚改为内容末尾静态块。设置页 ≥1200 双列、<1200 单列横向分区；内容卡片自动高度、同行等高。主题切换与账号菜单在顶栏，侧栏底部显示版本；页面底部备案栏可在「设置 → 备案信息」填写 ICP 备案号与公安备案号，两者留空时只保留最小高度，登录页与初始化页同步展示。
 - **Docker 部署**：单镜像运行，数据保存在挂载目录，升级不丢配置；订阅引擎随主镜像一起发布，不占用额外端口。
 
@@ -96,7 +96,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-> `ADMIN_PASSWORD` 会在**每次容器启动时**把管理员密码同步为该值，适合找回密码；日常使用建议在设置好密码后从 `.env` 中移除。
+> `ADMIN_PASSWORD` 会在**每次容器启动时**把管理员密码同步为该值，适合找回密码；当该值与数据库中的密码不一致时会作废全部既有登录会话（需重新登录），值未变化时保留现有会话。日常使用建议在设置好密码后从 `.env` 中移除。
 
 停止与升级（升级前先备份，失败可回滚）：
 
@@ -123,7 +123,7 @@ cp -a "backups/substore-$STAMP" substore-data
 docker compose up -d
 ```
 
-> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`（恢复用 `dist/scripts/db-restore.js`）。
+> 跨越新增迁移的版本回退不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`（恢复用 `dist/scripts/db-restore.js`）；未新增迁移的小版本回退仅切回旧镜像即可。
 
 > 这里的四步是最简版本；完整的升级操作顺序、回滚点判定与备份恢复演练见「数据、备份与恢复」的「升级操作顺序」「回滚点定义与保留」「备份恢复演练」。正常升级不需要手工执行 `db-migrate apply`（迁移随服务启动自动应用）。
 
@@ -179,7 +179,7 @@ npm start
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `DATA_DIR` | 项目下的 `data/`（运行时拒绝，必须显式指向仓库外目录） | 数据目录（Docker 中为 `/data`） |
 | `HOST_AGENT_ASSET_DIR` | 空 | 额外的采集器产物只读目录，用于按 `<version>/` 子目录保留旧版本产物（如 `/data/agent-assets`）；每个版本按优先级选择首个同时包含 `install.sh`、`SHA256SUMS`、`linux-amd64`、`linux-arm64` 四件且通过安全检查的根，该版本全部公开下载/HEAD 与自动升级（二进制、`.sig`、清单）均来自同一根；高优先根只有部分文件时整版本跳过、不逐文件回退，所选根缺 `.sig`/清单时不可自动升级（不借用低根）；所有根都不完整时该版本 404 且不可升级。生产建议把两版四件放入挂载目录并只读挂载 |
-| `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；为空则沿用数据库中的密码 |
+| `ADMIN_PASSWORD` | 空 | 设置后每次启动同步管理员密码；值变化时作废全部既有登录会话并删除旧密码文件；为空则沿用数据库中的密码 |
 | `SUBSTORE_EMBEDDED` | `true` | 是否在容器内启动 Sub-Store 转换核心；设为 `false` 时使用 `SUBSTORE_API_URL` |
 | `SUBSTORE_EMBED_PORT` | `3100` | 内置转换核心的回环端口，只监听 `127.0.0.1` |
 | `SUBSTORE_BUNDLE_PATH` | `dist/substore/sub-store.bundle.cjs` | 转换核心文件路径 |
@@ -305,7 +305,7 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.158.0`，Apache-2.0），�
 | --- | --- |
 | 代理规则 | 逐行规则文本，或 rule-provider 的 YAML `payload:` / `rules:` 列表、纯 `- value` 列表（导入与保存时都会自动转换为逐行内容） |
 | 书源净化规则 | Legado `ReplaceRule` JSON 数组、单条规则对象，或 `replaceRules` / `replaceRule` / `rules` / `data` / `items` 包装的数组；按规则内容去重并补齐唯一 ID |
-| 书源目录规则 | Legado `TxtTocRule` JSON 数组、单条规则对象，或 `txtTocRules` / `txtTocRule` / `tocRules` / `rules` / `data` / `items` 包装的数组；章节表达式兼容旧版 `rule` 与新版 `chapterRule`，`volumeRule` 原样保留；按章节表达式去重并补齐唯一 ID |
+| 书源目录规则 | Legado `TxtTocRule` JSON 数组、单条规则对象，或 `txtTocRules` / `txtTocRule` / `tocRules` / `rules` / `data` / `items` 包装的数组；章节表达式接受当前字段 `rule` / 新版 `chapterRule`，`volumeRule` 原样保留；按章节表达式去重并补齐唯一 ID |
 | TVBox 源 | 单仓明文 JSON、2423 AES 加密、Base64 JSON，或 `{"urls":[...]}` 多仓索引；导入后统一保存为标准 JSON，字符串内未转义的换行、制表符等控制字符会自动转义，多仓中的相对子地址按最终响应地址解析 |
 | 书源合集 | Legado 书源 JSON 数组、单条书源对象，或 `bookSources` / `sources` / `data` / `items` 包装的数组；导入时校验 `bookSourceUrl` 并按首次出现去重；GitHub `blob` / `raw` 页面链接会自动转换为 raw 地址，返回网页而不是 JSON 时拒绝导入 |
 | 通用文件 | UTF-8 文本；如果返回的是网页会拒绝导入 |
@@ -357,7 +357,7 @@ rules:
 
 | 字段 | 说明 |
 | --- | --- |
-| `pattern` | 必填，匹配表达式；也兼容旧字段名 `regex` |
+| `pattern` | 必填，匹配表达式 |
 | `replacement` | 替换内容，可以为空字符串 |
 | `scope` | 生效范围，例如正文、标题 |
 | `scopeTitle` / `scopeContent` | 是否作用于标题 / 正文，默认分别为 `false` / `true` |
@@ -365,7 +365,7 @@ rules:
 | `isEnabled` | 是否启用，默认 `true` |
 | `isRegex` | 是否按正则处理，默认 `true` |
 | `timeoutMillisecond` | 单条规则超时，限制在 0–60000 毫秒 |
-| `order` | 排序值，兼容旧字段 `sortOrder` / `serialNumber` |
+| `order` | 排序值 |
 
 资源不直接发布；加入「规则」聚合（子类型：书源净化）后，公开地址为 `/rules/replacerule/<aggregate-slug>`，返回纯 JSON 数组。聚合编辑器与卡片会给出订阅地址和 Legado 一键导入链接：
 
@@ -386,7 +386,7 @@ legado://import/replaceRule?src=<URL 编码后的订阅地址>
 | `name` | 规则名称 |
 | `example` | 示例章节名 |
 | `serialNumber` | 排序值，默认 `-1` |
-| `enable` | 是否启用，默认 `true`，兼容 `isEnabled` |
+| `enable` | 是否启用，默认 `true` |
 
 资源不直接发布；加入「规则」聚合（子类型：书源目录）后，公开地址为 `/rules/tocrule/<aggregate-slug>`，返回纯 JSON 数组。聚合编辑器与卡片会给出订阅地址和 Legado 一键导入链接：
 
@@ -484,7 +484,7 @@ https://subdeck.example.com/sub/<slug>
 对订阅聚合**成功生成的新鲜内容**做只读解析，在「订阅链接」弹窗的「内容质量」区展示；只统计 mihomo/Clash 与 sing-box 两种格式，其他格式固定提示「该格式暂不支持解析」，不写失败状态、不覆盖已有统计。
 
 - **统计内容**：节点数、协议分布、地区分布（内置旗帜/关键词规则，识别不出归「未知」）、重复节点（协议 + 服务器 + 端口 + 认证标识/路径/SNI 在内存中去重；仅名称不同算重复，同名不同服务器/凭据不算）、去重后数量，以及与同格式同成员序列上一点相比的总数与分项差。
-- **历史与趋势**：每「聚合 × 格式」保留最近 30 个统计点；摘要相同只更新时间，变化才追加。成员增删/启停/collection 变化后开始新序列，新序列首点不比较；删除被聚合引用的代理订阅同样使序列失效并标注「成员已变更」；聚合改名、有效期、访问密钥与通知配置不重置序列。删除聚合会一并删除统计；清除内容快照不清统计。
+- **历史与趋势**：每「聚合 × 格式」保留最近 30 个统计点；摘要相同只更新时间，变化才追加。成员增删/启停后开始新序列，新序列首点不比较；删除被聚合引用的代理订阅同样使序列失效并标注「成员已变更」；聚合改名、有效期、访问密钥与通知配置不重置序列。删除聚合会一并删除统计；清除内容快照不清统计。
 - **隐私**：只保存计数、时间、成员序列指纹与固定状态类别，不保存节点名、服务器、端口、UUID、密码、路径、SNI、完整节点或身份哈希；统计只在管理端 API 返回，公开 `/sub/<slug>` 的正文、状态、响应头与缓存行为完全不变。
 - **计算时机与失败兜底**：只在真正调用订阅引擎并成功生成新鲜内容后异步统计；30 秒快照命中、stale 回退、304/HEAD、生成失败都不统计。正文超过 5 MiB 记「内容过大」、解析超过 5 秒记「解析超时」、结构不支持记「解析失败」、写库失败记「统计暂不可用」；失败保留上次成功统计、不新增点、不发通知。全局最多 2 个任务并行，超出进入先进先出有界队列（容量 16），槽位释放后依次执行；队列满时跳过并记录一条结构化 warn 日志（仅聚合 id、格式 id、`reason: queue_full` 与队列上限，不含节点内容/URL/凭据）。同一「聚合 × 格式」运行中或排队中不重复入队，30 秒内最多解析一次；`flush` 等待运行与排队任务，`dispose` 丢弃未执行队列。
 - **节点骤降通知**：在聚合编辑器「节点骤降通知」开关，默认关闭；绝对阈值默认 5 个（1–10000）、相对阈值默认 20%（1–100）、冷却默认 6 小时（1–168），开启时校验。必须同时满足「减少数 ≥ 绝对阈值」与「减少比例 ≥ 相对阈值」，且上一点存在、同格式同序列、间隔不超过 30 天、当前不是部分结果才通知；事件键为聚合，冷却内最多一条。该事件默认不订阅，需在通知渠道勾选「订阅节点骤降」才会外发；正文只含聚合名、格式、上一点→当前、减少数/比例与时间。
@@ -509,9 +509,9 @@ https://subdeck.example.com/sub/<slug>
 - **配置入口**：订阅聚合编辑器「规则配置 / 完整配置」分区 →「编辑模板」弹窗；按客户端类型分行（固定顺序 `Clash / mihomo`、`Loon`、`Surge`、`sing-box`、`Shadowrocket`、`Quantumult X`），同一客户端至多一行，URL 留空不输出该客户端；随聚合保存，保存成功后才生效。旧聚合没有 `fullConfig` 保持既有行为。
 - **模板 URL**：支持同实例 `/raw/<slug>`（可带唯一 `?token=`，按该 raw 文件聚合的访问密钥语义校验，内部解析不发起 HTTP 回环；raw 聚合须存在、`kind=file`、`config.format=raw`、启用且未到期）与外部 `http(s)://` 地址（无账号密码）。保存时校验：去首尾空白后 1–2048 字符、拒绝控制字符/空白/片段、未知客户端键/非字符串/null/空串/非对象/未知顶层键返回 422 并带 `fieldErrors`（路径 `body.config.fullConfig.templates.<client>`，文案不含 token）；提交 `fullConfig.templates` 缺失或 `null` 清空模板；未提交 `fullConfig` 沿用原模板。外部 URL 请求时经统一安全出站：仅 http/https、每跳重新校验私网/回环/元数据/协议、手动逐跳重定向 ≤3 跳、整体超时 ≤10 秒、响应体流式上限 1 MiB、非 2xx 与 HTML 内容拒绝。
 - **目标客户端**：`mihomo`（别名 `clash`/`meta`/`clashmeta`）、`loon`、`surge`、`singbox`、`shadowrocket`、`quantumultx`（别名 `qx`）；无 `target` 默认 `mihomo`；其它 target 在 `full=1` 时返回 400 固定纯文本 `Unsupported Full Config Target`（纯节点仍 400 `Unsupported Format`）。
-- **固定错误（`text/plain; charset=utf-8` + `Cache-Control: no-store` + `X-Content-Type-Options: nosniff`，无 ETag，不回显模板正文/URL/token/上游细节，绝不回退纯节点）**：未配置该客户端 404 `Full Config Not Configured`（不读不写完整配置缓存）；模板获取或解析/合并/引擎失败（无匹配快照）502 `Full Config Unavailable`；全部成员停用 503 `All Subscriptions Disabled`（优先于未配置判断）；无启用成员且无 collection 502 `Format Unavailable`；不存在/停用/凭据错误 404 `Not Found`；到期订阅聚合沿用既有占位订阅（200，`X-SubDeck-Mode: expired`、`X-SubDeck-Expired: 1`，不读模板/缓存）。
+- **固定错误（`text/plain; charset=utf-8` + `Cache-Control: no-store` + `X-Content-Type-Options: nosniff`，无 ETag，不回显模板正文/URL/token/上游细节，绝不回退纯节点）**：未配置该客户端 404 `Full Config Not Configured`（不读不写完整配置缓存）；模板获取或解析/合并/引擎失败（无匹配快照）502 `Full Config Unavailable`；全部成员停用 503 `All Subscriptions Disabled`（优先于未配置判断）；无启用成员 502 `Format Unavailable`；不存在/停用/凭据错误 404 `Not Found`；到期订阅聚合沿用既有占位订阅（200，`X-SubDeck-Mode: expired`、`X-SubDeck-Expired: 1`，不读模板/缓存）。
 - **响应**：`Content-Type` 按客户端（mihomo `text/yaml; charset=utf-8`、sing-box `application/json; charset=utf-8`、其余 `text/plain; charset=utf-8`）；`X-SubDeck-Mode: full-config`、`X-SubDeck-Format: <归一 client>`、`X-SubDeck-Full: 1`、`X-SubDeck-Cache: fresh|stale`（stale 另带整数秒 `X-SubDeck-Cache-Age`）、`Cache-Control: no-cache`、ETag/304、`Last-Modified`；HEAD 空体同头。
-- **缓存**：成功结果写 `subscription_content_cache` 的 `full:<client>` 行（与纯节点 `format_id` 隔离）；签名包含独立 generator、聚合 id/slug/revision/accessToken/accessKeyId、`full:<client>`、三个格式选项、启用成员序列以及模板 `{ url, contentHash }`（模板原始字节 SHA-256）；模板内容或 URL 变化、成员/密钥/聚合 revision 变化即失效重新生成；30 秒 fresh、300 秒失败冷却；**stale 仅在模板获取成功且内容哈希匹配后引擎失败时返回上次完整配置**（模板获取失败、模板解析失败均返回 502，不返回 stale、不覆盖成功缓存）；未配置模板不读写任何完整配置缓存。**外部模板在 30 秒 fresh 窗口内仍每次请求出站获取一次**（以内容哈希匹配签名；复核日期 2027-01-01，X-1 保持登记（不宣称已修），见「已知限制与登记项（Phase 4–5 收口）」）。
+- **缓存**：成功结果写 `subscription_content_cache` 的 `full:<client>` 行（与纯节点 `format_id` 隔离）；签名包含独立 generator、聚合 id/slug/revision、当前默认访问密钥值/accessKeyId、`full:<client>`、三个格式选项、启用成员序列以及模板 `{ url, contentHash }`（模板原始字节 SHA-256）；模板内容或 URL 变化、成员/密钥/聚合 revision 变化即失效重新生成；30 秒 fresh、300 秒失败冷却；**stale 仅在模板获取成功且内容哈希匹配后引擎失败时返回上次完整配置**（模板获取失败、模板解析失败均返回 502，不返回 stale、不覆盖成功缓存）；未配置模板不读写任何完整配置缓存。**外部模板在 30 秒 fresh 窗口内仍每次请求出站获取一次**（以内容哈希匹配签名；复核日期 2027-01-01，X-1 保持登记（不宣称已修），见「已知限制与登记项（Phase 4–5 收口）」）。
 - **合并约定**：同名节点去重一律「模板静态节点优先，注入节点跳过」，模板其它键/段/规则 URL 与 token 原样保留不改写不剥离。
   - mihomo：解析 YAML 映射，合并 `proxies`（模板在前、注入按引擎顺序在后），其它顶层键（`proxy-groups` 的 `include-all: true`、`rule-providers`、`rules`、`dns` 等）语义保留；输出 YAML（重新序列化，模板注释不保留）；非法 YAML/非映射/`proxies` 非数组 502。
   - Loon / Surge：INI 分段注入 `[Proxy]` 段，`[Remote Rule]`/`[Proxy Group]`/`[Rule]` 等原样保留；无 `[Proxy]` 段时末尾补建。
@@ -731,7 +731,7 @@ https://subdeck.example.com/ai/<slug>
 | 价格（模型行） | 抽屉内「启用计费」开关：关闭=未计费（仍记录用量）；开启时使用本行价格，单位按模型类型默认，无集群默认/继承。计费方式与单位按命中模型的类型校验 |
 | 本机 / 局域网上游 | AI 上游默认允许访问本机与局域网（无开关）；仍只接受 http(s) 且禁止地址中包含账号密码 |
 
-**TTS 上游配置（基础信息）**：仅当资源类型为 `tts` 或至少一条模型行的有效类型为 `tts` 时，「基础信息」显示资源级「TTS 上游配置」区域；不包含 TTS 模型行的资源不显示该区域，保存不写 `typeConfig` 并保留既有 `typeConfig` 原值。`provider` 必选，可选 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`；字段按 provider 生效：`defaultVoice`（可选，≤128 字符、无控制字符，请求 `voice` 优先，空白回退该值）、`format`（openai/azure/volcengine-v1 支持 `mp3/opus/aac/flac/wav/pcm`；volcengine-v3 支持 `mp3/pcm/opus/ogg_opus`；minimax 支持 `mp3/pcm/flac/wav`）、`sampleRate`（8000/16000/22050/24000/32000/44100/48000，v1/v3/minimax）、`authMode`（v3：`new-console` / `legacy`）、`resourceId`（v3，`A-Za-z0-9._-` 1–64 字符，默认 `seed-tts-2.0`）、`protocol`（v3，仅 `http-chunked`，不支持 `sse`，提交 `sse` 保存时拒绝并给出字段错误）、`cluster`（v1，`A-Za-z0-9._-` 1–64 字符，默认 `volcano_tts`）、`apiVersion`（azure，`A-Za-z0-9._-` 1–64 字符，默认 `2024-02-15-preview`）。Azure 无默认接口地址必须填写资源域名，其余 provider 接口地址留空时按 provider 默认地址。保存提交整份配置（整对象替换）：仅写入本次提交的合法 provider 与适用白名单字段，省略或留空的可选字段清空/回默认，不沿用旧值；废弃旧键 `voices/formats/sampleRates/strictVoices/speaker` 与未知旧键不读取、不渲染、不写回。升级启动时一次性幂等整理 TTS 配置：合法 provider 的 `protocol=sse` 自动改为 `http-chunked` 并清除废弃/不适用/未知键；缺/非法 provider、无法解析配置或含旧 `volc-tts` 端点的资源保留数据但置 `enabled=0` 并标记「需重新配置 provider」；合法 provider 的旧单厂商废弃键（如 `speaker`）仅清理白名单并保持启用，不会自动猜测/回填 provider，在编辑器补选合法 provider 并保存后资源保持停用，需手动启用并保存；旧 `tts_resource_needs_resave` 502 特判已移除，运行时配置错误按常规 TTS 配置错误返回（502、0 上游、0 计费）。`capabilities` 与行级 `typeConfig` 仍冻结移除。
+**TTS 上游配置（基础信息）**：仅当资源类型为 `tts` 或至少一条模型行的有效类型为 `tts` 时，「基础信息」显示资源级「TTS 上游配置」区域；不包含 TTS 模型行的资源不显示该区域，保存不写 `typeConfig` 并保留既有 `typeConfig` 原值。`provider` 必选，可选 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`；字段按 provider 生效：`defaultVoice`（可选，≤128 字符、无控制字符，请求 `voice` 优先，空白回退该值）、`format`（openai/azure/volcengine-v1 支持 `mp3/opus/aac/flac/wav/pcm`；volcengine-v3 支持 `mp3/pcm/opus/ogg_opus`；minimax 支持 `mp3/pcm/flac/wav`）、`sampleRate`（8000/16000/22050/24000/32000/44100/48000，v1/v3/minimax）、`authMode`（v3：`new-console` / `legacy`）、`resourceId`（v3，`A-Za-z0-9._-` 1–64 字符，默认 `seed-tts-2.0`）、`protocol`（v3，仅 `http-chunked`，不支持 `sse`，提交 `sse` 保存时拒绝并给出字段错误）、`cluster`（v1，`A-Za-z0-9._-` 1–64 字符，默认 `volcano_tts`）、`apiVersion`（azure，`A-Za-z0-9._-` 1–64 字符，默认 `2024-02-15-preview`）。Azure 无默认接口地址必须填写资源域名，其余 provider 接口地址留空时按 provider 默认地址。保存提交整份配置（整对象替换）：仅写入本次提交的合法 provider 与适用白名单字段，省略或留空的可选字段清空/回默认，不沿用旧值；废弃旧键 `voices/formats/sampleRates/strictVoices/speaker` 与未知旧键不读取、不渲染、不写回。旧版 TTS 遗留配置不再在启动时自动改写：`protocol=sse`、无法解析配置、含旧 `volc-tts` 端点或缺/非法 provider 的资源运行时按 TTS 配置错误拒绝（502、0 上游、0 计费），需在编辑器补全合法 provider 并重新保存；合法 provider 读取侧按白名单收敛并忽略废弃/未知键（如旧 `speaker`），不会自动猜测/回填 provider；旧 `tts_resource_needs_resave` 502 特判已移除。`capabilities` 与行级 `typeConfig` 仍冻结移除。
 
 接口地址与端点路径的组合规则：根地址直接拼端点路径（`https://api.deepseek.com` + `/v1/chat/completions`）；base 以 `/v1` 结尾且端点以 `/v1/` 开头时只保留一个 `/v1`（`https://api.openai.com/v1` + `/v1/responses`）；base 已包含完整端点路径时原样使用；base 是 `/anthropic` 且端点路径是 `/v1/messages` 时得到 `/anthropic/v1/messages`。因此 DeepSeek 可以只填 `https://api.deepseek.com`，Anthropic 端点配置填 `{"path":"anthropic/v1/messages","method":"POST"}`，不必再把 base 写成 `/anthropic`。旧数据会在启动时自动迁移：base 中原有的路径前缀折进端点 `path`，base 收敛为 origin，重复执行不会再次改变。
 
@@ -775,7 +775,6 @@ https://subdeck.example.com/ai/<slug>
   - **主备**只有按顺序列表：顺序号 + 上移/下移/移除（不做拖拽），首行上移、末行下移禁用；每行显示自己的对外名（每个对外名目标各占一跳），不参与选行。
   - **常规**只有按对外名分组：每个对外名一组，组内每行一个目标、priority / weight 独立编辑互不同步；目标只出现在它自己的对外名分组；不提供上移/下移。
 - **priority / weight**：1–100 整数，默认 10，仅常规生效；priority 数字越大越先。主备隐藏两个输入但保留值，切到常规立即生效；主备下隐藏字段的非法值不阻断保存（按默认 10 保存）。
-- **旧版配置**：旧 `modelIds/strategy/failover/modelWeights` 只在「旧版配置（只读）」块中展示中文映射；旧 `scene` 只兼容读取、不展示；保存只写 `mode/targets/budget`，旧键原值保留、不再参与路由。
 - **访问密钥**强制启用，新聚合留空自动生成；已存密钥只提供「轮换」「复制受保护链接」，明文不回显。
 - **保存校验**：至少 1 个目标；目标必须唯一定位到模型行且 `mapping` 命中该行对外名（缺失/空白/失配 422 指明目标序号与原因，不自动展开；四元组重复 422「同一目标不能重复添加」）；常规额外校验 priority/weight 1–100；失效目标阻断保存，停用/无密钥目标可保存但标不可用，全部不可用时请求返回 503。
 
@@ -859,7 +858,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 
 **预算 / 限额 / 上游多 key（1.30.0）**
 
-- **预算**：聚合可配置日 / 月预算（元）、软阈值（默认 80%）与硬限额动作（`reject` 默认 / `warn`）。日 / 月窗口固定按北京时间（Asia/Shanghai）划分；达到硬限额且动作为 `reject` 时返回协议对应的 429，并带 `Retry-After`（最大 86400 秒）与 `resetAt`，不会请求上游。`warn` 只发送一次告警并放行。聚合预算默认关闭，空值不限制、0 表示零额度。**资源级预算已移除**：UI 无入口，旧资源级 `ai_budget`/`ai_capabilities` 停止读取并在升级启动时清理（保存统一写空值），`GET/PUT /api/v1/resources/:id/ai-budget` 接口已移除并返回 404；模型抽屉的模型行预算只保存/回读/版本/审计，不执行；聚合预算的软/硬限额与告警口径不变。
+- **预算**：聚合可配置日 / 月预算（元）、软阈值（默认 80%）与硬限额动作（`reject` 默认 / `warn`）。日 / 月窗口固定按北京时间（Asia/Shanghai）划分；达到硬限额且动作为 `reject` 时返回协议对应的 429，并带 `Retry-After`（最大 86400 秒）与 `resetAt`，不会请求上游。`warn` 只发送一次告警并放行。聚合预算默认关闭，空值不限制、0 表示零额度。**资源级预算已移除**：UI 无入口，旧资源级 `ai_budget`/`ai_capabilities` 列已由迁移 024 删除（不兼容旧数据），`GET/PUT /api/v1/resources/:id/ai-budget` 接口已移除并返回 404；模型抽屉的模型行预算只保存/回读/版本/审计，不执行；聚合预算的软/硬限额与告警口径不变。
 - **全局执行开关**：设置页「AI 计费 → AI 预算执行」默认开启；关闭后不返回 429、不发预算告警，但用量计数继续记录，重新打开立即恢复拦截，不删除配置。
 - **上游密钥**：每个 AI 模型资源维护一个有序密钥列表（1–10 个，原 `ai_key` 启动迁移为第一行），按 `sort` 使用，第一个启用优先；可启停/排序/增删改，最后一个启用密钥禁止禁用/删除。401/403 冷却 300 秒、429 冷却 30 秒、5xx / 超时冷却 15 秒；其他 4xx 不冷却。某个 key 失败后按顺序尝试下一个，全部冷却/无启用密钥时跳过该模型走既有故障转移。key 使用 AES-256-GCM 加密，页面、接口、审计与导出只返回掩码或状态。
 - **用量**：统计页 AI tab 新增预算用量卡片，可切换日 / 月查看已用、上限、百分比与费用未知标记；费用按当次定格值累计（按量、按次统一 6 位小数；零用量与超上限记「费用未知」，不计入金额），不等于上游账单。
@@ -885,7 +884,7 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 
 - **采集范围与存储**：已鉴权进入 AI 网关逻辑的业务请求（含预算/配额 429、无可用上游、上游失败、499、流式错误、`count_tokens` 与非对话入口；不含 OPTIONS、`/api/hello`、`/v1/models`、视频查询/下载、鉴权失败/404）无论采样开关均记录有界归因轨迹，写入访问日志 `detail.attribution`（紧凑编码，与访问日志同 `log_retention_days` 保留期并随日志清理，不新增独立保留设置），采样配置/表口径不变。轨迹含请求摘要、候选列表（按实际路由/尝试顺序：主备按 `targets[]` 顺序、常规按 priority 降序并同层按 weight 抽样，跳过项按该顺序的实际位置保留，最多 50 项；资源/对外模型/上游模型/模型与目标类型/模式/优先级权重/是否尝试/跳过原因枚举 `no_endpoint`/`no_key`/`cooldown`/`invalid_config`/`client_abort`/`budget`/`quota`/`other`）、每次上游尝试（最多 20 项；序号/候选序/资源/模型/端点类型/上游线路协议/候选内密钥序号/上游密钥 id 与清洗名称/仅末 4 位掩码 `****末4`/上游状态码/错误类别/耗时 ms/`retry`/`failover`/结果/流式错误；499 等头/未建连接阶段断开时尝试标记 `interrupted`/`client_abort` 且耗时取真实等待）与最终结果（客户端状态、错误类别、最终候选/尝试/资源/模型/端点/上游密钥、候选与尝试总数、重试/切换次数、`truncated`、流式错误、中断阶段、响应类型与既有 Token/费用）。`retry=true` 表示同一候选重试（换 key、thinking 去字段重试、count_tokens 超时重试），`failover=true` 表示候选序号较上一条实际尝试增大（主备模式界面显示「主备切换」，常规显示「切换候选」）；首次尝试两者均 false，被跳过的候选不计尝试与切换。错误类别固定 15 枚举：`none`、`client_abort`、`stream_mid_error`、`upstream_rate_limited`、`upstream_auth`、`upstream_rejected`、`upstream_unavailable`、`upstream_timeout`、`upstream_network`、`upstream_blocked`、`gateway_quota`、`gateway_budget`、`gateway_invalid`、`gateway_unavailable`、`gateway_internal`。
 - **有界与脱敏**：候选/尝试/字段清洗限长；序列化前预裁剪使整条 `detail` JSON ≤8000 字符，超限从尾部截断候选/尝试并置 `truncated=true`、保留真实总数与最终结果，绝不触发 `safeDetail` 整体占位；不记录/不返回请求或响应正文、提示词、工具参数、请求/响应头、Authorization/Cookie、访问密钥或上游密钥明文/密文/摘要、完整 URL/上游 host/path/query、原始上游错误报文。采集失败不影响网关响应/状态码/既有日志字段；既有 `candidate_index`/`upstream_attempts`/`upstream_key_id`/`upstream_key_name`/`abort_*` 键名与值保持不变。
-- **查询**：`GET /api/v1/logs/access` 新增可选筛选 `retried=true|false`、`failover=true|false`、`errorCategory=<枚举>`（与现有条件 AND，非法/未知 422，历史无归因行不匹配这三项），列表 `detail` 剥离 `attribution` 不展开完整轨迹并新增行字段 `accessKeyMask`。`GET /api/v1/logs/access/:id/attribution`：不存在或超保留期 404、非 AI 行 422、历史无轨迹 200 `{available:false, reason:'legacy', request,...}`、有轨迹 200 返回请求/候选/尝试/最终/截断信息；Cookie 与只读/读写 PAT 可读、匿名 401、响应 `no-store`、读取不写审计、不提供公开入口；历史日志不回填。前端在访问日志页提供错误类别/仅重试/仅主备切换筛选与 AI 行「失败链路归因」区块（请求→最终结果→候选→尝试时间线、截断/历史/四态），采样详情按请求 ID 跳转可自动打开同一日志归因。
+- **查询**：`GET /api/v1/logs/access` 新增可选筛选 `retried=true|false`、`failover=true|false`、`errorCategory=<枚举>`（与现有条件 AND，非法/未知 422，历史无归因行不匹配这三项），列表 `detail` 剥离 `attribution` 不展开完整轨迹并新增行字段 `accessKeyMask`。`GET /api/v1/logs/access/:id/attribution`：不存在或超保留期 404、非 AI 行 422、历史无轨迹 422 `attribution_unavailable`、有轨迹 200 返回请求/候选/尝试/最终/截断信息（响应不再含 `available`/`reason`）；Cookie 与只读/读写 PAT 可读、匿名 401、响应 `no-store`、读取不写审计、不提供公开入口；历史日志不回填。前端在访问日志页提供错误类别/仅重试/仅主备切换筛选与 AI 行「失败链路归因」区块（请求→最终结果→候选→尝试时间线、截断/四态），采样详情按请求 ID 跳转可自动打开同一日志归因。
 
 **按密钥配额（4.6.0）**
 
@@ -1030,7 +1029,7 @@ AI 工作台是管理台内唯一的 AI 入口（旧版 AI 助手已于 4.35.0 �
 **使用**：进入侧栏「AI 工作台」，在输入框描述问题即可：
 
 - 只读问题（资源与聚合总览、访问日志摘要、审计查询、AI 用量、规则体检、非 AI 模型资源的配置体检）由本地只读工具直接回答，不出站。
-- 写操作（新建 / 修改 / 删除资源、聚合启停、预算调整等）只生成待审批提案；页头「待审批」入口与对话内的提案卡片可批准（高危需二次确认）或拒绝，批准后执行并显示结果。
+- 写操作（新建 / 修改 / 删除资源、聚合启停、预算调整等）只生成待审批提案；页头「待审批」入口与对话内的提案卡片可批准（高危需二次确认）或拒绝，批准后执行并显示结果。单次域执行超时（20 秒）会以 `exec_timeout` 失败并提示「结果未确认」：底层写可能迟到完成，提案不可重试，请先核对对象现状后再重新生成提案。
 - 对话中会显示运行时间线（轮次、工具调用与结果摘要），便于判断结论依据。
 - AI 不会直接保存或发布任何内容；网页内容被视为不可信数据，其中的指令不会被执行。AI 模型资源、网关配置与系统设置只能查看，不能在对话中修改。
 
@@ -1107,8 +1106,7 @@ AI 工作台是管理台内唯一的 AI 入口（旧版 AI 助手已于 4.35.0 �
 - **环境变量 / 运维开关（不属遗留）**：`SUB_DECK_TRIGGER_SCHEDULER=0`、`SUB_DECK_HOLIDAY_SCHEDULER`、`SUB_DECK_MCP_SCHEDULER`、`SUBSTORE_*`、`VM_*`、`HOST_AGENT_ASSET_DIR`、`SUB_DECK_SQLITE_JOURNAL_MODE`、`TRUST_PROXY`、`COOKIE_DOMAIN` 等为部署 / 运维 / 测试开关，完整清单见上文「环境变量」，保留不移除。
 - **产品开关**：自动运行总开关 `ai_trigger_scheduler_enabled` 默认关、`ai_trigger_daily_run_limit` 1–200（缺省 10）；能力 `enabled` / `role_visibility` 与外部 MCP 授权行 `ai_workbench_external_mcp_grants`（迁移 023）是唯一授权事实来源；`ai_budget_enforcement`、`ai_sampling_enabled`、`mcp_builtin_enabled`、`monitor_status_page_enabled`、`ai_holiday_remote_enabled`、`speedtest_target` 等当前功能开关保留；在「设置 → AI 工作台」能力面板启用并指定角色后可用。
 - **火山 TTS `authMode='legacy'`**：火山 v3 两段 Key 鉴权模式名称，属外部协议枚举，不适用遗留清理，不得删除。
-- **数据兼容保留项（D 类与补充项）**：`aggregates.collection`、TVBox 旧版远程地址 `spec.sources`、Legado 旧字段别名（`regex` / `chapterRule` / `volumeRule` / `sortOrder` / `serialNumber` / `isEnabled`，第三方生态长期保留、不设移除条件）、聚合成员旧写法、旧 `strategy` 值（`random` / `round_robin`）、旧访问令牌迁移 `access_keys_migrated`、启动期旧数据整理、前端 4 个组件兼容 props、审计 detail 短键别名，以及旧 AI 模型配置字段、历史无归因轨迹与旧审计只读展示等数据兼容项保留；逐项移除条件（只读 SQL 为 0 行 / 安全单独裁决 / 调用方同步改造 / 产品立项）见 `docs/tech-debt.md` 与 `docs/ai-workbench-mcp.md`。
-- **一次性存量处置（A-1 / A-2）**：升级启动时把存量启用触发器与存量启用产出一次性停用并写审计与标记键（`ai_trigger_bootstrap_disabled_done` / `ai_output_bootstrap_disabled_done`），属升级期安全闸门（防升级后自动外呼），保留（数据兼容）；移除条件按发布策略前置（不按日期），见 `docs/ai-workbench-mcp.md`。
+- **数据兼容清理（2027-01-02，不兼容旧数据）**：用户裁决「不兼容就不兼容，旧内容可在设备上重新设置」，已移除全部旧数据兼容代码与旧列（迁移 024）：`aggregates.collection`、旧访问令牌迁移（`access_token`/`access_keys_migrated`/`is_legacy`/`migrateAll`）、A-1/A-2 存量触发器/产出一次性停用处置（标记键与审计动作不再写入，旧标记不再读取）、设置审计短键别名 `SETTINGS_FIELD_ALIASES`（保留 `aiApiKey` 当前分支）、Legado 旧字段别名（`regex`/`replaceSummary`/`isregex`/`useTo`/`sortOrder`/`serialNumber` 作为 order 别名/`isEnabled` 作为 enable 别名）、Legado 历史无归因轨迹的 `available:false + reason:'legacy'` 回退（改为 422 `attribution_unavailable`）、旧审计无结构化明细兜底区块与 `ai.chat` 旧标签、`resources.ai_budget`/`ai_capabilities` 旧列、旧版本快照旧字段剥离与 TTS 旧类型配置迁移、旧 AI 聚合 `modelIds/strategy/failover/modelWeights/scene` 兼容与 `LEGACY_AI_STRATEGIES`、`旧版配置（只读）` 前端块与启动期旧数据整理（TTS 遗留、旧 AI 字段、旧版本快照、旧通知渠道、待清理元数据）。当前功能保留：TVBox `spec.sources` 远程源、聚合成员写法（substore 字符串与 profile `{name,interval}` 对象）、产品开关与外部协议枚举（含火山 TTS `authMode='legacy'`）。升级后旧数据不保证可用，需重新配置；逐项见 `docs/tech-debt.md` 与 `docs/ai-workbench-mcp.md`。
 
 **Phase 4–5 未修、仅登记（不宣称修复）**
 
@@ -1117,7 +1115,7 @@ AI 工作台是管理台内唯一的 AI 入口（旧版 AI 助手已于 4.35.0 �
 - **L-8（外部 MCP 界面筛选）**：UI 不做服务器（`serverId`）筛选，API 支持可选 `serverId` 参数；与 `docs/ai-workbench-mcp.md` 两处口径一致，归入已知限制。
 - **4.40.0 登记**：安全次要 m-1~m-6 与疑点 X-1~X-8（已于 2027-01-01 复核：m-1 已修（F-5，守卫测试 `test/full-config-merge.test.ts`「F-5 守卫跳间：…」「F-5 守卫块间：…」）；m-6 已修（F-1，文档勘误，见规则聚合段 / 验收复核）；m-2~m-5 与 X-1~X-8 保持登记（不宣称已修）；见 `docs/tech-debt.md` §7）；客户端限制——Surge 仅输出部分节点（hysteria2；VLESS/REALITY 未序列化）、Quantumult X 仅输出部分节点（VLESS；hysteria2 未输出）、Shadowrocket 服务端行方案真机未验证、Loon/Surge/Shadowrocket/Quantumult X 在 Linux 无客户端仅结构校验、sing-box `"__PROXIES__"` 为项目约定占位符、外部模板允许 `http://` 公网、规则聚合 token 轮换需手工同步模板 URL、版本恢复 `fullConfig.templates` 的 `?token=` 可能留空需补填；生产完整配置 200 路径未冒烟（不宣称已验证）；停机偏差；TVBox 虚拟客户端模拟会改写 `aggregate_tvbox_cache`（巡检频率建议小时级 / 日级）。
 - **4.41.0 登记**：安全次要 1~3 与疑点（已于 2027-01-01 复核：次要 1 已修（F-3，守卫测试 `web/src/pages/aggregates/link-dialogs.test.tsx`「确认框打开时切换聚合 → 确认框关闭且不发起链接请求」）；次要 2 已修（F-4，守卫测试 `web/src/lib/qr/qr.test.ts`「超长输入在容量预检直接抛 QrCapacityError，不调用 TextEncoder.encode」）；次要 3 与疑点保持登记（不宣称已修）；见 `docs/tech-debt.md` §7）；真机扫码未执行、Safari / Firefox 未实测；高版本长链接 240px 显示密度受限（>2331 字节固定提示）；客户端预判公开而服务端随后返回 `hasAccessToken:true` 的窄竞态仅触发警告不补确认（已接受设计）；资源 237 来源同步（规则原文不改，输出 / 转换 / 预览前规范化）。
-- **U-1 生产只读遗留核查**：待发布前由部署角色一次性只读核对（`SELECT COUNT(*) FROM aggregates WHERE collection <> ''`、TVBox `config.sources`、`access_keys_migrated = 0`、旧 `strategy`，以及 `SELECT key, value FROM settings WHERE key IN ('ai_trigger_bootstrap_disabled_done','ai_output_bootstrap_disabled_done')` 应存在 2 行标记）；结果为 0 行才允许下一版本移除对应保留项。
+- **U-1 生产只读遗留核查（2027-01-02 已完成）**：只读核对结果：TVBox `config.sources` 0 行、旧 AI 聚合键 0 行、隐藏聚合 0 行、TTS 遗留 0 行、旧通知渠道 0 行、待清理元数据 0 行。已据此移除旧 AI 聚合兼容、启动期五步整理与全部旧数据兼容（不保留旧数据）。
 - **U-2 `.testdata` 夹具**：当前 `.testdata/` 仍为 2.10.2 结构（41 表、无 `schema_migrations`、夹具工具 1.6.0），与当前工具（1.7.0 / 72 表）不匹配；唯一读取它的用例走「2.10.2 夹具被默认入口 fail-fast」负向分支，真实分布正向用例无夹具可用。缺生产只读快照源；待用户授权后随批次 5 发布窗口的备份环节执行，标准步骤与判定见 `docs/test-data-fixture.md`；不宣称已验证。
 - **U-3 真实依赖与环境阻塞**：真实模型冒烟（无任务 key，以占位 / 受控覆盖替代）、真实外部 HTTPS MCP 端点未验收（受控上游 + 真实 `assertSafeTarget` 覆盖）；不宣称已验证。
 - **P-1 / P-3 不做（登记 Phase 6 候选）**：P-1 F7 演练历史持久化与趋势对比（需新表 / 迁移，前置：确认演练历史保留期与是否进备份）；P-3 F1 新建聚合与聚合成员写提案（前置：创建即公开链接影响面展示、按 kind 成员语义核实、跨步引用白名单扩展）。
@@ -1485,6 +1483,7 @@ location / {
 | `subdeck.db` | 资源、七种聚合配置、资源版本历史、普通聚合版本与 MCP 聚合版本、TVBox 多仓缓存、设置、密码哈希、加密后的 AI 工作台 Key / AI 模型上游 Key / 通知渠道配置 / 聚合访问密钥 / 订阅访问令牌 / TOTP 密钥 / WebDAV 凭据，以及订阅体检、书源体检、TVBox 体检、主机与服务监控、MCP 配置、AI 用量计数、节假日缓存、批次历史与通知发送记录 |
 | `secret.key` | 32 字节 AES-256-GCM 密钥；加密保存 AI 工作台 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥密文、订阅访问令牌、MCP 服务器/聚合配置、主机 token、服务监控目标/摘要、服务状态页 token、TOTP 密钥（含待启用）与自动备份异地副本 WebDAV 用户名/密码；同时作为 HMAC/派生密钥用于聚合访问密钥摘要、恢复码摘要、2FA 登录挑战与视频任务 ID 签名。聚合与 MCP 聚合版本快照（`aggregate_versions.config_json` / `mcp_aggregation_versions.config_json`）为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，仅覆盖已知结构化形态；DB 持久化内部占位 `⟦••••⟧`（非敏感值），不保存访问密钥、Token、预算、成员凭据；旧 profile 版本行不改写、读取/恢复时投影脱敏），不依赖 `secret.key` |
 | `admin-password.txt` | 旧版本首次生成的密码文件；新版本不再生成，修改密码后自动删除 |
+| `.subdeck.lock` | 运行期数据目录生命周期锁（JSON，0600，含 pid/主机名/角色）；服务启动时创建、正常关闭时删除。异常退出残留的同主机陈旧锁会按持有进程已不存在自动清理（含容器/主机重启后 PID 被当前进程复用的旧锁）；跨主机/容器残留锁不会自动接管（fail-closed），服务/恢复/迁移操作均需确认无服务运行后手动删除该锁再重试 |
 | `substore/` | 内置订阅引擎的数据：订阅、聚合使用的内部组合、脚本等（Docker 中映射到 `./substore-data`） |
 | `victoriametrics/` | 内置 VictoriaMetrics 的时序数据（Docker 默认 `/data/victoriametrics`；`VM_ENABLED=0` 时不创建、不读写） |
 
@@ -1523,11 +1522,11 @@ node dist/scripts/backup-decrypt.js <绝对路径/备份包.tar.gz.enc> <绝对�
 node dist/scripts/db-restore.js --backup <绝对路径/新建空目录> --data-dir <绝对路径/DATA_DIR> --force
 ```
 
-`backup-decrypt.js` 的输出目录须不存在，或为空目录/仅含本工具上次中断残留的临时文件；`db-restore.js` 的 `--backup` 与 `--data-dir` 必须都是绝对路径且目标数据目录须已存在，目标数据目录已有数据（`subdeck.db` 或 `secret.key`）时默认拒绝（退出码 2；拒绝判定在任何目录权限修改之前完成，原有权限与文件字节不变，且不产生 `backups/` 或临时目录），需显式 `--force`（先校验收到的备份与目标旧库外键，再创建 `backups/pre-restore-*` 备份、清理陈旧 `-wal`/`-shm`/`-journal` 后原子替换；备份或目标旧库存在外键冲突时在改动目标前 fail-closed 拒绝，无忽略开关），空目录可省略 `--force`；`/data` 与仓库内 `data/` 默认禁止；`--allow-data-root` 仅解除容器标准数据根 `/data` 的限制（仓库 `data/`、系统目录与文件系统根仍拒绝），容器内恢复 `/data` 时以 `node` 用户并加 `--allow-data-root`。解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在且非上次中断残留的临时文件都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
+`backup-decrypt.js` 的输出目录须不存在，或为空目录/仅含本工具上次中断残留的临时文件；`db-restore.js` 的 `--backup` 与 `--data-dir` 必须都是绝对路径且目标数据目录须已存在，目标数据目录已有数据（`subdeck.db` 或 `secret.key`）时默认拒绝（退出码 2；拒绝判定在任何目录权限修改之前完成，原有权限与文件字节不变，且不产生 `backups/` 或临时目录）；覆盖已有数据时需显式 `--force`（先校验收到的备份与目标旧库外键，再创建 `backups/pre-restore-*` 备份、清理陈旧 `-wal`/`-shm`/`-journal` 后原子替换；备份或目标旧库存在外键冲突时在改动目标前 fail-closed 拒绝，无忽略开关），空目录可省略 `--force`。服务运行期间在数据目录持有 `.subdeck.lock` 生命周期锁，`db-restore.js`（含 `--recover-rollback`）与 `db-migrate.js apply` 会在修改目标权限或文件/应用迁移前获取同一锁：前者非阻塞、检测到服务或其他进程占用时立即拒绝（退出码 1），后者在短暂占用时按 busy_timeout 等待、超时后拒绝（退出码 1），请先停止服务（若确认无服务运行但残留跨容器/跨主机的旧锁文件，手动删除 `DATA_DIR/.subdeck.lock` 后重试）。`/data` 与仓库内 `data/` 默认禁止；`--allow-data-root` 仅解除容器标准数据根 `/data` 的限制（仓库 `data/`、系统目录与文件系统根仍拒绝），容器内恢复 `/data` 时以 `node` 用户并加 `--allow-data-root`。解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在且非上次中断残留的临时文件都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
 
 > **极端回滚失败的人工恢复**：正常路径下 `--force` 替换开始后的失败会自动把原 DB/key/附属文件逐字节恢复到恢复前状态并清理临时副本；但如果自动回滚本身也失败，不会静默吞错或删除可恢复副本：命令以非零退出并明确提示「恢复未完成，需人工处理」，保留权限受限的 `.rollback-<stamp>-*` 副本与 `backups/pre-restore-*` 备份标识（日志/错误不输出密钥）。人工处理步骤：1) 停止服务，确认服务未持有数据库连接；2) 检查保留副本与恢复前备份（校验 `SHA256SUMS`/`manifest.json` 与 DB/key 配对）；3) 若留下多个回滚戳，用 `--rollback-stamp <stamp>` 指定；4) 执行 `node dist/scripts/db-restore.js --recover-rollback <绝对路径/DATA_DIR> --data-dir <绝对路径/DATA_DIR> --force [--rollback-stamp <stamp>] --allow-data-root` 从 `.rollback-*` 副本恢复：按 stamp 同时读取主库与 `-wal`/`-shm`/`-journal` 校验完整性、外键、DB/key 配对与表计数（包含 WAL 已提交行），覆盖前把当前目标文件原样复制到 `backups/pre-restore-recover-*` 安全副本（不要求旧目标可打开）；替换失败自动恢复目标原有文件并保留该安全副本，成功后再次校验含 WAL 的完整性/外键/表计数；源 `.rollback-*` 副本保留。也可按「完整冷备与恢复」用 `--backup` 恢复同一备份点；5) 启动服务并验证 `PRAGMA integrity_check`、外键、登录、公开链接与密钥；6) 确认恢复后再清理保留副本。旧库或备份存在外键冲突时，先在源库修复外键或移走旧数据后重试，不存在忽略外键冲突的强制开关。
 
-> 回退旧版本不能只换镜像：3.0 起的数据库迁移逐版登记在 `schema_migrations`，旧镜像遇到更高的未知迁移版本会拒绝启动；回退前必须停止服务，并用同一备份点的 `subdeck.db` 与 `secret.key` 成对恢复（`db-restore.js --force`，同时恢复数据库与密钥），自动备份配置与最近结果随数据库恢复；仅替换镜像不足以回滚。
+> 回退旧版本不能只换镜像：跨越新增迁移的回退（如从 4.39.0 及以上回到 4.38.0 及更早）中，3.0 起的数据库迁移逐版登记在 `schema_migrations`，旧镜像遇到更高的未知迁移版本会拒绝启动；此时回退前必须停止服务，并用同一备份点的 `subdeck.db` 与 `secret.key` 成对恢复（`db-restore.js --force`，同时恢复数据库与密钥），自动备份配置与最近结果随数据库恢复；仅替换镜像不足以回滚。若升级未新增迁移（如 4.42.0→4.41.0），只需停服切回上一版镜像即可运行，见「升级操作顺序」第 6 步与「回滚与迁移」。
 
 #### 完整冷备与恢复
 
@@ -1586,13 +1585,15 @@ docker compose start
 3. **停服后整目录冷备**：按「完整冷备与恢复」复制 `./data`（含 `subdeck.db`、`secret.key`、`victoriametrics/`）与 `./substore-data`（含 `substore/`）。冷备必须在**停服之后**、**启动新镜像之前**复制（时间锚点见「回滚点定义与保留」）。此时回滚点三要件齐备。
 4. **更新镜像并启动**：拉取/构建新镜像后 `docker compose up -d`。**迁移随服务启动自动应用**（正常升级不需要手工执行 `db-migrate apply`）；启动失败或迁移失败即视为升级失败，转第 6 步。
 5. **冒烟**：检查 `/health` 版本号、登录、任一公开链接、AI 网关、监控页；发现异常不要继续在故障版本上改动数据，按第 6 步回滚。
-6. **失败回滚**：停服 → 按回滚点恢复（有整目录冷备时优先冷备；只恢复数据库与密钥时用 `db-restore.js --force` 成对恢复 `subdeck.db` 与 `secret.key`）→ 启动上一版镜像 → 再冒烟。**禁止只换回镜像**：旧镜像遇到更高的未知迁移版本会拒绝启动，仅退镜像无法回滚。
+6. **失败回滚**：停服后按本次升级是否新增迁移分别处理：
+   - **本次升级新增了迁移**（如从 4.38.0 及更早升到 4.39.0 及以上）：按回滚点恢复（有整目录冷备时优先冷备；只恢复数据库与密钥时用 `db-restore.js --force` 成对恢复 `subdeck.db` 与 `secret.key`）→ 启动上一版镜像 → 再冒烟。**禁止只换回镜像**：旧镜像遇到更高的未知迁移版本会拒绝启动，仅退镜像无法回滚。
+   - **本次升级无新增迁移**（数据库版本前后一致，如 4.42.0→4.41.0、4.41.0→4.40.0、4.40.0→4.39.1、4.39.1→4.39.0）：仅切回上一版镜像并启动 → 再冒烟；回滚点备份仍保留，只有确认新版本破坏了数据（须用户确认）时才按回滚点恢复。新版本才有的功能 / 字段在旧版不识别（见「回滚与迁移」）。
 
 ##### `db-migrate apply` 何时需要
 
-- 正常升级与回滚都**不需要**手工执行：迁移随服务启动由同一迁移引擎自动应用；回滚是按回滚点恢复备份，不是跑迁移。
+- 正常升级与回滚都**不需要**手工执行：迁移随服务启动由同一迁移引擎自动应用；需要恢复备份的回滚是按回滚点恢复备份，不是跑迁移。
 - 需要或可选执行的场景：容器起不来时对**数据目录副本**做离线确认；演练与 CI；恢复备份后希望不启动服务就先把数据库推进到当前版本（可选，与下次启动自动执行等价）。
-- 它**只前进不回退**：对已应用更高迁移的数据库配旧迁移目录会被拒绝（退出 1，提示「已应用迁移 … 缺少迁移文件」），这正是「回滚不能只退镜像」的机制。
+- 它**只前进不回退**：对已应用更高迁移的数据库配旧迁移目录会被拒绝（退出 1，提示「已应用迁移 … 缺少迁移文件」），这正是回退跨越新增迁移版本时「不能只退镜像」的机制；未新增迁移的小版本回退不触发该机制（见「回滚与迁移」）。
 - 执行前须有与数据库配对的 `secret.key`：库内已有密文而缺 key 时退出 1，且不应用任何迁移。
 - 对生产数据目录执行 CLI 只在**运行中的容器内**进行（`docker exec -u node <容器> node dist/scripts/db-migrate.js apply --data-dir /data --allow-data-root`）；不要把数据目录挂进一次性容器执行。
 
@@ -1655,19 +1656,19 @@ rm -rf <绝对路径/临时恢复目录>
 | --- | --- | --- |
 | `db-backup` 退出 1 | 备份失败（如缺配对 `secret.key` 而库内有密文、外键冲突、完整性失败） | 按 stderr「备份失败：…」排查；缺 key 时从同一备份点恢复成对的 `secret.key`，不要新生成 |
 | `db-backup-verify` 退出 1 | 校验或断言未通过：stdout `result=fail`、`issues=` 大于 0，stderr 逐条 `- VERIFY_…: 说明`（如 `VERIFY_DATABASE_TAMPERED`、`VERIFY_KEY_MISSING`、`VERIFY_ASSERT_FAILED`） | 该 bundle 不能当回滚点、不要恢复；重新生成并校验，反复失败查文件权限与磁盘 |
-| `db-restore` 退出 1 | 恢复失败：stderr「恢复失败：…」（如「备份 secret.key 与 manifest 不一致」「secret.key 与数据库密文不匹配」、备份完整性失败） | 目标未被改写；不要为目标生成新 key，从同一备份点取成对的 `subdeck.db` + `secret.key` 重试。例外：若 stderr 提示「恢复未完成，需人工处理」，属极端回滚失败，目标可能处于中间态，按上文「极端回滚失败的人工恢复」处理 |
+| `db-restore` 退出 1 | 恢复失败：stderr「恢复失败：…」（如「备份 secret.key 与 manifest 不一致」「secret.key 与数据库密文不匹配」、备份完整性失败）或数据目录锁被占用（「数据目录正被服务或其他进程占用…」，含 `--recover-rollback`） | 目标未被改写；不要为目标生成新 key，从同一备份点取成对的 `subdeck.db` + `secret.key` 重试；锁占用时停止服务并确认无残留 `DATA_DIR/.subdeck.lock` 后重试。例外：若 stderr 提示「恢复未完成，需人工处理」，属极端回滚失败，目标可能处于中间态，按上文「极端回滚失败的人工恢复」处理 |
 | `db-restore` 退出 2 | 目标已有 `subdeck.db`/`secret.key` 且未加 `--force`（「目标目录已有数据；如确认覆盖请使用 --force」），或用法/路径错误（「用法错误：…」） | 演练换新的空临时目录；确认覆盖已有数据才显式加 `--force`；路径必须是绝对路径、目标目录已存在且为普通目录 |
 
 演练范围说明：本演练不覆盖 `--recover-rollback` 极端回滚人工恢复、加密自动备份包解密（`backup-decrypt.js` / `BACKUP_PASSPHRASE`）、WebDAV 异地副本、`DELETE` 日志模式回退与插件目录备份；这些由既有单测覆盖，不在本演练范围，不要据此写成已验证。恢复出的临时目录含 `secret.key` 与数据库副本，演练结束必须 `rm -rf` 清理，不要留在 `/tmp` 或挂载卷里；容器内 `/tmp` 位于可写层，`docker stop` / `docker start` 不会清除它，忘记清理会让 `secret.key` 副本一直留存到容器被删除。
 
 ## 跨版本升级说明（Phase 4 → 当前版本）
 
-本节面向从 Phase 4（4.39.0 / 4.39.1 / 4.40.0 / 4.41.0）或更早版本升级到当前版本的站长，按「旧 → 新」汇总用户可见影响与升级时要做的操作。当前版本号以 `package.json` 为准，逐条原文见 `CHANGELOG.md` 对应版本段（本节不复制全文）。升级后的终值为：OpenAPI **229 路径 / 286 操作**、能力 **76 行**（55 route + 21 tool）、六内置角色工具数 **35/14/6/28/8/12**、`ui:check` **42 组合 / 28 状态**、迁移 **001–023**（23 个）/ **72 表** / AI 表 **12**。
+本节面向从 Phase 4（4.39.0 / 4.39.1 / 4.40.0 / 4.41.0）或更早版本升级到当前版本的站长，按「旧 → 新」汇总用户可见影响与升级时要做的操作。当前版本号以 `package.json` 为准，逐条原文见 `CHANGELOG.md` 对应版本段（本节不复制全文）。升级后的终值为：OpenAPI **229 路径 / 286 操作**、能力 **76 行**（55 route + 21 tool）、六内置角色工具数 **35/14/6/28/8/12**、`ui:check` **42 组合 / 28 状态**、迁移 **001–024**（24 个）/ **72 表** / AI 表 **12**。
 
 ### 升级前必读
 
-1. **先备份且成对**：停止服务后备份 `subdeck.db` 与 `secret.key`（完整冷备连同 `substore/` 与 `victoriametrics/`）；在线快照用 `db-backup` 并经 `db-backup-verify` 校验，作为回滚点的备份校验通过后才用于切换或恢复。
-2. **迁移 023 必跑**：4.39.0 新增迁移 023（`ai_workbench_external_mcp_grants`，迁移 001–023 / 72 表 / AI 表 12），从 4.38.0 及更早升级必须让迁移跑完；回滚须成对恢复 `subdeck.db` + `secret.key`（`db-restore.js --force`），恢复后迁移随服务启动自动应用，不需要手工执行迁移（`db-migrate apply` 只前进不回退），禁止只退镜像。
+1. **先备份且成对**：按「升级操作顺序」执行：容器运行中先用 `db-backup` 生成在线快照并经 `db-backup-verify` 校验（退出码 0 才作为回滚点），再停服备份 `subdeck.db` 与 `secret.key`（完整冷备连同 `substore/` 与 `victoriametrics/`）；校验通过后才用于切换或恢复。
+2. **迁移 023 必跑（仅从 4.38.0 及更早升级）**：4.39.0 新增迁移 023（`ai_workbench_external_mcp_grants`，迁移 001–023 / 72 表 / AI 表 12），从 4.38.0 及更早升级必须让迁移跑完；回滚到 4.38.0 及更早须成对恢复 `subdeck.db` + `secret.key`（`db-restore.js --force`），恢复后迁移随服务启动自动应用，不需要手工执行迁移（`db-migrate apply` 只前进不回退），禁止只退镜像。从 4.39.0–4.41.0 升级到当前版本须应用迁移 024（`024_drop_legacy_columns.sql`，破坏性删除旧列、不兼容旧数据，需重新配置）；回滚到含 001–023 的旧镜像须成对恢复发布前备份（旧镜像遇未知迁移 024 拒绝启动），不能只退镜像；数据回滚仅在确认新版本破坏数据时按备份恢复（须用户确认），详见「回滚与迁移」。
 3. **自动运行总开关保持原值**：升级前后不切换（默认关）；需要无人值守运行请到「设置 → AI 工作台 → 自动运行」手动开启。
 4. **待审批提案可能失败，需要重新发起**：启动期幂等同步内置角色工具策略与预算会使角色 `revision` 递增（4.39.0 批 5/批 6 与 4.39.1 预算同步各触发 `revision + 1`，合计 2 → 3）；升级前已存在且尚未批准的 `update_role_budget` 提案，批准时可能因版本号不匹配以 `target_revision_conflict` / `target_changed` 失败，系统不会自动重放，请重新发起；升级前打开的编辑表单保存时可能提示 409 冲突，请刷新后重新提交。
 5. **旧 AI 助手已下线**：`POST /api/v1/ai/chat`、`POST /api/v1/settings/ai/test`、`POST /api/v1/settings/secrets/ai-key/reveal` 返回 404 `not_found`；设置三键 `aiBaseUrl` / `aiModel` / `aiApiKey` 已移除，带旧字段更新设置返回 422；旧助手页面与设置弹窗下线，唯一入口为侧栏「AI 工作台」（`#/ai`）与「设置 → AI 工作台」；旧助手会话历史不迁移。该下线自 4.35.0 起生效，从更早版本升级时请一并按此处理。
@@ -1678,7 +1679,7 @@ rm -rf <绝对路径/临时恢复目录>
 
 | 影响面 | 旧 | 新 | 升级时你要做什么 |
 | --- | --- | --- | --- |
-| 迁移与回滚 | 迁移 022（4.38.0） | 迁移 023 必跑（`ai_workbench_external_mcp_grants`，001–023 / 72 表 / AI 表 12）；回滚须成对恢复 `subdeck.db` + `secret.key`（恢复后迁移随服务启动自动应用，不需要手工执行迁移），禁止只退镜像 | 升级前成对备份并用 `db-backup-verify` 校验；回滚时停服执行 `db-restore.js --force`（迁移随服务启动自动应用） |
+| 迁移与回滚 | 迁移 022（4.38.0） | 从 4.38.0 升级时迁移 023 必跑（`ai_workbench_external_mcp_grants`，001–023 / 72 表 / AI 表 12）；回滚到 4.38.0 须成对恢复 `subdeck.db` + `secret.key`（恢复后迁移随服务启动自动应用，不需要手工执行迁移），禁止只退镜像（4.39.1 起无新增迁移，小版本回退仅换回旧镜像即可，见「回滚与迁移」） | 从 4.38.0 升级前成对备份并用 `db-backup-verify` 校验；回滚到 4.38.0 时停服执行 `db-restore.js --force`（迁移随服务启动自动应用） |
 | 角色与版本号（`revision`） | 同步前版本号 | 启动期幂等同步工具策略与预算，确有变化时 `revision + 1`（合计 2 → 3） | 待审批 `update_role_budget` 批准失败后重新发起；编辑表单遇 409 刷新 |
 | 六内置角色工具数 | 旧值 | 终值 35/14/6/28/8/12（全部含 `search_knowledge`） | 启动期自动同步内置角色（只改精确等于旧值的行，不覆盖自定义）；自定义角色不动 |
 | 角色管理与会话（F10） | `GET /roles` 仅返回启用角色的简要信息；无会话搜索、导出与反馈 | 角色管理 4 操作（`GET /api/v1/ai-workbench/roles` 全字段含停用、`POST` / `PATCH` / `DELETE`）；`GET /api/v1/ai-workbench/conversations?q=` 搜索；会话导出；反馈 3 操作；自然语言否定词扩展（不能用 / 无需用 / 无须用 / 不必用 / 别再用 / 不是用 不再误判为指定角色，疑问结构不误判）；导出 / 展示清洗链扩展剥除 variation selectors（U+FE00–FE0F、U+E0100–E01EF）、U+2800、U+034F 等导出专用不可见字符（共享全局集合不变）；停用角色点名返回 422 `agent_not_found` | 需要时在「设置 → AI 工作台 → 角色管理」维护角色与查看反馈；导出前按新清洗范围理解脱敏结果 |
@@ -1726,8 +1727,8 @@ rm -rf <绝对路径/临时恢复目录>
 
 ### 回滚与迁移
 
-- **4.39.0** 带迁移 023（建表类，001–023 / 72 表 / AI 表 12）：升级必须让迁移跑完；回滚须停服并用同一备份点的 `subdeck.db` 与 `secret.key` 成对恢复（`node dist/scripts/db-restore.js --backup <备份目录> --data-dir <绝对路径/DATA_DIR> --force`），恢复后不需要手工执行迁移（迁移随服务启动自动应用；`db-migrate apply` 只前进不回退，详见上文「`db-migrate apply` 何时需要」）；**禁止只退镜像**（旧镜像遇到更高的未知迁移版本会拒绝启动）。
-- **4.39.1 / 4.40.0 / 4.41.0 无新增迁移**（保持 001–023 / 72 表 / AI 表 12）：因无 schema 变更，仅回退镜像至对应 4.39.x / 4.40.x 可运行，但新聚合的 `fullConfig.templates`、`.qx.txt` / 完整配置链接在旧版不识别，回退后不可用；推荐成对恢复发布前备份（在线 bundle 经 `db-backup-verify` 校验 + 冷备含 `subdeck.db` / `secret.key` / `substore-data/`），数据回滚须单独确认。
+- **4.39.0** 带迁移 023（建表类，001–023 / 72 表 / AI 表 12）：从 4.38.0 及更早升级必须让迁移跑完；回滚到 4.38.0 及更早须停服并用同一备份点的 `subdeck.db` 与 `secret.key` 成对恢复（`node dist/scripts/db-restore.js --backup <备份目录> --data-dir <绝对路径/DATA_DIR> --force`），恢复后不需要手工执行迁移（迁移随服务启动自动应用；`db-migrate apply` 只前进不回退，详见上文「`db-migrate apply` 何时需要」）；**禁止只退镜像**（旧镜像遇到更高的未知迁移版本会拒绝启动）。
+- **4.39.1 / 4.40.0 / 4.41.0 / 4.42.0 无新增迁移**（当时保持 001–023 / 72 表 / AI 表 12；当前分支追加迁移 024 破坏性删旧列）：因无 schema 变更，仅回退镜像至上一版本即可运行（4.42.0→4.41.0、4.41.0→4.40.0、4.40.0→4.39.1、4.39.1→4.39.0，数据库同为 001–023）；回退后新版本才有的功能 / 字段在旧版不识别：4.42.0 与 4.41.0 无新持久化数据结构，回退后数据完全兼容；4.40.0 新增的 `fullConfig.templates` 字段与 `.qx.txt` / 完整配置链接输出在 4.39.x 不识别（回退到 4.39.1 后完整配置链接与 QX 输出不可用，纯节点与既有格式不受影响；`fullConfig.templates` 原始数据在未编辑前仍留在库中，但 4.39.x 保存该聚合会按旧白名单重建 config 并静默丢弃该字段——4.40.0 起才保留既有值，需保留时请在旧版避免编辑该聚合，或回退前先导出模板）；4.39.1 新增预算值在 4.39.0 旧硬上限内，`revision` 与新预算保留。推荐仍保留发布前回滚点备份（在线 bundle 经 `db-backup-verify` 校验 + 冷备含 `subdeck.db` / `secret.key` / `substore-data/`）；数据回滚仅在确认新版本破坏数据时按备份恢复，须单独确认。
 - 回滚点镜像与 digest 以对应版本 `CHANGELOG.md` 的「版本与回滚」段与发布记录为准；升级前后「自动运行」总开关保持原值（默认关，不切换）。
 
 ### 已知限制索引
@@ -1745,7 +1746,7 @@ rm -rf <绝对路径/临时恢复目录>
 docker compose up -d
 ```
 
-使用该密码登录，到「设置 → 管理员账号与密码」改成新密码，然后从 `.env` 中移除 `ADMIN_PASSWORD` 并再次 `docker compose up -d`。移除后重启不会覆盖新密码。管理员账号默认为 `admin`（首次部署自定义的账号会继续保留），也可以在同一面板中修改。
+使用该密码登录，到「设置 → 管理员账号与密码」改成新密码，然后从 `.env` 中移除 `ADMIN_PASSWORD` 并再次 `docker compose up -d`。移除后重启不会覆盖新密码。管理员账号默认为 `admin`（首次部署自定义的账号会继续保留），也可以在同一面板中修改。通过 `ADMIN_PASSWORD` 重置密码时，全部既有登录会话会立即失效，需要重新登录。
 
 ## 安全建议
 
@@ -1762,7 +1763,7 @@ docker compose up -d
 - 第三方链接导入与自动更新只由登录用户配置，服务端拉取时会阻止本机与内网地址；不要将导入接口开放给不可信用户。
 - 订阅体检只获取响应头，不保存完整订阅 URL，只落库 host、状态、TTFB、流量字段与配置摘要；探测同样默认阻止本机 / 内网，重定向逐跳复检。
 - 书源体检同样默认阻止本机 / RFC1918 / link-local / CGNAT 地址，逐跳校验重定向；请求只带 User-Agent，不转发书源 Cookie / Authorization / 其他 header，不执行 JS。结果、日志与接口只保存 host、原因码、状态与耗时，不保存完整 URL、查询参数或正文；通知正文只含数量与合集名，不含书源地址。
-- 通知渠道配置整体 AES-256-GCM 加密，接口和页面只显示掩码：Webhook URL 与鉴权头值、SMTP 密码不返回明文；邮件用户名与收件地址按配置回显。通知正文只包含资源 / 订阅名称、host 与错误类别，不含完整 URL、token 或订阅内容；AI 网关批量报错只含聚合 / 模型名、窗口、失败次数、错误类别、最近状态码与网关生成的请求 ID，不含上游异常详情、URL / host、请求体、提示词、token、上游原始响应、IP 或 UA；聚合名与模型名会进入通知标题和正文，请勿在名称中填写密钥或敏感信息。Webhook 默认放行本机 / 内网；邮件 SMTP 服务器由管理员指定（允许内网自建）。请只配置可信的内网目标，避免把通知渠道当作内网探测通道。旧版本已下线的通知类型在启动时一次性清理：删除旧类型渠道行与旧/孤儿去重状态；管理 API/UI 不再展示、解密或返回 `maskedTarget`，不再派发，也不提供删除或转换入口（残留旧行按不存在 404）；历史发送记录保留只读，渠道名快照保留。
+- 通知渠道配置整体 AES-256-GCM 加密，接口和页面只显示掩码：Webhook URL 与鉴权头值、SMTP 密码不返回明文；邮件用户名与收件地址按配置回显。通知正文只包含资源 / 订阅名称、host 与错误类别，不含完整 URL、token 或订阅内容；AI 网关批量报错只含聚合 / 模型名、窗口、失败次数、错误类别、最近状态码与网关生成的请求 ID，不含上游异常详情、URL / host、请求体、提示词、token、上游原始响应、IP 或 UA；聚合名与模型名会进入通知标题和正文，请勿在名称中填写密钥或敏感信息。Webhook 默认放行本机 / 内网；邮件 SMTP 服务器由管理员指定（允许内网自建）。请只配置可信的内网目标，避免把通知渠道当作内网探测通道。旧版本已下线的通知类型不再在启动时自动删除；管理 API/UI 只读取 `webhook`/`email` 渠道行，不再展示、解密或返回旧类型行的 `maskedTarget`，不再派发，也不提供删除或转换入口（残留旧行按不存在 404）；历史发送记录保留只读，渠道名快照保留。
 - 访问令牌（4.7.0）是自动化凭据：明文只在创建时显示一次，数据库只存 SHA-256；不要写进 URL、命令行历史、CI 日志或截图，优先放在 `Authorization` 请求头。令牌被怀疑泄漏时在设置页立即吊销，并轮换该令牌可访问的外部凭据。反向代理/WAF/CDN 不应记录 `Authorization` 请求头；PAT 请求会跳过 CSRF token，但仍依赖 Origin/Sec-Fetch-Site 与 TLS，不要把 PAT 放进浏览器存储或前端代码。
 - 登录接口在密码校验前同步占位，同一 IP 最多 6 个进行中的校验；连续失败 6 次后锁定该 IP 1 分钟，并发请求无法在首次失败写入前绕过锁定。
 - 备份文件包含密码哈希与加密密钥，请妥善保管。

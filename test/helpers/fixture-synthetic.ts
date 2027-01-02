@@ -31,9 +31,6 @@ export const MARKERS = [
   'real-request-id',
   // A1 元数据与簿记
   'REAL_SESSION_ID',
-  'REAL_SOURCE_SHA256',
-  'migrated-2.10.2',
-  '1.0.0-migrator',
   // A3 凭据
   '真实访问密钥',
   '访问密钥备注',
@@ -107,7 +104,6 @@ export const MARKERS = [
 ];
 
 interface SyntheticTokens {
-  hiddenToken: string;
   resourceSlug: string;
   subscription: string;
   runId: string;
@@ -145,14 +141,8 @@ function insertSettings(db: Database, prodKey: Buffer): void {
 
 function insertAppMeta(db: Database): void {
   const now = '2026-11-01T00:00:00.000Z';
-  // 固定产品键：代次计数（数字保留）与迁移簿记。
+  // 固定产品键：代次计数（数字保留）与应用版本。
   insert(db, 'app_meta', { key: 'subscription_host_meta_gen_v1', value: '3', updated_at: now });
-  insert(db, 'app_meta', { key: 'schema_origin', value: 'migrated-2.10.2', updated_at: now });
-  insert(db, 'app_meta', { key: 'source_sha256', value: 'REAL_SOURCE_SHA256', updated_at: now });
-  insert(db, 'app_meta', { key: 'migrated_at', value: now, updated_at: now });
-  insert(db, 'app_meta', { key: 'baseline_version', value: '001', updated_at: now });
-  insert(db, 'app_meta', { key: 'source_table_count', value: '41', updated_at: now });
-  insert(db, 'app_meta', { key: 'migrator_version', value: '1.0.0-migrator', updated_at: now });
   insert(db, 'app_meta', { key: 'app_version', value: '4.31.0', updated_at: now });
   // 待清理元数据：含明文订阅名（与 subscription_states.name 同一映射）。
   insert(db, 'app_meta', {
@@ -250,7 +240,6 @@ function insertCore(db: Database, prodKey: Buffer, tokens: SyntheticTokens): voi
   insertAuthSession(db);
   insertResources(db, prodKey, now);
   insertResourceVersion(db, prodKey, now);
-  tokens.hiddenToken = 'REAL_HIDDEN_AGG_TOKEN';
   tokens.resourceSlug = '真实资源slug';
   tokens.subscription = '真实订阅';
   tokens.runId = 'real-book-run';
@@ -282,20 +271,13 @@ function buildProfile() {
 
 type AggregateProfile = ReturnType<typeof buildProfile>;
 
-function insertAggregateRows(
-  db: Database,
-  now: string,
-  profile: AggregateProfile,
-  tokens: SyntheticTokens,
-): void {
+function insertAggregateRows(db: Database, now: string, profile: AggregateProfile): void {
   insert(db, 'aggregates', {
     id: 1,
     slug: 'real-profile',
     name: '真实整包',
     kind: 'profile',
-    collection: '',
     config: JSON.stringify(profile),
-    access_keys_migrated: 1,
     created_at: now,
     updated_at: now,
   });
@@ -304,9 +286,7 @@ function insertAggregateRows(
     slug: 'real-hidden',
     name: '真实隐藏聚合',
     kind: 'substore',
-    collection: '',
-    config: JSON.stringify({ subscriptions: ['真实订阅'] }),
-    access_token: tokens.hiddenToken,
+    config: JSON.stringify({ subscriptions: ['真实订阅'], token: 'REAL_HIDDEN_AGG_TOKEN' }),
     hidden: 1,
     created_at: now,
     updated_at: now,
@@ -340,6 +320,18 @@ function insertAggregateArtifacts(
     key_hint: 'sk-real…abcd',
     key_digest: 'REAL_AGG_KEY_DIGEST',
     budget_json: JSON.stringify({ rpm: 'REAL_BUDGET_RPM', tpm: 1000 }),
+    created_at: now,
+    updated_at: now,
+  });
+  insert(db, 'aggregate_access_keys', {
+    id: 2,
+    aggregate_id: 2,
+    name: '真实隐藏密钥',
+    remark: '隐藏密钥备注',
+    key_cipher: encryptWithKey(prodKey, 'REAL_HIDDEN_KEY_VALUE'),
+    key_hint: 'REAL_HIDDEN_AGG_TOKEN',
+    key_digest: 'REAL_HIDDEN_AGG_DIGEST',
+    budget_json: null,
     created_at: now,
     updated_at: now,
   });
@@ -381,10 +373,10 @@ function insertCaches(db: Database, now: string): void {
   });
 }
 
-function insertAggregates(db: Database, prodKey: Buffer, tokens: SyntheticTokens): void {
+function insertAggregates(db: Database, prodKey: Buffer): void {
   const now = '2026-11-01T00:00:00.000Z';
   const profile = buildProfile();
-  insertAggregateRows(db, now, profile, tokens);
+  insertAggregateRows(db, now, profile);
   insertAggregateArtifacts(db, prodKey, now, profile);
   insertCaches(db, now);
 }
@@ -395,7 +387,6 @@ export function populateSyntheticSource(
 ): SyntheticTokens {
   const db = new Database(dbPath);
   const tokens: SyntheticTokens = {
-    hiddenToken: '',
     resourceSlug: '',
     subscription: '',
     runId: '',
@@ -405,7 +396,7 @@ export function populateSyntheticSource(
   try {
     db.exec('PRAGMA foreign_keys = ON');
     insertCore(db, prodKey, tokens);
-    insertAggregates(db, prodKey, tokens);
+    insertAggregates(db, prodKey);
     populateSyntheticRest(db, prodKey, tokens);
     db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     db.exec('PRAGMA journal_mode=DELETE');

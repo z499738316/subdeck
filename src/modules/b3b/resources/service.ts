@@ -10,8 +10,6 @@ import { normalizeAiModelConfig as normalizeAiModelConfigBase } from './ai-confi
 import type { AiConfigExisting, AiConfigInput, AiConfigOptions } from './ai-config/model-config.js';
 import { buildNormalizeDeps } from './normalize.js';
 import { createVersionStore } from './versions.js';
-export { cleanupLegacyTtsResources, cleanupLegacyAiFields } from './operations.js';
-export { cleanupLegacyVersionPayloads } from './versions.js';
 import { createKeyTestRunner } from './ai.js';
 import {
   availability,

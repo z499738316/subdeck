@@ -70,7 +70,7 @@ type AiAggregateSeed = {
 
 type AggregateKey = {
   id: number;
-  isLegacy?: boolean;
+  name?: string;
   quota?: {
     enabled: boolean;
     rpm: number | null;
@@ -211,7 +211,7 @@ function makeCall(base: string) {
 async function defaultKeyOf(admin: ReturnType<typeof makeAdmin>, aggregateId: number) {
   const list = await admin('GET', `/api/v1/aggregates/${aggregateId}/keys`);
   assert.equal(list.response.statusCode, 200, list.payload);
-  return list.json.data.find((item: AggregateKey) => item.isLegacy);
+  return list.json.data.find((item: AggregateKey) => item.name === '默认密钥');
 }
 
 async function setQuotaOf(

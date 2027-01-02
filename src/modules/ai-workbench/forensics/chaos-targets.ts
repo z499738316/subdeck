@@ -68,7 +68,6 @@ interface AggregateSafeRow {
   kind: string;
   enabled: number;
   expires_at: string | null;
-  collection: string;
   config: string;
 }
 
@@ -85,9 +84,7 @@ interface ResourceSafeRow {
 
 function readAggregateRow(db: PlatformDatabase, id: number): AggregateSafeRow | null {
   const row = db
-    .prepare(
-      'SELECT id, name, kind, enabled, expires_at, collection, config FROM aggregates WHERE id = ?',
-    )
+    .prepare('SELECT id, name, kind, enabled, expires_at, config FROM aggregates WHERE id = ?')
     .get(id) as AggregateSafeRow | undefined;
   return row ?? null;
 }
@@ -141,11 +138,10 @@ function evaluateSubscription(
     if (subscriptionEnabled(db, name)) enabledCount += 1;
   }
   const snapshot = snapshotState(db, Number(row.id), now);
-  const hasCollection = Boolean(String(row.collection ?? '').trim());
   const improvements: string[] = [];
   if (!snapshot.present) improvements.push('no_snapshot');
   if (snapshot.recentFailure) improvements.push('snapshot_failed_recently');
-  if (names.length === 0 && !hasCollection) improvements.push('no_members');
+  if (names.length === 0) improvements.push('no_members');
   if (names.length > 0 && enabledCount === 0) improvements.push('all_members_disabled');
   return {
     id: Number(row.id),
@@ -253,8 +249,7 @@ function targetUsable(
 function evaluateAi(db: PlatformDatabase, row: AggregateSafeRow): ChaosAiEvaluation {
   const config = parseAggregateConfig(row.config);
   const cache = new Map<number, { resource: ProjectedAiResource | null; creds: number }>();
-  const lookup = (resourceId: number) => projectAiResource(db, resourceId, cache).resource;
-  const resolved = resolveAggregateTargets(config, lookup);
+  const resolved = resolveAggregateTargets(config);
   const credCounts: number[] = [];
   let usableCount = 0;
   for (const target of resolved.targets) {

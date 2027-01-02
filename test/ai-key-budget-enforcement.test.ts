@@ -214,7 +214,7 @@ function makeCall(base: string): GatewayCall {
 async function defaultKeyOf(admin: AdminCall, aggregateId: number) {
   const list = await admin('GET', `/api/v1/aggregates/${aggregateId}/keys`);
   assert.equal(list.response.statusCode, 200, list.payload);
-  return list.json.data.find((item: { isLegacy?: boolean }) => item.isLegacy);
+  return list.json.data.find((item: { name?: string }) => item.name === '默认密钥');
 }
 
 function setKeyBudget(db: PlatformDatabase, keyId: number, budget: BudgetInput | null) {

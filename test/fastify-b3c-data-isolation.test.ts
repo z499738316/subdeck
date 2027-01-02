@@ -228,8 +228,8 @@ test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/se
   const now = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
   ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, kind, config, created_at, updated_at)
-       VALUES ('a', 'A', 'x', 'ai', ?, '2026-01-01', '2026-01-01')`,
+      `INSERT INTO aggregates (slug, name, kind, config, created_at, updated_at)
+       VALUES ('a', 'A', 'ai', ?, '2026-01-01', '2026-01-01')`,
     )
     .run(JSON.stringify({ budget: { enabled: true, dailyCost: 1 } }));
   const aggregateRow = ctx.db.prepare('SELECT id FROM aggregates').get();

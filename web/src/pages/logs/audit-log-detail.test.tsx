@@ -67,7 +67,6 @@ describe('审计详情：PAT 归属与拒绝详情', () => {
     expect(screen.getByText('只读令牌不能写入')).toBeInTheDocument();
     expect(screen.getByText('PUT')).toBeInTheDocument();
     expect(screen.getByText('/api/v1/settings')).toBeInTheDocument();
-    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
   });
 });
 
@@ -81,7 +80,6 @@ describe('审计详情：访问令牌中文动作与字段标签', () => {
     );
     expect(screen.getAllByText(/创建访问令牌/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/访问令牌/).length).toBeGreaterThan(0);
-    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
   });
 
   it('pat.purge 使用中文动作与目标类型，revokedAt 字段显示「吊销时间」', () => {
@@ -100,6 +98,5 @@ describe('审计详情：访问令牌中文动作与字段标签', () => {
     expect(screen.getAllByText(/访问令牌/).length).toBeGreaterThan(0);
     expect(screen.getByText('吊销时间')).toBeInTheDocument();
     expect(screen.getByText('2026-01-02T00:00:00.000Z')).toBeInTheDocument();
-    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
   });
 });

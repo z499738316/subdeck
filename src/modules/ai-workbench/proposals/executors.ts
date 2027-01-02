@@ -33,6 +33,7 @@ import type { ProposalKind } from './state.js';
 import {
   FAILURE_CAPABILITY_DISABLED,
   FAILURE_ENGINE_UNAVAILABLE,
+  FAILURE_EXEC_TIMEOUT,
   FAILURE_SNAPSHOT_RESIDUE,
   FAILURE_TARGET_CHANGED,
   FAILURE_TARGET_MISSING,
@@ -170,6 +171,8 @@ export interface ProposalExecutorDeps {
   reloadCapability: (
     toolName: string,
   ) => { enabled: number; stale: number; schema_hash: string; input_schema: string } | undefined;
+  /** 单次写域执行超时（毫秒）；测试可注入缩短值，默认 PROPOSAL_EXEC_TIMEOUT_MS。 */
+  executeTimeoutMs?: number;
 }
 
 function domainOf(deps: ProposalExecutorDeps, toolName: string): WriteDomainPort {
@@ -256,25 +259,37 @@ async function takeSnapshot(
   void args;
 }
 
-/** ④ 同一业务方法 + 单次超时（T13-01 / T13-08）。 */
+const EXEC_TIMEOUT_MESSAGE = '执行超时，结果未确认；请先核对对象现状';
+
+/** ④ 同一业务方法 + 单次超时（T13-01 / T13-08）；超时后底层写可能迟到完成，禁止重试。 */
 async function runDomainExecute(
   ctx: ChainContext,
   domain: WriteDomainPort,
   args: Record<string, unknown>,
 ): Promise<ExecOutcome | FinishFailureInput> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const confirm = domain.confirmArgs?.(ctx.row) ?? {};
-    const result = await Promise.race([
-      Promise.resolve(domain.execute({ ...args, ...confirm }, ctx.row.target_id)),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new ProposalValidationError(FAILURE_ENGINE_UNAVAILABLE, '执行超时')),
-          PROPOSAL_EXEC_TIMEOUT_MS,
-        ).unref(),
-      ),
-    ]);
-    return result;
+    const execution = Promise.resolve(domain.execute({ ...args, ...confirm }, ctx.row.target_id));
+    const timeoutMs = ctx.deps.executeTimeoutMs ?? PROPOSAL_EXEC_TIMEOUT_MS;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new ProposalValidationError(FAILURE_EXEC_TIMEOUT, EXEC_TIMEOUT_MESSAGE)),
+        timeoutMs,
+      );
+      timer.unref?.();
+    });
+    return await Promise.race([execution, timeout]);
   } catch (err) {
+    if (err instanceof ProposalValidationError && err.code === FAILURE_EXEC_TIMEOUT) {
+      // 底层写无法取消，迟到结果可能与终态不一致：标记不可重试，由用户核对对象现状后再发起。
+      ctx.deps.warn('提案执行超时，结果未确认', { proposal: ctx.numberText });
+      return {
+        failureKind: FAILURE_EXEC_TIMEOUT,
+        retryable: false,
+        message: EXEC_TIMEOUT_MESSAGE,
+      };
+    }
     const retryable = err instanceof ProposalValidationError && isRetryableFailure(err.code);
     return {
       failureKind: err instanceof ProposalValidationError ? err.code : FAILURE_VALIDATION,
@@ -282,6 +297,8 @@ async function runDomainExecute(
       // 仅受控校验异常带固定文案；未知异常一律固定「执行出错」，不透出原样异常文本（批次 9 F5 P2-2）。
       message: err instanceof ProposalValidationError ? err.message.slice(0, 200) : '执行出错',
     };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

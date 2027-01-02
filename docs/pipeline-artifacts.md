@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-06
+updated: 2027-01-02
 canonical_for: ["pipeline-artifacts"]
 supersedes: []
 ---
@@ -15,7 +15,7 @@ supersedes: []
 - 任务产物按阶段追加，不回写成“现行文档”；已发布事实迁入 `CHANGELOG.md` 或长期文档。
 - 产物中不得含生产地址、真实 slug、密钥或真实用户数据；截图与临时日志保留在内部任务目录，不提交公开树。
 - 长期事实以 `AGENTS.md`、`docs/**`、`DESIGN.md` 和代码为准；`docs:check` 只校验本文件存在，不把内部任务产物当作长期文档做链接/索引扫描。
-- 公开仓库前运行 `npm run public:check`；内部任务产物目录在 `scripts/open-source-manifest.json` 的排除集内。
+- 公开仓库前运行 `npm run public:check`；内部任务产物目录与根目录阶段产物（`01-requirements.md`～`05-deploy.md`）在 `scripts/open-source-manifest.json` 的排除集内。
 - 历史任务产物不删除、不改写；需要清理时由维护者在内部环境按保留策略执行，并先确认不触碰发布回归/事故复盘任务。
 
 ## 边界

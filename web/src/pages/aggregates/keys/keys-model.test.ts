@@ -33,7 +33,6 @@ function view(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     remark: '',
     mask: 'sk-…abcd',
     enabled: true,
-    isLegacy: false,
     lastUsedAt: null,
     requestCount: 0,
     createdAt: '2026-12-01T00:00:00Z',

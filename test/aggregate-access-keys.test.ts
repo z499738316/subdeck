@@ -101,7 +101,19 @@ async function createAiAggregate(context: Context, overrides: AiAggregateOverrid
       },
     });
     assert.equal(resource.statusCode, 201, resource.payload);
-    config = { modelIds: [json(resource).data.resource.id], failover: true };
+    config = {
+      mode: 'primary_backup',
+      targets: [
+        {
+          resourceId: json(resource).data.resource.id,
+          model: 'ak-model',
+          type: 'chat',
+          mapping: 'ak-model',
+          priority: 10,
+          weight: 10,
+        },
+      ],
+    };
   }
   const response = await context.request('POST', '/api/v1/aggregates', {
     body: {
@@ -120,7 +132,7 @@ function keysOf(response: HttpResult) {
   return json(response);
 }
 
-test('AK-01 列表只返回掩码与统计；新建聚合首枚默认密钥为普通密钥且排第一', async (t) => {
+test('AK-01 列表只返回掩码与统计；新建聚合首枚默认密钥排第一', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const aggregate = await createRulesAggregate(context);
@@ -133,7 +145,6 @@ test('AK-01 列表只返回掩码与统计；新建聚合首枚默认密钥为�
   assert.equal(body.meta.enabledKeyCount, 1);
   assert.equal(body.data.length, 1);
   assert.equal(body.data[0].name, '默认密钥');
-  assert.equal(body.data[0].isLegacy, false);
   assert.equal(body.data[0].enabled, true);
   assert.equal(body.data[0].requestCount, 0);
   assert.equal(body.data[0].lastUsedAt, null);
@@ -155,12 +166,11 @@ test('AK-01 列表只返回掩码与统计；新建聚合首枚默认密钥为�
 
   const listed = keysOf(await context.request('GET', `/api/v1/aggregates/${aggregate.id}/keys`));
   assert.equal(listed.meta.keyCount, 2);
-  assert.equal(listed.data[0].isLegacy, false);
   assert.equal(listed.data[1].name, '手机');
   assert.equal(JSON.stringify(listed).includes(createdBody.secret), false);
 });
 
-test('AK-01b 新建 AI 聚合自动生成的首枚密钥不标旧密钥', async (t) => {
+test('AK-01b 新建 AI 聚合自动生成首枚默认密钥', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const ai = await createAiAggregate(context, { accessToken: undefined });
@@ -168,7 +178,6 @@ test('AK-01b 新建 AI 聚合自动生成的首枚密钥不标旧密钥', async 
   assert.equal(listed.meta.keyCount, 1);
   assert.equal(listed.data[0].name, '默认密钥');
   assert.equal(listed.data[0].enabled, true);
-  assert.equal(listed.data[0].isLegacy, false);
 });
 
 test('AK-02 名称/备注/自定义值校验与字段级冲突', async (t) => {
@@ -505,54 +514,30 @@ test('AK-06b 订阅聚合密钥链接支持格式与选项，非法格式返回 
   assert.equal(badFormat.statusCode, 422, badFormat.payload);
 });
 
-test('AK-07 旧接口显式 accessToken 同步为默认密钥轮换（无 shadow key）', async (t) => {
+test('AK-07 旧接口显式 accessToken 更新被拒绝：422 且密钥表不变', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const aggregate = await createRulesAggregate(context);
   const detail = json(await context.request('GET', `/api/v1/aggregates/${aggregate.id}`));
-  const nextToken = 'ak-admin-next-token-00002';
   const update = await context.request('PUT', `/api/v1/aggregates/${aggregate.id}`, {
     ifMatch: `"rev-${detail.data.revision}"`,
-    body: { name: 'AK 规则聚合', config: detail.data.config, accessToken: nextToken },
+    body: {
+      name: 'AK 规则聚合',
+      config: detail.data.config,
+      accessToken: 'ak-admin-next-token-00002',
+    },
   });
-  assert.equal(update.statusCode, 200, update.payload);
+  assert.equal(update.statusCode, 422, update.payload);
+  assert.match(update.payload, /不支持的字段/);
   const listed = keysOf(await context.request('GET', `/api/v1/aggregates/${aggregate.id}/keys`));
   assert.equal(listed.meta.keyCount, 1);
   assert.equal(tableCount(context.db, 'aggregate_access_keys'), 1);
   const path = `/rules/proxy/${aggregate.slug}`;
   assert.equal(
     (await context.app.inject({ method: 'GET', url: `${path}?token=${TOKEN}` })).statusCode,
-    404,
-    '旧值失效',
-  );
-  assert.equal(
-    (await context.app.inject({ method: 'GET', url: `${path}?token=${nextToken}` })).statusCode,
     200,
+    '原密钥仍有效',
   );
-});
-
-test('AK-07b 显式 accessToken 更新缺 secret.key：503 fail-closed，聚合不修改', async (t) => {
-  const context = (await createB3bApp({ withSecretKey: false })) as Context;
-  t.after(() => closeB3b(context));
-  const aggregate = await createRulesAggregate(context, { accessToken: undefined });
-  const detail = json(await context.request('GET', `/api/v1/aggregates/${aggregate.id}`));
-  const update = await context.request('PUT', `/api/v1/aggregates/${aggregate.id}`, {
-    ifMatch: `"rev-${detail.data.revision}"`,
-    body: {
-      name: 'AK 缺 key 显式令牌',
-      config: detail.data.config,
-      accessToken: 'explicit-token-0123456789',
-    },
-  });
-  assert.equal(update.statusCode, 503, update.payload);
-  assert.equal(update.payload.includes('explicit-token-0123456789'), false, '错误不泄露密钥');
-  const row = context.db
-    .prepare('SELECT name, access_token, revision FROM aggregates WHERE id = ?')
-    .get(aggregate.id) as { name: string; access_token: string | null; revision: number };
-  assert.equal(row.name, aggregate.name, 'CAS 前失败，名称不变');
-  assert.equal(row.access_token, null, '不写入旧列明文');
-  assert.equal(Number(row.revision), Number(detail.data.revision), 'revision 不变');
-  assert.equal(tableCount(context.db, 'aggregate_access_keys'), 0, '不产生半条密钥');
 });
 
 test('AK-08 未登录不可访问密钥管理', async (t) => {
@@ -566,21 +551,21 @@ test('AK-08 未登录不可访问密钥管理', async (t) => {
 
 function insertFileAggregate(
   context: Context,
-  { slug, config, token = null }: { slug: string; config: unknown; token?: string | null },
+  { slug, config }: { slug: string; config: unknown },
 ) {
   const now = new Date().toISOString();
   const result = context.db
     .prepare(
       `INSERT INTO aggregates
-        (slug, name, kind, collection, config, access_token, enabled, hidden, revision,
+        (slug, name, kind, config, enabled, hidden, revision,
          expires_at, created_at, updated_at)
-       VALUES (?, ?, 'file', '', ?, ?, 1, 0, 1, NULL, ?, ?)`,
+       VALUES (?, ?, 'file', ?, 1, 0, 1, NULL, ?, ?)`,
     )
-    .run(slug, 'AK 文件聚合', JSON.stringify(config), token, now, now);
+    .run(slug, 'AK 文件聚合', JSON.stringify(config), now, now);
   return Number(result.lastInsertRowid);
 }
 
-test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对应第一枚启用密钥', async (t) => {
+test('AK-09 编辑聚合不改密钥表，hasAccessToken/keyCount 只反映密钥表', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const ai = await createAiAggregate(context);
@@ -590,11 +575,6 @@ test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对�
     body: { enabled: false },
   });
   assert.equal(disabled.statusCode, 200, disabled.payload);
-  const mirrorRow = context.db
-    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
-    .get(ai.id);
-  assert.ok(mirrorRow);
-  assert.equal(mirrorRow.access_token, null, '全部停用后镜像为 NULL');
 
   let detail = json(await context.request('GET', `/api/v1/aggregates/${ai.id}`));
   assert.equal(detail.data.hasAccessToken, false);
@@ -605,16 +585,20 @@ test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对�
     body: { name: 'AK AI 改名', config: detail.data.config },
   });
   assert.equal(update.statusCode, 200, update.payload);
-  const savedRow = context.db
-    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
-    .get(ai.id);
-  assert.ok(savedRow);
-  assert.equal(savedRow.access_token, null, '全部停用后编辑保存不得写入影子令牌');
   assert.equal(tableCount(context.db, 'aggregate_access_keys'), 1, '编辑保存不改密钥表');
   const updatedView = json(update).data.aggregate;
   assert.equal(updatedView.hasAccessToken, false);
   assert.equal(updatedView.enabledKeyCount, 0);
 
+  const rejected = await context.request('PUT', `/api/v1/aggregates/${ai.id}`, {
+    ifMatch: `"rev-${updatedView.revision}"`,
+    body: {
+      name: 'AK AI 显式令牌',
+      config: detail.data.config,
+      accessToken: 'explicit-token-0123456789',
+    },
+  });
+  assert.equal(rejected.statusCode, 422, rejected.payload);
   await context.request('DELETE', `${keysUrl}/${only.id}`);
   detail = json(await context.request('GET', `/api/v1/aggregates/${ai.id}`));
   update = await context.request('PUT', `/api/v1/aggregates/${ai.id}`, {
@@ -622,51 +606,8 @@ test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对�
     body: { name: 'AK AI 空密钥', config: detail.data.config },
   });
   assert.equal(update.statusCode, 200, update.payload);
-  const emptyRow = context.db
-    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
-    .get(ai.id);
-  assert.ok(emptyRow);
-  assert.equal(emptyRow.access_token, null, '零密钥编辑保存仍为 NULL');
   assert.equal(tableCount(context.db, 'aggregate_access_keys'), 0);
   assert.equal(json(update).data.aggregate.hasAccessToken, false);
-});
-
-test('AK-09b 未迁移旧聚合编辑保存不产生影子令牌；显式 accessToken 写入同步密钥表', async (t) => {
-  const context = (await createB3bApp()) as Context;
-  t.after(() => closeB3b(context));
-  const ai = await createAiAggregate(context);
-  context.db.prepare('DELETE FROM aggregate_access_keys WHERE aggregate_id = ?').run(ai.id);
-  context.db
-    .prepare('UPDATE aggregates SET access_keys_migrated = 0, access_token = NULL WHERE id = ?')
-    .run(ai.id);
-  const detail = json(await context.request('GET', `/api/v1/aggregates/${ai.id}`));
-  const plain = await context.request('PUT', `/api/v1/aggregates/${ai.id}`, {
-    ifMatch: `"rev-${detail.data.revision}"`,
-    body: { name: 'AK AI 旧聚合改名', config: detail.data.config },
-  });
-  assert.equal(plain.statusCode, 200, plain.payload);
-  const silentRow = context.db
-    .prepare('SELECT access_token, access_keys_migrated FROM aggregates WHERE id = ?')
-    .get(ai.id) as { access_token: string | null; access_keys_migrated: number };
-  assert.equal(silentRow.access_token, null, '未迁移旧聚合编辑保存不得自动生成影子令牌');
-  assert.equal(tableCount(context.db, 'aggregate_access_keys'), 0, '未提交令牌不写密钥表');
-
-  const revision = Number(json(plain).data.aggregate.revision);
-  const explicit = await context.request('PUT', `/api/v1/aggregates/${ai.id}`, {
-    ifMatch: `"rev-${revision}"`,
-    body: {
-      name: 'AK AI 显式令牌',
-      config: detail.data.config,
-      accessToken: 'explicit-token-0123456789',
-    },
-  });
-  assert.equal(explicit.statusCode, 200, explicit.payload);
-  assert.equal(tableCount(context.db, 'aggregate_access_keys'), 1, '显式写入同步新密钥表');
-  const migrated = context.db
-    .prepare('SELECT access_keys_migrated, access_token FROM aggregates WHERE id = ?')
-    .get(ai.id) as { access_keys_migrated: number; access_token: string | null };
-  assert.equal(migrated.access_keys_migrated, 1, '显式令牌写入同步迁移标记');
-  assert.equal(migrated.access_token, null, '旧列清空为 NULL，不再写明文镜像');
 });
 
 test('AK-10 create/rotate 链接生成失败不落库、不替换旧值', async (t) => {
@@ -686,12 +627,17 @@ test('AK-10 create/rotate 链接生成失败不落库、不替换旧值', async 
   const rotateId = insertFileAggregate(context, {
     slug: 'ak-file-rotate',
     config: { format: 'raw', resourceIds: [] },
-    token: 'ak-file-token-0001',
   });
+  const now = new Date().toISOString();
+  const seededKey = context.db
+    .prepare(
+      `INSERT INTO aggregate_access_keys
+        (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, created_at, updated_at)
+       VALUES (?, '默认密钥', '', 'cipher', '****0001', 'digest', 1, ?, ?)`,
+    )
+    .run(rotateId, now, now);
   const keysUrl = `/api/v1/aggregates/${rotateId}/keys`;
-  const keys = keysOf(await context.request('GET', keysUrl)).data;
-  assert.equal(keys.length, 1);
-  const keyId = keys[0].id;
+  const keyId = Number(seededKey.lastInsertRowid);
   context.db.prepare("UPDATE aggregates SET config = '{}' WHERE id = ?").run(rotateId);
   const readKey = () =>
     context.db

@@ -2,7 +2,7 @@
  * 聚合统计口径（S4-10 从 src/aggregates.js 搬移，按 kind 拆为 ≤60 行的内部
  * helper，行为与输出逐字节不变）。aggregateStats 是私有函数，只被门面的
  * serializeAggregate 调用；findAggregateById / aggregateSubscriptionNames /
- * listBookSourceAggregateResources / normalizeAiStrategy 是门面与 normalize/
+ * listBookSourceAggregateResources 是门面与 normalize/
  * 私有能力，由 src/aggregates.js 以冻结 deps 注入（S4-7 先例）。
  * 本目录只允许 src/aggregates.js 引用。
  */
@@ -45,7 +45,6 @@ interface StatsDeps {
   findAggregateById(id: unknown): StatsAggregateLike | null;
   aggregateSubscriptionNames(aggregate: { config?: Record<string, unknown> | null }): string[];
   listBookSourceAggregateResources(aggregate: StatsAggregateLike): StatsResourceLike[];
-  normalizeAiStrategy(value: unknown): unknown;
   findResourceById(id: unknown): StatsResourceLike | null;
   isSubscriptionEnabled(name: unknown): boolean;
 }
@@ -167,9 +166,7 @@ function bookSourceStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
  * - mode：读取归一后的模式；scene 不再读取/输出。
  */
 function aiStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
-  const resolved = resolveAggregateTargets(aggregate.config || {}, (id: number) =>
-    targetResourceOf(deps.findResourceById(id)),
-  );
+  const resolved = resolveAggregateTargets(aggregate.config || {});
   const names = new Set<string>();
   let enabledTargets = 0;
   let healthy = 0;

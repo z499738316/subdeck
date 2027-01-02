@@ -48,7 +48,6 @@ function aggregate(): Aggregate {
     slug: 'demo',
     name: '演示聚合',
     kind: 'substore',
-    collection: '',
     config: {},
     ruleIds: [],
     rulePolicies: {},

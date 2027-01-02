@@ -113,8 +113,6 @@ export function makeAttributionFinal(
 export function makeAttribution(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     data: {
-      available: true,
-      reason: '',
       request: makeAttributionRequest(),
       candidates: [makeAttributionCandidate()],
       attempts: [makeAttributionAttempt()],
@@ -200,20 +198,4 @@ export function makeAttributionTruncated(): Record<string, unknown> {
     candidatesTotal: 5,
     attemptsTotal: 4,
   });
-}
-
-export function makeAttributionLegacy(reason = 'legacy'): Record<string, unknown> {
-  return {
-    data: {
-      available: false,
-      reason,
-      request: makeAttributionRequest(),
-      candidates: [],
-      attempts: [],
-      final: null,
-      truncated: false,
-      candidatesTotal: 0,
-      attemptsTotal: 0,
-    },
-  };
 }

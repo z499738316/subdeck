@@ -95,7 +95,6 @@ describe('非结构化 ai.* 扁平明细：budget_exceeded', () => {
       expect(section).toHaveTextContent(text);
     }
     expect(screen.getAllByText(/运行/).length).toBeGreaterThan(0);
-    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
   });
 });
 
@@ -122,7 +121,6 @@ describe('非结构化 ai.* 扁平明细：信封键与 HTML 文本', () => {
       expect(section).toHaveTextContent(text);
     }
     expect(section.querySelectorAll('dt')).toHaveLength(3);
-    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
   });
 
   it('HTML 样本只进文本节点，不产生 script / img 元素', () => {
@@ -150,12 +148,11 @@ describe('非结构化 ai.* 扁平明细：ai.output 与旧动作兼容', () => 
     expect(section).toHaveTextContent('title、schedule');
   });
 
-  it('空明细 / 仅信封键：不渲染明细区块，也不落旧版兜底（ai.chat 标签不变）', () => {
+  it('空明细 / 仅信封键：不渲染明细区块（ai.chat 回退原始动作名）', () => {
     renderLog({ action: 'ai.chat', targetType: 'ai', detail: { v: 1, summary: 'x' } });
     expect(screen.queryByTestId('audit-ai-detail')).toBeNull();
     expect(screen.queryByTestId('audit-output-detail')).toBeNull();
-    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
-    expect(screen.getByText('旧版 AI 对话')).toBeInTheDocument();
+    expect(screen.getAllByText('ai.chat').length).toBeGreaterThan(0);
   });
 
   it('ai.key_reveal 使用中文动作标签且走扁平明细', () => {
@@ -199,8 +196,9 @@ describe('非结构化 ai.* 扁平明细：原型键与结构化分支', () => {
     expect(screen.queryByTestId('audit-output-detail')).toBeNull();
   });
 
-  it('非 ai.* 非结构化动作仍走旧版兜底', () => {
+  it('非 ai.* 非结构化动作不渲染明细区块', () => {
     renderLog({ action: 'settings.update', targetType: 'settings', structured: false });
-    expect(screen.getByText('旧版日志未记录结构化明细。')).toBeInTheDocument();
+    expect(screen.queryByText('旧版日志未记录结构化明细。')).toBeNull();
+    expect(screen.queryByText('操作详情')).toBeNull();
   });
 });

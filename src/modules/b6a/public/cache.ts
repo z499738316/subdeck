@@ -107,7 +107,6 @@ export function aggregateContentMembership(
     all,
     enabled,
     allDisabled: all.length > 0 && enabled.length === 0,
-    hasCollection: Boolean(String(aggregate.collection || '').trim()),
   };
 }
 

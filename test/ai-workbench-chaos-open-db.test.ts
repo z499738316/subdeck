@@ -21,7 +21,6 @@ function fakeTargetDb() {
     kind: 'substore',
     enabled: 1,
     expires_at: null,
-    collection: '',
     config: JSON.stringify({ subscriptions: ['aiwb-p4b3-od-m'] }),
   };
   return {

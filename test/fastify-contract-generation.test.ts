@@ -358,11 +358,26 @@ after(() => {
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('两次生成产物逐字节一致', () => {
+test('两次生成产物逐字节一致且与 committed 产物一致', () => {
   const [first, second] = runs;
   assert.equal(sha256(first.openApiText), sha256(second.openApiText));
   assert.equal(sha256(first.typesText), sha256(second.typesText));
   assert.equal(sha256(first.apiReferenceText), sha256(second.apiReferenceText));
+  assert.equal(
+    first.openApiText,
+    readText('contracts/openapi.json'),
+    'contracts/openapi.json 与重新生成不一致，请运行 npm run contract:generate',
+  );
+  assert.equal(
+    first.typesText,
+    readText('web/src/lib/contracts/generated.ts'),
+    'generated.ts 与重新生成不一致，请运行 npm run contract:generate',
+  );
+  assert.equal(
+    first.apiReferenceText,
+    readText('docs/api-reference.md'),
+    'docs/api-reference.md 与重新生成不一致，请运行 npm run contract:generate',
+  );
   for (const run of runs) {
     assert.ok(run.openApiText.endsWith('\n'), 'openapi.json 需以换行结尾');
     assert.ok(run.typesText.endsWith('\n'), 'generated.ts 需以换行结尾');

@@ -9,7 +9,6 @@ import {
 } from '../../../shared/slug.js';
 import { normalizeTvboxSpec } from '../../tvbox/core/index.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './normalize/constants.js';
-import { normalizeAiModelWeights, normalizeAiStrategy } from './normalize/ai-weights.js';
 import { normalizeAggregateWithDeps } from './normalize/core.js';
 import type { NormalizeDepsLike } from './normalize/common.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
@@ -23,7 +22,7 @@ const CONFIG_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
   substore: ['subscriptions', 'nodeDrop', 'fullConfig'],
   rules: ['ruleType', 'behavior', 'format'],
   tvbox: ['sources', 'customResourceIds', 'custom', 'options', 'version'],
-  ai: ['mode', 'targets', 'budget', 'modelIds', 'strategy', 'failover', 'modelWeights'],
+  ai: ['mode', 'targets', 'budget'],
   book_source: ['mode', 'resourceIds', 'healthFilter'],
   file: ['format', 'resourceIds'],
   profile: ['subscriptions', 'rules', 'groups', 'settings', 'final'],
@@ -222,4 +221,4 @@ export function normalizeAggregateInputV3(
   return normalizeAggregateWithDeps(lifted, existing, deps);
 }
 
-export { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS, normalizeAiModelWeights, normalizeAiStrategy };
+export { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS };

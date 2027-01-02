@@ -281,8 +281,6 @@ function seedTracedRow(ctx: AttrCtx) {
 }
 
 type TracedResponseBody = {
-  available: boolean;
-  reason: string;
   truncated: boolean;
   candidatesTotal: number;
   attemptsTotal: number;
@@ -299,21 +297,7 @@ type TracedResponseBody = {
   request: Record<string, unknown>;
 };
 
-type LegacyResponseBody = {
-  available: boolean;
-  reason: string;
-  candidates: unknown[];
-  attempts: unknown[];
-  final: unknown;
-  truncated: boolean;
-  candidatesTotal: number;
-  attemptsTotal: number;
-  request: Record<string, unknown>;
-};
-
 function assertTracedTrace(body: TracedResponseBody) {
-  assert.equal(body.available, true);
-  assert.equal(body.reason, '');
   assert.equal(body.truncated, true);
   assert.equal(body.candidatesTotal, 51);
   assert.equal(body.attemptsTotal, 21);
@@ -389,87 +373,35 @@ test('归因详情：有轨迹返回完整字段、截断信息、no-store、无
   assert.equal(auditCount(ctx.db), auditBefore, '读取归因不写审计');
 });
 
-function seedLegacyRow(ctx: AttrCtx) {
-  return insertLog(ctx.db, {
-    target_id: 2,
-    target_name: '历史聚合',
-    slug: 'legacy-agg',
-    path: '/ai/legacy-agg/v1/embeddings',
-    variant: '/v1/embeddings',
-    status: 502,
-    duration_ms: 33,
-    input_tokens: 11,
-    output_tokens: 22,
-    request_id: 'req-legacy',
-    detail: {
-      client_model: 'legacy\u0000model',
-      protocol: 'openai',
-      access_key_id: 8,
-      access_key_name: '旧设备',
-      access_key_mask: '****old1',
-      cache: { read_tokens: 3, creation_tokens: 4 },
-      cost: 0.5,
-      cost_unknown: true,
-      body: 'SECRET_LEGACY_BODY',
-    },
-  });
-}
-
-function assertLegacySummary(data: LegacyResponseBody, payload: string) {
-  assert.equal(data.available, false);
-  assert.equal(data.reason, 'legacy');
-  assert.deepEqual(data.candidates, []);
-  assert.deepEqual(data.attempts, []);
-  assert.equal(data.final, null);
-  assert.equal(data.truncated, false);
-  assert.equal(data.candidatesTotal, 0);
-  assert.equal(data.attemptsTotal, 0);
-  assert.equal(data.request.clientModel, 'legacymodel');
-  assert.equal(data.request.endpointType, 'embeddings');
-  assert.equal(data.request.responseType, '');
-  assert.equal(data.request.accessKeyId, 8);
-  assert.equal(data.request.accessKeyName, '旧设备');
-  assert.equal(data.request.accessKeyMask, '****old1');
-  assert.equal(data.request.status, 502);
-  assert.equal(data.request.errorCategory, 'gateway_internal');
-  assert.equal(data.request.cacheReadTokens, 3);
-  assert.equal(data.request.cacheWriteTokens, 4);
-  assert.equal(data.request.cost, 0.5);
-  assert.equal(data.request.costUnknown, 1);
-  assert.equal(payload.includes('SECRET_LEGACY_BODY'), false);
-}
-
 async function assertLegacyCategories(ctx: AttrCtx) {
-  const cases: Array<[Record<string, unknown>, number, string, string]> = [
-    [{}, 499, 'client_abort', '/ai/attr-agg/v1/messages'],
-    [{ stream_error: true }, 200, 'stream_mid_error', '/ai/attr-agg/v1/chat/completions'],
-    [{}, 429, 'gateway_quota', '/ai/attr-agg/v1/chat/completions'],
-    [{}, 400, 'gateway_invalid', '/ai/attr-agg/v1/chat/completions'],
-    [{}, 500, 'gateway_internal', '/ai/attr-agg/v1/responses'],
-    [{}, 200, 'none', '/ai/attr-agg/v1/responses/compact'],
-    [
-      { error: { type: 'upstream_error', code: 429, status_code: 502 } },
-      502,
-      'upstream_rate_limited',
-      '/ai/attr-agg/v1/rerank',
-    ],
-    [
-      { error: { type: 'http_error', code: 0, status_code: 400 } },
-      400,
-      'gateway_invalid',
-      '/ai/attr-agg/v1/moderations',
-    ],
-    [{}, 200, 'none', '/ai/attr-agg/v1/audio/speech'],
-    [{}, 200, 'none', '/ai/attr-agg/v1/audio/transcriptions'],
-    [{}, 200, 'none', '/ai/attr-agg/v1/images/generations'],
-    [{}, 200, 'none', '/ai/attr-agg/v1/videos'],
-    [{}, 200, 'none', '/ai/attr-agg/v1/messages/count_tokens'],
+  const cases: Array<[string, number, string, string]> = [
+    ['client_abort', 499, '/ai/attr-agg/v1/messages', 'messages'],
+    ['stream_mid_error', 200, '/ai/attr-agg/v1/chat/completions', 'chat'],
+    ['gateway_quota', 429, '/ai/attr-agg/v1/chat/completions', 'chat'],
+    ['gateway_invalid', 400, '/ai/attr-agg/v1/chat/completions', 'chat'],
+    ['gateway_internal', 500, '/ai/attr-agg/v1/responses', 'responses'],
+    ['none', 200, '/ai/attr-agg/v1/responses/compact', 'responses'],
+    ['upstream_rate_limited', 502, '/ai/attr-agg/v1/rerank', 'rerank'],
+    ['gateway_invalid', 400, '/ai/attr-agg/v1/moderations', 'moderation'],
+    ['none', 200, '/ai/attr-agg/v1/audio/speech', 'tts'],
+    ['none', 200, '/ai/attr-agg/v1/audio/transcriptions', 'asr'],
+    ['none', 200, '/ai/attr-agg/v1/images/generations', 'image'],
+    ['none', 200, '/ai/attr-agg/v1/videos', 'video'],
+    ['none', 200, '/ai/attr-agg/v1/messages/count_tokens', 'count_tokens'],
   ];
-  for (const [detail, status, category, path] of cases) {
-    const id = insertLog(ctx.db, { path, status, variant: path, detail });
+  for (const [category, status, path, endpointType] of cases) {
+    const id = insertLog(ctx.db, {
+      path,
+      status,
+      variant: path,
+      detail: { attribution: compact({ errorCategory: category }) },
+    });
     const res = await ctx.request('GET', '/api/v1/logs/access/' + id + '/attribution');
     assert.equal(res.statusCode, 200, path + ' ' + res.payload);
-    assert.equal(json(res).data.request.errorCategory, category, path);
+    const data = json(res).data;
+    assert.equal(data.final.errorCategory, category, path);
+    assert.equal(data.request.errorCategory, category, path);
+    assert.equal(data.request.endpointType, endpointType, path);
   }
 }
 
@@ -487,20 +419,21 @@ async function assertEndpointInference(ctx: AttrCtx) {
     ['/other/path', ''],
   ];
   for (const [path, expected] of endpointCases) {
-    const id = insertLog(ctx.db, { path, variant: path, detail: {} });
+    const id = insertLog(ctx.db, { path, variant: path, detail: { attribution: compact() } });
     const res = await ctx.request('GET', '/api/v1/logs/access/' + id + '/attribution');
+    assert.equal(res.statusCode, 200, path + ' ' + res.payload);
     assert.equal(json(res).data.request.endpointType, expected, path);
   }
 }
 
-test('归因历史行：available=false legacy 摘要与固定枚举推导', async (t) => {
+test('归因历史行：无归因数据 422，错误类别与端点推导仍可用于列表筛选', async (t) => {
   const ctx = await createB3bApp();
   t.after(() => closeB3b(ctx));
-  const legacyId = seedLegacyRow(ctx);
+  const legacyId = insertLog(ctx.db, { detail: {} });
   const legacy = await ctx.request('GET', '/api/v1/logs/access/' + legacyId + '/attribution');
-  assert.equal(legacy.statusCode, 200, legacy.payload);
-  assert.equal(legacy.headers['cache-control'], 'no-store');
-  assertLegacySummary(json(legacy).data, legacy.payload);
+  assert.equal(legacy.statusCode, 422, legacy.payload);
+  assert.equal(json(legacy).error.code, 'attribution_unavailable');
+  assert.equal(legacy.payload.includes('SECRET'), false);
   await assertLegacyCategories(ctx);
   await assertEndpointInference(ctx);
 });
@@ -543,7 +476,7 @@ test('归因保留期边界：按 log_retention_days 判定 404 与可读', asyn
   t.after(() => closeB3b(ctx));
   const tenDaysOld = insertLog(ctx.db, {
     created_at: new Date(Date.now() - 10 * DAY).toISOString(),
-    detail: {},
+    detail: { attribution: compact() },
   });
   ctx.db
     .prepare(
@@ -556,7 +489,7 @@ test('归因保留期边界：按 log_retention_days 判定 404 与可读', asyn
   ctx.db.prepare("UPDATE settings SET value = '30' WHERE key = 'log_retention_days'").run();
   const ok = await ctx.request('GET', `/api/v1/logs/access/${tenDaysOld}/attribution`);
   assert.equal(ok.statusCode, 200, ok.payload);
-  assert.equal(json(ok).data.available, false);
+  assert.equal(json(ok).data.request.requestId, 'req-attr');
 });
 
 test('归因权限：Cookie/读写 PAT/只读 PAT 200、匿名 401、读取不写审计', async (t) => {
@@ -752,7 +685,7 @@ test('保留期清理：轨迹随 access_logs 同生命周期删除，旧行归�
   assert.equal(oldRes.statusCode, 404, oldRes.payload);
   const recentRes = await ctx.request('GET', `/api/v1/logs/access/${recentId}/attribution`);
   assert.equal(recentRes.statusCode, 200, recentRes.payload);
-  assert.equal(json(recentRes).data.available, true);
+  assert.equal(json(recentRes).data.request.requestId, 'req-attr');
   const list = json(await ctx.request('GET', '/api/v1/logs/access?pageSize=200'));
   const listIds = (list.data as Array<{ id: number }>).map((item) => item.id);
   assert.equal(listIds.includes(oldId), false);

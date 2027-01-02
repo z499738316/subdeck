@@ -1,7 +1,7 @@
 /* 管理 API 客户端请求体：读取器/取消守卫、超时与错误映射内部实现。 */
 import { ApiError } from '../errors';
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+export const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface SendOptions {
   signal?: AbortSignal;

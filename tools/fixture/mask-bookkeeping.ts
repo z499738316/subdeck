@@ -12,16 +12,10 @@ import { mapNameColumn, newOutput, setColumn } from './mask-helpers.ts';
 
 type Row = Record<string, unknown>;
 
-// src 固定键清单：b3b/subscriptions/host-model.ts、repository.ts、platform/migrator/migrator.ts。
+// src 固定键清单：b3b/subscriptions/host-model.ts、repository.ts。
 const APP_META_FIXED_KEYS = new Set([
   'subscription_host_meta_gen_v1',
   'subscription_engine_cleanup_v1',
-  'schema_origin',
-  'source_sha256',
-  'migrated_at',
-  'baseline_version',
-  'source_table_count',
-  'migrator_version',
   'app_version',
 ]);
 const APP_META_DERIVED_PREFIX = 'subscription_host_meta_v1:';
@@ -117,16 +111,10 @@ function maskAppMetaValue(
   ctx: BookkeepingContext,
 ) {
   if (!value) return;
-  // 迁移器 source_sha256：64 位源库摘要（可对库文件字典验证）→ 清空（T1-3）。
-  if (key === 'source_sha256') {
-    setColumn(row, out, 'value', '', 'C');
-    ctx.allowedClear('app_meta.value');
-    return;
-  }
   // 纯计数（纯数字字符串）：无隐私，原样保留（等值检查不收录纯数字）；
   // 含点的版本串不在此列，按自由文本映射。
   if (/^\d+$/.test(value)) return;
-  // ISO 时间戳（migrated_at）：无隐私，原样保留。
+  // ISO 时间戳：无隐私，原样保留。
   if (
     /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?)?$/.test(value)
   ) {

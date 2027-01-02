@@ -72,7 +72,7 @@ export function buildTvboxIndex(
     addIndexResource(ctx, id);
   }
 
-  addLegacySources(ctx);
+  addRemoteSources(ctx);
 
   if (ctx.value.custom) {
     ctx.warnings.push('内联自定义配置无法转换为多仓地址，已跳过');
@@ -86,10 +86,9 @@ export function buildTvboxIndex(
 }
 
 /*
- * 旧版聚合允许直接在聚合里填写远程地址。字段已从界面移除，但已有配置
- * 仍然原样输出，避免升级后公开链接少源。
+ * 聚合配置中的远程源（编辑器「远程源」维护）：按配置顺序追加到多仓索引输出。
  */
-function addLegacySources(ctx: IndexContext): void {
+function addRemoteSources(ctx: IndexContext): void {
   for (const source of ctx.value.sources) {
     if (!source.enabled) {
       const label = source.name || 'TVBox 源';

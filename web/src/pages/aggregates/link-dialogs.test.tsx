@@ -194,7 +194,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'demo',
     name: '演示聚合',
     kind: 'substore',
-    collection: 'default',
     config: {},
     ruleIds: [],
     rulePolicies: {},

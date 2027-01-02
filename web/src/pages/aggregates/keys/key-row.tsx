@@ -1,11 +1,10 @@
 /*
- * 访问密钥单行（02 §2.4）：状态/名称/旧密钥/卡片默认/掩码 + 备注 + 元信息 + 操作。
+ * 访问密钥单行（02 §2.4）：状态/名称/卡片默认/掩码 + 备注 + 元信息 + 操作。
  * 纯展示：启停确认、复制确认、编辑/轮换/删除均由面板处理；不显示密钥值或 id。
  */
 import * as React from 'react';
 import { Copy, Pencil, RefreshCw, Trash2, type LucideIcon } from 'lucide-react';
 import type { AggregateKeyView } from '@/lib/contracts/generated';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { StatusChip } from '@/components/common/status-chip';
@@ -39,11 +38,9 @@ function copyDisabledReason(props: {
 
 function KeyRowIdentity({
   keyView,
-  isLegacy,
   isCardDefault,
 }: {
   keyView: AggregateKeyView;
-  isLegacy: boolean;
   isCardDefault: boolean;
 }) {
   return (
@@ -58,7 +55,6 @@ function KeyRowIdentity({
       >
         {keyView.name}
       </span>
-      {isLegacy ? <Badge tone="neutral">旧密钥</Badge> : null}
       {isCardDefault && keyView.enabled ? (
         <span className="shrink-0 text-meta text-accent" title="卡片复制使用此密钥">
           卡片默认
@@ -209,7 +205,7 @@ export function KeyRow(props: KeyRowProps) {
       aria-busy={pending || undefined}
       className="flex min-w-0 flex-col gap-2 rounded-sm border border-border-soft bg-surface-sunken p-2.5"
     >
-      <KeyRowIdentity keyView={keyView} isLegacy={keyView.isLegacy} isCardDefault={isCardDefault} />
+      <KeyRowIdentity keyView={keyView} isCardDefault={isCardDefault} />
       {keyView.remark ? (
         <p className="min-w-0 truncate text-meta text-dim" title={keyView.remark}>
           {keyView.remark}

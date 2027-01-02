@@ -31,7 +31,6 @@ function keyView(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     remark: '',
     mask: 'sk-…abcd',
     enabled: true,
-    isLegacy: false,
     lastUsedAt: null,
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',
@@ -58,7 +57,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'demo',
     name: '演示聚合',
     kind: 'substore',
-    collection: 'default',
     config: {},
     ruleIds: [],
     rulePolicies: {},
@@ -148,19 +146,13 @@ describe('访问密钥面板状态', () => {
     expect(screen.getByTestId('keys-create')).toHaveAttribute('title', '加载密钥后可新建');
   });
 
-  it('有数据时显示统计、旧密钥提示与卡片默认标记', async () => {
+  it('有数据时显示统计与卡片默认标记', async () => {
     apiMocks.aggregateKeys.mockResolvedValue(
-      keysPayload([
-        keyView({ id: 1, name: '默认密钥', isLegacy: true }),
-        keyView({ id: 2, name: '平板' }),
-      ]),
+      keysPayload([keyView({ id: 1, name: '默认密钥' }), keyView({ id: 2, name: '平板' })]),
     );
     renderPanel();
     expect(await screen.findByTestId('keys-list')).not.toBeNull();
     expect(screen.getByTestId('keys-meta').textContent).toBe('2 枚 · 启用 2 枚 · 上限 20');
-    expect(screen.getByTestId('keys-legacy-hint').textContent).toContain(
-      '旧链接继续可用；建议新建并切换后再停用。',
-    );
     expect(screen.getAllByText('卡片默认')).toHaveLength(1);
     expect(screen.getByTestId('keys-list').querySelectorAll('li')).toHaveLength(2);
   });

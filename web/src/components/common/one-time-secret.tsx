@@ -15,9 +15,6 @@ export interface OneTimeSecretItem {
 }
 
 export interface OneTimeSecretProps {
-  /** 兼容单值用法；多值请用 items */
-  value?: string;
-  label?: string;
   title?: string;
   description?: React.ReactNode;
   items?: OneTimeSecretItem[];
@@ -137,23 +134,15 @@ function renderSecretRows({
 }
 
 export function OneTimeSecret({
-  value,
-  label,
   title,
   description,
-  items,
+  items = [],
   onClose,
   onCopied,
 }: OneTimeSecretProps) {
   const [copied, setCopied] = React.useState<Set<number>>(() => new Set());
   const [revealed, setRevealed] = React.useState<Set<number>>(() => new Set());
-  const rows = React.useMemo<OneTimeSecretItem[]>(
-    () =>
-      items && items.length
-        ? items
-        : [{ label: label ?? '访问密钥（新值）', value: value ?? '', copyLabel: '复制' }],
-    [items, label, value],
-  );
+  const rows = React.useMemo<OneTimeSecretItem[]>(() => items, [items]);
 
   const handleCopy = async (row: OneTimeSecretItem, index: number) => {
     const result = await copyText(row.value);
@@ -176,10 +165,7 @@ export function OneTimeSecret({
 
   return (
     <div className="rounded-md border border-warn/50 bg-warn-soft p-3">
-      <OneTimeSecretHeader
-        heading={title ?? label ?? '新密钥（仅显示一次）'}
-        description={description}
-      />
+      <OneTimeSecretHeader heading={title ?? '新密钥（仅显示一次）'} description={description} />
       {renderSecretRows({
         rows,
         revealed,

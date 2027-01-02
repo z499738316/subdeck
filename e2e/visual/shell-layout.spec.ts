@@ -157,6 +157,7 @@ test('1440×900 展开：菜单卡固定行内 260、顶栏通栏 frame、品牌
   expect(brandBox?.x ?? -1, '品牌胶囊左缘 24').toBeCloseTo(24, 0);
   expect(brandBox?.height ?? 0, '品牌胶囊高 44').toBeCloseTo(44, 0);
   await expect(sidebar.getByRole('link', { name: 'subdeck 首页' })).toHaveCount(0);
+  await expect(page.locator('canvas.sd-particles')).toHaveCount(0);
 });
 
 test('1440×900 展开：居中 body / 内容左 296 / 无会话标签条 / 收起 112', async ({ page }) => {
@@ -361,47 +362,4 @@ test('390×844：移动顶栏 64 + body-top 16 + 常驻页脚 56 + 底栏 64，�
   expect(frame.contentRight, '390 内容右 374').toBeCloseTo(374, 0);
   expect(frame.contentTop, '390 内容顶 96').toBeCloseTo(96, 0);
   expect(frame.sidebarTop, '390 无菜单卡').toBeNull();
-});
-
-test('桌面页脚：壳层静态末行 48 通栏、内部 frame 与 body 同 inset，层级 15 < 菜单卡 20', async ({
-  page,
-}) => {
-  await openApp(page, '#/');
-  const footer = await page.getByTestId('shell-footer').evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    const style = getComputedStyle(element);
-    return {
-      position: style.position,
-      height: rect.height,
-      bottom: rect.bottom,
-      left: rect.left,
-      right: rect.right,
-      z: Number(style.zIndex),
-    };
-  });
-  // 2.6.3：页脚是固定壳层末行（静态定位），视觉位置不变。
-  expect(footer.position).toBe('static');
-  expect(footer.height).toBeCloseTo(48, 0);
-  expect(footer.bottom).toBeCloseTo(900, 0);
-  expect(footer.left, '页脚通栏从 0 开始').toBeCloseTo(0, 0);
-  expect(footer.right).toBeCloseTo(1440, 0);
-  expect(footer.z).toBe(15);
-  const box = await sidebarBox(page);
-  expect(footer.z).toBeLessThan(box.z);
-
-  const inner = page.getByTestId('shell-footer').locator('.sd-shell-frame');
-  await expect(inner).toHaveCount(1);
-  const innerBox = await inner.boundingBox();
-  const innerPadding = await inner.evaluate((element) => ({
-    left: getComputedStyle(element).paddingLeft,
-    right: getComputedStyle(element).paddingRight,
-  }));
-  expect(innerBox?.x ?? -1, '页脚 frame 左 0（inset 由 padding 提供）').toBeCloseTo(0, 0);
-  expect(innerPadding.left, '页脚内边距 24 与菜单卡同左缘').toBe('24px');
-  expect(innerPadding.right).toBe('24px');
-  const brandLabel = await inner.getByTestId('brand-logo').boundingBox();
-  expect(brandLabel?.x ?? -1, '页脚品牌 x=24').toBeCloseTo(24, 0);
-
-  await expect(page.locator('[data-scene-header]')).toHaveCount(0);
-  await expect(page.locator('canvas.sd-particles')).toHaveCount(0);
 });

@@ -783,7 +783,6 @@ function walkFiles(
 const OUTPUT_TABLE_REF_WHITELIST = [
   'src/platform/migrations/sql/022_ai_workbench_outputs.sql',
   'src/modules/ai-workbench/outputs/store.ts',
-  'src/modules/ai-workbench/outputs/bootstrap.ts',
   'src/modules/ai-workbench/outputs/engine-common.ts',
   'src/modules/ai-workbench/tools/executors-data.ts',
   // Phase 3 批 3 预期翻转：会话引用类型 output 的存在性校验（仅 SELECT 1 按编号查存在，
@@ -829,11 +828,7 @@ function assertOutputTableReferences(): string[] {
 test('AC-07 / AC-14 静态断言：无 definition 求值调用、产出表引用白名单、生成/投递审计字面量只在 audit.ts 单一来源', () => {
   assertOutputTableReferences();
   walkFiles(path.join(REPO_ROOT, 'src'), /\.ts$/, (relative, source) => {
-    if (
-      /['"]ai\.output\.(?:generated|generate_failed|delivered|deliver_failed|bootstrap_disabled)['"]/.test(
-        source,
-      )
-    ) {
+    if (/['"]ai\.output\.(?:generated|generate_failed|delivered|deliver_failed)['"]/.test(source)) {
       assert.equal(
         relative,
         'src/modules/ai-workbench/outputs/audit.ts',

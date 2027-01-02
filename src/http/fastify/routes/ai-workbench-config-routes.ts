@@ -231,7 +231,6 @@ async function handleConfigUpdate(context: RouteContext, request: RouteRequest, 
   const { before, after } = service.updateAiWorkbenchConfig(updateInput);
   const detail = settingsUpdateAudit(before, after, {
     input: updateInput,
-    acceptShortFieldNames: true,
     ...apiKeyAuditValues(before, after, updateInput),
   });
   writeAudit(

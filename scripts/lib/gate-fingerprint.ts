@@ -6,9 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveBase, runGit, writeJsonFile } from './gate-common.ts';
 
-// 兼容导出：base 解析唯一实现在 gate-common.resolveBase（支持 env 注入）。
-export { resolveBase as resolveGateBase } from './gate-common.ts';
-
 export interface GateFingerprint {
   ok: boolean;
   fingerprint?: string;

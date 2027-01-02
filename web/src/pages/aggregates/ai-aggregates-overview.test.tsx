@@ -64,7 +64,6 @@ function aiAggregate(
     slug: `ai-${id}`,
     name: `AI 聚合 ${id}`,
     kind: 'ai',
-    collection: 'default',
     config: { mode, scene: 'all', targets },
     ruleIds: [],
     rulePolicies: {},

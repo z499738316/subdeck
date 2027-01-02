@@ -125,7 +125,6 @@ const JSON_COLUMNS = new Set([
   'rule_ids',
   'scope_resource_ids',
   'scope_monitor_ids',
-  'ai_capabilities',
   'events',
   'source_years',
   'holidays_json',

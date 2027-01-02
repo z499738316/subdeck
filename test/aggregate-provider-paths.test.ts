@@ -7,9 +7,7 @@ import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 
 const PROFILE_TOKEN = 'r3-profile-token-a';
-const PROFILE_TOKEN_NEW = 'r3-profile-token-b';
 const TVBOX_TOKEN = 'r3-tvbox-token-a';
-const TVBOX_TOKEN_NEW = 'r3-tvbox-token-b';
 const RESOURCE_TOKEN = 'r3-resource-token-secret';
 
 type Resource = { id: number; name: string; slug: string };
@@ -98,6 +96,23 @@ async function downloadProfile(aggregateId: number) {
   const result = await instance.request(`/api/v1/aggregates/${aggregateId}/profile/download`);
   assert.equal(result.status, 200, result.text);
   return result;
+}
+
+async function rotateDefaultKey(aggregateId: number): Promise<string> {
+  const list = await instance.request(`/api/v1/aggregates/${aggregateId}/keys`);
+  assert.equal(list.status, 200, list.text);
+  const key = (list.body as unknown as { data: Array<{ id: number; name: string }> }).data.find(
+    (item) => item.name === '默认密钥',
+  );
+  assert.ok(key, '默认密钥不存在');
+  const rotated = await instance.request(
+    `/api/v1/aggregates/${aggregateId}/keys/${key.id}/rotate`,
+    { method: 'POST', body: {} },
+  );
+  assert.equal(rotated.status, 200, rotated.text);
+  const secret = String((rotated.body.data as { secret?: unknown }).secret || '');
+  assert.ok(secret);
+  return secret;
 }
 
 async function previewProfile(aggregateId: number) {
@@ -379,39 +394,18 @@ test('profile token 轮换：重新下载得到新 URL，旧 token 立即 404', 
   const { profile } = fixtures;
   const before = await downloadProfile(profile.id);
   const oldPaths = providerPaths(before.text);
-  const currentProfile = await instance.request(`/api/v1/aggregates/${profile.id}`);
-  const rotated = await instance.request(`/api/v1/aggregates/${profile.id}`, {
-    method: 'PUT',
-    headers: { 'if-match': currentProfile.headers.etag },
-    body: {
-      name: profile.name,
-      config: currentProfile.body.data.config,
-      accessToken: PROFILE_TOKEN_NEW,
-    },
-  });
-  assert.equal(rotated.status, 200, rotated.text);
-  assert.ok(rotated.body.data.aggregate);
+  const newToken = await rotateDefaultKey(profile.id);
+  assert.notEqual(newToken, PROFILE_TOKEN);
   const after = await downloadProfile(profile.id);
   const newPaths = providerPaths(after.text);
   assert.equal(newPaths.length, oldPaths.length);
   for (const path of newPaths) {
-    assert.ok(path.includes(encodeURIComponent(PROFILE_TOKEN_NEW)));
+    assert.ok(path.includes(encodeURIComponent(newToken)));
     assert.equal((await publicGet(path)).status, 200);
     const withOldToken = replaceToken(path, PROFILE_TOKEN);
     assert.notEqual(withOldToken, path);
     expectNotFound(await publicGet(withOldToken), '旧 profile token');
   }
-  // 恢复原 token，避免影响后续断言。
-  const restored = await instance.request(`/api/v1/aggregates/${profile.id}`, {
-    method: 'PUT',
-    headers: { 'if-match': rotated.headers.etag },
-    body: {
-      name: profile.name,
-      config: rotated.body.data.aggregate.config,
-      accessToken: PROFILE_TOKEN,
-    },
-  });
-  assert.equal(restored.status, 200, restored.text);
 });
 
 test('TVBox 多仓：customResourceIds 子地址为聚合自有路径/聚合 token，不含资源 slug/token', async () => {
@@ -498,24 +492,14 @@ test('TVBox 停用资源与 token 轮换：索引重建、旧子地址 404、旧
   assert.equal(reenabled.status, 200, reenabled.text);
 
   // token 轮换：索引 URL 使用新 token，旧 token 访问旧子地址 404。
-  const current = await instance.request(`/api/v1/aggregates/${tvboxAggregate.id}`);
-  const rotated = await instance.request(`/api/v1/aggregates/${tvboxAggregate.id}`, {
-    method: 'PUT',
-    headers: { 'if-match': current.headers.etag },
-    body: {
-      name: tvboxAggregate.name,
-      config: current.body.data.config,
-      accessToken: TVBOX_TOKEN_NEW,
-    },
-  });
-  assert.equal(rotated.status, 200, rotated.text);
+  const newToken = await rotateDefaultKey(tvboxAggregate.id);
+  assert.notEqual(newToken, TVBOX_TOKEN);
   const rotatedIndex = JSON.parse(
-    (await publicGet(`/tvbox/${tvboxAggregate.slug}?token=${encodeURIComponent(TVBOX_TOKEN_NEW)}`))
-      .text,
+    (await publicGet(`/tvbox/${tvboxAggregate.slug}?token=${encodeURIComponent(newToken)}`)).text,
   );
   const localAfter = rotatedIndex.urls.find((item: UrlEntry) => item.url.includes('/source/'));
   assert.ok(localAfter);
-  assert.ok(localAfter.url.includes(encodeURIComponent(TVBOX_TOKEN_NEW)));
+  assert.ok(localAfter.url.includes(encodeURIComponent(newToken)));
   assert.equal(
     (await publicGet(new URL(localAfter.url).pathname + new URL(localAfter.url).search)).status,
     200,

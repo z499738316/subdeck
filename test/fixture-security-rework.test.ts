@@ -62,12 +62,11 @@ function open(dbPath: string, options: { readOnly?: boolean } = {}) {
 
 function insertAiAggregate(db: Database) {
   db.prepare(
-    'INSERT INTO aggregates (slug, name, kind, collection, config, created_at, updated_at) VALUES (?,?,?,?,?,?,?)',
+    'INSERT INTO aggregates (slug, name, kind, config, created_at, updated_at) VALUES (?,?,?,?,?,?)',
   ).run(
     'rework-ai',
     'rework-ai',
     'ai',
-    '',
     JSON.stringify({ modelIds: [12, 13], modelWeights: { 12: 10 } }),
     '2026-11-01T00:00:00.000Z',
     '2026-11-01T00:00:00.000Z',

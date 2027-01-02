@@ -177,7 +177,19 @@ async function createAiFixture(context: Context) {
     name: 'PUB AI 聚合',
     kind: 'ai',
     accessToken: A,
-    config: { modelIds: [aiResource.id], failover: true },
+    config: {
+      mode: 'primary_backup',
+      targets: [
+        {
+          resourceId: aiResource.id,
+          model: 'pub-model',
+          type: 'chat',
+          mapping: 'pub-model',
+          priority: 10,
+          weight: 10,
+        },
+      ],
+    },
   });
 }
 
@@ -446,34 +458,4 @@ test('PK-03b 删除最后一枚：普通聚合匿名可读、AI 保持 404', asy
     200,
     '普通聚合删除最后一枚后匿名可读',
   );
-});
-
-test('PK-04 未迁移隐藏订阅旧令牌按零密钥 fail-closed 404', async (t) => {
-  const context: Context = await createB3bApp();
-  t.after(() => closeB3b(context));
-  const hiddenToken = 'hidden-link-token-0001';
-  context.db
-    .prepare(
-      `INSERT INTO aggregates (slug,name,kind,collection,rule_ids,rule_policies,options,config,
-        access_token,enabled,hidden,revision,created_at,updated_at)
-       VALUES ('hidden-pk','Hidden PK','substore','','[]','{}','{}',?,?,1,1,1,?,?)`,
-    )
-    .run(
-      JSON.stringify({ subscriptions: ['pub-sub'] }),
-      hiddenToken,
-      '2026-01-02T03:04:05.000Z',
-      '2026-01-02T03:04:05.000Z',
-    );
-  const aggregate = context.db.prepare("SELECT id FROM aggregates WHERE slug = 'hidden-pk'").get();
-  assert.ok(aggregate, '缺少 hidden-pk 聚合');
-  const row = context.db
-    .prepare('SELECT access_keys_migrated, access_token FROM aggregates WHERE id = ?')
-    .get(aggregate.id);
-  assert.ok(row, '缺少隐藏聚合行');
-  assert.equal(row.access_keys_migrated, 0, '运行时不再自动迁移（等待启动整理）');
-  assert.equal(row.access_token, hiddenToken);
-  // 未迁移隐藏聚合按零密钥 fail-closed：旧 token/错误 token/空 token 均 404
-  assert.equal((await publicGet(context, `/sub/hidden-pk?token=${hiddenToken}`)).statusCode, 404);
-  assert.equal((await publicGet(context, '/sub/hidden-pk?token=wrong')).statusCode, 404);
-  assert.equal((await publicGet(context, '/sub/hidden-pk')).statusCode, 404);
 });

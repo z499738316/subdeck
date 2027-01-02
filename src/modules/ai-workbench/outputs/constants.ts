@@ -27,7 +27,7 @@ export const OUTPUT_DELIVERY_MAX_BYTES = 4096;
 export const OUTPUT_CONTENT_MAX_BYTES = 128 * 1024;
 
 /**
- * 看板组件受控指标键（首版 6 键，逐键核实可从现有数据面取得，见 03-dev.md）：
+ * 看板组件受控指标键（首版 6 键，逐键核实可从现有数据面取得）：
  * - traffic.requests：访问请求数（access_logs COUNT，traffic-stats service.ts）；
  * - traffic.bytes：流量字节数（access_logs SUM(bytes)，traffic-stats service.ts）；
  * - traffic.errors：访问错误数（access_logs status >= 400，traffic-stats service.ts）；

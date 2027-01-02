@@ -131,7 +131,6 @@ export interface FetchSubOptions {
 interface CollectionSubscriptionSource {
   id?: unknown;
   name?: unknown;
-  collection?: string;
   revision?: unknown;
   config?: PublicAggregateConfig | null;
 }
@@ -405,7 +404,7 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
       code: ALL_MEMBERS_DISABLED_CODE,
     });
   }
-  if (!cache.membership.enabled.length && !cache.membership.hasCollection) {
+  if (!cache.membership.enabled.length) {
     throw new HttpError(502, 'Format Unavailable', { code: 'format_unavailable' });
   }
   // 成功内容短 TTL：客户端突发拉取直接返回快照，不再每个请求都打订阅引擎。

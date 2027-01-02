@@ -126,6 +126,14 @@ function manualRollback(db: Db): void {
   ]) {
     db.exec(`DROP TABLE IF EXISTS ${name}`);
   }
+  db.exec(`
+    ALTER TABLE aggregates ADD COLUMN collection TEXT NOT NULL DEFAULT '';
+    ALTER TABLE aggregates ADD COLUMN access_token TEXT;
+    ALTER TABLE aggregates ADD COLUMN access_keys_migrated INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE aggregate_access_keys ADD COLUMN is_legacy INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE resources ADD COLUMN ai_budget TEXT NOT NULL DEFAULT '';
+    ALTER TABLE resources ADD COLUMN ai_capabilities TEXT NOT NULL DEFAULT '[]';
+  `);
   db.prepare(
     `DELETE FROM schema_migrations WHERE version IN (${MIGRATION_VERSIONS.filter(
       (version) => version >= '017',
@@ -291,6 +299,14 @@ function rewindTo016(db: Db): void {
   for (const name of [...NEW_TABLES, ...TABLES_DROPPED_FROM_017]) {
     db.exec(`DROP TABLE IF EXISTS ${name}`);
   }
+  db.exec(`
+    ALTER TABLE aggregates ADD COLUMN collection TEXT NOT NULL DEFAULT '';
+    ALTER TABLE aggregates ADD COLUMN access_token TEXT;
+    ALTER TABLE aggregates ADD COLUMN access_keys_migrated INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE aggregate_access_keys ADD COLUMN is_legacy INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE resources ADD COLUMN ai_budget TEXT NOT NULL DEFAULT '';
+    ALTER TABLE resources ADD COLUMN ai_capabilities TEXT NOT NULL DEFAULT '[]';
+  `);
   db.prepare(
     `DELETE FROM schema_migrations WHERE version IN (${MIGRATION_VERSIONS.filter(
       (version) => version >= '017',

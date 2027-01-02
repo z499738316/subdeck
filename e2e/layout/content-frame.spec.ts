@@ -408,15 +408,3 @@ test('1440×900 长编辑器：框高固定，sticky 页头在框内吸顶 96', 
   await expectNoOuterScroll(page);
   await expectOnlyFrameClips(page);
 });
-
-test('同一路由长短内容下框高不变（1440：短页 vs 长编辑器）', async ({ page }) => {
-  await openApp(page, '#/logs?tab=notify', { width: 1440, height: 900 }, 'dark');
-  await expect(page.getByTestId('page-logs')).toBeVisible();
-  const short = await readContentFrame(page);
-  await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('resource-editor-header')).toBeVisible();
-  const long = await readContentFrame(page);
-  expect(short.height).toBeCloseTo(756, 0);
-  expect(long.height).toBeCloseTo(756, 0);
-  expect(Math.abs(short.height - long.height)).toBeLessThanOrEqual(1);
-});

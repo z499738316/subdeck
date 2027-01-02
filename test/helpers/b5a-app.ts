@@ -229,10 +229,10 @@ function seedMigratedAccessKey(
   const hint = token.length <= 8 ? '****' : `****${token.slice(-4)}`;
   db.prepare(
     `INSERT INTO aggregate_access_keys
-      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
        last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
        created_at, updated_at)
-     VALUES (?, '默认密钥', '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
+     VALUES (?, '默认密钥', '', ?, ?, ?, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
   ).run(
     aggregateId,
     encryptCiphertext(key, token),
@@ -314,8 +314,8 @@ export function seedAiResource(
     .prepare(
       `INSERT INTO resources
         (slug,name,kind,enabled,revision,created_at,updated_at,ai_protocol,ai_base_url,ai_model,
-         ai_models,ai_auth,ai_model_type,ai_endpoints,ai_type_config,ai_limits,ai_capabilities)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         ai_models,ai_auth,ai_model_type,ai_endpoints,ai_type_config,ai_limits)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       slug || `ai-${Math.random().toString(36).slice(2, 10)}`,
@@ -334,7 +334,6 @@ export function seedAiResource(
       JSON.stringify(endpoints || []),
       JSON.stringify(typeConfig || {}),
       '{}',
-      '[]',
     );
   return Number(result.lastInsertRowid);
 }
@@ -398,29 +397,13 @@ export function seedAiAggregate(
   const config = { mode, targets: withMapping, ...(budget ? { budget } : {}) };
   if (slug === undefined) throw new Error('seedAiAggregate 需要 slug');
   const key = SEED_KEYS.get(db as object);
-  const migrated = token ? (key ? 1 : 0) : 1;
-  const legacyToken = token && !key ? token : null;
   const result = db
     .prepare(
       `INSERT INTO aggregates
-        (slug,name,kind,collection,config,access_token,access_keys_migrated,enabled,hidden,revision,expires_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (slug,name,kind,config,enabled,hidden,revision,expires_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
     )
-    .run(
-      slug,
-      name,
-      'ai',
-      '',
-      JSON.stringify(config),
-      legacyToken,
-      migrated,
-      enabled ? 1 : 0,
-      0,
-      1,
-      expiresAt,
-      now,
-      now,
-    );
+    .run(slug, name, 'ai', JSON.stringify(config), enabled ? 1 : 0, 0, 1, expiresAt, now, now);
   const aggregateId = Number(result.lastInsertRowid);
   if (token && key) seedMigratedAccessKey(db, key, aggregateId, token);
   return aggregateId;

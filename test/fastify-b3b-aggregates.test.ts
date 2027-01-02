@@ -250,8 +250,8 @@ test('A5 更新 If-Match/412 不写库/kind 不可变', async (t) => {
     { name: 'Rules One Updated', config: { ruleType: 'proxy' }, accessToken: 'abcdef' },
     { ifMatch: `"rev-${revision}"` },
   );
-  assert.equal(weakToken.statusCode, 422, '新设置的访问密钥少于 16 位应拒绝');
-  assert.match(weakToken.payload, /至少需要 16 个字符/);
+  assert.equal(weakToken.statusCode, 422, '更新接口不再接受旧 accessToken 字段');
+  assert.match(weakToken.payload, /不支持的字段/);
 
   const updated = await call(
     'PUT',
@@ -259,13 +259,12 @@ test('A5 更新 If-Match/412 不写库/kind 不可变', async (t) => {
     {
       name: 'Rules One Updated',
       config: { ruleType: 'proxy', behavior: 'domain', format: 'yaml' },
-      accessToken: 'abcdef0123456789',
     },
     { ifMatch: `"rev-${revision}"` },
   );
   assert.equal(updated.statusCode, 200, updated.payload);
   assert.notEqual(etagOf(updated), `"rev-${revision}"`);
-  assert.equal(json(updated).data.aggregate.hasAccessToken, true);
+  assert.equal(json(updated).data.aggregate.hasAccessToken, false);
   assert.equal(json(updated).data.aggregate.accessToken, undefined);
   assert.ok(auditRows(db, 'aggregate.update').length > auditsBefore);
 

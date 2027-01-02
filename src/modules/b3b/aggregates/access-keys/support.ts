@@ -154,8 +154,8 @@ export function auditKey(
   };
 }
 
-/** 预置的默认密钥行（迁移/旧字段同步共用）。 */
-export function legacyRowValues(
+/** 新建聚合的首枚默认密钥行。 */
+export function initialKeyRowValues(
   aggregateId: number,
   encrypted: EncryptedValue,
   now: string,
@@ -166,7 +166,6 @@ export function legacyRowValues(
     remark: '',
     ...encrypted,
     enabled: true,
-    isLegacy: true,
     quotaEnabled: false,
     quotaRpm: null,
     quotaTpm: null,
@@ -174,13 +173,4 @@ export function legacyRowValues(
     createdAt: now,
     updatedAt: now,
   };
-}
-
-/** 新建聚合的首枚默认密钥行：不是旧 access_token 迁移而来，不标旧密钥。 */
-export function initialKeyRowValues(
-  aggregateId: number,
-  encrypted: EncryptedValue,
-  now: string,
-): KeyInsertRow {
-  return { ...legacyRowValues(aggregateId, encrypted, now), isLegacy: false };
 }

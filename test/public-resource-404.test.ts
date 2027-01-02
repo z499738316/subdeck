@@ -92,21 +92,11 @@ function insertAggregateRow({
   const result = getDb()
     .prepare(
       `INSERT INTO aggregates
-      (slug, name, kind, collection, config, rule_ids, rule_policies, options,
-       access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
-     VALUES (?, ?, ?, '', ?, ?, '{}', '{}', ?, 1, ?, 0, 1, ?, ?)`,
+      (slug, name, kind, config, rule_ids, rule_policies, options,
+       enabled, hidden, revision, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, '{}', '{}', ?, 0, 1, ?, ?)`,
     )
-    .run(
-      slug,
-      name,
-      kind,
-      JSON.stringify(config),
-      JSON.stringify(ruleIds),
-      null,
-      enabled,
-      stamp,
-      stamp,
-    );
+    .run(slug, name, kind, JSON.stringify(config), JSON.stringify(ruleIds), enabled, stamp, stamp);
   const id = Number(result.lastInsertRowid);
   if (accessToken) {
     const dataDir = path.dirname(getInstance().dbPath);

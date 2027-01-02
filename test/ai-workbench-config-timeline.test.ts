@@ -542,8 +542,11 @@ function seedImpactAggregates(ctx: AppCtx, rulesId: number, aiModelId: number): 
     kind: 'ai',
     hidden: 0,
     config: JSON.stringify({
-      targets: [{ resourceId: rulesId, model: 'x' }],
-      modelIds: [aiModelId],
+      mode: 'primary_backup',
+      targets: [
+        { resourceId: rulesId, model: 'x', type: 'chat', mapping: 'x' },
+        { resourceId: aiModelId, model: 'fixture-model', type: 'chat', mapping: 'fixture-model' },
+      ],
     }),
   });
   return { rulesId, aiModelId, profileId, rulesAggId, tvboxId, fileId, aiAggId };

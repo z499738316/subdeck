@@ -3,13 +3,7 @@ import { sha1Hex } from './crypto.ts';
 import { mapName, mapSecret, sanitizeUrl } from './deterministic.ts';
 import type { SanitizerContext } from './json-sanitize.ts';
 import { sanitizeJsonValue } from './json-sanitize.ts';
-import {
-  mapKnownNameColumn,
-  mapNameColumn,
-  newOutput,
-  parseJson,
-  setColumn,
-} from './mask-helpers.ts';
+import { mapNameColumn, newOutput, parseJson, setColumn } from './mask-helpers.ts';
 import type { MaskOutput } from './mask-helpers.ts';
 import { sanitizeTvboxJson, tvboxSignature } from './mask-content.ts';
 
@@ -153,10 +147,12 @@ function maskSubstoreConfig(
   row: JsonObject,
   ctx: AggregateMaskContext,
 ): JsonObject {
-  if (!Array.isArray(config.subscriptions)) return config;
+  const { subscriptions, ...rest } = config;
+  const sanitized = sanitizeJsonValue(rest, `aggregate-config:${row.id}`, ctx) as JsonObject;
+  if (!Array.isArray(subscriptions)) return sanitized;
   return {
-    ...config,
-    subscriptions: config.subscriptions.map((name, index) =>
+    ...sanitized,
+    subscriptions: subscriptions.map((name, index) =>
       ctx.consistency.subscriptionName(name, `aggregate-subscription:${row.id}:${index}`),
     ),
   };
@@ -218,11 +214,6 @@ export function maskAggregates(row: JsonObject, ctx: AggregateMaskContext): Mask
     'M',
   );
   mapNameColumn(row, out, 'name', `aggregate-name:${row.id}`, ctx);
-  mapKnownNameColumn(row, out, 'collection', `aggregate-collection:${row.id}`, ctx);
-  if (row.access_token) {
-    ctx.bumpClass('plaintext_token');
-    setColumn(row, out, 'access_token', ctx.consistency.aggregateToken(row), 'S');
-  }
   const config = sanitizeConfig(row, ctx);
   setColumn(row, out, 'config', config.value, config.parsed ? 'M/S' : 'C');
   sanitizeJsonColumn(row, out, 'rule_policies', ctx);

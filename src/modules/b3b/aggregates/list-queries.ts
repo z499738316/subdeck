@@ -9,7 +9,7 @@ import type { PlatformDatabase, SqlValue } from '../../../types/db.js';
 import type { AggregateRow, AggregateSearchRow, ListRowFilter } from './repository.js';
 
 export const AGGREGATE_COLUMNS =
-  'id, slug, name, collection, rule_ids, rule_policies, options, access_token, access_keys_migrated, enabled, revision, expires_at, created_at, updated_at, kind, config, hidden';
+  'id, slug, name, rule_ids, rule_policies, options, enabled, revision, expires_at, created_at, updated_at, kind, config, hidden';
 
 export function listFilterSql(filter: ListRowFilter): { where: string; params: SqlValue[] } {
   let where = ' WHERE hidden = 0';

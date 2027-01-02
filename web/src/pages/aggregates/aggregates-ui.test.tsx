@@ -112,7 +112,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'demo',
     name: '演示聚合',
     kind: 'substore',
-    collection: 'default',
     config: {},
     ruleIds: [],
     rulePolicies: {},
@@ -736,7 +735,7 @@ describe('AggregateCard 统一标准卡细节', () => {
       kind: 'ai',
       name,
       publicPath,
-      config: { modelIds: [1, 2, 3, 4], scene: 'chat' },
+      config: { mode: 'primary_backup', targets: [] },
       stats: { models: 4, readyModels: 4 },
     });
     const heading = container.querySelector('h2')!;
@@ -1360,7 +1359,6 @@ function profileKeyView(overrides: Partial<AggregateKeyView> = {}): AggregateKey
     remark: '',
     mask: 'sk-…abcd',
     enabled: true,
-    isLegacy: false,
     lastUsedAt: null,
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',

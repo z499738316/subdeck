@@ -194,7 +194,7 @@ const targetColumns: TargetColumn[] = [
     header: '类型',
     meta: { mobileLabel: '类型', hideOnMobile: true },
     cell: ({ row }) => (
-      <TypeBadge code={row.original.kind} label={accessKindLabel(row.original.kind)} mono={false} />
+      <TypeBadge code={row.original.kind} label={accessKindLabel(row.original.kind)} />
     ),
   },
   {

@@ -137,6 +137,11 @@ const FAILURE_COPY: Record<string, FailureCopy> = {
     actions: ['regenerate'],
     disablePrimary: true,
   },
+  exec_timeout: {
+    message: '执行超时，结果未确认；请先核对对象现状，不要直接重试',
+    actions: ['regenerate'],
+    disablePrimary: true,
+  },
 };
 
 export function failureCopy(proposal: ProposalView): FailureCopy {

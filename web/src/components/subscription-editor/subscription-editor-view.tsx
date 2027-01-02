@@ -29,7 +29,7 @@ export function SubscriptionEditorBadges({
     <TypeBadge
       code={badgeTitle(resolved, mergeSources)}
       label={sourceKindLabel(resolved)}
-      mono={false}
+
       className="shrink-0 overflow-hidden"
     />
   );

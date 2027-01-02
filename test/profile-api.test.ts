@@ -310,16 +310,11 @@ async function createProfileAggregate() {
   });
   assert.equal(created.response.status, 201, created.text);
   const aggregate = created.json.data.aggregate;
-  const legacyRow = getDb()
-    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
-    .get(aggregate.id) as { access_token: string | null } | undefined;
-  assert.ok(legacyRow, '缺少聚合行');
-  assert.equal(legacyRow.access_token, null, '自动生成密钥不写旧列明文');
   const keyRow = getDb()
     .prepare(
       `SELECT key_cipher FROM aggregate_access_keys
         WHERE aggregate_id = ? AND enabled = 1
-        ORDER BY is_legacy DESC, created_at ASC, id ASC LIMIT 1`,
+        ORDER BY created_at ASC, id ASC LIMIT 1`,
     )
     .get(aggregate.id) as { key_cipher?: string } | undefined;
   assert.ok(keyRow?.key_cipher, '缺少密钥表默认密钥');

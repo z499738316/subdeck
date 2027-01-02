@@ -106,8 +106,8 @@ test('P0-5/A2/F13 usage 与 ai-model-types：TTS 配置入口、旧键边界与�
   assert.match(usage, /非 TTS 资源/);
   assert.match(usage, /缺\/非法 provider/);
   assert.match(usage, /整对象替换/);
-  assert.match(usage, /升级启动时一次性幂等整理 TTS 配置/);
-  assert.match(usage, /置 `enabled=0` 并标记「需重新配置 provider」/);
+  assert.match(usage, /旧版 TTS 遗留配置不再在启动时自动改写/);
+  assert.match(usage, /运行时按 TTS 配置错误拒绝（502、0 上游、0 计费）/);
   assert.match(usage, /tts_resource_needs_resave` 502 特判已移除/);
   assert.match(usage, /voices\/formats\/sampleRates\/strictVoices\/speaker/);
   assert.doesNotMatch(usage, /未知旧键原样保留/);
@@ -124,7 +124,7 @@ test('P0-5/A2/F13 usage 与 ai-model-types：TTS 配置入口、旧键边界与�
   assert.match(types, /`protocol` 仅支持 `http-chunked`，不支持 `sse`/);
   assert.doesNotMatch(types, /(^|[^不])支持\s*`?sse`?/i, 'ai-model-types 不得宣称 TTS 支持 sse');
   assert.match(types, /整对象替换/);
-  assert.match(types, /升级启动时一次性幂等整理/);
+  assert.match(types, /不再在启动时自动改写/);
   assert.match(types, /voices\/formats\/sampleRates\/strictVoices\/speaker/);
   assert.doesNotMatch(types, /未知旧键原样保留/);
   assert.doesNotMatch(types, /启动迁移会为旧资源回填/);
@@ -165,7 +165,7 @@ test('D4/D5 文档口径：旧视频 ID 失效、TTS 旧结构、通知旧类型
   assert.match(usage, /统一返回 404「视频任务不存在」/);
 
   assert.doesNotMatch(usage, /可在设置页删除或转换/);
-  assert.match(usage, /旧类型渠道行与旧\/孤儿去重状态/);
+  assert.match(usage, /旧版本已下线的通知类型不再在启动时自动删除/);
   assert.match(usage, /历史发送记录保留只读/);
   assert.match(usage, /不提供删除或转换入口/);
 
@@ -182,10 +182,10 @@ test('D4/D5 文档口径：旧视频 ID 失效、TTS 旧结构、通知旧类型
 
   assert.doesNotMatch(usage, /旧列仅作非鉴权镜像/);
   assert.doesNotMatch(schema, /旧列仅作非鉴权镜像/);
-  assert.match(usage, /迁移成功后旧列 `aggregates\.access_token` 清空为 NULL/);
-  assert.match(schema, /迁移成功后清空为 NULL|成功后清空为 NULL/);
+  assert.match(usage, /迁移 024/);
+  assert.match(schema, /resources DROP COLUMN ai_budget\/ai_capabilities/);
 
-  assert.match(enSecurity, /Legacy cleanup and invalidated IDs/);
+  assert.match(enSecurity, /Legacy handling and invalidated IDs/);
   assert.match(enSecurity, /only v2 signed IDs/);
   assert.match(enSecurity, /TTS configuration/);
   assert.match(enSecurity, /no delete\/convert entry/);
@@ -379,7 +379,7 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
     'architecture.md 不得再列 L1 绑定表',
   );
   for (const term of [
-    '001–023',
+    '001–024',
     '010_plugins',
     '011_plugin_host',
     '012_drop_l1_plugins',

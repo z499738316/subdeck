@@ -588,40 +588,63 @@ async function createNonChatVolcResource() {
   ids.volcTts = volcTts.json.data.resource.id;
 }
 
-async function createNonChatAggregates() {
-  const createAggregate = async (
-    slug: string,
-    modelIds: number[],
-    { enabled = true }: { enabled?: boolean; scene?: string } = {},
-  ) => {
-    const created = await api('/api/v1/aggregates', {
-      method: 'POST',
-      body: {
-        name: slug,
-        slug,
-        kind: 'ai',
-        enabled,
-        accessToken: TOKEN,
-        config: { modelIds, strategy: 'first', failover: false },
-      },
-    });
-    assert.equal(created.response.status, 201, created.text);
-    return created.json.data.aggregate;
-  };
+function nonChatTarget(resourceId: number, model: string, type: string) {
+  return { resourceId, model, type };
+}
 
-  await createAggregate('nonchat-embedding', [ids.embedding], { scene: 'embedding' });
-  await createAggregate('nonchat-rerank', [ids.rerank], { scene: 'rerank' });
-  await createAggregate('nonchat-speech', [ids.tts, ids.asr], { scene: 'speech' });
-  await createAggregate('nonchat-volc-speech', [ids.volcTts], { scene: 'speech' });
-  await createAggregate('nonchat-image', [ids.image], { scene: 'image' });
-  await createAggregate('nonchat-moderation', [ids.moderation], { scene: 'moderation' });
-  await createAggregate('nonchat-video', [ids.video], { scene: 'video' });
-  await createAggregate('nonchat-chat', [ids.chat]);
-  // Azure 成功/断开用例：配置预算后聚合才会出现在用量报表里，便于核对 characters 计费。
-  const azureAgg = await createAggregate('nonchat-azure-speech', [ids.azure], { scene: 'speech' });
-  const azureSlowAgg = await createAggregate('nonchat-azure-slow-speech', [ids.azureslow], {
-    scene: 'speech',
+async function createNonChatAggregate(
+  slug: string,
+  targets: Array<{ resourceId: number; model: string; type: string }>,
+  { enabled = true }: { enabled?: boolean } = {},
+) {
+  const created = await api('/api/v1/aggregates', {
+    method: 'POST',
+    body: {
+      name: slug,
+      slug,
+      kind: 'ai',
+      enabled,
+      accessToken: TOKEN,
+      config: {
+        mode: 'primary_backup',
+        targets: targets.map((item) => ({
+          ...item,
+          mapping: item.model,
+          priority: 10,
+          weight: 10,
+        })),
+      },
+    },
   });
+  assert.equal(created.response.status, 201, created.text);
+  return created.json.data.aggregate;
+}
+
+async function createNonChatAggregates() {
+  const createAggregate = createNonChatAggregate;
+  const embedding = nonChatTarget(ids.embedding, 'embedding-model', 'embedding');
+  await createAggregate('nonchat-embedding', [embedding]);
+  await createAggregate('nonchat-rerank', [nonChatTarget(ids.rerank, 'rerank-model', 'rerank')]);
+  await createAggregate('nonchat-speech', [
+    nonChatTarget(ids.tts, 'tts-model', 'tts'),
+    nonChatTarget(ids.asr, 'asr-model', 'asr'),
+  ]);
+  await createAggregate('nonchat-volc-speech', [
+    nonChatTarget(ids.volcTts, 'volc-v1-model', 'tts'),
+  ]);
+  await createAggregate('nonchat-image', [nonChatTarget(ids.image, 'image-model', 'image')]);
+  await createAggregate('nonchat-moderation', [
+    nonChatTarget(ids.moderation, 'moderation-model', 'moderation'),
+  ]);
+  await createAggregate('nonchat-video', [nonChatTarget(ids.video, 'video-model', 'video')]);
+  await createAggregate('nonchat-chat', [nonChatTarget(ids.chat, 'chat-model', 'chat')]);
+  // Azure 成功/断开用例：配置预算后聚合才会出现在用量报表里，便于核对 characters 计费。
+  const azureAgg = await createAggregate('nonchat-azure-speech', [
+    nonChatTarget(ids.azure, 'azure-deploy', 'tts'),
+  ]);
+  const azureSlowAgg = await createAggregate('nonchat-azure-slow-speech', [
+    nonChatTarget(ids.azureslow, 'azure-slow', 'tts'),
+  ]);
   ids.azureAgg = azureAgg.id;
   ids.azureSlowAgg = azureSlowAgg.id;
   for (const agg of [azureAgg, azureSlowAgg]) {
@@ -631,13 +654,8 @@ async function createNonChatAggregates() {
     });
     assert.equal(saved.response.status, 200, saved.text);
   }
-  await createAggregate('nonchat-disabled', [ids.embedding], {
-    enabled: false,
-    scene: 'embedding',
-  });
-  const budget = await createAggregate('nonchat-budget', [ids.embedding], {
-    scene: 'embedding',
-  });
+  await createAggregate('nonchat-disabled', [embedding], { enabled: false });
+  const budget = await createAggregate('nonchat-budget', [embedding]);
   const saved = await api(`/api/v1/aggregates/${budget.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 1 } },

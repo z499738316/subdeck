@@ -276,7 +276,19 @@ async function seedPricingApiAggregate() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId,
+            model: 'api-mock-model',
+            type: 'chat',
+            mapping: 'api-mock-model',
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);

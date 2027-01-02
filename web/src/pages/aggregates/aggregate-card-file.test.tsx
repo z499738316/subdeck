@@ -10,7 +10,6 @@ function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'file-7k2m9q1x',
     name: '家庭订阅合集',
     kind: 'file',
-    collection: 'default',
     config: { format: 'opml', resourceIds: [1, 2] },
     ruleIds: [],
     rulePolicies: {},

@@ -125,6 +125,12 @@ describe('提案映射（W5-2/W5-3）', () => {
       proposal({ status: 'failed', failureKind: 'engine_unavailable', retryable: true }),
     );
     expect(retryable.actions).toEqual(['retry']);
+    const timedOut = failureCopy(
+      proposal({ status: 'failed', failureKind: 'exec_timeout', retryable: false }),
+    );
+    expect(timedOut.actions).toEqual(['regenerate']);
+    expect(timedOut.disablePrimary).toBe(true);
+    expect(timedOut.message).toContain('结果未确认');
   });
 });
 

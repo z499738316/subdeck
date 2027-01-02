@@ -604,20 +604,20 @@ async function updateCheckSettings() {
   const rows = await auditRows();
   const detail = latest(rows, 'settings.update').detail;
   const change = (field: string) => changeOf(detail.changes, field);
-  const auto = change('checkAutoEnabled');
+  const auto = change('autoEnabled');
   assert.equal(auto.type, 'bool');
   assert.equal(auto.label, '订阅自动体检');
   assert.equal(auto.from, before.autoEnabled);
   assert.equal(auto.to, next.autoEnabled);
-  const interval = change('checkIntervalHours');
+  const interval = change('intervalHours');
   assert.equal(interval.type, 'number');
   assert.equal(interval.from, before.intervalHours);
   assert.equal(interval.to, next.intervalHours);
-  const flow = change('checkFlowThreshold');
+  const flow = change('flowThreshold');
   assert.equal(flow.type, 'number');
   assert.equal(flow.from, before.flowThreshold);
   assert.equal(flow.to, next.flowThreshold);
-  const expire = change('checkExpireDays');
+  const expire = change('expireDays');
   assert.equal(expire.type, 'number');
   assert.equal(expire.from, before.expireDays);
   assert.equal(expire.to, next.expireDays);
@@ -629,7 +629,7 @@ async function updateCheckSettings() {
 
 async function assertCheckSettingsSearchAndPartial(next: CheckSettings) {
   // 按字段键与中文标签搜索均可命中。
-  assert.ok((await auditRows('checkAutoEnabled')).some((row) => row.action === 'settings.update'));
+  assert.ok((await auditRows('autoEnabled')).some((row) => row.action === 'settings.update'));
   assert.ok((await auditRows('订阅体检间隔')).some((row) => row.action === 'settings.update'));
 
   // 部分修改：只改到期提醒天数时，其余三项不写条目。
@@ -643,7 +643,7 @@ async function assertCheckSettingsSearchAndPartial(next: CheckSettings) {
   const partialDetail = latest(rows, 'settings.update').detail;
   assert.deepEqual(
     partialDetail.changes.map((entry) => entry.field),
-    ['checkExpireDays'],
+    ['expireDays'],
   );
   assert.equal(partialDetail.changes[0].from, next.expireDays);
   assert.equal(partialDetail.changes[0].to, partialExpire);

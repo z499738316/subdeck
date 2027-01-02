@@ -1,7 +1,7 @@
 /*
  * 整包配置（profile）归一化分支（S4-3 从 src/aggregates.js 搬移）：
  * 非对象 config 同时写 errors 与 fieldErrors 并回落 existing.config；
- * previous 只在 existing 同为 profile 时传入；访问密钥先回落 existing 再自动生成。
+ * previous 只在 existing 同为 profile 时传入；新建时缺访问密钥则自动生成。
  */
 import type {
   AggregateNormalizeInputLike,
@@ -29,17 +29,12 @@ export function normalizeProfile(
     fieldErrors,
   });
   ctx.config = normalized.config;
-  ctx.collection = '';
   ctx.ruleIds = [];
   ctx.rulePolicies = {};
   ctx.options = {};
-  // 整包配置天然包含订阅 token，必须启用访问密钥且不提供关闭入口。
-  if (!ctx.accessToken) {
-    if (existing?.accessToken) {
-      ctx.accessToken = existing.accessToken;
-    } else {
-      ctx.accessToken = ctx.deps.generateAccessToken();
-      warnings.push('整包配置必须启用访问密钥，已自动生成');
-    }
+  // 整包配置天然包含订阅 token，新建时必须启用访问密钥且不提供关闭入口。
+  if (!ctx.accessToken && !existing) {
+    ctx.accessToken = ctx.deps.generateAccessToken();
+    warnings.push('整包配置必须启用访问密钥，已自动生成');
   }
 }

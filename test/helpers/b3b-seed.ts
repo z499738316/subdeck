@@ -41,10 +41,8 @@ type SeedResourceOptions = {
   ai_auth?: string;
   ai_models?: string;
   ai_endpoints?: string;
-  ai_capabilities?: string;
   ai_type_config?: string;
   ai_limits?: string;
-  ai_budget?: string;
   created_at?: string;
   updated_at?: string;
   [key: string]: unknown;
@@ -53,7 +51,6 @@ type SeedResourceOptions = {
 type SeedAggregateOptions = {
   slug?: string;
   name?: string;
-  collection?: string;
   rule_ids?: string;
   rule_policies?: string;
   options?: string;
@@ -132,10 +129,10 @@ export function seedMigratedAccessKey(
   const hint = token.length <= 8 ? '****' : `****${token.slice(-4)}`;
   db.prepare(
     `INSERT INTO aggregate_access_keys
-      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
        last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
        created_at, updated_at)
-     VALUES (?, '默认密钥', '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
+     VALUES (?, '默认密钥', '', ?, ?, ?, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
   ).run(aggregateId, encryptCiphertext(key, token), hint, digest, NOW, NOW);
 }
 
@@ -171,7 +168,6 @@ export function seedResource(db: SeedDatabase, overrides: SeedResourceOptions = 
     source_interval: 21600,
     ai_models: '[]',
     ai_endpoints: '[]',
-    ai_capabilities: '[]',
     ai_type_config: '{}',
     ai_limits: '{}',
     created_at: NOW,
@@ -198,15 +194,14 @@ export function seedAiResource(db: SeedDatabase, overrides: SeedResourceOptions 
 }
 
 export function seedAggregate(db: SeedDatabase, overrides: SeedAggregateOptions = {}): number {
+  const { access_token: accessToken, ...rest } = overrides;
   const row: Record<string, unknown> = {
-    slug: overrides.slug || `fixture-aggregate-${Math.random().toString(36).slice(2, 8)}`,
-    name: overrides.name || 'Fixture Aggregate',
-    collection: '',
+    slug: rest.slug || `fixture-aggregate-${Math.random().toString(36).slice(2, 8)}`,
+    name: rest.name || 'Fixture Aggregate',
     rule_ids: '[]',
     rule_policies: '{}',
     options: '{}',
     config: '{}',
-    access_token: null,
     enabled: 1,
     revision: 1,
     expires_at: null,
@@ -214,24 +209,13 @@ export function seedAggregate(db: SeedDatabase, overrides: SeedAggregateOptions 
     hidden: 0,
     created_at: NOW,
     updated_at: NOW,
-    ...overrides,
+    ...rest,
   };
-  const explicitMigrated = Object.hasOwn(overrides, 'access_keys_migrated');
-  const key = SEED_KEYS.get(db as object);
-  const token = String(row.access_token || '');
-  if (!explicitMigrated) {
-    if (!token) row.access_keys_migrated = 1;
-    else if (key) {
-      row.access_keys_migrated = 1;
-      // 迁移后的夹具不再把明文写进旧列；旧列只保留兼容空值。
-      row.access_token = null;
-    }
-  }
   const result = insert(db, 'aggregates', row);
   const aggregateId = Number(result.lastInsertRowid);
-  if (!explicitMigrated && token && key) {
-    seedMigratedAccessKey(db, key, aggregateId, token);
-  }
+  const key = SEED_KEYS.get(db as object);
+  const token = String(accessToken || '');
+  if (token && key) seedMigratedAccessKey(db, key, aggregateId, token);
   return aggregateId;
 }
 

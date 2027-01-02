@@ -125,6 +125,21 @@ async function aggregateDetail(id: number): Promise<FileAggregate> {
   return ((await response.json()) as { data: FileAggregate }).data;
 }
 
+async function rotateFileAggregateKey(id: number): Promise<string> {
+  const list = await api.get(`${BASE_PATH}/api/v1/aggregates/${id}/keys`);
+  expect(list.status(), await list.text()).toBe(200);
+  const keys = (await list.json()) as { data: Array<{ id: number; name: string }> };
+  const fallback = keys.data.find((item) => item.name === '默认密钥');
+  expect(fallback, '默认密钥应存在').toBeTruthy();
+  const rotated = await api.post(
+    `${BASE_PATH}/api/v1/aggregates/${id}/keys/${fallback?.id}/rotate`,
+    { data: {} },
+  );
+  expect(rotated.status(), await rotated.text()).toBe(200);
+  const body = (await rotated.json()) as { data: { secret: string } };
+  return body.data.secret;
+}
+
 async function updateAggregate(
   id: number,
   patch: Record<string, unknown>,
@@ -406,14 +421,8 @@ async function expectOpmlMergeAndRotation(
   expect(mergedBody.indexOf('r3-http-a1.xml')).toBeLessThan(mergedBody.indexOf('r3-http-a2.xml'));
   expect(mergedBody.indexOf('r3-http-a2.xml')).toBeLessThan(mergedBody.indexOf('r3-http-b2.xml'));
 
-  // 轮换 token：旧 token 立即 404，新 token 200。
-  const rotated = makeToken('opml-rotated');
-  const rotate = await updateAggregate(
-    aggregate.id,
-    { accessToken: rotated },
-    { format: 'opml', resourceIds: [first.id, second.id] },
-  );
-  expect(rotate.status(), await rotate.text()).toBe(200);
+  // 轮换 token（密钥面板 API）：旧 token 立即 404，新 token 200。
+  const rotated = await rotateFileAggregateKey(aggregate.id);
   await expectNotFound(
     `${aggregate.publicPath}?token=${encodeURIComponent(token)}`,
     '轮换后的旧 token',

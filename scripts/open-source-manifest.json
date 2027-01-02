@@ -8,6 +8,26 @@
       "reason": "内部 AI 流水线（角色/技能/任务产物/部署事实），不随公开仓库发布"
     },
     {
+      "pattern": "01-requirements.md",
+      "reason": "内部 AI 流水线根目录阶段产物（需求），不随公开仓库发布"
+    },
+    {
+      "pattern": "02-ui.md",
+      "reason": "内部 AI 流水线根目录阶段产物（UI 方案），不随公开仓库发布"
+    },
+    {
+      "pattern": "03-dev.md",
+      "reason": "内部 AI 流水线根目录阶段产物（实现摘要），不随公开仓库发布"
+    },
+    {
+      "pattern": "04-test.md",
+      "reason": "内部 AI 流水线根目录阶段产物（测试结论），不随公开仓库发布"
+    },
+    {
+      "pattern": "05-deploy.md",
+      "reason": "内部 AI 流水线根目录阶段产物（部署记录），不随公开仓库发布"
+    },
+    {
       "pattern": "docs/archive/**",
       "reason": "历史归档，不作为当前规范，可能含旧域名/路径"
     },

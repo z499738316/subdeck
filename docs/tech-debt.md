@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2027-01-01
+updated: 2027-01-02
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -14,9 +14,9 @@ supersedes: []
 
 | 项 | 当前值 | 守护 |
 | --- | --- | --- |
-| `src/*.js` 根门面 | 0 个 | `test/b7-legacy-removal.test.ts`、`test/s6-closing-invariants.test.ts` |
-| `src/**` 文件 >600 行 | 0 个 | `npm run check:size`、`test/s6-closing-invariants.test.ts` |
-| 全仓函数 >60 行 | 0 个 | `scripts/check-size.ts`、`test/function-size-s6-*.test.ts` |
+| `src/*.js` 根门面 | 0 个 | `test/b7-legacy-removal.test.ts`、`test/b7-structure-invariants.test.ts` |
+| `src/**` 文件 >600 行 | 0 个 | `npm run check:size`、`npm run check:size:all` |
+| 全仓函数 >60 行 | 0 个 | `scripts/check-size.ts`、`test/function-size-s6-7c.test.ts` |
 | 导入环 | 0 | `npm run lint`（内置全图检查）、`node scripts/check-import-cycles.ts` |
 | `.quality/size-exempt.json` | 0 条 | `npm run check:size` |
 | `.quality/layer-allowlist.json` | 0 条 | `npm run lint` |
@@ -87,20 +87,14 @@ Phase 5 批 1 盘点裁决与 4.39.0–4.41.0「未修、仅登记」项的技�
 
 | 编号 | 项 | 位置 | 保留理由 | 移除或复核条件 |
 | --- | --- | --- | --- | --- |
-| A-1 / A-2 | 一次性存量触发器 / 产出停用处置（标记 `ai_trigger_bootstrap_disabled_done` / `ai_output_bootstrap_disabled_done`） | `src/modules/ai-workbench/triggers/bootstrap.ts`、`src/modules/ai-workbench/outputs/bootstrap.ts` | 升级期安全闸门（防升级后自动外呼） | 最低支持升级版本 ≥ 含该处置版本且存量启用行只可能来自新版本时再评估（发布策略前置，不按日期） |
-| D-1 | 订阅聚合 `collection` 字段 | `src/modules/b3b/aggregates/normalize/substore.ts` 与已发布契约 | 公开订阅输出依赖；契约字段 | `SELECT COUNT(*) FROM aggregates WHERE collection <> ''` = 0 且无外部调用依赖后，下一版本随契约移除（需产品立项） |
-| D-2 | TVBox 旧版远程地址 `spec.sources` | `src/modules/b3b/aggregates/tvbox-index/build.ts` | 既有聚合公开多仓索引仍输出 | `SELECT COUNT(*) FROM aggregates WHERE kind = 'tvbox' AND config LIKE '%"sources"%'` = 0 后下一版本移除 |
-| D-3 | Legado 旧字段别名 | `src/modules/legado/rules/index.ts` | 第三方生态历史字段名 | 长期保留，不设移除条件 |
-| D-4 | 聚合成员旧写法（字符串 / 旧对象） | `src/http/fastify/contracts/aggregates-schemas.ts` | 库内历史成员形态 | 只读核对无旧形态后评估 |
-| D-5 | `LEGACY_AI_STRATEGIES`（`random` / `round_robin`） | `src/modules/b3b/aggregates/normalize/constants.ts` | 历史 `strategy` 值仍在库 | `SELECT COUNT(*) FROM aggregates WHERE config LIKE '%"strategy":"random"%' OR config LIKE '%"strategy":"round_robin"%'` = 0 后评估 |
-| D-6 | 旧访问令牌迁移（`access_keys_migrated` / `is_legacy` / `migrateAll`） | `src/modules/b3b/aggregates/access-keys/migrate.ts` | 迁移未完成聚合仍需清空明文旧列（安全） | `access_keys_migrated = 0` 行 = 0 且 `access_token` 非空行 = 0 后评估（安全独立性单独裁决） |
-| D-7 | 启动期旧数据整理 `runLegacyStartupCleanup` 五步 | `src/composition/b3b-services.ts` | 幂等清理旧数据形态 | 逐项只读核对残量 = 0 后逐项评估，不整段删 |
-| D-8b | 前端 4 组件兼容 props（`container` / `mono` / `animate` / `value` 单值） | `web/src/components/common/{card-frame,type-badge,resource-card-grid,one-time-secret}.tsx` | 有调用方，渲染语义已定型 | 调用方同步去掉传参后整版删除（需同步组件测试与 `ui:check`） |
-| D-9 | `audit-detail` `aiApiKey` 分支与 `SETTINGS_FIELD_ALIASES` 短键别名 | `src/modules/audit-detail/core/settings.ts` | 可达（`/settings` 与配置端点审计依赖） | 需同步审计 detail 契约与测试并产品立项 |
-| S-01…S-04 | 旧 AI 模型配置字段、历史无归因轨迹、3.0 迁移工具识别、旧审计只读展示 | 见 `docs/ai-workbench-mcp.md` Phase 5 归口 | 数据兼容 | 旧形态残量为 0 或只读展示无依赖后按需评估 |
+| D-2 | TVBox 远程源 `spec.sources`（当前功能，非遗留） | `src/modules/b3b/aggregates/tvbox-index/build.ts`、`web/src/pages/aggregates/kind-fields-tvbox.tsx` | 编辑器直接维护远程源（`docs/usage.md` §4.3）；生产 0 行仅表示未配置 | 不适用（当前功能，不按兼容清理） |
+| D-4 | 聚合成员写法 | `src/modules/b3b/subscription-id.ts` | substore 字符串与 profile `{name,interval}` 对象均为当前格式；对象分支为 profile 当前功能依赖 | 不适用（当前功能） |
 | C-1…C-4 | 产品开关与外部协议枚举（自动运行总开关、能力可见性、外部 MCP 授权、`authMode='legacy'`） | 见 `docs/usage.md` 已知限制 | 当前功能开关 / 外部枚举 | 保留不动，不列入移除 |
-| U-1 | 生产只读核查（`collection`、TVBox `config.sources`、`access_keys_migrated = 0`、旧 `strategy`、标记键） | 发布前由部署角色一次性只读执行 | 本批不碰生产 | 结果为 0 行才允许下一版本移除对应保留项 |
+| U-1 | 生产只读遗留核查（TVBox `config.sources`、旧 AI 聚合键、旧通知/TTS/版本/元数据残量） | 2027-01-02 由部署侧只读执行完成 | 已完成；结果：TVBox `sources` 0、旧 AI 聚合键 0、旧通知/TTS/旧 AI 字段/待清理元数据 0 | 已据此移除旧 AI 聚合兼容、启动期五步整理与全部旧数据兼容代码；剩余 D-2/D-4 为当前功能 |
+
 | U-2 | `.testdata` 夹具未重生成：仍为 2.10.2 结构（41 表、无 `schema_migrations`、工具 1.6.0），与当前工具（1.7.0 / 72 表）不匹配；唯一读取它的用例走负向分支、真实分布正向用例无夹具可用 | `docs/test-data-fixture.md` | 缺生产只读快照源（唯一可用源为生产一致快照，需用户明确授权；不得用合成库或空库冒充真实分布） | 待用户授权生产只读快照后，随批次 5 发布窗口的备份环节执行；标准步骤与判定见 `docs/test-data-fixture.md` §2.1；不宣称已验证 |
 | U-3 | 真实模型 / 真实外部 HTTPS MCP 端点未验收 | 发布前环境 | 环境阻塞 | 批次 5 若提供凭据则跑真实冒烟，否则保持环境阻塞、不宣称已验证 |
 | P-1 / P-3 | 演练历史持久化与趋势对比；新建聚合与聚合成员写提案 | `docs/usage.md` 已知限制 | 需新表 / 迁移与更大影响面方案 | 登记 Phase 6 候选，前置条件见 `docs/usage.md` |
-| 安全次要项 | 4.40.0 安全 m-1~m-6 与疑点 X-1~X-8；4.41.0 安全 m-1~m-3 与疑点 | 对应发布记录 | 复核日期 2027-01-01：已修 F-5（4.40.0 m-1，守卫测试 `test/full-config-merge.test.ts`「F-5 守卫跳间：…」「F-5 守卫块间：…」）、F-3（4.41.0 次要 1，守卫测试 `web/src/pages/aggregates/link-dialogs.test.tsx`「确认框打开时切换聚合 → 确认框关闭且不发起链接请求」）、F-4（4.41.0 次要 2，守卫测试 `web/src/lib/qr/qr.test.ts`「超长输入在容量预检直接抛 QrCapacityError，不调用 TextEncoder.encode」）、F-1（4.40.0 m-6，文档勘误，见 `docs/usage.md` 规则聚合段）；其余保持登记（不宣称已修） | 复核日期 2027-01-01；逐条结论与证据见任务产物 `03-dev.md` 安全复核表，下次安全审查时复查 |
+| 安全次要项 | 4.40.0 安全 m-1~m-6 与疑点 X-1~X-8；4.41.0 安全 m-1~m-3 与疑点 | 对应发布记录 | 复核日期 2027-01-01：已修 F-5（4.40.0 m-1，守卫测试 `test/full-config-merge.test.ts`「F-5 守卫跳间：…」「F-5 守卫块间：…」）、F-3（4.41.0 次要 1，守卫测试 `web/src/pages/aggregates/link-dialogs.test.tsx`「确认框打开时切换聚合 → 确认框关闭且不发起链接请求」）、F-4（4.41.0 次要 2，守卫测试 `web/src/lib/qr/qr.test.ts`「超长输入在容量预检直接抛 QrCapacityError，不调用 TextEncoder.encode」）、F-1（4.40.0 m-6，文档勘误，见 `docs/usage.md` 规则聚合段）；其余保持登记（不宣称已修） | 复核日期 2027-01-01；逐条结论与证据见 `CHANGELOG.md` 4.42.0 Phase 5 批次 4 安全复核记录与对应守卫测试，下次安全审查时复查 |
+
+> 2027-01-02 破坏性清理（用户裁决「不兼容就不兼容」，旧数据可在设备上重新设置）：已移除旧 AI 聚合配置兼容（`modelIds/strategy/failover/modelWeights/scene` 派生、`LEGACY_AI_STRATEGIES`、`旧版配置（只读）` 前端块）、`runLegacyStartupCleanup` 五步、A-1/A-2 存量触发器/产出停用处置、订阅聚合 `collection` 字段、旧访问令牌迁移（`access_token`/`access_keys_migrated`/`is_legacy`/`migrateAll`）、设置审计短键别名 `SETTINGS_FIELD_ALIASES`、Legado 旧字段别名、版本快照旧字段剥离与 TTS 旧类型配置迁移、`resources.ai_budget`/`ai_capabilities` 旧列、历史无归因轨迹的 `available:false + reason:'legacy'` 回退（改为 422 `attribution_unavailable`）。迁移 024 删除上述旧列；升级后旧库需按新结构重建或重新配置（破坏性、不保证旧数据可用）。

@@ -29,7 +29,6 @@ export interface NormalizedAggregateValue {
   config: Record<string, unknown>;
   accessToken?: string | null;
   ruleIds?: unknown[];
-  collection?: string;
   options?: Record<string, unknown>;
   updatedAt?: string;
   enabled?: unknown;
@@ -214,9 +213,7 @@ function targetResourceOf(resource: PreviewResource | null | undefined) {
 }
 
 function previewAiTargets(value: NormalizedAggregateValue, deps: PreviewConfigDeps) {
-  const resolved = resolveAggregateTargets(value.config, (id: number) =>
-    targetResourceOf(deps.findResourceById(id)),
-  );
+  const resolved = resolveAggregateTargets(value.config);
   const targets: PreviewAiTarget[] = [];
   for (const target of resolved.targets) {
     const resource = deps.findResourceById(target.resourceId);

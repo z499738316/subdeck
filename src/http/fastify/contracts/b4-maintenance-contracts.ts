@@ -168,6 +168,8 @@ type RouteContract = {
   body?: string;
   success: { status: number; schema?: string | null; contentType?: string };
   errors: number[];
+  /** 认证声明镜像：仅公开认证端点显式 false（对应路由 config.auth === false）。 */
+  auth?: boolean;
   ai?: boolean | RouteContractAi;
   aiReason?: string;
 };

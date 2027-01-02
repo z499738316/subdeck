@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 ## 请求流程与回退边界
 
 1. 公开路由/鉴权/格式校验（现有逻辑）：不通过 → 404/400，不读快照。
-2. 本地预检（只用 SQLite）：配置了成员且全部停用 → 503 `All Subscriptions Disabled`；无启用成员且无 `collection` → 502 `Format Unavailable`。预检先于快照与冷却，全停用永不被旧快照覆盖。
+2. 本地预检（只用 SQLite）：配置了成员且全部停用 → 503 `All Subscriptions Disabled`；无启用成员 → 502 `Format Unavailable`。预检先于快照与冷却，全停用永不被旧快照覆盖。
 3. 读取 `(aggregate_id, format_id)` 快照行：行存在、内容非空且签名匹配，且 `last_failed_at` 距现在 `< 300 秒` → 直接返回快照（stale），不请求上游、不更新失败字段。
 4. 否则实时生成：
    - 成功 → 覆盖快照并返回 fresh。
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 | 上游/引擎 404、超时、连接失败、非 2xx（含映射的 400/404/409/413/422）、解析失败、空内容、HTML/JSON 错误页、引擎未配置/不可达/未启动/引擎自身 503（映射为 502） | 可回退 | 前提：行存在且签名匹配；无匹配快照返回 502（不再把引擎未启动映射为 503） |
 | 公开鉴权/路由 404（slug 不存在、令牌错误、聚合停用/过期、类型不匹配） | 不回退 | 路由层先返回 404，不读快照 |
 | 不支持的 `target` → 400 | 不回退 | 路由层格式校验 |
-| 无成员且无 collection（内部 400） | 不回退 | 公开维持 502 |
+| 无成员（内部 400） | 不回退 | 公开维持 502 |
 | 用户主动全部停用 → 503 | 不回退 | 本地预检先于冷却；来源标记 `aggregate_members_all_disabled` |
 | 签名失配或无快照 | 不直接回退 | 先按 `ignoreFailedRemoteSub=true` 重试一次；成功则发布其余成员并写快照，仍失败按现有错误返回 |
 

@@ -5,14 +5,13 @@
  * 同步 forceStopEmbeddedSubStore 兜底；内嵌启动前注册早停钩子，启动等待期间收到
  * SIGINT/SIGTERM 也走同一清理链并 exit(0)（B7-L1/M1）。
  */
-import { bootstrapLegacyTriggers } from '../modules/ai-workbench/triggers/bootstrap.js';
-import { bootstrapLegacyOutputs } from '../modules/ai-workbench/outputs/bootstrap.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST, PORT, PROXY_SOCKET } from '../infra/config.js';
 import { internalErrorLogFields, moduleLogger } from '../infra/logger.js';
 import { initDb } from '../platform/db.js';
+import type { DataDirLock } from '../platform/data-dir-lock.js';
 import { buildApp } from '../composition/fastify-app.js';
 import type { BuiltApp } from '../composition/fastify-app.js';
 import { syncCapabilitiesFromApp } from '../composition/ai-workbench-startup.js';
@@ -51,38 +50,11 @@ interface EntryState {
   proxySocketServer: ProxySocketServer;
   proxySocket: string;
   db: EntryConnection['db'];
+  lifecycleLock: DataDirLock | null;
   tasks: ReturnType<typeof createBackgroundTasks> | null;
   services: EntryServices;
   notifier: EntryNotificationDispatcher | null;
   shuttingDown: boolean;
-}
-
-/** m10 终审返工：触发器存量处置前移到 listen 之前（T-L-01 幂等，任务内再次调用无害）。 */
-function runEarlyTriggerDisposal(
-  app: {
-    services?: { auditWriter?: { write?: (entry: Record<string, unknown>) => unknown } } | null;
-  },
-  db: unknown,
-): void {
-  const audit = app.services?.auditWriter;
-  const auditWriter = audit?.write
-    ? { write: (entry: Record<string, unknown>) => audit?.write?.(entry) }
-    : undefined;
-  const warn = (message: string, fields?: Record<string, unknown>) =>
-    moduleLogger(LOG).warn(message, fields);
-  bootstrapLegacyTriggers(
-    db as Parameters<typeof bootstrapLegacyTriggers>[0],
-    Date.now,
-    auditWriter,
-    warn,
-  );
-  // Phase 3 批 2（R2）：产出存量启用一次性处置（先于 listen 与产出引擎评估/事件入口）。
-  bootstrapLegacyOutputs(
-    db as Parameters<typeof bootstrapLegacyOutputs>[0],
-    Date.now,
-    auditWriter,
-    warn,
-  );
 }
 
 function fail(message: string, err?: unknown): never {
@@ -110,7 +82,7 @@ async function openConnection(paths: {
   keyPath: string;
 }): Promise<EntryConnection | null> {
   try {
-    return initDb({ ...paths, allowDataRoot: true });
+    return initDb({ ...paths, allowDataRoot: true, holdLifecycleLock: true });
   } catch (err) {
     // 固定文案：不回显路径/密钥；迁移/密钥失败必须早于监听。
     fail('3.0 数据库初始化失败，进程退出', err);
@@ -184,12 +156,13 @@ async function cleanupStartupFailure(state: EntryState, err: unknown): Promise<v
   fail('3.0 入口启动失败，进程退出', err);
 }
 
-function createEntryState(db: EntryState['db']): EntryState {
+function createEntryState(db: EntryState['db'], lifecycleLock: DataDirLock | null): EntryState {
   return {
     app: null,
     proxySocketServer: null,
     proxySocket: PROXY_SOCKET,
     db,
+    lifecycleLock,
     tasks: null,
     services: null,
     notifier: null,
@@ -201,7 +174,7 @@ export async function runFastifyEntry(): Promise<void> {
   const paths = resolvePaths();
   const connection = await openConnection(paths);
   if (!connection) return;
-  const state: EntryState = createEntryState(connection.db);
+  const state: EntryState = createEntryState(connection.db, connection.lifecycleLock ?? null);
   // 边界：入口 state 与生命周期 seam 结构重叠，运行期同一对象。
   const early = setupEarlyShutdown(state as Parameters<typeof setupEarlyShutdown>[0]);
   try {
@@ -218,7 +191,6 @@ export async function runFastifyEntry(): Promise<void> {
     syncCapabilitiesFromApp({ app, db: connection.db });
     // 工作台启动收敛（listen 前，T8-05）+ listen 后后台知识构建（不阻塞）。
     state.services?.aiWorkbench?.convergeAtStartup?.();
-    runEarlyTriggerDisposal(app, connection.db);
     scheduleKnowledgeBuild(state.services);
     const tasks = createBackgroundTasks({
       db: connection.db,

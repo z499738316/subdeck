@@ -1,6 +1,6 @@
 /*
  * 密钥危险操作确认文案（02 §3.4/§4.7）：复制链接 / 轮换 / 停用 / 删除的文案与 checkbox 分支。
- * 纯函数，便于单测覆盖最后一枚、旧密钥、AI/整包分支。
+ * 纯函数，便于单测覆盖最后一枚与 AI/整包分支。
  */
 import type { AggregateKeyView } from '@/lib/contracts/generated';
 import type { AggregateKind } from '@/pages/aggregates/aggregate-types';
@@ -25,12 +25,10 @@ export function copyLinkConfirmText(): KeyConfirmText {
 }
 
 export function rotateConfirmText(keyView: AggregateKeyView): KeyConfirmText {
-  const legacy = keyView.isLegacy ? '旧默认链接将立即失效。' : '';
   return {
     title: `轮换密钥「${keyView.name}」？`,
     description:
-      '旧值立即失效，使用该密钥的客户端需要更新；新值只显示一次。最后使用重置，请求数与配额计数保留。' +
-      legacy,
+      '旧值立即失效，使用该密钥的客户端需要更新；新值只显示一次。最后使用重置，请求数与配额计数保留。',
   };
 }
 
@@ -57,10 +55,9 @@ export function deleteConfirmText(
       ? '删除后公开链接不可用（404），直到新建密钥；不可恢复。'
       : '删除后公开链接不再鉴权，匿名可读；不可恢复。'
     : '该密钥立即失效；历史访问日志保留密钥名称；不可恢复。';
-  const legacy = keyView.isLegacy ? '旧默认链接将立即失效。' : '';
   return {
     title: `删除密钥「${keyView.name}」？`,
-    description: last + legacy,
+    description: last,
     requireCheckbox: options.isLastKey
       ? forced
         ? '我了解公开链接将不可用'

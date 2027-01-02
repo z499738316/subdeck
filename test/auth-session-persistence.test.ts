@@ -8,6 +8,7 @@ import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { createDbSessions } from '../src/modules/auth/core/session-store.js';
+import { createAuthService } from '../src/modules/auth/core/service.js';
 import { setupAdmin, sessionCookie } from './helpers/b3b-app.ts';
 
 type TempCleanupContext = { after: (fn: () => void) => void };
@@ -113,6 +114,41 @@ test('createDbSessions：滑动续期节流、过期清理与 destroyAll', (t) =
   const destroyedRow = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
   assert.ok(destroyedRow);
   assert.equal(destroyedRow.n, 0);
+});
+
+test('ADMIN_PASSWORD 变更重置密码时销毁既有持久化会话，密码未变则保留', async (t) => {
+  const dir = makeDir(t);
+  generateSecretKey(path.join(dir, 'secret.key'));
+  const { db } = initDb({ dataDir: dir });
+  t.after(() => db.close());
+  const values = new Map<string, string>();
+  const settings = {
+    get: (key: string) => values.get(key) ?? '',
+    set: (key: string, value: string) => void values.set(key, value),
+  };
+  const first = createAuthService({ settings, db, env: { ADMIN_PASSWORD: 'old-pass-123' } });
+  await first.ensureAdminPassword();
+  const token = first.createSession();
+  assert.ok(first.getSession(token), '初始会话有效');
+
+  const same = createAuthService({ settings, db, env: { ADMIN_PASSWORD: 'old-pass-123' } });
+  await same.ensureAdminPassword();
+  assert.ok(same.getSession(token), '密码未变更的启动不得清除会话');
+
+  const legacyPasswordFile = path.join(dir, 'admin-password.txt');
+  fs.writeFileSync(legacyPasswordFile, 'old-pass-123\n', { mode: 0o600 });
+  const changed = createAuthService({
+    settings,
+    db,
+    dataDir: dir,
+    env: { ADMIN_PASSWORD: 'new-pass-456' },
+  });
+  await changed.ensureAdminPassword();
+  assert.equal(changed.getSession(token), null, 'ADMIN_PASSWORD 重置密码后旧会话必须失效');
+  const remaining = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number };
+  assert.equal(remaining.n, 0, 'auth_sessions 必须清空');
+  assert.equal(fs.existsSync(legacyPasswordFile), false, '重置密码时清理旧版 admin-password.txt');
+  assert.equal(await changed.verifyAdminPassword('new-pass-456'), true, '新密码生效');
 });
 
 test('会话 Cookie 常量与登录响应保持一致', async (t) => {

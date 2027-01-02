@@ -33,7 +33,6 @@ const existing = {
   slug: 'sub-7k2m9q1x',
   name: '演示聚合',
   kind: 'substore',
-  collection: 'default',
   config: {},
   ruleIds: [],
   rulePolicies: {},

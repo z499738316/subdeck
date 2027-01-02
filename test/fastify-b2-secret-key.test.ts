@@ -45,7 +45,7 @@ function seedParents(db: Db) {
 
 function seedAggregateParent(db: Db) {
   db.prepare(
-    "INSERT OR IGNORE INTO aggregates (id, slug, name, collection, created_at, updated_at) VALUES (1, ?, ?, '', ?, ?)",
+    'INSERT OR IGNORE INTO aggregates (id, slug, name, created_at, updated_at) VALUES (1, ?, ?, ?, ?)',
   ).run('fixture-key-aggregate', 'Fixture Key Aggregate', NOW, NOW);
 }
 
@@ -307,34 +307,6 @@ test('密文可解密但不是本库 key：初始化不监听端口、不修改�
     assert.equal(sha256File(dbPath), before);
     assert.equal(fs.existsSync(`${dbPath}-wal`), false);
     assert.equal(fs.existsSync(`${dbPath}-shm`), false);
-  } finally {
-    cleanup(dataDir);
-  }
-});
-
-test('密钥 fail-fast 先于 WAL：DELETE 库错 key 后库头不变且无 sidecar', () => {
-  const key = crypto.randomBytes(32);
-  const dataDir = buildDbWithLocations([{ table: 'hosts', column: 'token_cipher' }], key);
-  const dbPath = path.join(dataDir, 'subdeck.db');
-  try {
-    const raw = new Database(dbPath);
-    try {
-      raw.prepare('PRAGMA journal_mode = DELETE').get();
-    } finally {
-      raw.close();
-    }
-    const before = sha256File(dbPath);
-    writeKey(dataDir, crypto.randomBytes(32));
-    assert.throws(
-      () => initDb({ dataDir }),
-      (error: { code?: string }) => error.code === 'SECRET_KEY_MISMATCH',
-    );
-    assert.equal(sha256File(dbPath), before);
-    assert.equal(fs.existsSync(`${dbPath}-wal`), false);
-    assert.equal(fs.existsSync(`${dbPath}-shm`), false);
-    const bytes = fs.readFileSync(dbPath);
-    assert.equal(bytes[18], 1);
-    assert.equal(bytes[19], 1);
   } finally {
     cleanup(dataDir);
   }

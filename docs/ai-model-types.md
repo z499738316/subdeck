@@ -49,7 +49,7 @@ supersedes: []
 
 端点可选：空数组=未配置，网关/测试连接/卡片摘要按该模型有效类型与资源 protocol 自动使用上表默认端点（与 new-api 常规渠道一致）；非空时 chat ≤16 条、非对话恰好 1 条；`name` 必填且模型内唯一（区分大小写）；`path` 必须是安全 `/...` 路径（以 `/` 开头，禁止协议/主机/userinfo/空白/控制字符/`..`/查询串，不要求标准后缀）；`method` 只允许 GET/POST（缺省 POST）；`type` 解析顺序为 **JSON 显式 type > path 后缀推导 > 拒绝并要求补 type**，显式/推导 type 必须合法且与模型类型兼容、模型内唯一（不区分大小写）。非法输入保存时拒绝并指向具体字段（`ai.models.<i>.endpoints.<j>.<field>`）；同一资源内不同行允许相同端点类型/路径。旧端点缺 `name` 时读取/迁移按内置类型短名补齐；path 可推导时保存以推导值为准，无法推导时需在 JSON 补 `type`。
 
-旧单模型资源升级时启动迁移把资源级 `ai_endpoints` 复制到首模型行（幂等、不覆盖已有行端点、不阻塞启动）；网关按命中模型行自己的端点选择；行端点为空的模型统一回退：旧数据先取资源级兼容子集，再回退该类型默认端点（新数据空端点同样适用，空数组原样保存/读取）。旧代码仍可读取 `ai_model` / `ai_endpoints` 镜像回滚。
+网关按命中模型行自己的端点选择；行端点为空的模型统一回退：若资源级 `ai_endpoints` 有兼容子集则用之（兼容旧数据），否则按有效类型默认端点（新数据空端点同样适用，空数组原样保存/读取）。`ai_model` / `ai_endpoints` 列保留为保存镜像（首启用行）。
 
 ## 2. AI 聚合目标
 
@@ -59,7 +59,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - `targets[] = { resourceId, model, type, mapping, priority, weight }`：指向具体模型行并绑定一个对外名；`model` 是上游模型名，`type` 是 8 类之一，`mapping` 是对外名（客户端请求用的 model 名）。目标身份 `resourceId + model + type + mapping` 在聚合内唯一，必须唯一定位模型行且 `mapping` 逐字、区分大小写命中该行 `mappings` 之一；同一模型行的不同对外名各自一条目标、可并存。
 - `mapping` 失效：定位不到模型行，或资源侧删除/改名了该对外名（`mapping` 不在其 `mappings` 中），目标即失效——不参与路由与公开清单、编辑器标失效并阻断保存；不自动改写成该行其它对外名、不自动删除；资源侧恢复该对外名后目标自动恢复可用。
 - `priority` / `weight` 为 1–100 整数，默认 10；只在**常规**模式生效：`priority` 数字越大越先，同 `priority` 层按 `weight` 比例不放回抽样。**主备**模式两者都不参与路由（编辑器隐藏输入、值保留，切到常规立即生效；隐藏字段的非法值不阻断保存，按默认 10 保存）。
-- 目标池覆盖全部模型类型；一个聚合地址按入站接口选行，不再有「类型/默认筛选」。旧配置中的 `scene` 只兼容读取（缺失或任意值等价 all，不参与校验/路由/公开输出），新保存不写 `scene`。保存时 `mapping` 缺失、空白或不在该模型行内返回 422 并指明目标序号与原因（不自动补全/展开）；四元组重复返回 422「同一目标不能重复添加」。没有 `targets` 的旧配置首次保存时按旧键派生，结果同样每个对外名一条、`priority`/`weight` 同值。
+- 目标池覆盖全部模型类型；一个聚合地址按入站接口选行，不再有「类型/默认筛选」。只接受 `{ mode, targets, budget? }`；旧 `modelIds/strategy/failover/modelWeights/scene` 配置兼容与「旧版配置（只读）」展示已移除，旧配置不再自动派生（无 `targets` 即零目标）。保存时 `mapping` 缺失、空白或不在该模型行内返回 422 并指明目标序号与原因（不自动补全/展开）；四元组重复返回 422「同一目标不能重复添加」。
 
 路由按入站路径决定类型：`/v1/messages`、`/v1/chat/completions`、`/v1/responses*`、`count_tokens` = chat；`embeddings` = embedding；`rerank` = rerank；`audio/speech` = tts；`audio/transcriptions` = asr；`images/generations` = image；`videos*` = video；`moderations` = moderation。一个 `/ai/<slug>` 可同时包含多类目标。
 
@@ -99,7 +99,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 - ASR：只接受 `multipart/form-data`（否则 415）；累计读取原始请求体超过 25MB（无论是否声明 Content-Length）立即中止并返回 413「请求体过大」；从开始读取 multipart 起超过 60 秒未读完立即中止并返回 408「ASR 上传超时」（`error.code=asr_upload_timeout`）；两种情况均使用 OpenAI 错误信封、不触达上游并释放并发与在途内存。缺文件/多文件/重复 `model` 保持 400。网关解析后重建 multipart 转发：其他字段名/值、唯一音频文件字节/文件名/MIME 保持语义一致，`model` 改写为命中行上游模型名（缺则补，重复 400），boundary 与 part 顺序由网关重建，不保证原字节/boundary 透传。响应 JSON 原样返回；日志不写音频内容、转写文本或 `speakers[].speaker_id`。
 - 上游超时与流式 idle：按类型既有超时从请求开始计算，覆盖响应头与响应体读取；到期立即中止上游、不输出半截 JSON，返回协议对应固定脱敏 504（文案不泄漏上游 URL/host/key/正文），不误计费或计单位用量。流式响应（SSE 与视频内容二进制流）收到响应头后不设总时长上限，但任意连续 120 秒无新数据即中止上游：SSE 输出协议对应脱敏错误帧（Anthropic `event: error` / OpenAI 错误帧 / Responses `event: error`），访问日志 `detail.stream_error=true`、采样错误类别 `stream_mid_error`，流开始后不故障转移、不计费/不写费用键/不计单位用量；二进制流关闭连接且不作为成功完成。`count_tokens` 整次上游请求（含响应体）受 10 秒总 deadline 约束，超时回退本地估算 200（带 `x-subdeck-token-estimate: 1`）并记录负缓存/冷却。
-- TTS：端点类型固定 `audio-speech`，由资源级 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。仅当资源类型为 `tts` 或至少一行模型的有效类型为 `tts` 时，编辑器在「基础信息」显示资源级「TTS 上游配置」并可读写白名单字段；非 TTS 资源不显示、不写 `typeConfig` 并保留旧值。`provider` 必选且五选一；可选字段 `defaultVoice`、`format`、`sampleRate`、`authMode`、`resourceId`、`protocol`、`cluster`、`apiVersion` 按 provider 生效（字段范围与默认值：`format` openai/azure/volcengine-v1 支持 `mp3/opus/aac/flac/wav/pcm`，volcengine-v3 支持 `mp3/pcm/opus/ogg_opus`，minimax 支持 `mp3/pcm/flac/wav`；`sampleRate` 8000/16000/22050/24000/32000/44100/48000；`authMode` new-console/legacy；`resourceId` 默认 `seed-tts-2.0`；`cluster` 默认 `volcano_tts`；`apiVersion` 默认 `2024-02-15-preview`；`defaultVoice` ≤128 字符且无控制字符）。`protocol` 仅支持 `http-chunked`，不支持 `sse`：不提供 `sse` 可选项，提交 `sse` 保存时拒绝并给出字段错误；升级启动整理会把合法 provider 的旧 `sse` 自动改为 `http-chunked`。五 provider 全部走同一条适配链路：网关负责路径、鉴权、请求字段与响应二进制化；完整音频缓冲成功后才返回，不返回半截音频、不落盘、不转码。成功响应只包含音频字节，没有 JSON 包装/base64 文本/302。
+- TTS：端点类型固定 `audio-speech`，由资源级 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。仅当资源类型为 `tts` 或至少一行模型的有效类型为 `tts` 时，编辑器在「基础信息」显示资源级「TTS 上游配置」并可读写白名单字段；非 TTS 资源不显示、不写 `typeConfig` 并保留旧值。`provider` 必选且五选一；可选字段 `defaultVoice`、`format`、`sampleRate`、`authMode`、`resourceId`、`protocol`、`cluster`、`apiVersion` 按 provider 生效（字段范围与默认值：`format` openai/azure/volcengine-v1 支持 `mp3/opus/aac/flac/wav/pcm`，volcengine-v3 支持 `mp3/pcm/opus/ogg_opus`，minimax 支持 `mp3/pcm/flac/wav`；`sampleRate` 8000/16000/22050/24000/32000/44100/48000；`authMode` new-console/legacy；`resourceId` 默认 `seed-tts-2.0`；`cluster` 默认 `volcano_tts`；`apiVersion` 默认 `2024-02-15-preview`；`defaultVoice` ≤128 字符且无控制字符）。`protocol` 仅支持 `http-chunked`，不支持 `sse`：不提供 `sse` 可选项，提交 `sse` 保存时拒绝并给出字段错误；历史库遗留 `sse` 不再在启动时自动改写，运行时按 TTS 配置错误拒绝（502、0 上游），需在编辑器重新保存合法配置。五 provider 全部走同一条适配链路：网关负责路径、鉴权、请求字段与响应二进制化；完整音频缓冲成功后才返回，不返回半截音频、不落盘、不转码。成功响应只包含音频字节，没有 JSON 包装/base64 文本/302。
 - TTS provider 摘要：OpenAI 用 Bearer 与 `/v1/audio/speech`；Azure 用 `api-key` 与 deployment URL；火山 v1 用 `appid|access_token` 与 `/api/v1/tts`；火山 v3 用 `X-Api-Key`（new-console 仅单 Key）或 `X-Api-App-Id`+`X-Api-Access-Key`（legacy）、`X-Api-Resource-Id` 与 NDJSON 结束码 `20000000`；MiniMax 用 `voice_setting` / `audio_setting`，响应 hex 音频解码，http(s) URL 统一返回 502 且 0 计费。
 - TTS 限额：所有 provider 统一 `input` ≤300 个 Unicode 码点；空/纯空白或超限返回 400，均不触达上游。超时 120 秒（504）、音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）。缺少/未知 `provider` 与 provider 专属字段非法按常规 TTS 配置错误显式 502（0 上游、0 计费），不静默降级；旧 `tts_resource_needs_resave` 错误码已移除。
 - TTS 计费：按 `characters` 计费；MiniMax 优先 `extra_info.usage_characters`（异常放大按 300 夹取）。五 provider 都只在完整音频成功产出后计费一次；失败、空音频、超时、解析失败、配置错误、迁移未完成与客户端断开均 0 计费。openai/azure 也必须完整缓冲后才计费。
@@ -107,7 +107,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
 - 管理员连接测试：TTS 固定用「你好，这是 Subdeck TTS 试听」（20 码点）与资源 `defaultVoice` 发起一次上游请求；成功时 `POST /api/v1/ai/models/actions/test` 复用该响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`，不二次合成。解码后音频 ≤2MiB 才返回 Base64；超限仍 HTTP 200 并返回 `audioBytes` 与 `result.audioError.code=tts_test_audio_too_large`，不返回半截音频；空音频/解码失败返回 502 `tts_test_audio_empty` / `tts_test_audio_invalid`。测试响应 `cache-control: no-store`，不写用量/审计/版本，不记录音频、Base64、Key 或 `Authorization`，也不计费。
 - 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/ai/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
-- 旧 `volc-tts` 端点类型不再接受；`voices/formats/sampleRates/strictVoices/speaker` 废弃字段不再读取、渲染或写回。TTS 保存为整对象替换：只写本次提交的白名单字段，省略或留空的可选字段清空/回默认，不合并沿用旧值；未知/废弃旧键在启动整理时清除、保存不写回。升级启动时一次性幂等整理：合法 provider + `protocol=sse` 自动改为 `http-chunked` 并清除废弃/不适用键（含旧单厂商废弃键 `speaker`，清理后保持启用）；缺/非法 `provider`、无法解析配置或含旧 `volc-tts` 端点的资源保留数据但 `enabled=0` 并标「需重新配置 provider」，在编辑器补选 `provider` 并保存后资源保持停用，需手动启用并保存；不会自动猜测/回填 `provider`。
+- 旧 `volc-tts` 端点类型不再接受；`voices/formats/sampleRates/strictVoices/speaker` 废弃字段不再读取、渲染或写回。TTS 保存为整对象替换：只写本次提交的白名单字段，省略或留空的可选字段清空/回默认，不合并沿用旧值；未知/废弃旧键读取时按白名单忽略、保存不写回。缺/非法 `provider`、无法解析配置、含旧 `volc-tts` 端点或无 `provider` 的遗留 TTS 资源不再自动停用或改写，运行时按 TTS 配置错误返回（502、0 上游、0 计费），需在编辑器补选 `provider` 并保存。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
 - AI 网关访问日志：每次真正向上游发请求前记录本次密钥的 ID 与名称（落库取最后一次尝试），`detail.upstream_key_id` 为 `ai_upstream_keys.id`（上游「不需要鉴权」记 0），`detail.upstream_key_name` 为清洗后的名称（≤60 码点，id=0 时不写）；非 499 行另记 `detail.candidate_index`（最后被发出的候选序号，1 起）与 `detail.upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试）。499 行只写 `upstream_key_*`，候选与次数看 `abort_candidate_index` / `abort_upstream_attempts`，`abort_*` 四键不变。未触达上游的行不写这 4 个键。只记 ID 与名称，不记密钥内容、打码值或上游地址；详情面板以「AI 模型 / 实际模型 / 命中候选 / 上游密钥」等中文行展示，`target_type` 不单独显示。
 
@@ -172,7 +172,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
   - embedding / rerank / moderation 的 tokens 模式；
   - 非 token 类型在预算编辑器中隐藏 token 输入，已保存的 token 限额保留但不参与拦截 / 告警；
   - `per_request`、`expression`、非 tokens 的 `per_unit` 不参与 token 预算。
-- 资源级预算与旧资源级能力已移除：旧 `ai_budget`/`ai_capabilities` 停止读取并在启动时清理，保存写空值；`GET/PUT /api/v1/resources/:id/ai-budget` 接口已移除并返回 404；UI 不提供资源级预算入口，网关不按资源预算拦截。
+- 资源级预算与旧资源级能力已移除：旧 `ai_budget`/`ai_capabilities` 列已由迁移 024 删除（不兼容旧数据）；`GET/PUT /api/v1/resources/:id/ai-budget` 接口已移除并返回 404；UI 不提供资源级预算入口，网关不按资源预算拦截。
 - 模型级预算 `ai_models[i].budget` 本轮只保存/回读/版本/审计，**不执行**；`ai_usage_counters` 结构不变。
 - 聚合预算继续执行：硬限额 429、`warn` 只告警、全局执行开关不变。
 - **密钥级费用/用量限额（D 批 3/3）**：AI 聚合的每枚访问密钥新增可选 `budget`（`enabled`、`dailyTokens`/`monthlyTokens` 0–1e12 整数、`dailyCost`/`monthlyCost` 0–1e9 最多 6 位小数、`softPercent` 50–95 默认 80、`hardAction` `reject`/`warn` 默认 `reject`）；开启时至少一项限额，0 合法；省略保持、`null`/空对象清除、`enabled=false` 保留数值但停用告警/拦截；非 AI 聚合提交 422。校验复用预算归一并严格拒绝布尔/十六进制/指数/NaN/Infinity/负值/超 6 位小数/未知字段，错误路径 `body.budget*`；变更写在 `aggregate.key_create`/`aggregate.key_update` 审计（`fields` 含 `budget`，detail 仅字段值，不含密钥值）。执行顺序为聚合预算 → 密钥级预算 → 密钥 RPM/TPM/并发配额（模型预算只保存/回读/版本、不执行）；密钥预算在触达上游前判定并覆盖所有 AI 业务请求（含 `count_tokens` 与非对话入口），`reject` 超限返回 429 `ai_budget_exceeded`（`budget.scope='key'`、`scopeId=keyId`、含 period/metric/used/limit/resetAt 与 `Retry-After`/`X-Budget-Reset-At`，中文文案含聚合名与密钥名、不含密钥值），不触达上游、不消耗配额、不增加用量计数，仍写访问日志与密钥请求统计；`warn` 继续请求并硬告警；软/硬告警每周期每级每密钥一次并复用 `ai_budget_alert`（eventKey 含 key scope/id/周期/级别）。计数落 `ai_usage_counters(scope_type='key')`，按北京时间自然日/月重置；全局执行开关关闭时不告警/不拦截但计数继续，开启立即恢复；配置/开关修改下一条请求立即生效；轮换/停用/重启保留 id 与计数，删除后新密钥从零开始；费用未知不计入费用限额；DB 读取异常 fail-open 并记非敏感告警。现有密钥无 `budget` 视为未配置、既有配额不变；启用后从后续请求累计，**不回算启用前同周期用量**（首次启用/停用或清空后重新启用均在管理端更新路径显式清空当前周期密钥计数与启用标记，删除密钥清理标记），UI 明示该口径。
@@ -232,7 +232,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 模型行按 `model + 有效类型` 去重：mappings 取并集、端点优先第一条非空、pricing 优先第一条已配置、enabled 为任一行；每行写显式 `type`。不同上游模型的同名 mapping（含跨类型）按资源内唯一保留第一处并记录，不改名。
 - 密钥池：组内 `ai_upstream_keys` 按旧资源 id、旧 sort/id 排序，按 `key_cipher` 去重后写入新资源，`sort` 从 1 递增，保留 enabled/weight/冷却等列语义；`resources.ai_key` 镜像第一把密文。
 - 旧资源写 `merged_into = 新资源 id` 归档，不物理删除；资源列表/计数与 AI 工具列表隐藏归档行，按 id 的详情/版本历史仍可读。
-- 所有 `kind='ai'` 聚合的 `config.targets` 直接重映射旧 resourceId→新 id，按 `(resourceId, model, type)` 去重并保留 max priority / max weight；`mode`/`budget`/旧 `modelIds/strategy/failover/modelWeights` 原样保留。（本次迁移执行时聚合目标尚无 `mapping` 维度；后续版本目标身份为四元组，由迁移 014 把存量目标按模型行 `mappings` 展开为每对外名一条——同 base URL 合并的去重键不含 `mapping`，不会合并同行不同对外名的目标。）
+- 所有 `kind='ai'` 聚合的 `config.targets` 直接重映射旧 resourceId→新 id，按 `(resourceId, model, type)` 去重并保留 max priority / max weight；`mode`/`budget`/旧 `modelIds/strategy/failover/modelWeights` 当时原样保留（旧键兼容已随 2027-01-02 清理移除）。（本次迁移执行时聚合目标尚无 `mapping` 维度；后续版本目标身份为四元组，由迁移 014 把存量目标按模型行 `mappings` 展开为每对外名一条——同 base URL 合并的去重键不含 `mapping`，不会合并同行不同对外名的目标。）
 - 全部写入同一事务；失败回滚且不写 marker，下次启动重试；二次启动零变化。备份沿用发布口径转换在同一次启动中生成的备份，不重复大备份。
 
 ### 4.12 Thinking 策略（资源级）
@@ -240,22 +240,21 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 资源级字段 `ai.thinkingPolicy` 三值枚举：`auto`（界面「跟随全局阈值（默认）」，默认值）/ `always`（「总是注入 disabled」）/ `never`（「从不注入」）；仅对 Anthropic 上游生效。
 - 新建 AI 模型弹窗与资源编辑器「基础信息」提供同一三选项控件；新建默认 `auto`，编辑回读已存值（旧资源缺失或非法值显示 `auto`）；保存任意字段都携带当前 `ai.thinkingPolicy`，不会重置或丢失；非法值提交 API 返回 422 并指向 `ai.thinkingPolicy`。
 - 五级优先级：全局紧急覆盖 > 资源 `thinkingPolicy` > 设置页模式/阈值 > 环境变量 `AI_THINKING_MODE`/`AI_THINKING_MIN_MAX_TOKENS` > 代码默认（off / 1024）；客户端显式 `thinking` 始终原样透传，OpenAI 上游永不注入。
-- TTS 资源级 `typeConfig.protocol` 仅支持 `http-chunked`：UI 无可选 `sse`，保存 `sse` 返回 422（指向 `body.ai.typeConfig.protocol`）；历史库遗留 `sse` 在启动整理自动改为 `http-chunked`，默认 `http-chunked`。
+- TTS 资源级 `typeConfig.protocol` 仅支持 `http-chunked`：UI 无可选 `sse`，保存 `sse` 返回 422（指向 `body.ai.typeConfig.protocol`）；历史库遗留 `sse` 不再自动改写，运行时按配置错误拒绝（502），默认 `http-chunked`。
 
 ### 4.13 失败链路归因（D 批 3/3）
 
 - 已鉴权进入 AI 网关逻辑的业务请求（含预算/配额 429、无可用上游、上游失败、499、流式错误、`count_tokens` 与非对话入口；不含 OPTIONS、`/api/hello`、`/v1/models`、视频查询/下载、鉴权失败/404）无论采样开关均记录有界归因到访问日志 `detail.attribution`（与访问日志同 `log_retention_days` 保留期并随日志清理，不新增独立保留设置；采样表/配置/口径不变）。
 - 轨迹结构：请求摘要；候选列表按实际路由/尝试顺序（主备按 `targets[]` 顺序、常规按 priority 降序并同层按 weight 抽样）且跳过项按该顺序实际位置保留（最多 50 项：资源/对外与上游模型/模型与目标类型/模式/优先级权重/是否尝试/跳过原因枚举 `no_endpoint`/`no_key`/`cooldown`/`invalid_config`/`client_abort`/`budget`/`quota`/`other`）；每次真实上游尝试（最多 20 项：序号/候选序/资源/模型/端点类型/上游线路协议/候选内密钥序号/上游密钥 id、清洗名称、仅末 4 位掩码 `****末4`（不暴露前 4+末 4）/上游状态码/错误类别/耗时 ms/`retry`/`failover`/结果/流式错误；等上游响应头/未建连接阶段 499 记为 `interrupted`/`client_abort` 并记录真实耗时）；最终结果（客户端状态、错误类别、最终候选/尝试/资源/模型/端点/上游密钥、候选与尝试真实总数、重试/切换次数、`truncated`、流式错误、中断阶段、响应类型与既有 Token/费用）。`retry=true` 表示同一候选重试，`failover=true` 表示实际尝试的候选序号增大（主备模式界面「主备切换」、常规「切换候选」）；首次尝试均 false，跳过候选不计尝试与切换。
 - 错误类别固定 15 枚举（`none`、`client_abort`、`stream_mid_error`、`upstream_rate_limited`、`upstream_auth`、`upstream_rejected`、`upstream_unavailable`、`upstream_timeout`、`upstream_network`、`upstream_blocked`、`gateway_quota`、`gateway_budget`、`gateway_invalid`、`gateway_unavailable`、`gateway_internal`）；字段清洗限长，序列化前预裁剪到整条 `detail` JSON ≤8000 字符（超限截断尾部并置 `truncated=true`、保留真实总数与最终结果，不触发 `safeDetail` 整体占位），采集异常不影响网关响应/状态码/既有日志字段；既有 `candidate_index`/`upstream_attempts`/`upstream_key_id`/`upstream_key_name`/`abort_*` 键名与值保持不变；不记录/不返回正文、提示词、工具参数、请求/响应头、Authorization/Cookie、密钥明文/密文/摘要、完整 URL 或原始上游报文。
-- 查询：`GET /api/v1/logs/access` 新增可选筛选 `retried=true|false`、`failover=true|false`、`errorCategory=<枚举>`（AND、非法/未知 422，历史无归因行不匹配），列表不展开轨迹并返回 `accessKeyMask`；`GET /api/v1/logs/access/:id/attribution`（不存在/超保留期 404、非 AI 422、历史 200 `{available:false, reason:'legacy', ...}`、有轨迹返回请求/候选/尝试/最终/截断；Cookie/只读/读写 PAT 可读、匿名 401、`no-store`、不写审计）；历史日志不回填。前端访问日志页提供对应筛选与归因详情区块（采样详情跳转可自动打开归因）。
+- 查询：`GET /api/v1/logs/access` 新增可选筛选 `retried=true|false`、`failover=true|false`、`errorCategory=<枚举>`（AND、非法/未知 422，历史无归因行不匹配），列表不展开轨迹并返回 `accessKeyMask`；`GET /api/v1/logs/access/:id/attribution`（不存在/超保留期 404、非 AI 或无归因数据 422、有轨迹返回请求/候选/尝试/最终/截断且响应不含 `available`/`reason`；Cookie/只读/读写 PAT 可读、匿名 401、`no-store`、不写审计）；历史日志不回填。前端访问日志页提供对应筛选与归因详情区块（采样详情跳转可自动打开归因）。
 
 ## 5. 资源字段与版本快照
 
-`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_type_config` 用于 TTS 资源级白名单配置（非 TTS 资源忽略请求并保留旧边界）；`ai_model_type`/`ai_limits`/`ai_pricing_*` 列保留为旧数据回退边界；`ai_capabilities`/`ai_budget` 停止读取并在启动时清理为 `[]`/空串；`ai_upstream_keys.sort` 列保留。
+`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_type_config` 用于 TTS 资源级白名单配置（非 TTS 资源忽略请求并保留旧边界）；`ai_model_type`/`ai_limits`/`ai_pricing_*` 为当前列（旧数据回退边界已移除，缺失按默认值处理）；`ai_capabilities`/`ai_budget` 已由迁移 024 删除；`ai_upstream_keys.sort` 列保留。
 
-- 旧资源启动迁移：旧条目 `{model:逻辑名, upstream}` → `{model: upstream||逻辑名, mappings:[逻辑名], ...}`；空列用 `ai_model` 回填单行单映射；旧资源级端点复制到首行并补 `name`；旧资源级 `configured=true` 价格复制到迁移行；`ai_model` 镜像=首启用行首映射、`ai_endpoints` 镜像=首启用行端点；连续两次启动结果一致。
 - 版本快照按 `docs/usage.md` §4.10 共享脱敏（结构化递归、有限轮编码检测、对已检出残余失败关闭（仅覆盖已知结构化形态）；DB 内部占位 `⟦••••⟧` 非敏感值；旧 profile 行读取/恢复投影脱敏）。
-- 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复旧快照按同一迁移规则转换并复制旧价，无 budget 补空，并剥离旧资源级 `capabilities`/`budget` 与废弃 TTS 键；恢复新快照不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。
+- 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复只消费当前快照 `models`（旧快照无 `models` 不再回退 `ai.model`、旧价不再复制），恢复不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。
 - 模型预算随模型行保存/回读/版本/审计；本轮不执行，缺失/空=未配置。
 - `ai_upstream_keys.sort` 只在首次加列时按 `id ASC` 回填，重启不重置；旧字段仅作数据回退读取，不再参与新写入。
 - 审计详情使用中文字段标签，不包含 Key、媒体字节或声纹；模型摘要显示「上游名 → 对外名」与行端点类型、行价/未计费，不出现行能力/行 typeConfig/上游映射旧字段。
@@ -263,7 +262,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 ## 6. 不兼容变更与数据兼容
 
 - 4.1 起不再保留旧 `/cc` 对话入口与旧公开路径前缀/后缀；旧地址统一 404，不提供 301/302、别名或旧字段兼容。
-- 数据层仍读取并迁移旧行/旧列（如资源级端点、旧价格、旧密钥）；这些只用于升级与回退读取，不构成外部契约。
+- 数据层不再读取或迁移旧行/旧列（2027-01-02 起不兼容旧数据：旧资源级端点/旧价格/旧密钥/旧快照/旧列均不保留，需在设备上重新配置）；升级前备份仅用于整库回滚。
 - 视频旧前缀 ID 未上线使用，直接 404，不提供迁移。
 - 所有 schema 变更均为增量列、幂等；升级前备份数据目录（`subdeck.db` 与 `secret.key` 成对），回滚通过整库备份恢复，不提供跨版本原地降级。
 - 4.25.0 运行时依赖 15 → 34（含 jose/zod/yaml/fast-xml-parser 等 19 项新增），全部经依赖治理门禁（licenses:check 271/0、audit 0、SBOM、生产闭包 155 目录纯 JS）验收；默认自动化测试不访问真实外网或真实付费上游。

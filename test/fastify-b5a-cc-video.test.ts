@@ -548,12 +548,11 @@ function seedVideoMissingKeyFixture(db: B5aContext['db'], baseUrl: string): void
       },
     ],
   } as SeedAggregateOptions);
-  db.prepare('UPDATE aggregates SET access_keys_migrated = 1 WHERE id = ?').run(aggregateId);
   db.prepare(
     `INSERT INTO aggregate_access_keys
-      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
        created_at, updated_at)
-     VALUES (?, '默认密钥', '', 'agg-cipher', '****oken', 'fixture-digest', 1, 1,
+     VALUES (?, '默认密钥', '', 'agg-cipher', '****oken', 'fixture-digest', 1,
        '2026-01-02T03:04:05.000Z', '2026-01-02T03:04:05.000Z')`,
   ).run(aggregateId);
 }

@@ -55,6 +55,8 @@ export type ContractRoute = {
   ai?: ContractRouteAi;
   /** 不暴露理由（ai === false 时必填，≥8 字）。 */
   aiReason?: string;
+  /** 认证声明镜像：仅公开认证端点显式 false（对应运行期路由 config.auth === false）；缺省受保护。 */
+  auth?: boolean;
 };
 
 export type ContractRegistry = {

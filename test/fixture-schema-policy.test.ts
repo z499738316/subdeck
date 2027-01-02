@@ -78,8 +78,7 @@ test('B4 矩阵与当前 schema 双向对齐（含返工新增列）', () => {
     assert.ok(Array.isArray(EXPECTED_COLUMNS[table as keyof typeof EXPECTED_COLUMNS]), table);
   const required = {
     resources: ['ai_model'],
-    // 旧锚点 aggregates.cached_at（3.0 已删列）→ 新锚点 aggregates.access_keys_migrated。
-    aggregates: ['options', 'rule_policies', 'access_keys_migrated'],
+    aggregates: ['options', 'rule_policies', 'config'],
     aggregate_versions: ['content_bytes', 'config_json'],
     tvbox_checks: ['run_id'],
     mcp_tool_cache: ['tool_count', 'tools_json'],
@@ -229,10 +228,9 @@ test('非阻断：detail 未知键统一映射，query 非对象转 {} 且不残
 test('B4 源敏感值出现在保留列时被残留检查发现，且报告只含表/列/计数', () => {
   const source = copySource('leak-source');
   const db = open(source);
-  // 旧锚点 resources.access_token（3.0 已删列）→ 新锚点 aggregates.access_token。
-  const tokenRow = db.prepare('SELECT access_token FROM aggregates WHERE id = 2').get();
+  const tokenRow = db.prepare('SELECT key_hint FROM aggregate_access_keys WHERE id = 2').get();
   assert.ok(tokenRow);
-  assert.equal(tokenRow.access_token, 'REAL_HIDDEN_AGG_TOKEN');
+  assert.equal(tokenRow.key_hint, 'REAL_HIDDEN_AGG_TOKEN');
   db.prepare("UPDATE resources SET behavior = 'REAL_HIDDEN_AGG_TOKEN' WHERE id = 1").run();
   db.close();
   const out = path.join(ctx.root, 'leak-out');

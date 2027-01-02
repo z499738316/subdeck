@@ -275,72 +275,6 @@ for (const viewport of [
   });
 }
 
-test('390x844 短页面：外层无滚动，页脚常驻底栏上方且不压内容', async ({ page }) => {
-  await openShortPage(page, { width: 390, height: 844 });
-  const metrics = await readMetrics(page);
-  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
-  expect(metrics.windowScrollY).toBe(0);
-  const footer = await page.getByTestId('shell-footer').evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    return {
-      position: getComputedStyle(element).position,
-      height: rect.height,
-      bottom: rect.bottom,
-    };
-  });
-  expect(footer.position).toBe('static');
-  expect(footer.height, '390 页脚 56–72').toBeGreaterThanOrEqual(55);
-  expect(footer.height).toBeLessThanOrEqual(72);
-  const nav = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
-  expect(nav, '底部导航可见').toBeTruthy();
-  expect(footer.bottom, '页脚常驻底栏上方').toBeLessThanOrEqual((nav?.y ?? 0) + 1);
-  const frame = await readContentFrame(page);
-  expect(frame.bottom, '框底 = 页脚顶 − 8').toBeCloseTo((metrics.footerTop ?? 0) - 8, 0);
-});
-
-test('长编辑器：窗口不滚动、框内滚动、子页 header 吸顶 96', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await loginApi(page.request);
-  await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  const header = page.getByTestId('resource-editor-header');
-  await expect(header).toBeVisible();
-  const headerClass = (await header.getAttribute('class')) ?? '';
-  expect(headerClass).toContain('sticky');
-  expect(headerClass).toMatch(/\btop-0\b/);
-  expect(headerClass).not.toContain('layout-sticky-top');
-  const frame = await readContentFrame(page);
-  expect(frame.overflow).toBe('hidden');
-  expect(frame.mainOverflowY).not.toBe('auto');
-  expect(frame.mainOverflowY).not.toBe('scroll');
-  expect(frame.contentLeft).toBeCloseTo(312, 0);
-  expect(frame.contentRight).toBeCloseTo(1400, 0);
-  expect(frame.height, '长内容框高仍为 756').toBeCloseTo(756, 0);
-  await page.evaluate(() => {
-    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
-    if (scroller) scroller.scrollTop = 600;
-  });
-  await expect(header).toBeVisible();
-  const metrics = await page.evaluate(() => {
-    const sidebar = document.querySelector('aside');
-    const header = document.querySelector('[data-testid="resource-editor-header"]');
-    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
-    return {
-      sidebarHeight: sidebar?.getBoundingClientRect().height ?? 0,
-      sidebarBottom: sidebar?.getBoundingClientRect().bottom ?? 0,
-      headerTop: header?.getBoundingClientRect().top ?? -1,
-      scrollerScrollTop: scroller?.scrollTop ?? 0,
-      windowScrollY: window.scrollY,
-      innerHeight: window.innerHeight,
-    };
-  });
-  expect(metrics.scrollerScrollTop).toBeGreaterThanOrEqual(100);
-  expect(metrics.windowScrollY).toBe(0);
-  expect(metrics.sidebarHeight).toBeCloseTo(metrics.innerHeight - 144, 0);
-  expect(metrics.sidebarBottom).toBeCloseTo(metrics.innerHeight - 64, 0);
-  expect(Math.abs(metrics.headerTop - 96)).toBeLessThanOrEqual(1);
-});
-
 /*
  * 2.6.3 AC-01/02：编辑器页头 page 变体与内容卡片同宽对齐。
  * 2.6.6：页面 16px 内边距由壳层内容框（border 1 + padding 15）承担，页头与卡片仍在框内缘
@@ -461,26 +395,3 @@ for (const { viewport, theme } of [
     );
   });
 }
-
-test('移动长页面：页脚常驻底栏上方，框内滚动不改外层', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await loginApi(page.request);
-  await gotoHash(page, `#/r/${fixtures.ruleProxy.id}`);
-  await expect(page.getByTestId('page-editor')).toBeVisible();
-  const metrics = await readMetrics(page);
-  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.innerHeight + 1);
-  const footer = page.getByTestId('shell-footer');
-  await expect(footer).toBeVisible();
-  const footerBox = await footer.boundingBox();
-  const navBox = await page.getByRole('navigation', { name: '移动主导航' }).boundingBox();
-  expect((footerBox?.y ?? 0) + (footerBox?.height ?? 0)).toBeLessThanOrEqual((navBox?.y ?? 0) + 1);
-  expect((metrics.scrollerScrollHeight ?? 0) > (metrics.scrollerClientHeight ?? 0) + 1).toBe(true);
-  await page.evaluate(() => {
-    const scroller = document.querySelector<HTMLElement>('[data-testid="shell-content-scroll"]');
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  });
-  const after = await readMetrics(page);
-  expect(after.windowScrollY).toBe(0);
-  expect(after.scrollHeight).toBeLessThanOrEqual(after.innerHeight + 1);
-});

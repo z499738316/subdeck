@@ -422,8 +422,6 @@ export const ACCESS_LOG_ATTRIBUTION_RESPONSE = {
     data: {
       type: 'object',
       required: [
-        'available',
-        'reason',
         'request',
         'candidates',
         'attempts',
@@ -434,8 +432,6 @@ export const ACCESS_LOG_ATTRIBUTION_RESPONSE = {
       ],
       additionalProperties: false,
       properties: {
-        available: { type: 'boolean' },
-        reason: { type: 'string' },
         request: ATTRIBUTION_REQUEST,
         candidates: { type: 'array', items: ATTRIBUTION_CANDIDATE },
         attempts: { type: 'array', items: ATTRIBUTION_ATTEMPT },

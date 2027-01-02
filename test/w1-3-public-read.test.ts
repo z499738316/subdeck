@@ -118,7 +118,7 @@ function snapshotTable(db: PlatformDatabase, table: string): unknown[] {
   if (table === 'aggregate_access_keys') {
     return db
       .prepare(
-        `SELECT id, aggregate_id, name, remark, key_hint, key_digest, enabled, is_legacy,
+        `SELECT id, aggregate_id, name, remark, key_hint, key_digest, enabled,
                 created_at, updated_at FROM aggregate_access_keys ORDER BY id`,
       )
       .all();
@@ -411,7 +411,7 @@ function hiddenKeyToken(db: PlatformDatabase, key: Buffer): string {
       `SELECT k.key_cipher FROM aggregates a
          JOIN aggregate_access_keys k ON k.aggregate_id = a.id
         WHERE a.hidden = 1 AND k.enabled = 1
-        ORDER BY k.is_legacy DESC, k.created_at ASC, k.id ASC LIMIT 1`,
+        ORDER BY k.created_at ASC, k.id ASC LIMIT 1`,
     )
     .get() as { key_cipher?: string } | undefined;
   if (!row?.key_cipher) return '';
@@ -430,9 +430,11 @@ function hiddenCount(db: PlatformDatabase): number {
 }
 
 function aggregateState(db: PlatformDatabase, slug: string) {
-  return db
-    .prepare('SELECT id, revision, access_token, updated_at FROM aggregates WHERE slug = ?')
-    .get(slug) as { id: number; revision: number; access_token: string | null; updated_at: string };
+  return db.prepare('SELECT id, revision, updated_at FROM aggregates WHERE slug = ?').get(slug) as {
+    id: number;
+    revision: number;
+    updated_at: string;
+  };
 }
 
 async function assertStandardReadOnly(ctx: PublicAppContext): Promise<void> {
@@ -563,8 +565,7 @@ async function assertPrepareLinksIdempotent(
   subscriptionName: string,
 ): Promise<void> {
   const hiddenRow = () =>
-    ctx.db.prepare('SELECT access_token, updated_at FROM aggregates WHERE hidden = 1').get() as {
-      access_token: string | null;
+    ctx.db.prepare('SELECT updated_at FROM aggregates WHERE hidden = 1').get() as {
       updated_at: string;
     };
   const request = () =>
@@ -589,7 +590,6 @@ async function assertPrepareLinksIdempotent(
   assert.equal(third.statusCode, 200, third.payload);
   assert.equal(JSON.parse(third.payload).data.created, 0);
   const after = hiddenRow();
-  assert.equal(after.access_token, null, '旧列始终清空为 NULL');
   assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'rotated-token-w13', '新令牌只写密钥表');
   assert.notEqual(after.updated_at, before.updated_at, 'token 变化时应更新 updated_at');
   const fourth = await request();
@@ -706,32 +706,24 @@ async function assertRotatedTokenSync(
 ): Promise<void> {
   const updates = ctx.statements.filter(
     (item) =>
-      item.method === 'run' &&
-      /UPDATE\s+aggregates\s+SET\s+access_token\s*=\s*NULL/i.test(item.sql),
+      item.method === 'run' && /UPDATE\s+aggregates\s+SET\s+updated_at\s*=\s*\?/i.test(item.sql),
   );
-  assert.equal(updates.length, 1, `应恰有一次隐藏链接旧列清空 UPDATE，实际 ${updates.length}`);
+  assert.equal(updates.length, 1, `应恰有一次隐藏链接 updated_at UPDATE，实际 ${updates.length}`);
   assert.equal(Number(updates[0].params[1]), beforeHidden.id);
   const afterHidden = ctx.db
-    .prepare('SELECT access_token, updated_at FROM aggregates WHERE id = ?')
-    .get(beforeHidden.id) as { access_token: string | null; updated_at: string };
-  assert.equal(afterHidden.access_token, null);
+    .prepare('SELECT updated_at FROM aggregates WHERE id = ?')
+    .get(beforeHidden.id) as { updated_at: string };
   assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'new-token-w13');
   assert.notEqual(afterHidden.updated_at, beforeHidden.updated_at);
   const tokenWrites = businessWrites(ctx.statements);
-  assert.equal(tokenWrites.length, 2, '首次 GET 仅更新隐藏链接旧列清空与密钥表令牌');
+  assert.equal(tokenWrites.length, 2, '首次 GET 仅更新隐藏链接 updated_at 与密钥表令牌');
   assert.ok(
-    tokenWrites.some((item) =>
-      /UPDATE\s+aggregates\s+SET\s+access_token\s*=\s*NULL/i.test(item.sql),
-    ),
-    '隐藏链接旧列清空（不写明文）',
+    tokenWrites.some((item) => /UPDATE\s+aggregates\s+SET\s+updated_at\s*=\s*\?/i.test(item.sql)),
+    '隐藏链接行 updated_at 更新',
   );
   assert.ok(
     tokenWrites.some((item) => /UPDATE\s+aggregate_access_keys/i.test(item.sql)),
     '密钥表同步新令牌',
-  );
-  assert.ok(
-    !tokenWrites.some((item) => /access_token\s*=\s*\?/i.test(item.sql)),
-    '不得写入明文到旧列',
   );
   const telemetry = ctx.statements.filter(isUsageTelemetry).length;
   assert.equal(
@@ -756,9 +748,8 @@ test('W1-3 订阅 token 与隐藏链接不一致：首次 GET 恰一次 UPDATE�
     { name: 'sub-rot', source: 'remote', url: 'https://upstream.example/rot' },
   ];
   const beforeHidden = ctx.db
-    .prepare("SELECT id, access_token, updated_at FROM aggregates WHERE slug = 'sub-rot-link'")
-    .get() as { id: number; access_token: string | null; updated_at: string };
-  assert.equal(beforeHidden.access_token, null);
+    .prepare("SELECT id, updated_at FROM aggregates WHERE slug = 'sub-rot-link'")
+    .get() as { id: number; updated_at: string };
   assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'old-token-w13');
   const changesBefore = totalChanges(ctx.db);
   ctx.statements.length = 0;

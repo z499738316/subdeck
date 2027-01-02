@@ -157,5 +157,4 @@ export function normalizeTvbox(
   ctx.ruleIds = [];
   ctx.rulePolicies = {};
   ctx.options = {};
-  ctx.collection = existing?.collection || '';
 }

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  deriveTargetsFromLegacyConfig,
   normalizeTarget,
   resolveTargetRow,
   targetKeyOf,
@@ -17,7 +16,6 @@ import type { NormalizeContext } from '../src/modules/b3b/aggregates/normalize/c
  * 聚合 AI 模型目标按对外名（方案 B）契约：
  * - mapping 必填、trim 后非空、四元组身份键、resolveTargetRow 校验命中行 mappings；
  * - 旧格式（无 mapping）保存请求 422，不自动展开；读取路径判失效；
- * - 旧键派生按 mappings 逐个展开（priority/weight 同值）；
  * - 网关常规按 clientModel === target.mapping 精确匹配；主备每目标一跳。
  */
 
@@ -126,26 +124,6 @@ test('resolveTargetRow：资源/行/ambiguous 原因沿用且优先于 mapping',
   );
 });
 
-test('deriveTargetsFromLegacyConfig：一行 mappings=N 派生 N 条，priority/weight 同值', () => {
-  const resource = aiResource(5, [row('up-x', ['N1', 'N2']), row('up-y', [], 'embedding')]);
-  const derived = deriveTargetsFromLegacyConfig(
-    { modelIds: [5], strategy: 'weighted' },
-    LOOKUP([resource]),
-  );
-  assert.equal(derived.mode, 'regular');
-  assert.equal(derived.targets.length, 3);
-  const first = derived.targets[0];
-  assert.deepEqual(
-    { resourceId: first.resourceId, model: first.model, type: first.type, mapping: first.mapping },
-    { resourceId: 5, model: 'up-x', type: 'chat', mapping: 'N1' },
-  );
-  assert.equal(derived.targets[1].mapping, 'N2');
-  assert.equal(derived.targets[1].priority, first.priority);
-  assert.equal(derived.targets[1].weight, first.weight);
-  // 行缺 mappings 回退 [model]
-  assert.equal(derived.targets[2].mapping, 'up-y');
-});
-
 function makeCtx(
   deps: Partial<NormalizeContext['deps']> & Pick<NormalizeContext['deps'], 'findResourceById'>,
 ): NormalizeContext {
@@ -160,10 +138,8 @@ function makeCtx(
     enabled: true,
     hidden: false,
     accessToken: 'token-token-token-32',
-    collectionInput: '',
     expiresAt: null,
     subscriptions: null,
-    collection: '',
     ruleIds: [],
     rulePolicies: {},
     options: {},

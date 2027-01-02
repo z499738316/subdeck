@@ -386,9 +386,8 @@ function seedNestedProposalTargets(db: {
   prepare(sql: string): { run(...params: unknown[]): unknown };
 }): void {
   db.prepare(
-    `INSERT INTO aggregates (id, slug, name, collection, enabled, revision, created_at, updated_at,
-       kind, config, hidden)
-     VALUES (3, 'agg-b4-nested', '主聚合', 'col-3', 1, 4, '1000', '1000', 'substore', '{}', 0)`,
+    `INSERT INTO aggregates (id, slug, name, enabled, revision, created_at, updated_at, kind, config, hidden)
+     VALUES (3, 'agg-b4-nested', '主聚合', 1, 4, '1000', '1000', 'substore', '{}', 0)`,
   ).run();
   db.prepare(
     "INSERT INTO subscription_states (name, enabled, updated_at) VALUES ('嵌套测试订阅', 1, '1000')",

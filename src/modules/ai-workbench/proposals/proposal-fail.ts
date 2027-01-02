@@ -27,25 +27,14 @@ export interface ChainContext {
     reloadCapability: (
       toolName: string,
     ) => { enabled: number; stale: number; schema_hash: string; input_schema: string } | undefined;
+    /** 单次写域执行超时（毫秒）；测试可注入缩短值，默认 PROPOSAL_EXEC_TIMEOUT_MS。 */
+    executeTimeoutMs?: number;
   };
   row: ProposalRow;
   numberText: string;
   actor: string;
   revision: number;
   startedAt: number;
-}
-
-export interface ChainDeps {
-  db: PlatformDatabase;
-  audit?: { write(entry: Record<string, unknown>): unknown };
-  warn: (message: string, fields?: Record<string, unknown>) => void;
-  now: () => number;
-}
-
-export interface FinishFailureInput {
-  failureKind: string;
-  retryable: boolean;
-  message: string;
 }
 
 export interface ChainDeps {

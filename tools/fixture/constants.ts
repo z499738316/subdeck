@@ -147,8 +147,6 @@ export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = 
   aggregates: {
     slug: 'M',
     name: 'M',
-    collection: 'M',
-    access_token: 'S',
     config: 'S',
     rule_policies: 'S',
     options: 'S',

@@ -90,10 +90,10 @@ export function insertAccessKey(
   const result = db
     .prepare(
       `INSERT INTO aggregate_access_keys
-        (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+        (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
          last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
          budget_json, created_at, updated_at)
-       VALUES (?, ?, '', ?, ?, ?, ?, 0, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, '', ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       aggregateId,

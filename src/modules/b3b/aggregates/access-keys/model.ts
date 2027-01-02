@@ -39,7 +39,6 @@ export interface AccessKeyRow extends SqlRow {
   key_hint: string;
   key_digest: string;
   enabled: number;
-  is_legacy: number;
   last_used_at: string | null;
   request_count: number;
   quota_enabled: number;
@@ -57,7 +56,6 @@ export interface AccessKeyView {
   remark: string;
   mask: string;
   enabled: boolean;
-  isLegacy: boolean;
   lastUsedAt: unknown;
   requestCount: number;
   createdAt: unknown;
@@ -206,7 +204,6 @@ export function keyView(row: AccessKeyRow, aggregateKind: unknown): AccessKeyVie
     remark: String(row.remark || ''),
     mask: String(row.key_hint || ''),
     enabled: Boolean(row.enabled),
-    isLegacy: Boolean(row.is_legacy),
     lastUsedAt: row.last_used_at || null,
     requestCount: Number(row.request_count) || 0,
     createdAt: row.created_at,

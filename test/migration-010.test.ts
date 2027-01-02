@@ -127,8 +127,8 @@ function seedLegacyData(
   settingsKey: string,
 ) {
   db.prepare(
-    `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
-     VALUES (?, '旧聚合', 'rules', '', '[]', '{}', '{}', '{}', 1, 0, 1, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+    `INSERT INTO aggregates (slug, name, collection, kind, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+     VALUES (?, '旧聚合', '', 'rules', '[]', '{}', '{}', '{}', 1, 0, 1, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
   ).run(slug);
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(settingsKey, 'keep-me');
 }
@@ -144,8 +144,8 @@ test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外�
     assert.equal(tablesOf(before.db).length, tablesAt('009'));
     before.db
       .prepare(
-        `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
-         VALUES ('m010-agg', '旧聚合', 'rules', '', '[]', '{}', '{}', '{}', 1, 0, 1, '2026-12-18T00:00:00.000Z', '2026-12-18T00:00:00.000Z')`,
+        `INSERT INTO aggregates (slug, name, collection, kind, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+         VALUES ('m010-agg', '旧聚合', '', 'rules', '[]', '{}', '{}', '{}', 1, 0, 1, '2026-12-18T00:00:00.000Z', '2026-12-18T00:00:00.000Z')`,
       )
       .run();
   } finally {
@@ -245,8 +245,8 @@ function seedLegacyRule(db: NonNullable<ReturnType<typeof initDb>['db']>): numbe
   return Number(
     db
       .prepare(
-        `INSERT INTO resources (slug, name, kind, content, description, enabled, revision, rule_type, behavior, format, interval, source_url, source_auto_update, source_interval, ai_models, ai_endpoints, ai_capabilities, ai_type_config, ai_limits, created_at, updated_at)
-         VALUES ('m012r-rule', '规则', 'rules', 'DOMAIN-SUFFIX,old.example.test,PROXY', '', 1, 1, 'proxy', 'classical', 'text', 86400, '', 0, 21600, '[]', '[]', '[]', '{}', '{}', '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+        `INSERT INTO resources (slug, name, kind, content, description, enabled, revision, rule_type, behavior, format, interval, source_url, source_auto_update, source_interval, ai_models, ai_endpoints, ai_type_config, ai_limits, created_at, updated_at)
+         VALUES ('m012r-rule', '规则', 'rules', 'DOMAIN-SUFFIX,old.example.test,PROXY', '', 1, 1, 'proxy', 'classical', 'text', 86400, '', 0, 21600, '[]', '[]', '{}', '{}', '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
       )
       .run().lastInsertRowid,
   );
@@ -278,7 +278,7 @@ test('schema 文档登记迁移链 001–018 与 L2 表（012 drop、013 显示�
   for (const term of [
     '012_drop_l1_plugins.sql',
     '013_plugin_display_name.sql',
-    '001–023',
+    '001–024',
     '### host_plugins',
   ]) {
     assert.ok(doc.includes(term), term);
@@ -337,8 +337,8 @@ test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 01
     const ruleId = seedLegacyRule(before.db);
     before.db
       .prepare(
-        `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
-         VALUES ('m012r-agg', '旧聚合', 'rules', '', ?, '{}', '{}', '{}', 1, 0, 1, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+        `INSERT INTO aggregates (slug, name, collection, kind, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+         VALUES ('m012r-agg', '旧聚合', '', 'rules', ?, '{}', '{}', '{}', 1, 0, 1, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
       )
       .run(JSON.stringify([Number(ruleId)]));
   } finally {

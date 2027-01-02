@@ -404,3 +404,76 @@ test('签名密钥长度 16–256 与保留头大小写不敏感拒绝', () => {
   );
   assert.deepEqual(custom.errors, [], '非保留自定义头允许');
 });
+
+async function startStallingServer(t: TestContext): Promise<ServerHandle> {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{"partial":');
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = server.address() as { port: number };
+  t.after(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections?.();
+        server.close(() => resolve());
+      }),
+  );
+  return { port, url: `http://127.0.0.1:${port}`, requests: [], close: async () => {} };
+}
+
+test('响应头到达后正文停滞仍受单次 deadline 约束', async (t) => {
+  const timingModules = await Promise.all([
+    import('../src/modules/notifications/delivery/timing.js'),
+    import('../src/modules/b3b/notifications/delivery/timing.js'),
+  ]);
+  for (const timingModule of timingModules) {
+    timingModule.setNotificationTimingForTest({ timeoutMs: 250 });
+  }
+  t.after(() => {
+    for (const timingModule of timingModules) timingModule.resetNotificationTimingForTest();
+  });
+  const server = await startStallingServer(t);
+  for (const [index, impl] of DELIVERY_IMPLS.entries()) {
+    const started = Date.now();
+    const result = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
+      channel: webhookChannel(`${server.url}/stall`),
+      payload: payload(),
+    });
+    assert.equal(result.ok, false, IMPL_LABELS[index]);
+    assert.equal(result.kind, 'timeout', `${IMPL_LABELS[index]} 正文停滞必须超时`);
+    assert.ok(Date.now() - started < 2000, `${IMPL_LABELS[index]} 不得无限挂起`);
+  }
+});
+
+test('响应头到达后外部取消信号立即中止正文读取', async (t) => {
+  const timingModules = await Promise.all([
+    import('../src/modules/notifications/delivery/timing.js'),
+    import('../src/modules/b3b/notifications/delivery/timing.js'),
+  ]);
+  for (const timingModule of timingModules) {
+    timingModule.setNotificationTimingForTest({ timeoutMs: 5000 });
+  }
+  t.after(() => {
+    for (const timingModule of timingModules) timingModule.resetNotificationTimingForTest();
+  });
+  const server = await startStallingServer(t);
+  for (const [index, impl] of DELIVERY_IMPLS.entries()) {
+    const controller = new AbortController();
+    const pending = impl.deliverOnceWithDeps(DELIVERY_DEPS, {
+      channel: webhookChannel(`${server.url}/stall-abort`),
+      payload: payload(),
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 50);
+    const started = Date.now();
+    const result = await pending;
+    assert.equal(result.ok, false, IMPL_LABELS[index]);
+    assert.equal(result.kind, 'timeout', `${IMPL_LABELS[index]} 取消必须结束投递`);
+    assert.ok(Date.now() - started < 2000, `${IMPL_LABELS[index]} 取消后不得挂起`);
+  }
+});

@@ -37,7 +37,6 @@ interface NodeStatsAggregate {
   id?: number;
   kind?: unknown;
   hidden?: unknown;
-  collection?: unknown;
   config?: Record<string, unknown> | null;
   [key: string]: unknown;
 }

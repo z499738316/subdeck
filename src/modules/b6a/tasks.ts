@@ -281,7 +281,7 @@ function startSubscriptionChecks(ctx: TaskContext): void {
   });
 }
 
-/** 订阅/待清理/幽灵对账固定周期（≤15 分钟，见 03-dev.md）。 */
+/** 订阅/待清理/幽灵对账固定周期（≤15 分钟）。 */
 export const SUBSCRIPTION_RECONCILE_INTERVAL_MS = 10 * 60 * 1000;
 
 function startSubscriptionReconcile(ctx: TaskContext): void {

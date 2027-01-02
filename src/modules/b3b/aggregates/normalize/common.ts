@@ -3,7 +3,7 @@
  * 名称 / 类型 / slug / 访问密钥等公共校验，以及最后按原键序组装返回值。
  *
  * 状态传递：createNormalizeContext 产出可变上下文 ctx，各类型分支原地更新
- * ctx.collection / config / ruleIds / rulePolicies / options / accessToken，
+ * ctx.config / ruleIds / rulePolicies / options / accessToken，
  * errors / warnings / fieldErrors 始终是同一组数组；buildNormalizeResult 是 value 的唯一出口。
  */
 import { normalizeExpiryInput } from '../../../../shared/aggregate-expiry.js';
@@ -19,7 +19,6 @@ export interface AggregateNormalizeInputLike {
   enabled?: unknown;
   hidden?: unknown;
   accessToken?: unknown;
-  collection?: unknown;
   expiresAt?: unknown;
   subscriptions?: unknown;
   config?: AggregateConfigLike | null;
@@ -34,8 +33,6 @@ export interface ExistingAggregateLike {
   kind?: string;
   enabled?: unknown;
   hidden?: unknown;
-  accessToken?: string | null;
-  collection?: string;
   expiresAt?: string | null;
   config?: AggregateConfigLike | null;
   ruleIds?: unknown[];
@@ -96,10 +93,8 @@ export interface NormalizeContext {
   enabled: unknown;
   hidden: unknown;
   accessToken: string;
-  collectionInput: string;
   expiresAt: string | null;
   subscriptions: string[] | null;
-  collection: string;
   ruleIds: unknown[];
   rulePolicies: Record<string, unknown>;
   options: Record<string, unknown>;
@@ -112,7 +107,6 @@ interface NormalizeFields {
   enabled: unknown;
   accessToken: string;
   hidden: unknown;
-  collectionInput: string;
   expiresAt: string | null;
   subscriptions: string[] | null;
 }
@@ -164,9 +158,8 @@ function readNormalizeFields(
     kind: String(existing ? existing.kind : (input.kind ?? 'substore')),
     enabled:
       input.enabled === undefined ? (existing ? existing.enabled : true) : Boolean(input.enabled),
-    accessToken: String(input.accessToken ?? existing?.accessToken ?? '').trim(),
+    accessToken: String(input.accessToken ?? '').trim(),
     hidden: input.hidden === undefined ? Boolean(existing?.hidden) : Boolean(input.hidden),
-    collectionInput: String(input.collection ?? existing?.collection ?? '').trim(),
     expiresAt: readExpiry(input, existing, errors),
     subscriptions: readSubscriptionNames(
       input.subscriptions !== undefined ? input.subscriptions : existing?.config?.subscriptions,
@@ -186,7 +179,7 @@ export function createNormalizeContext(
   const warnings: string[] = [];
   const fieldErrors: FieldErrorLike[] = [];
 
-  const { name, kind, enabled, hidden, accessToken, collectionInput, expiresAt, subscriptions } =
+  const { name, kind, enabled, hidden, accessToken, expiresAt, subscriptions } =
     readNormalizeFields(input, existing, errors);
 
   if (!name) errors.push('名称不能为空');
@@ -223,10 +216,8 @@ export function createNormalizeContext(
     enabled,
     hidden,
     accessToken,
-    collectionInput,
     expiresAt,
     subscriptions,
-    collection: existing?.collection || '',
     ruleIds: Array.isArray(existing?.ruleIds) ? existing.ruleIds : [],
     rulePolicies: existing?.rulePolicies || {},
     options: existing?.options ? { ...DEFAULT_AGGREGATE_OPTIONS, ...existing.options } : {},
@@ -244,7 +235,6 @@ export function buildNormalizeResult(ctx: NormalizeContext) {
       slug: ctx.slug,
       name: ctx.name,
       kind: ctx.kind,
-      collection: ctx.collection,
       config: ctx.config,
       ruleIds: ctx.ruleIds,
       rulePolicies: ctx.rulePolicies,

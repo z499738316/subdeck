@@ -208,13 +208,14 @@ function selfLoopGuardOf(
   return 'self_loop_guard';
 }
 
-/** M-4-残余②（测试返工）：事件分支闸门拒绝回滚（last_fired_at + 去重活跃；异步挂接）。 */
+/** M-4-残余②（测试返工）：事件分支闸门拒绝回滚（last_fired_at + 去重活跃 + 全局间隔时钟；异步挂接）。 */
 function attachEventArbitrationRollback(
   deps: SchedulerDeps,
   row: TriggerRowLite,
   item: Parameters<typeof evaluateEvent>[1],
   now: number,
   prev: number | null,
+  prevGlobal: number,
 ): void {
   const launchOutcome = launchSafe(
     deps,
@@ -245,6 +246,8 @@ function attachEventArbitrationRollback(
           )
           .run(prev, triggerId, fireMs);
         expireSuppressActive(suppressKeyText);
+        // 被闸门拒绝不算触发：仅当全局时钟仍是本次推进值时还原，避免覆盖后续真实触发。
+        if (deps.lastGlobalFire?.at === fireMs) deps.lastGlobalFire.at = prevGlobal;
       } catch {
         deps.warn('触发器仲裁回滚失败（留痕待查）', { triggerId });
       }
@@ -387,10 +390,14 @@ export function evaluateEvent(
       )
       .run(now, row.id, now);
     if (Number(claimed.changes) !== 1) return { fired: false, reason: 'arbitration' };
+    // 全局最小间隔与 cron 共用同一时钟对象：触发成立即推进，防止跨事件在 30 秒内连续触发。
+    const prevGlobal = deps.lastGlobalFire?.at ?? 0;
+    if (deps.lastGlobalFire) deps.lastGlobalFire.at = now;
+    else deps.lastGlobalFire = { at: now };
     // 触发成立才记去重活跃（被挡下的到点不算触发，§5.3「什么算触发」）。
     markSuppressActive(suppressKey(row.id, item), now);
-    // M-4-残余②：闸门拒绝（launch 返回 null）→ 回滚 last_fired_at 与去重活跃。
-    attachEventArbitrationRollback(deps, row, item, now, prev);
+    // M-4-残余②：闸门拒绝（launch 返回 null）→ 回滚 last_fired_at、去重活跃与全局间隔时钟。
+    attachEventArbitrationRollback(deps, row, item, now, prev, prevGlobal);
     return { fired: true };
   }
   return { fired: false, reason: 'no_match' };

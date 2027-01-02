@@ -390,8 +390,8 @@ function seedAggregateKeys(db: PlatformDatabase, aggregateId: number, seedIndex:
   for (let slot = 0; slot < 2; slot += 1) {
     db.prepare(
       `INSERT INTO aggregate_access_keys
-        (aggregate_id, name, key_cipher, key_hint, key_digest, enabled, is_legacy, created_at, updated_at)
-       VALUES (?, ?, 'cipher', 'hint', ?, ?, 0, ?, ?)`,
+        (aggregate_id, name, key_cipher, key_hint, key_digest, enabled, created_at, updated_at)
+       VALUES (?, ?, 'cipher', 'hint', ?, ?, ?, ?)`,
     ).run(
       aggregateId,
       `List Key ${seedIndex}-${slot}`,
@@ -415,7 +415,6 @@ function seedOneListAggregate(
   const ruleAggId = kind === 'profile' && ruleAggIds.length ? ruleAggIds[0] : null;
   const built = listAggregateConfig(index, kind, resources, profileSubs, ruleAggId);
   const keyMode = index % 5;
-  const accessToken = keyMode === 0 ? `legacy-token-${index}` : null;
   const migrated = keyMode === 1;
   const id = seedAggregate(db, {
     slug,
@@ -424,8 +423,6 @@ function seedOneListAggregate(
     config: JSON.stringify(built.config),
     rule_ids: JSON.stringify(built.ruleIds),
     updated_at: new Date(Date.UTC(2026, 0, 1, 0, index, 0)).toISOString(),
-    access_token: accessToken,
-    access_keys_migrated: migrated ? 1 : 0,
     enabled: index % 11 === 0 ? 0 : 1,
   });
   if (kind === 'rules') ruleAggIds.push(id);

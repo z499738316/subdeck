@@ -21,7 +21,6 @@ import {
   aiModelMirrorEndpoints,
   aiModelRows,
   aiModelTypes,
-  aiSceneState,
   aiWithRowOverrides,
   matchedMappingOf,
   normalizeAiModelEndpoint,
@@ -95,7 +94,7 @@ test('ai.models 缺失/损坏回退 ai.model 单行（mappings=[ai.model]）', (
   assert.deepEqual(parsed.mappings, ['m']);
 });
 
-test('normalizeAiModelEntry：丢弃未知字段、默认映射、旧 upstream 转换', () => {
+test('normalizeAiModelEntry：丢弃未知字段（含旧 upstream）、默认映射', () => {
   assert.deepEqual(normalizeAiModelEntry({ model: ' x ', note: 'n' }), {
     model: 'x',
     mappings: ['x'],
@@ -106,7 +105,7 @@ test('normalizeAiModelEntry：丢弃未知字段、默认映射、旧 upstream �
   assert.deepEqual(
     normalizeAiModelEntry({ model: 'old-name', upstream: 'up-name', capabilities: ['text'] }),
     {
-      model: 'up-name',
+      model: 'old-name',
       mappings: ['old-name'],
       enabled: true,
       type: '',
@@ -181,28 +180,6 @@ test('aiModelHitRows / 匹配名 / 类型与镜像', () => {
   assert.equal(matchedMappingOf(null, 'a'), '');
   const allDisabled = aiWith([{ model: 'up-z', mappings: ['z'], enabled: false }]);
   assert.equal(aiModelMirror(allDisabled), 'z');
-});
-
-test('aiSceneState：none / disabled / ready', () => {
-  assert.equal(aiSceneState({ model: 'x', modelType: 'chat' }, 'chat'), 'ready');
-  assert.equal(aiSceneState({ model: 'x', modelType: 'chat' }, 'embedding'), 'none');
-  assert.equal(
-    aiSceneState(
-      aiWith([{ model: 'e', mappings: ['e'], type: 'embedding', enabled: false }]),
-      'embedding',
-    ),
-    'disabled',
-  );
-  assert.equal(
-    aiSceneState(
-      aiWith([
-        { model: 'e', mappings: ['e'], type: 'embedding', enabled: false },
-        { model: 'e2', mappings: ['e2'], type: 'embedding', enabled: true },
-      ]),
-      'embedding',
-    ),
-    'ready',
-  );
 });
 
 test('aiWithRowOverrides 覆盖上游名与行端点；typeConfig 取资源级旧值', () => {

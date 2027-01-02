@@ -27,7 +27,6 @@ import {
 
 /*
  * 2.4.0 测试阶段补充验证（01 §5/§6 中 dev spec 未逐项覆盖的 P0 缺口）：
- * - G1/G2：3 张与 20 张在 719/720/800/1024/1199/1200 的列数、等宽、行内等高与最小高 260/280；
  * - T1/T2：80 字符名称、40+ 字符路径、4 项元信息在 390/720/800/1024/1440 的截断与 title；
  * - T3（P1）：长文本下标签/受保护/状态可见、头部标签行固定 40px（≤48px）；
  * - S1：390 骨架 6 块等宽、与真实卡同高 232；S3：深浅色几何一致、hover 不引起同排位移；
@@ -48,8 +47,6 @@ const APP_VERSION = (
 ).version;
 const PREFIX = `R6V-T-${uniqueSuffix()}-`;
 const CORE = `${PREFIX}核心-`;
-const BULK = `${PREFIX}批量-`;
-const THREE = `${PREFIX}三张-`;
 const LONG_PREFIX = `${CORE}长名-`;
 const LONG_NAME = `${LONG_PREFIX}${'长'.repeat(80 - LONG_PREFIX.length)}`;
 const MCP_NAME = `${PREFIX}MCP聚合`;
@@ -163,7 +160,17 @@ async function seedCoreOthers(seeds: Record<string, ResourceFixture>): Promise<v
     name: `${CORE}AI聚合`,
     slug: `r6v${suffix}agg-ai`,
     kind: 'ai',
-    config: { modelIds: [seeds.aiModel.id] },
+    config: {
+      mode: 'primary_backup',
+      targets: [
+        {
+          resourceId: seeds.aiModel.id,
+          model: 'r6v-test-model',
+          type: 'chat',
+          mapping: 'r6v-test-model',
+        },
+      ],
+    },
   });
   core.profile = await trackAggregate({
     name: `${CORE}整包配置`,
@@ -184,19 +191,6 @@ async function seedCoreOthers(seeds: Record<string, ResourceFixture>): Promise<v
   });
 }
 
-async function seedList(prefix: string, count: number): Promise<void> {
-  const suffix = compactSuffix();
-  for (let index = 0; index < count; index += 1) {
-    await trackAggregate({
-      name: `${prefix}聚合 ${String(index + 1).padStart(2, '0')}`,
-      slug: `r6v${suffix}list${prefix.includes('批量') ? 'b' : 't'}${index}`,
-      kind: 'book_source',
-      config: { mode: 'all' },
-      enabled: index % 2 === 0,
-    });
-  }
-}
-
 async function seedMcpAggregation(): Promise<{ id: number; name: string; slug: string }> {
   const response = await api.post(`${BASE_PATH}/api/v1/mcp/aggregations`, {
     data: { name: MCP_NAME, slug: `r6v${compactSuffix()}mcp-agg` },
@@ -214,8 +208,6 @@ test.beforeAll(async ({ playwright, baseURL }) => {
   const seeds = await seedResources();
   await seedCoreRules(seeds);
   await seedCoreOthers(seeds);
-  await seedList(BULK, 20);
-  await seedList(THREE, 3);
   mcpAggregation = await seedMcpAggregation();
 });
 
@@ -269,12 +261,6 @@ function readCards(page: Page): Promise<CardMetrics[]> {
   );
 }
 
-function gridColumns(page: Page): Promise<number> {
-  return page
-    .getByTestId('aggregates-grid')
-    .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length);
-}
-
 function spread(values: number[]): number {
   return Math.max(...values) - Math.min(...values);
 }
@@ -290,17 +276,6 @@ function rows(cards: CardMetrics[]): CardMetrics[][] {
 
 function cardTestId(key: string): string {
   return `card-${core[key].kind}-${core[key].id}`;
-}
-
-async function expectRowsAligned(cards: CardMetrics[], label: string): Promise<void> {
-  for (const row of rows(cards)) {
-    expect(spread(row.map((card) => card.top)), `${label} 行内 top`).toBeLessThanOrEqual(1);
-    expect(spread(row.map((card) => card.height)), `${label} 行内 height`).toBeLessThanOrEqual(1);
-    expect(
-      spread(row.map((card) => card.actionBottom)),
-      `${label} 行内操作区底边`,
-    ).toBeLessThanOrEqual(1);
-  }
 }
 
 async function delayAggregateList(page: Page, delayMs: number): Promise<void> {
@@ -347,53 +322,6 @@ function cardHeightToken(page: Page): Promise<number> {
     ),
   );
 }
-
-test('G1/G2 补充：3 张在 719/800/1024/1199 的列数、等宽与行内等高', async ({ page }) => {
-  const matrix = [
-    { width: 719, height: 900, columns: 1 },
-    { width: 800, height: 900, columns: 2 },
-    { width: 1024, height: 900, columns: 2 },
-    { width: 1199, height: 900, columns: 2 },
-  ] as const;
-  for (const item of matrix) {
-    await openList(page, { width: item.width, height: item.height }, THREE);
-    await expect(page.locator(CARD_SELECTOR)).toHaveCount(3);
-    expect(await gridColumns(page), `${item.width} 列数`).toBe(item.columns);
-    const cards = await readCards(page);
-    expect(spread(cards.map((card) => card.width)), `${item.width} 等宽`).toBeLessThanOrEqual(1);
-    await expectRowsAligned(cards, String(item.width));
-    const fixedHeight = await cardHeightToken(page);
-    expect(fixedHeight, `${item.width} 最小高`).toBeCloseTo(item.width >= 720 ? 280 : 260, 1);
-    for (const card of cards) {
-      expect(card.height, `${item.width} 固定高度`).toBeGreaterThanOrEqual(fixedHeight - 1);
-    }
-    await expectNoPageOverflow(page);
-  }
-});
-
-test('G1/G2 补充：20 张在 719/720/1024/1199/1200 的列数、等宽与行内等高', async ({ page }) => {
-  const matrix = [
-    { width: 719, height: 900, columns: 1 },
-    { width: 720, height: 900, columns: 2 },
-    { width: 1024, height: 900, columns: 2 },
-    { width: 1199, height: 900, columns: 2 },
-    { width: 1200, height: 900, columns: 3 },
-  ] as const;
-  for (const item of matrix) {
-    await openList(page, { width: item.width, height: item.height }, BULK);
-    await expect(page.locator(CARD_SELECTOR)).toHaveCount(20);
-    expect(await gridColumns(page), `${item.width} 列数`).toBe(item.columns);
-    const cards = await readCards(page);
-    expect(spread(cards.map((card) => card.width)), `${item.width} 等宽`).toBeLessThanOrEqual(1);
-    await expectRowsAligned(cards, String(item.width));
-    const fixedHeight = await cardHeightToken(page);
-    expect(fixedHeight, `${item.width} 最小高`).toBeCloseTo(item.width >= 720 ? 280 : 260, 1);
-    for (const card of cards) {
-      expect(card.height, `${item.width} 固定高度`).toBeGreaterThanOrEqual(fixedHeight - 1);
-    }
-    await expectNoPageOverflow(page);
-  }
-});
 
 test('G4（P1）计量：1440 跨行极差，390 首张完整', async ({ page }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);

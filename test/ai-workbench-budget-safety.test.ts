@@ -1181,7 +1181,7 @@ test('AC-15/AC-25：恢复口径文案、无临时标记字段/新表/新迁移�
     .readdirSync(path.join(REPO_ROOT, 'src/platform/migrations/sql'))
     .filter((name) => /^\d+_.*\.sql$/.test(name));
   const numbers = migrationFiles.map((name) => Number(name.slice(0, 3)));
-  assert.equal(Math.max(...numbers), 23, '迁移至 023（批 7）');
+  assert.equal(Math.max(...numbers), 24, '迁移至 024（2027-01-02 清理）');
   const db = mkTempDb(t);
   const tables = db
     .prepare(
@@ -1264,7 +1264,7 @@ test('AC-22：文档命中计数/条目/恢复口径/报表说明，生成物与
       aiNonRouteCapabilityTools: string[];
     };
   };
-  assert.equal(baseline.migrations.count, 23);
+  assert.equal(baseline.migrations.count, 24);
   assert.equal(baseline.tables.fullChainCount, 72);
   assert.equal(baseline.routes.openapiPaths, 229);
   assert.equal(baseline.routes.openapiOperations, 286);

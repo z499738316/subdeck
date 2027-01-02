@@ -31,7 +31,7 @@ docker run -d --name subdeck \
 
 公开镜像支持 `linux/amd64` 与 `linux/arm64`。
 
-打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动只初始化数据库，不会自动生成 `data/secret.key`：空库/无密文可不带 key 运行；管理员首次保存需要加密的数据（AI 工作台 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、状态页 token、TOTP 密钥与恢复码/登录挑战 HMAC、自动备份异地副本 WebDAV 凭据等）时若缺少与数据库配对的 `secret.key` 会失败关闭，不会静默生成新 key；已有密文的库只能从备份恢复配对的 `secret.key`（新实例可在首次保存前于 `DATA_DIR` 预置 32 字节、权限 `0600` 的 `secret.key`）。聚合与 MCP 聚合版本快照为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，DB 持久化内部占位 `⟦••••⟧` 非敏感值，展示/哈希映射 `••••`；覆盖已知结构化形态——URL userinfo/敏感参数及未编码分隔符、嵌套编码、多行/截断/转义 JSON、空格分隔 CLI 参数等，不声称覆盖一切混淆形态），不依赖 `secret.key`；单版本入库上限 1 MiB，边界见 `docs/usage.md`。`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
+打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；值发生变化时会作废全部既有登录会话（需重新登录），值未变化时保留现有会话。未设置时首次访问由初始化页面创建管理员账号与密码。首次启动只初始化数据库，不会自动生成 `data/secret.key`：空库/无密文可不带 key 运行；管理员首次保存需要加密的数据（AI 工作台 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、状态页 token、TOTP 密钥与恢复码/登录挑战 HMAC、自动备份异地副本 WebDAV 凭据等）时若缺少与数据库配对的 `secret.key` 会失败关闭，不会静默生成新 key；已有密文的库只能从备份恢复配对的 `secret.key`（新实例可在首次保存前于 `DATA_DIR` 预置 32 字节、权限 `0600` 的 `secret.key`）。聚合与 MCP 聚合版本快照为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，DB 持久化内部占位 `⟦••••⟧` 非敏感值，展示/哈希映射 `••••`；覆盖已知结构化形态——URL userinfo/敏感参数及未编码分隔符、嵌套编码、多行/截断/转义 JSON、空格分隔 CLI 参数等，不声称覆盖一切混淆形态），不依赖 `secret.key`；单版本入库上限 1 MiB，边界见 `docs/usage.md`。`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
 
 从源码构建镜像分两条路径：
 
@@ -78,7 +78,7 @@ npm run dev:web
 | `PORT` | `8787` | HTTP 端口 |
 | `HOST` | `0.0.0.0` | 监听地址 |
 | `DATA_DIR` | 仓库 `./data`（运行时会拒绝） | 数据目录（DB、`secret.key`、订阅缓存）；运行时必须显式指向非仓库目录，容器内为 `/data` |
-| `ADMIN_PASSWORD` | 无 | 可选；设置后每次启动同步管理员密码，留空则使用初始化页面 |
+| `ADMIN_PASSWORD` | 无 | 可选；设置后每次启动同步管理员密码（值变化时作废既有会话），留空则使用初始化页面 |
 | `PROXY_SOCKET` | 无 | 反向代理 Unix socket（可选） |
 | `TRUST_PROXY` | 无 | 可信代理 IP/CIDR，用于取真实客户端 IP |
 | `VM_ENABLED` | `1` | 镜像内置 VictoriaMetrics 开关；`0` 关闭（仅 Docker 生效） |

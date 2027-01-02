@@ -19,11 +19,8 @@ import {
   pinAddress,
   validateRemoteUrl,
 } from '../src/modules/backup/webdav/url.js';
-import {
-  createWebdavClient,
-  nameFromHref,
-  parsePropfindHrefs,
-} from '../src/modules/backup/webdav/client.js';
+import { createWebdavClient } from '../src/modules/backup/webdav/client.js';
+import { nameFromHref, parsePropfindHrefs } from '../src/modules/backup/webdav/propfind.js';
 import { BackupRemoteError, requestWithRedirects } from '../src/modules/backup/webdav/transport.js';
 
 const DAV_DIR = 'https://dav.example.test/dav/backups/';
@@ -264,7 +261,7 @@ test('代理环境变量：HTTP(S)_PROXY/ALL_PROXY 不产生代理命中，源�
   }
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(proxyHits, 0);
-  for (const name of ['client.ts', 'transport.ts', 'url.ts']) {
+  for (const name of ['client.ts', 'propfind.ts', 'transport.ts', 'url.ts']) {
     const source = fs.readFileSync(path.join(ROOT, 'src/modules/backup/webdav', name), 'utf8');
     for (const needle of [
       'HTTP_PROXY',
@@ -494,4 +491,198 @@ test('上传：临时名→MOVE Overwrite:F；PUT/MOVE 失败清理临时对象�
     assert.match(String(deletes[0]?.url.pathname), /\.tmp-[0-9a-f]{8}$/);
     assert.ok(!JSON.stringify(failed).includes(PASSWORD));
   }
+});
+
+test('上传：MOVE 响应丢失但服务端已完成时 HEAD 核对大小按成功处理', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-webdav-upload-lost-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'package.tar.gz');
+  fs.writeFileSync(filePath, Buffer.alloc(300_000, 0x42), { mode: 0o600 });
+  const events: RequestEvent[] = [];
+  const base = transportFor(
+    events,
+    ({ url, method }): { status: number; headers?: Record<string, string>; body?: string } => {
+      if (method === 'PUT') return { status: 201 };
+      if (method === 'MOVE') return { status: 500 };
+      if (method === 'HEAD') {
+        return String(url.pathname).endsWith(FINAL)
+          ? { status: 200, headers: { 'content-length': '300000' } }
+          : { status: 404 };
+      }
+      if (method === 'DELETE') return { status: 204 };
+      return { status: 404 };
+    },
+  );
+  const baseRequest = base.request;
+  base.request = (url, options, callback) => {
+    if (options.method === 'MOVE') {
+      const req = new Writable({
+        write(_chunk, _encoding, next) {
+          next();
+        },
+      }) as Writable & { setTimeout: (ms?: number, cb?: () => void) => void };
+      req.setTimeout = () => {};
+      req.on('finish', () => {
+        events.push({ url, options, body: Buffer.alloc(0) });
+        queueMicrotask(() => req.emit('error', new Error('socket hang up')));
+      });
+      return req;
+    }
+    return baseRequest(url, options, callback);
+  };
+  const client = createWebdavClient({
+    ...base,
+    retryDelaysMs: [0, 0],
+    sleep: async () => {},
+  });
+  const result = await uploadPackage(client, filePath);
+  assert.deepEqual(result, { ok: true, category: null, status: 200 });
+  const methods = events.map((event) => String(event.options.method));
+  assert.deepEqual(
+    methods,
+    ['PUT', 'MOVE', 'HEAD', 'DELETE'],
+    '响应丢失后 HEAD 核对并清理临时对象',
+  );
+});
+
+test('上传：首次 MOVE 412 目标已存在直接失败，不按大小误判成功也不重试', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-webdav-upload-412-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'package.tar.gz');
+  fs.writeFileSync(filePath, Buffer.alloc(300_000, 0x42), { mode: 0o600 });
+  const events: RequestEvent[] = [];
+  const client = createWebdavClient({
+    ...transportFor(
+      events,
+      ({ url, method }): { status: number; headers?: Record<string, string>; body?: string } => {
+        if (method === 'PUT') return { status: 201, headers: { etag: '"v1"' } };
+        if (method === 'MOVE') return { status: 412 };
+        if (method === 'HEAD') {
+          return String(url.pathname).endsWith(FINAL)
+            ? { status: 200, headers: { 'content-length': '300000', etag: '"v1"' } }
+            : { status: 404 };
+        }
+        if (method === 'DELETE') return { status: 204 };
+        return { status: 404 };
+      },
+    ),
+    retryDelaysMs: [0, 0],
+    sleep: async () => {},
+  });
+  const failed = await uploadPackage(client, filePath);
+  assert.equal(failed.ok, false, '首次 412 为既存对象，不得按大小误判成功');
+  assert.equal(failed.status, 412);
+  assert.equal(events.filter((event) => event.options.method === 'HEAD').length, 0);
+  assert.equal(events.filter((event) => event.options.method === 'PUT').length, 1, '412 不重试');
+  assert.equal(events.at(-1)?.options.method, 'DELETE', '失败仍清理临时对象');
+});
+
+test('上传：MOVE 响应丢失后重试遇 412，正式对象与本次 PUT 匹配（ETag 优先）按幂等成功', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-webdav-upload-retry412-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'package.tar.gz');
+  fs.writeFileSync(filePath, Buffer.alloc(300_000, 0x42), { mode: 0o600 });
+  const events: RequestEvent[] = [];
+  let headCount = 0;
+  const base = transportFor(
+    events,
+    ({ url, method }): { status: number; headers?: Record<string, string>; body?: string } => {
+      if (method === 'PUT') return { status: 201, headers: { etag: '"v1"' } };
+      if (method === 'MOVE') return { status: 412 };
+      if (method === 'HEAD') {
+        headCount += 1;
+        if (!String(url.pathname).endsWith(FINAL)) return { status: 404 };
+        return headCount === 1
+          ? { status: 404 }
+          : { status: 200, headers: { 'content-length': '300000', etag: '"v1"' } };
+      }
+      if (method === 'DELETE') return { status: 204 };
+      return { status: 404 };
+    },
+  );
+  let failFirstMove = true;
+  const baseRequest = base.request;
+  base.request = (url, options, callback) => {
+    if (options.method === 'MOVE' && failFirstMove) {
+      failFirstMove = false;
+      const req = new Writable({
+        write(_chunk, _encoding, next) {
+          next();
+        },
+      }) as Writable & { setTimeout: (ms?: number, cb?: () => void) => void };
+      req.setTimeout = () => {};
+      req.on('finish', () => {
+        events.push({ url, options, body: Buffer.alloc(0) });
+        queueMicrotask(() => req.emit('error', new Error('socket hang up')));
+      });
+      return req;
+    }
+    return baseRequest(url, options, callback);
+  };
+  const client = createWebdavClient({
+    ...base,
+    retryDelaysMs: [0, 0],
+    sleep: async () => {},
+  });
+  const result = await uploadPackage(client, filePath);
+  assert.deepEqual(result, { ok: true, category: null, status: 200 });
+  assert.deepEqual(
+    events.map((event) => String(event.options.method)),
+    ['PUT', 'MOVE', 'HEAD', 'DELETE', 'PUT', 'MOVE', 'HEAD', 'DELETE'],
+    '响应丢失后重试：首次 HEAD 未命中 → 重试 PUT+MOVE 412 → HEAD ETag 命中按成功并清理',
+  );
+});
+
+test('上传：MOVE 响应丢失后 HEAD 大小相同但 ETag 不同不判成功', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-webdav-upload-etag-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filePath = path.join(dir, 'package.tar.gz');
+  fs.writeFileSync(filePath, Buffer.alloc(300_000, 0x42), { mode: 0o600 });
+  const events: RequestEvent[] = [];
+  const base = transportFor(
+    events,
+    ({ url, method }): { status: number; headers?: Record<string, string>; body?: string } => {
+      if (method === 'PUT') return { status: 201, headers: { etag: '"v1"' } };
+      if (method === 'MOVE') return { status: 500 };
+      if (method === 'HEAD') {
+        return String(url.pathname).endsWith(FINAL)
+          ? { status: 200, headers: { 'content-length': '300000', etag: '"stale"' } }
+          : { status: 404 };
+      }
+      if (method === 'DELETE') return { status: 204 };
+      return { status: 404 };
+    },
+  );
+  let failFirstMove = true;
+  const baseRequest = base.request;
+  base.request = (url, options, callback) => {
+    if (options.method === 'MOVE' && failFirstMove) {
+      failFirstMove = false;
+      const req = new Writable({
+        write(_chunk, _encoding, next) {
+          next();
+        },
+      }) as Writable & { setTimeout: (ms?: number, cb?: () => void) => void };
+      req.setTimeout = () => {};
+      req.on('finish', () => {
+        events.push({ url, options, body: Buffer.alloc(0) });
+        queueMicrotask(() => req.emit('error', new Error('socket hang up')));
+      });
+      return req;
+    }
+    return baseRequest(url, options, callback);
+  };
+  const client = createWebdavClient({
+    ...base,
+    retryDelaysMs: [0, 0],
+    sleep: async () => {},
+  });
+  const result = await uploadPackage(client, filePath);
+  assert.equal(result.ok, false, '大小相同但 ETag 不同不得判成功');
+  assert.equal(
+    events.filter((event) => event.options.method === 'HEAD').length,
+    1,
+    '响应丢失后只核对一次正式对象',
+  );
+  assert.ok(events.some((event) => event.options.method === 'DELETE'));
 });

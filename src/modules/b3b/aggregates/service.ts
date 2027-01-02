@@ -6,8 +6,6 @@ import {
   DEFAULT_AGGREGATE_OPTIONS,
   buildAggregateNormalizeDeps,
   normalizeAggregateInputV3,
-  normalizeAiModelWeights,
-  normalizeAiStrategy,
   validationError,
 } from './normalize.js';
 import type { AggregateNormalizeInput } from './normalize.js';
@@ -35,7 +33,6 @@ import { createSpeedtestRuntime, type SpeedtestRuntime } from './speedtest/conte
 import { normalizeProfileConfigCore } from '../../profile/service.js';
 import { readVersionRetention } from '../service.js';
 import {
-  appendPublicLinkDisabledWarning,
   createAggregateChildServices,
   createAggregateProfileService,
   prepareUpdatedProfileVersion,
@@ -48,10 +45,6 @@ import type { PlatformDatabase } from '../../../types/db.js';
 
 const EXPIRY_WARNING = '有效期已过，已自动停用';
 const KIND_SET = new Set(AGGREGATE_KINDS);
-const AUTO_TOKEN_WARNINGS = new Set([
-  'AI 聚合必须启用访问密钥，已自动生成',
-  '整包配置必须启用访问密钥，已自动生成',
-]);
 
 type AggregateServiceRepository = ReturnType<typeof createAggregateRepository> &
   ReturnType<typeof createAggregateDataRepository>;
@@ -186,23 +179,6 @@ function applyUpdateExpiry(
   return value;
 }
 
-/**
- * R-05：编辑保存未显式提交 accessToken 时，不采用 normalizer 为 AI/整包自动生成的值，
- * 避免产生无密钥行对应的影子令牌；令牌只能由密钥表维护，不再写旧列。
- */
-function suppressAutoToken(
-  existing: InternalAggregate,
-  input: { accessToken?: unknown },
-  normalized: { warnings: string[] },
-  value: InternalAggregate,
-): void {
-  if (input.accessToken !== undefined) return;
-  value.accessToken = existing.accessToken;
-  for (let index = normalized.warnings.length - 1; index >= 0; index -= 1) {
-    if (AUTO_TOKEN_WARNINGS.has(normalized.warnings[index])) normalized.warnings.splice(index, 1);
-  }
-}
-
 // prettier-ignore
 async function ensureSubstoreCollection(ctx: AggregateRuntimeContext, id: unknown, value: InternalAggregate, force = false): Promise<void> {
   if (value.kind !== 'substore' || !aggregateSubscriptionNames(value).length) return;
@@ -240,7 +216,6 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
   if (!aggregate) throw new TypeError('聚合写入后回读失败');
   try {
     if (safeValue.accessToken) ctx.accessKeys.createInitialKey(id, safeValue.accessToken);
-    else ctx.accessKeys.bootstrapAggregate(id);
   } catch (err) {
     ctx.repository.deleteAggregateCas(id, aggregate.revision);
     throw err;
@@ -269,26 +244,6 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
   };
 }
 
-function syncUpdatedAccessToken(
-  ctx: AggregateRuntimeContext,
-  id: unknown,
-  input: { accessToken?: unknown },
-  value: InternalAggregate,
-  warnings: string[],
-): void {
-  if (input.accessToken === undefined) return;
-  try {
-    ctx.accessKeys.syncLegacyToken(id, value.accessToken);
-  } catch (err) {
-    const error = err as { extra?: { code?: unknown } } | null | undefined;
-    if (error?.extra?.code === 'secret_key_missing') {
-      // 无 secret.key 时无法加密新密钥：保持未迁移 fail-closed；绝不写回旧列明文。
-      ctx.accessKeyRepository.setMigrated(id, false);
-    }
-    warnings.push('access_key_sync_failed');
-  }
-}
-
 function rejectKindChange(existing: InternalAggregate, input: Inp): void {
   if (input.kind === undefined || input.kind === existing.kind) return;
   throw new HttpError(422, '聚合类型创建后不可变更', {
@@ -301,12 +256,8 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
   const existing = requireInternal(ctx, id);
   rejectKindChange(existing, input);
   const normalized = normalizeOrThrow(ctx, input, existing);
-  const value = applyTokenSemantics(input, normalized.value);
+  const value = normalized.value;
   value.kind = existing.kind;
-  suppressAutoToken(existing, input, normalized, value);
-  if (input.accessToken !== undefined) {
-    ctx.accessKeys.assertLegacyTokenUsable(id, value.accessToken);
-  }
   if (ctx.repository.slugTaken(value.slug, { excludeId: id })) throw slugConflict();
   const safeValue = applyUpdateExpiry(existing, value, normalized.warnings);
   const result = ctx.repository.updateAggregateCas(
@@ -315,7 +266,6 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
     {
       ...safeValue,
       hidden: existing.hidden,
-      collection: existing.collection,
       ruleIds: existing.kind === 'rules' ? safeValue.ruleIds : existing.ruleIds,
       rulePolicies: existing.rulePolicies,
     },
@@ -328,7 +278,6 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
   } catch {
     normalized.warnings.push('substore_sync_failed');
   }
-  syncUpdatedAccessToken(ctx, id, input, safeValue, normalized.warnings);
   // 配置/revision/启停变化后旧快照一律失效（与旧 updateAggregate 同口径）。
   ctx.repository.clearSubscriptionContentCache(id);
   ctx.repository.clearTvboxCache(id);
@@ -345,7 +294,6 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
   if (updated.kind === 'profile') {
     await ctx.reconcileSubscriptions?.().catch(() => {});
   }
-  appendPublicLinkDisabledWarning(updated, input.accessToken, normalized.warnings);
   updated = internalOf(ctx, ctx.repository.findRowById(id));
   if (!updated) throw new TypeError('聚合回读失败');
   return {
@@ -430,7 +378,6 @@ function createRuntimeNodeStats({
   });
 }
 
-// 启动时把存量 access_token（含隐藏订阅/隐藏链接）回填为默认密钥；失败保持标记 0 并按零密钥拒绝。
 type RuntimeDeps = {
   db: PlatformDatabase;
   crypto: B3bCrypto;
@@ -460,8 +407,6 @@ function buildRuntimeParts(deps: RuntimeDeps) {
   const views = createAggregateViews(repository, {
     AGGREGATE_KINDS,
     DEFAULT_AGGREGATE_OPTIONS,
-    normalizeAiStrategy,
-    normalizeAiModelWeights,
     normalizeProfileConfig: normalizeProfileConfigCore,
     BEHAVIORS: ['classical', 'domain', 'ipcidr'],
     FORMATS: ['text', 'yaml'],
@@ -488,7 +433,7 @@ function buildRuntimeParts(deps: RuntimeDeps) {
 function createRuntime(deps: RuntimeDeps) {
   const { db, substore, clock, reconcileSubscriptions } = deps;
   const parts = buildRuntimeParts(deps);
-  const { repository, accessKeys, gateway, views, content } = parts;
+  const { repository, gateway, views, content } = parts;
   const resolveExistingSubscriptions = (names: string[]) =>
     resolveExistingSubscriptionNames({ repository, substore }, names);
   const ctx: AggregateRuntimeContext = {
@@ -508,7 +453,6 @@ function createRuntime(deps: RuntimeDeps) {
     resolveExistingSubscriptions,
     reconcileSubscriptions,
   };
-  accessKeys.migrateAll();
   return ctx;
 }
 

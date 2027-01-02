@@ -106,7 +106,7 @@ test('迁移 022：空库全链首启——产出表与索引存在、全链表 
   const first = initDb({ dataDir: tempDataDir(t) });
   try {
     assert.equal(first.applied.at(-1)?.version, MIGRATION_LATEST);
-    assert.equal(MIGRATION_LATEST, '023', '当前最新迁移为 023（批 7）');
+    assert.equal(MIGRATION_LATEST, '024', '当前最新迁移为 024（2027-01-02 破坏性清理）');
     assert.equal(first.applied.length, MIGRATION_COUNT);
     assert.equal(
       first.applied.filter((item) => String(item.version) === '022').length,
@@ -318,11 +318,7 @@ function assertMigrationDirectoryFiles(migrationFile: URL): void {
     .filter((name) => name.endsWith('.sql'))
     .sort();
   assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数');
-  assert.equal(
-    files.at(-1),
-    '023_ai_workbench_external_mcp_grants.sql',
-    '迁移目录末位 023（批 7）',
-  );
+  assert.equal(files.at(-1), '024_drop_legacy_columns.sql', '迁移目录末位 024');
   for (const name of [
     '016_ai_workbench_capabilities.sql',
     '017_ai_workbench_runtime.sql',
@@ -454,7 +450,7 @@ test('迁移 022：CLI 演练（dist/scripts/db-migrate.js apply）空库全链�
     const row = db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as {
       v: string;
     };
-    assert.equal(row.v, '023');
+    assert.equal(row.v, MIGRATION_LATEST);
     const count = db
       .prepare(
         "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",

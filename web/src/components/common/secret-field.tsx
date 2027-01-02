@@ -42,8 +42,8 @@ function renderOneTimeBranch({
 }) {
   return (
     <OneTimeSecret
-      value={oneTimeValue}
-      label={`${label}（新值）`}
+      title={`${label}（新值）`}
+      items={[{ label: `${label}（新值）`, value: oneTimeValue }]}
       description={hint}
       onClose={() => onDismiss?.()}
     />

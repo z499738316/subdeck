@@ -162,7 +162,7 @@ function sourceCards(props: AggregateGridProps) {
 
 function GridCards({ props }: { props: AggregateGridProps }) {
   return (
-    <ResourceCardGrid testId="aggregates-grid" animate={false}>
+    <ResourceCardGrid testId="aggregates-grid">
       {props.kind === 'mcp'
         ? props.mcpAggregations.map((aggregation) => (
             <AggregationCard

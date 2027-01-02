@@ -33,7 +33,6 @@ export interface InternalAggregate {
   slug: string;
   name: string;
   kind: string;
-  collection?: string;
   config: Record<string, unknown>;
   ruleIds: unknown[];
   rulePolicies?: Record<string, unknown> | null;
@@ -45,7 +44,6 @@ export interface InternalAggregate {
   createdAt?: unknown;
   updatedAt?: unknown;
   accessToken: string;
-  accessKeysMigrated?: unknown;
   [key: string]: unknown;
 }
 
@@ -122,8 +120,6 @@ export interface AggregateEnrichContext {
 interface AggregateViewsDeps {
   AGGREGATE_KINDS: readonly string[];
   DEFAULT_AGGREGATE_OPTIONS: Record<string, unknown>;
-  normalizeAiStrategy(value: unknown): unknown;
-  normalizeAiModelWeights(modelIds: unknown[], rawWeights: unknown): Record<string, number>;
   normalizeProfileConfig(
     raw: unknown,
     options?: unknown,
@@ -144,7 +140,6 @@ interface AggregateView {
   slug: string;
   name: string;
   kind: string;
-  collection: string;
   config: Record<string, unknown>;
   ruleIds: unknown[];
   rulePolicies: Record<string, unknown>;
@@ -281,8 +276,6 @@ function rowToAggregate(
   return mapRowToAggregate(row, {
     AGGREGATE_KINDS: ctx.deps.AGGREGATE_KINDS,
     DEFAULT_AGGREGATE_OPTIONS: ctx.deps.DEFAULT_AGGREGATE_OPTIONS,
-    normalizeAiStrategy: ctx.deps.normalizeAiStrategy,
-    normalizeAiModelWeights: ctx.deps.normalizeAiModelWeights,
     findResourceById: findRes,
     normalizeProfileConfig: (raw: unknown, options: unknown) =>
       ctx.deps.normalizeProfileConfig(raw, options, {
@@ -323,7 +316,6 @@ function statsFor(
       enrich?.bookSourceResources
         ? filterBookSourceResources(item, enrich.bookSourceResources)
         : listBookSourceAggregateResources(ctx, item),
-    normalizeAiStrategy: ctx.deps.normalizeAiStrategy,
     findResourceById: findRes,
     isSubscriptionEnabled: enrich?.isSubscriptionEnabled ?? ctx.repository.isSubscriptionEnabled,
   });
@@ -376,7 +368,6 @@ function serializeView(
     slug: aggregate.slug,
     name: aggregate.name,
     kind: aggregate.kind,
-    collection: aggregate.collection || '',
     config: aggregate.config || {},
     ruleIds: Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds : [],
     rulePolicies: aggregate.rulePolicies || {},

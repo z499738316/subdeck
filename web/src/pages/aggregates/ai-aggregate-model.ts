@@ -4,8 +4,7 @@
  * 数据契约见 01 §3.2.2（2026-11-27 用户修正；2026-12-22 起目标带对外名）：
  * config = { mode, targets[], budget? }；
  * target = { resourceId, model(上游模型名), type, mapping(对外名), priority(1–100，大优先), weight }。
- * 一个聚合地址按客户端对外名 + 入站接口选行，目标池覆盖全部模型类型；
- * 旧配置 scene 只兼容读取，不进入表单/校验/保存/展示。
+ * 一个聚合地址按客户端对外名 + 入站接口选行，目标池覆盖全部模型类型。
  * 本文件只做纯计算：表单归一、目标到模型行解析、静态健康、分组、预览派生。
  * 不请求接口、不写日志、不伪造运行时冷却。
  */
@@ -326,13 +325,8 @@ export function aiHealthText(summary: Pick<AiAggregateSummary, 'targets' | 'heal
   return summary.targets > 0 ? `${summary.healthy}/${summary.targets}` : '—';
 }
 
-export {
-  aiAggregatesOf,
-  aiLegacyInfo,
-  aiLegacySummary,
-  aiPublicModels,
-} from './ai-aggregate-legacy';
-export type { AiLegacyInfo, AiPublicModel } from './ai-aggregate-legacy';
+export { aiAggregatesOf, aiPublicModels } from './ai-aggregate-public';
+export type { AiPublicModel } from './ai-aggregate-public';
 
 /** 目标失效原因（保存错误提示用）。 */
 export function aiTargetIssueMessage(resolution: AiTargetResolution, index: number): string {

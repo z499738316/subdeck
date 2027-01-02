@@ -350,3 +350,56 @@ test('3.0 auth 服务按 TTL 清理会话：定时 prune 与手动 prune', async
   assert.equal(manual.getSession(token), null);
   if (manual.dispose) manual.dispose();
 });
+
+test('initializeAdmin 原子性：哈希失败零写入；写入失败事务回滚；成功同事务落库', async () => {
+  const values = new Map<string, string>();
+  const settings = {
+    get: (key: string) => values.get(key) ?? '',
+    set: (key: string, value: string) => values.set(key, String(value)),
+    transaction<T>(fn: () => T): T {
+      const snapshot = new Map(values);
+      try {
+        return fn();
+      } catch (err) {
+        values.clear();
+        for (const [key, value] of snapshot) values.set(key, value);
+        throw err;
+      }
+    },
+  };
+  const passwords = {
+    hashPassword: async () => 'hash-value',
+    verifyPassword: async () => true,
+    randomToken: () => 'session-token',
+  };
+  const hashFail = createAuthService({
+    settings,
+    passwords: {
+      ...passwords,
+      hashPassword: async () => {
+        throw new Error('hash failed');
+      },
+    },
+  });
+  await assert.rejects(() => hashFail.initializeAdmin('admin', 'pass-123'));
+  assert.deepEqual([...values.keys()], [], '哈希失败不得写入任何设置');
+
+  const failingSet = {
+    ...settings,
+    set: (key: string, value: string) => {
+      if (key === 'password_hash') throw new Error('write failed');
+      values.set(key, String(value));
+    },
+  };
+  const writeFail = createAuthService({ settings: failingSet, passwords });
+  await assert.rejects(() => writeFail.initializeAdmin('admin2', 'pass-123'));
+  assert.equal(values.get('admin_username'), undefined, '写入失败不得留下用户名');
+  assert.equal(values.get('password_hash'), undefined);
+  assert.equal(writeFail.isInitialized(), false);
+
+  const ok = createAuthService({ settings, passwords });
+  assert.equal(await ok.initializeAdmin('admin', 'pass-123'), true);
+  assert.equal(values.get('admin_username'), 'admin');
+  assert.equal(values.get('password_hash'), 'hash-value');
+  assert.equal(ok.isInitialized(), true);
+});

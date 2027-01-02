@@ -179,12 +179,7 @@ async function createModel(slug: string, key: string) {
   return result.json.data.resource;
 }
 
-async function createAggregate(
-  slug: string,
-  token: string,
-  modelId: number | number[],
-  { failover = false }: { failover?: boolean } = {},
-) {
+async function createAggregate(slug: string, token: string, modelId: number | number[]) {
   const modelIds = Array.isArray(modelId) ? modelId : [modelId];
   const result = await api('/api/v1/aggregates', {
     method: 'POST',
@@ -194,7 +189,17 @@ async function createAggregate(
       kind: 'ai',
       enabled: true,
       accessToken: token,
-      config: { modelIds, strategy: 'first', failover },
+      config: {
+        mode: 'primary_backup',
+        targets: modelIds.map((resourceId) => ({
+          resourceId,
+          model: 'mock-model',
+          type: 'chat',
+          mapping: 'client-model',
+          priority: 10,
+          weight: 10,
+        })),
+      },
     },
   });
   assert.equal(result.response.status, 201, result.text);
@@ -337,9 +342,7 @@ async function seedBudgetE2eEntities() {
     assert.equal(created.response.status, 201, created.text);
   }
   const fallback = await createModel('d8-fallback-model', 'sk-fallback-key');
-  await createAggregate('d8-failover', 'd8-failover-token', [allBad.id, fallback.id], {
-    failover: true,
-  });
+  await createAggregate('d8-failover', 'd8-failover-token', [allBad.id, fallback.id]);
 }
 
 test.after(async () => {

@@ -62,8 +62,8 @@ function redirectConnect() {
 function seedAggregate(ctx: Awaited<ReturnType<typeof createPatContext>>) {
   const result = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-       VALUES ('st-agg', '测速聚合', 'substore', '', '[]', '{}', '{"subscriptions":["s"]}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES ('st-agg', '测速聚合', 'substore', '[]', '{}', '{"subscriptions":["s"]}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const id = Number(result.lastInsertRowid);
@@ -87,14 +87,14 @@ test('AC-05/T8：滚动清理与跨聚合隔离（真实表）', async (t) => {
   const repo = createSpeedtestRepository(ctx.db);
   const a1 = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-              VALUES ('st-a', 'A', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+              VALUES ('st-a', 'A', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const a2 = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-              VALUES ('st-b', 'B', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+              VALUES ('st-b', 'B', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const id1 = Number(a1.lastInsertRowid);
@@ -418,8 +418,8 @@ test('R2：作业级异常写入 aborted 成功，CHECK 与代码枚举一致', 
   const repo = createSpeedtestRepository(ctx.db);
   const row = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-       VALUES ('st-aborted', 'A', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES ('st-aborted', 'A', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const id = Number(row.lastInsertRowid);
@@ -469,8 +469,8 @@ test('R3：轮次序号递增，「最近一次」按轮次优先于写入时间
   const id = Number(
     ctx.db
       .prepare(
-        `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-         VALUES ('st-seq', 'S', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+        `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+         VALUES ('st-seq', 'S', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
       )
       .run().lastInsertRowid,
   );
@@ -551,8 +551,8 @@ test('缺口 3：经接口触发含内网地址节点的聚合，结果记 block
   const body = `proxies:\n  - {name: "lo", type: ss, server: 127.0.0.1, port: ${inner.port}, cipher: x, password: p}\n  - {name: "priv", type: vmess, server: 192.0.2.1, port: ${inner.port}, uuid: u}\n  - {name: "meta", type: trojan, server: 169.254.169.254, port: 80, password: p}\n`;
   const row = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-       VALUES ('st-ssrf', 'S', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES ('st-ssrf', 'S', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const id = Number(row.lastInsertRowid);
@@ -824,8 +824,8 @@ test('R1 经接口：DELETE 聚合时在途作业被中止（经 app 内同一�
   const ctx = await createPatContext(t, {});
   const row = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-       VALUES ('st-del', 'D', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES ('st-del', 'D', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const id = Number(row.lastInsertRowid);
@@ -920,8 +920,8 @@ function probeDepsFor(port: number) {
 function seedAggregateWith(ctx: Awaited<ReturnType<typeof createPatContext>>, body: string) {
   const row = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-       VALUES ('st-run', 'R', 'substore', '', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES ('st-run', 'R', 'substore', '[]', '{}', '{}', 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run();
   const id = Number(row.lastInsertRowid);

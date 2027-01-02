@@ -1335,6 +1335,30 @@ async function startHttpGateway() {
   assert.ok(cookie);
 }
 
+type AiPrimaryTarget = { resourceId: number; model?: string; mapping?: string; type?: string };
+
+/** 主备聚合配置：默认 mock-model 同时暴露 client-model 与 mock-model 两个对外名，单/多目标按顺序尝试。 */
+function aiPrimaryConfig(targets: AiPrimaryTarget[]): RequestBody {
+  const expanded = targets.flatMap((item) => {
+    const model = item.model ?? 'mock-model';
+    const type = item.type ?? 'chat';
+    const mappings = item.mapping
+      ? [item.mapping]
+      : model === 'mock-model'
+        ? ['client-model', 'mock-model']
+        : [model];
+    return mappings.map((mapping, index) => ({
+      resourceId: item.resourceId,
+      model,
+      type,
+      mapping,
+      priority: 10 - index,
+      weight: 10,
+    }));
+  });
+  return { mode: 'primary_backup', targets: expanded };
+}
+
 async function createAnthropicResources() {
   const resource = await api('/api/v1/resources', {
     method: 'POST',
@@ -1365,7 +1389,7 @@ async function createAnthropicResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -1399,14 +1423,17 @@ async function createOpenAiResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: {
-        modelIds: [openaiResource.json.data.resource.id],
-        strategy: 'first',
-        failover: false,
-      },
+      config: aiPrimaryConfig([{ resourceId: openaiResource.json.data.resource.id }]),
     },
   });
   assert.equal(openaiAggregate.response.status, 201, openaiAggregate.text);
+}
+
+function aiResponsesConfig(resourceId: number): RequestBody {
+  return aiPrimaryConfig([
+    { resourceId, model: 'resp-model', mapping: 'client-model' },
+    { resourceId, model: 'resp-model', mapping: 'resp-model' },
+  ]);
 }
 
 async function createResponsesResources() {
@@ -1458,11 +1485,7 @@ async function createResponsesResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: {
-        modelIds: [responsesResource.json.data.resource.id],
-        strategy: 'first',
-        failover: false,
-      },
+      config: aiResponsesConfig(responsesResource.json.data.resource.id),
     },
   });
   assert.equal(responsesAggregate.response.status, 201, responsesAggregate.text);
@@ -1524,16 +1547,28 @@ async function createNormalResources() {
 async function createNormalAggregates() {
   const createNormalAggregate = async (key: string, config?: RequestBody) => {
     const id = (name: string) => normal.resources[name].id;
-    const specs: Record<string, { modelIds: number[]; failover: boolean }> = {
-      main: { modelIds: [id('a'), id('b'), id('other')], failover: true },
-      solo: { modelIds: [id('b'), id('c')], failover: false },
-      nofail: { modelIds: [id('f'), id('b')], failover: false },
-      count: { modelIds: [id('c')], failover: true },
-      bad: { modelIds: [id('bad'), id('b')], failover: true },
-      down: { modelIds: [id('down')], failover: true },
-      oa: { modelIds: [id('oa')], failover: true },
-      resp: { modelIds: [id('resp')], failover: true },
-      endpoint: { modelIds: [id('resp'), id('b')], failover: false },
+    const target = (name: string, index: number) => {
+      const model = name === 'other' ? 'other-model' : 'normal-model';
+      return {
+        resourceId: id(name),
+        model,
+        type: 'chat',
+        mapping: model,
+        priority: 100 - index,
+        weight: 10,
+      };
+    };
+    const targetsOf = (...names: string[]) => names.map((name, index) => target(name, index));
+    const specs: Record<string, { mode: string; targets: ReturnType<typeof target>[] }> = {
+      main: { mode: 'regular', targets: targetsOf('a', 'b', 'other') },
+      solo: { mode: 'regular', targets: targetsOf('b', 'c') },
+      nofail: { mode: 'regular', targets: targetsOf('f', 'b') },
+      count: { mode: 'regular', targets: targetsOf('c') },
+      bad: { mode: 'regular', targets: targetsOf('bad', 'b') },
+      down: { mode: 'regular', targets: targetsOf('down') },
+      oa: { mode: 'regular', targets: targetsOf('oa') },
+      resp: { mode: 'regular', targets: targetsOf('resp') },
+      endpoint: { mode: 'regular', targets: targetsOf('resp', 'b') },
     };
     const created = await api('/api/v1/aggregates', {
       method: 'POST',
@@ -1543,7 +1578,7 @@ async function createNormalAggregates() {
         kind: 'ai',
         enabled: true,
         accessToken: TOKEN,
-        config: { ...specs[key], strategy: 'normal', ...config },
+        config: { ...specs[key], ...config },
       },
     });
     assert.equal(created.response.status, 201, created.text);
@@ -3038,7 +3073,7 @@ async function createThinkingModeResources() {
         kind: 'ai',
         enabled: true,
         accessToken: TOKEN,
-        config: { modelIds: [created.json.data.resource.id], strategy: 'first', failover: false },
+        config: aiPrimaryConfig([{ resourceId: created.json.data.resource.id }]),
       },
     });
     assert.equal(agg.response.status, 201, agg.text);
@@ -3447,7 +3482,7 @@ test('HTTP 网关：AI 日志记录消耗指标与 error 三件套且不泄漏�
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3479,7 +3514,7 @@ async function runAvailabilityRecordedCall(resourceId: number) {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3659,7 +3694,7 @@ test('HTTP 网关：OpenAI 协议日志映射 usage 并采集上游实际模型'
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3706,7 +3741,7 @@ async function createXUsageResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -3810,7 +3845,7 @@ async function createObsResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -4436,7 +4471,7 @@ async function runLegacyAuthGatewayCase(childDb: Database, readLegacyId: number)
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [readLegacyId], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: readLegacyId }]),
     },
   });
   assert.equal(readAggregate.response.status, 201, readAggregate.text);
@@ -4498,7 +4533,7 @@ async function runNoneAuthGatewayCase(noneResourceId: number) {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [noneResourceId], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: noneResourceId }]),
     },
   });
   assert.equal(noneAggregate.response.status, 201, noneAggregate.text);
@@ -5285,7 +5320,27 @@ async function createModelEchoResources() {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [failing, ok], strategy: 'first', failover: true },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId: failing,
+            model: 'failover-up',
+            type: 'chat',
+            mapping: 'alias-fail',
+            priority: 10,
+            weight: 10,
+          },
+          {
+            resourceId: ok,
+            model: 'failover-up',
+            type: 'chat',
+            mapping: 'alias-ok',
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -5332,7 +5387,7 @@ async function createD01ConversionResources(): Promise<string> {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);
@@ -5424,11 +5479,7 @@ async function createA29Aggregate(
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: {
-        modelIds: [resource.json.data.resource.id],
-        strategy: 'first',
-        failover: false,
-      },
+      config: aiPrimaryConfig([{ resourceId: resource.json.data.resource.id }]),
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);

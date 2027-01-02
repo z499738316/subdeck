@@ -25,7 +25,6 @@ import {
 import { AiTargetList } from './ai-target-list';
 import { aiEditorResolutions } from './ai-target-resolutions';
 import { AiTargetPicker } from './ai-target-picker';
-import { AiLegacyNote } from './ai-legacy-note';
 
 type Patch = (next: Partial<AggregateFormState>) => void;
 
@@ -430,9 +429,6 @@ export function AiFields({
         focusError={focusError}
         onAnnounce={setAnnouncement}
       />
-      {existing ? (
-        <AiLegacyNote existing={existing} hasTargets={form.aiTargets.length > 0} />
-      ) : null}
       <p data-testid="ai-announcer" className="sr-only" role="status" aria-live="polite">
         {announcement}
       </p>

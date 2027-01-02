@@ -1140,6 +1140,23 @@ test('流式中途错误：attempt streamError/interrupted，final stream_mid_er
   assert.equal(row.detail.stream_error, true);
 });
 
+function setDefaultKeyBudget(
+  db: { prepare(sql: string): { run(...params: unknown[]): unknown } },
+  budget: Record<string, unknown> | null,
+): void {
+  db.prepare(
+    'UPDATE aggregate_access_keys SET budget_json = ? WHERE id = (SELECT MIN(id) FROM aggregate_access_keys)',
+  ).run(budget ? JSON.stringify(budget) : null);
+}
+
+function defaultKeyId(db: {
+  prepare(sql: string): { get(...params: unknown[]): unknown };
+}): number {
+  return Number(
+    (db.prepare('SELECT MIN(id) AS id FROM aggregate_access_keys').get() as { id: number }).id,
+  );
+}
+
 test('预算 429 与配额 429：无候选/尝试，final 显式 gateway_budget/gateway_quota', async (t) => {
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     readBody(req).then(() => {
@@ -1150,17 +1167,15 @@ test('预算 429 与配额 429：无候选/尝试，final 显式 gateway_budget/
     const rid = addResource(env, port);
     addAggregate(env, { targets: [chatTarget(rid)] });
   });
-  h.db.prepare('UPDATE aggregate_access_keys SET budget_json = ? WHERE is_legacy = 1').run(
-    JSON.stringify({
-      enabled: true,
-      dailyTokens: 0,
-      monthlyTokens: null,
-      dailyCost: null,
-      monthlyCost: null,
-      softPercent: 80,
-      hardAction: 'reject',
-    }),
-  );
+  setDefaultKeyBudget(h.db, {
+    enabled: true,
+    dailyTokens: 0,
+    monthlyTokens: null,
+    dailyCost: null,
+    monthlyCost: null,
+    softPercent: 80,
+    hardAction: 'reject',
+  });
   const budget = await messagesCall(h);
   assert.equal(budget.status, 429, budget.text);
   const budgetRow = await waitRow(h.db, budget.requestId);
@@ -1176,14 +1191,8 @@ test('预算 429 与配额 429：无候选/尝试，final 显式 gateway_budget/
   assert.equal(budgetTrace.final.finalAttemptIndex, null);
   assert.equal(budgetRow.detail.attribution.f[1], 'gateway_budget');
 
-  h.db.prepare('UPDATE aggregate_access_keys SET budget_json = NULL WHERE is_legacy = 1').run();
-  const keyId = Number(
-    (
-      h.db.prepare('SELECT id FROM aggregate_access_keys WHERE is_legacy = 1').get() as {
-        id: number;
-      }
-    ).id,
-  );
+  setDefaultKeyBudget(h.db, null);
+  const keyId = defaultKeyId(h.db);
   const quotaPatch = await h.admin('PATCH', `/api/v1/aggregates/1/keys/${keyId}`, {
     quota: { enabled: true, rpm: 1, tpm: null, concurrency: null },
   });

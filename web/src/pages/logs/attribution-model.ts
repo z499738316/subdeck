@@ -95,8 +95,6 @@ export interface AttributionFinal {
 }
 
 export interface AttributionData {
-  available: boolean;
-  reason: string;
   request: AttributionRequest;
   candidates: AttributionCandidate[];
   attempts: AttributionAttempt[];
@@ -279,8 +277,6 @@ export function parseAccessLogAttribution(raw: unknown): AttributionData {
   const truncated = flag(data.truncated);
   const final = parseFinal(data.final, { candidatesTotal, attemptsTotal, truncated });
   return {
-    available: flag(data.available),
-    reason: text(data.reason),
     request: parseRequest(data.request),
     candidates,
     attempts,

@@ -156,13 +156,12 @@ test('reveal 限流 10/60s：第 11 次 429 + Retry-After 整数', async (t) => 
   assert.equal(json(limited).error.code, 'rate_limited');
 });
 
-test('资源级预算接口已移除：GET/PUT 均 404，旧 ai_budget 不读回', async (t) => {
+test('资源级预算接口已移除：GET/PUT 均 404', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const aiId = seedAiResource(context.db, {
     name: 'Budget AI',
     slug: 'budget-ai',
-    ai_budget: JSON.stringify({ enabled: true, dailyCost: 10 }),
   });
   const detail = await context.request('GET', `/api/v1/resources/${aiId}`);
   assert.equal(detail.statusCode, 200, detail.payload);
@@ -559,142 +558,6 @@ test('R23 并发：同 key 409 in_flight，全局 4 在途 busy', async (t) => {
   assert.ok(!JSON.stringify(results.map((res) => res.payload)).includes('sk-fixture-resource-key'));
 });
 
-/* A2 旧资源级 ai_budget：任意 AI PUT 保留原值、模型行预算不变、旧预算不告警/不拦截。 */
-const LEGACY_BUDGET = {
-  enabled: true,
-  dailyTokens: 1000,
-  monthlyTokens: 20000,
-  dailyCost: 10,
-  monthlyCost: 100,
-  softPercent: 80,
-  hardAction: 'reject',
-};
-const LEGACY_ROW_BUDGET = {
-  enabled: true,
-  dailyTokens: 50,
-  monthlyTokens: 500,
-  dailyCost: 2,
-  monthlyCost: 20,
-  softPercent: 80,
-  hardAction: 'warn',
-};
-
-function seedLegacyBudgetAi(context: Context, slug: string): number {
-  const id = seedAiResource(context.db, {
-    name: 'Legacy Budget AI',
-    slug,
-    ai_budget: JSON.stringify(LEGACY_BUDGET),
-    ai_models: JSON.stringify([
-      {
-        model: 'fixture-model',
-        mappings: ['fixture-model'],
-        enabled: true,
-        type: 'chat',
-        endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
-        budget: LEGACY_ROW_BUDGET,
-      },
-    ]),
-  });
-  seedUpstream(context, id, 'sk-budget-fixture');
-  return id;
-}
-
-async function assertLegacyBudgetHidden(context: Context, id: number) {
-  const detail = await context.request('GET', `/api/v1/resources/${id}`);
-  assert.equal(detail.statusCode, 200, detail.payload);
-  const ai = json(detail).data.ai;
-  assert.equal(Object.hasOwn(ai, 'budget'), false, '资源详情不得返回旧 budget');
-  assert.equal(Object.hasOwn(ai, 'capabilities'), false, '资源详情不得返回旧 capabilities');
-  const row = context.db
-    .prepare('SELECT ai_budget, ai_models FROM resources WHERE id = ?')
-    .get(id) as { ai_budget: string; ai_models: string };
-  assert.deepEqual(JSON.parse(row.ai_models)[0]?.budget, LEGACY_ROW_BUDGET, '模型行预算保留');
-  const readOnly = await context.request('GET', `/api/v1/resources/${id}/ai-budget`);
-  assert.equal(readOnly.statusCode, 404);
-}
-
-async function assertLegacyFieldsCleared(context: Context, id: number) {
-  const row = context.db
-    .prepare('SELECT ai_budget, ai_capabilities, ai_models FROM resources WHERE id = ?')
-    .get(id) as { ai_budget: string; ai_capabilities: string; ai_models: string };
-  assert.equal(row.ai_budget, '', '保存写清空旧资源级 ai_budget');
-  assert.equal(row.ai_capabilities, '[]', '保存写清空旧资源级 ai_capabilities');
-  const detail = await context.request('GET', `/api/v1/resources/${id}`);
-  assert.equal(detail.statusCode, 200, detail.payload);
-  assert.equal(Object.hasOwn(json(detail).data.ai, 'budget'), false);
-  assert.equal(Object.hasOwn(json(detail).data.ai, 'capabilities'), false);
-  return row;
-}
-
-async function putClearsLegacyFields(context: Context, id: number, body: Record<string, unknown>) {
-  const detail = await context.request('GET', `/api/v1/resources/${id}`);
-  assert.equal(detail.statusCode, 200, detail.payload);
-  const res = await context.request('PUT', `/api/v1/resources/${id}`, {
-    body: { name: json(detail).data.name, ...body },
-    ifMatch: detail.headers.etag,
-  });
-  assert.equal(res.statusCode, 200, res.payload);
-  return assertLegacyFieldsCleared(context, id);
-}
-
-test('A2 多写路径 PUT 清理旧资源级 ai_budget/能力并保留模型行预算', async (t) => {
-  const context = (await createB3bApp()) as Context;
-  t.after(() => closeB3b(context));
-  const id = seedLegacyBudgetAi(context, 'legacy-budget-ai');
-  await assertLegacyBudgetHidden(context, id);
-  const models = [
-    {
-      model: 'fixture-model-2',
-      mappings: ['fixture-model-2'],
-      enabled: true,
-      type: 'chat',
-      endpoints: [
-        { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
-        { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
-      ],
-    },
-  ];
-  const kept = await putClearsLegacyFields(context, id, {
-    name: 'Legacy Budget Renamed',
-    description: 'renamed path',
-  });
-  assert.deepEqual(JSON.parse(kept.ai_models)[0]?.budget, LEGACY_ROW_BUDGET, '模型行预算保留');
-  for (const body of [
-    { ai: { models, pricing: { configured: true, input: 1, output: 2 } } },
-    { ai: { apiKey: 'sk-budget-new-key-999' } },
-    { ai: { auth: 'none', clearKey: true } },
-    { enabled: false },
-    { ai: { thinkingPolicy: 'always', limits: { maxOutputTokens: 128 } } },
-  ]) {
-    await putClearsLegacyFields(context, id, body);
-  }
-});
-
-test('A2 新建 AI 资源无资源级预算；损坏旧 ai_budget 保存清理', async (t) => {
-  const context = (await createB3bApp()) as Context;
-  t.after(() => closeB3b(context));
-  const created = await context.request('POST', '/api/v1/resources', { body: AI_BODY });
-  assert.equal(created.statusCode, 201, created.payload);
-  const newId = json(created).data.resource.id;
-  const newRow = context.db
-    .prepare('SELECT ai_budget, ai_capabilities FROM resources WHERE id = ?')
-    .get(newId) as { ai_budget: string; ai_capabilities: string };
-  assert.equal(newRow.ai_budget, '');
-  assert.equal(newRow.ai_capabilities, '[]');
-  assert.equal(
-    (await context.request('GET', `/api/v1/resources/${newId}/ai-budget`)).statusCode,
-    404,
-  );
-
-  const corruptId = seedAiResource(context.db, {
-    name: 'Corrupt Budget AI',
-    slug: 'corrupt-budget-ai',
-    ai_budget: '{broken-budget-json',
-  });
-  seedUpstream(context, corruptId, 'sk-corrupt-budget-key');
-  await putClearsLegacyFields(context, corruptId, { description: 'corrupt preserved' });
-});
-
 const OLD_BUDGET_RESOURCE_BODY = {
   name: 'Old Budget HTTP',
   slug: 'old-budget-http',
@@ -724,9 +587,6 @@ async function seedOldBudgetHttpWorld(context: Context) {
   });
   assert.equal(created.statusCode, 201, created.payload);
   const resourceId = json(created).data.resource.id as number;
-  context.db
-    .prepare('UPDATE resources SET ai_budget = ? WHERE id = ?')
-    .run(JSON.stringify(LEGACY_BUDGET), resourceId);
   const aggregate = await context.request('POST', '/api/v1/aggregates', {
     body: {
       name: 'Old Budget Agg',
@@ -734,7 +594,19 @@ async function seedOldBudgetHttpWorld(context: Context) {
       kind: 'ai',
       enabled: true,
       accessToken: 'old-budget-agg-token',
-      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId,
+            model: 'fixture-model',
+            type: 'chat',
+            mapping: 'fixture-model',
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(aggregate.statusCode, 201, aggregate.payload);
@@ -786,7 +658,7 @@ function oldBudgetFakeFetch(state: { calls: number }) {
   };
 }
 
-test('A2 旧资源级预算不触发 model scope 告警/拦截，聚合预算回归', async (t) => {
+test('A2 模型作用域不触发告警/拦截，聚合预算正常生效', async (t) => {
   const state = { calls: 0 };
   const context = (await createB3bApp({ fetchImpl: oldBudgetFakeFetch(state) })) as Context;
   t.after(() => closeB3b(context));

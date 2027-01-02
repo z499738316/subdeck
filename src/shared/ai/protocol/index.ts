@@ -3,8 +3,6 @@ export {
   AI_MODEL_CAPABILITIES,
   AI_CAPABILITY_INFO,
   AI_MULTIMODAL_CAPABILITIES,
-  AI_AGGREGATE_SCENES,
-  AI_SCENE_INFO,
   AI_MODEL_TYPE_INFO,
   AI_BILLING_UNITS,
   AI_BILLING_UNIT_INFO,
@@ -18,9 +16,6 @@ export {
   aiModelTypeInfo,
   normalizeAiModelType,
   aiCapabilityInfo,
-  aiSceneInfo,
-  normalizeAiScene,
-  aiSceneAcceptsModelType,
   inferAiModelType,
 } from './catalog-model.js';
 

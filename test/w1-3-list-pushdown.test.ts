@@ -167,8 +167,8 @@ function seedPushFixture(db: PlatformDatabase, specs: SeedSpec[]): void {
     if (row.slug === 'p-keyed') {
       db.prepare(
         `INSERT INTO aggregate_access_keys
-          (aggregate_id, name, key_cipher, key_hint, key_digest, enabled, is_legacy, created_at, updated_at)
-         VALUES (?, 'Push Key', 'cipher', 'hint', ?, 1, 0, ?, ?)`,
+          (aggregate_id, name, key_cipher, key_hint, key_digest, enabled, created_at, updated_at)
+         VALUES (?, 'Push Key', 'cipher', 'hint', ?, 1, ?, ?)`,
       ).run(id, `push-digest-${id}`, PAST, PAST);
     }
   }

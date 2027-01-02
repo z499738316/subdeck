@@ -18,8 +18,6 @@ export function ResourceCardGrid({
   children: ReactNode;
   testId?: string;
   className?: string;
-  /** 兼容保留：2.6.0 已移除逐卡入场动画，参数不再影响渲染。 */
-  animate?: boolean;
 }) {
   return (
     <div className={cn(RESOURCE_CARD_GRID_CLASS, className)} data-testid={testId}>

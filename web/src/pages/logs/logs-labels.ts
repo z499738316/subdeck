@@ -122,7 +122,6 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'ai.external_mcp.denied': '拒绝外部 MCP 工具调用',
   'ai.external_mcp.rate_limited': '外部 MCP 工具限流',
   'ai.external_mcp.grant_updated': '更新外部 MCP 授权',
-  'ai.chat': '旧版 AI 对话',
   'resource.ai_budget_update': '更新 AI 预算',
   'resource.ai_upstream_key_create': '新增上游密钥',
   'resource.ai_upstream_key_update': '更新上游密钥',

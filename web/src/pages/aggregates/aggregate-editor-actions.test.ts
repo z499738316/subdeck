@@ -27,7 +27,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'rules-demo',
     name: '规则聚合',
     kind: 'rules',
-    collection: 'default',
     config: {},
     ruleIds: [1],
     rulePolicies: {},

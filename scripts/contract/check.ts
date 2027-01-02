@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { API_REFERENCE_REL } from '../lib/api-reference.ts';
 import { installSignalCleanup, removeOwnedTempDir } from '../lib/secure-tmp.ts';
-import { registerTypeScriptResolution } from './load-registry.ts';
+import { loadContractRegistry, registerTypeScriptResolution } from './load-registry.ts';
 import type { AiExposureOperation } from '../../src/modules/ai-workbench/rules.js';
 
 type AiExposureRules = {
@@ -43,6 +43,20 @@ registerTypeScriptResolution();
 const aiExposureRulesPromise: Promise<AiExposureRules> =
   import('../../src/modules/ai-workbench/rules.js');
 aiExposureRulesPromise.catch(() => {});
+type PatPolicy = { isCookieOnlyRoute: (routeUrl: unknown, method: unknown) => boolean };
+const patPolicyPromise: Promise<PatPolicy> = import('../../src/modules/auth/pat/policy.js');
+patPolicyPromise.catch(() => {});
+
+async function loadPatPolicy(): Promise<PatPolicy> {
+  try {
+    return await patPolicyPromise;
+  } catch (error) {
+    throw new Error(
+      `PAT 策略模块加载失败：${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
 
 /** 规则不可用时抛出带明确前缀的错误（经 fail() 输出，退出码 1）。 */
 async function loadAiExposureRules(): Promise<AiExposureRules> {
@@ -76,7 +90,12 @@ export type GeneratedContractFiles = {
   apiReference: Buffer;
 };
 
-type OpenApiOperation = { operationId?: string; 'x-ai'?: unknown; 'x-ai-reason'?: unknown };
+type OpenApiOperation = {
+  operationId?: string;
+  'x-ai'?: unknown;
+  'x-ai-reason'?: unknown;
+  security?: unknown;
+};
 type OpenApiPathItem = Record<string, OpenApiOperation | null | undefined>;
 /** 非路由能力声明扩展条目（N1 甲方案：generate.ts 写入文档顶层，随契约评审）。 */
 type NonRouteCapabilityExtension = {
@@ -89,6 +108,7 @@ type NonRouteCapabilityExtension = {
 type OpenApiDocument = {
   paths?: Record<string, OpenApiPathItem>;
   servers?: unknown;
+  security?: unknown;
   'x-ai-non-route-capabilities'?: NonRouteCapabilityExtension[];
 };
 
@@ -244,6 +264,62 @@ function scanAiExposure(openApi: OpenApiDocument, rules: AiExposureRules): strin
   return violations;
 }
 
+type SecurityRoute = { operationId?: string; auth?: boolean };
+const SECURITY_COOKIE_ONLY = JSON.stringify([{ sessionCookie: [] }]);
+const SECURITY_SESSION_OR_PAT = JSON.stringify([{ sessionCookie: [] }, { patBearer: [] }]);
+
+/**
+ * 每个操作必须声明与路由策略一致的 security：
+ * 公开认证端点（契约 auth:false）[]、Cookie-only 路由仅 sessionCookie、其余 sessionCookie 或 patBearer。
+ */
+function scanOpenApiSecurity(
+  openApi: OpenApiDocument,
+  isCookieOnlyRoute: PatPolicy['isCookieOnlyRoute'],
+  routes: readonly SecurityRoute[],
+): string[] {
+  const violations: string[] = [];
+  if (JSON.stringify(openApi.security) !== SECURITY_SESSION_OR_PAT) {
+    violations.push('openapi.json 根级默认 security 缺失或与策略不一致');
+  }
+  const publicOperations = new Set(
+    routes.filter((route) => route.auth === false).map((route) => String(route.operationId ?? '')),
+  );
+  const seenPublic = new Set<string>();
+  for (const [rawPath, item] of Object.entries(openApi.paths ?? {})) {
+    const routePath = rawPath.replace(/\{([A-Za-z0-9_]+)\}/g, ':$1');
+    for (const [method, operation] of Object.entries(item ?? {})) {
+      if (!operation || typeof operation !== 'object') continue;
+      const actual = JSON.stringify(operation.security);
+      const label = `${method.toUpperCase()} ${rawPath}`;
+      const operationId = String(operation.operationId ?? '');
+      if (publicOperations.has(operationId)) {
+        seenPublic.add(operationId);
+        if (actual !== '[]') violations.push(`${label}: 公开认证端点必须声明 security: []`);
+        continue;
+      }
+      if (actual === '[]') {
+        violations.push(`${label}: 非公开认证端点不得声明 security: []`);
+        continue;
+      }
+      if (isCookieOnlyRoute(routePath, method)) {
+        if (actual !== SECURITY_COOKIE_ONLY) {
+          violations.push(`${label}: Cookie-only 路由只能声明 sessionCookie`);
+        }
+        continue;
+      }
+      if (actual !== SECURITY_SESSION_OR_PAT) {
+        violations.push(`${label}: 受保护路由必须声明 sessionCookie 或 patBearer`);
+      }
+    }
+  }
+  for (const operationId of publicOperations) {
+    if (!seenPublic.has(operationId)) {
+      violations.push(`公开认证端点 ${operationId} 未出现在 openapi.json`);
+    }
+  }
+  return violations;
+}
+
 function scanGenerated(
   openApi: OpenApiDocument,
   typesSource: string,
@@ -284,6 +360,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   // 规则先于重新生成加载：规则不可用时不做任何比较，直接以明确错误失败（退出码 1）。
   const aiExposureRules = await loadAiExposureRules();
+  const patPolicy = await loadPatPolicy();
+  const { API_ROUTES } = await loadContractRegistry(REPO_ROOT);
   let activeTempDir: string | null = null;
   const uninstallSignals = installSignalCleanup(() => {
     if (activeTempDir) removeOwnedTempDir(activeTempDir, { prefix: CONTRACT_TEMP_PREFIX });
@@ -296,6 +374,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     const typesSource = fs.readFileSync(path.join(root, TYPES_REL), 'utf8');
     violations.push(...scanGenerated(openApi, typesSource, temp.apiReference));
     violations.push(...scanAiExposure(openApi, aiExposureRules));
+    violations.push(...scanOpenApiSecurity(openApi, patPolicy.isCookieOnlyRoute, API_ROUTES));
     violations.push(...scanCalls(openApi, root));
     if (violations.length) {
       fail(`发现 ${violations.length} 个契约问题`, violations.slice(0, 50));

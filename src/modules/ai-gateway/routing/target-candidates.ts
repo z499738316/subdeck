@@ -72,7 +72,7 @@ interface SelectionState {
 }
 
 /** 资源查找注入 seam：与聚合目标解析共用同一签名。 */
-type LookupResourceFn = Parameters<typeof resolveAggregateTargets>[1];
+type LookupResourceFn = (resourceId: number) => CandidateResource | null | undefined;
 
 function scopedEndpointsOf(
   ai: AiModelResource | null | undefined,
@@ -137,10 +137,7 @@ export function targetPool(aggregate: unknown, lookupResource: unknown) {
   if (typeof lookupResource !== 'function') throw new Error('targetPool 需要注入资源查找函数');
   // 边界：注入的资源查找函数；运行期形状由调用方（b5a runtime/b3c 门面）保证。
   const lookup = lookupResource as LookupResourceFn;
-  const resolved = resolveAggregateTargets(
-    (aggregate as { config?: unknown } | null)?.config,
-    lookup,
-  );
+  const resolved = resolveAggregateTargets((aggregate as { config?: unknown } | null)?.config);
   const entries: TargetPoolEntry[] = resolved.targets.map((target) => {
     const found = lookup(target.resourceId);
     const hit = resolveTargetRow(target, found);
@@ -164,10 +161,8 @@ export function enabledAiResources(aggregate: unknown, lookupResource: unknown) 
   const lookup = lookupResource as LookupResourceFn;
   const out: CandidateResource[] = [];
   const seen = new Set<unknown>();
-  for (const target of resolveAggregateTargets(
-    (aggregate as { config?: unknown } | null)?.config,
-    lookup,
-  ).targets) {
+  for (const target of resolveAggregateTargets((aggregate as { config?: unknown } | null)?.config)
+    .targets) {
     const found = lookup(target.resourceId);
     if (!found || found.kind !== 'ai_model' || seen.has(found.id)) continue;
     seen.add(found.id);

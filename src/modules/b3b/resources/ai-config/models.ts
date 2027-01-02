@@ -7,7 +7,7 @@
  * - 端点属于模型行且可选：空数组=未配置，网关/测试连接按有效类型+协议用默认端点；
  *   非空时逐行归一/校验（chat≤16、非对话恰好 1、name/type 行内唯一、兼容）；
  *   行缺端点字段（旧数据/旧客户端未提交）才物化资源级兼容子集/类型默认；
- * - 旧字段 upstream/capabilities/typeConfig 只在旧客户端/旧快照输入时转换，保存不保留；
+ * - 未知/旧字段（upstream/capabilities/typeConfig 等）不读取、不保留；
  * - 原始 values 只保留模型行字段 + 可选行 pricing（只存 12 键归一值），有效值由
  *   shared/ai/models.js 在读取时派生；
  * - 错误 details 统一带 ai.models.<index>.<field>，映射带 .mappings.<j>，
@@ -20,7 +20,6 @@ import {
   AI_MODEL_NAME_MAX,
   aiModelMirror,
   aiModelMirrorEndpoints,
-  aiStoredRowPricing,
   normalizeAiModelBudgetValue,
 } from '../../../../shared/ai/models.js';
 import { normalizeAiBudget, budgetHasConfig } from '../../../../shared/ai/budget-config.js';
@@ -41,7 +40,6 @@ const MODELS_FIELD = 'ai.models';
 /** 原始模型条目：字段来自用户 JSON/旧快照，校验前保留 unknown。 */
 export type RawModelEntry = {
   model?: unknown;
-  upstream?: unknown;
   mappings?: unknown;
   enabled: boolean;
   type?: unknown;
@@ -76,8 +74,6 @@ export type AiModelShape = AiEndpointFallbackShape & {
   existingModels?: AiModelEntry[];
   submitted?: boolean;
   validatePricing?: boolean;
-  copyLegacyPricing?: boolean;
-  legacyPricing?: unknown;
 };
 
 /** existing 侧只需读取 models/model 两个回退字段。 */
@@ -96,7 +92,6 @@ function entryFromRaw(raw: unknown): RawModelEntry {
   const source = isPlainObject(raw) ? raw : {};
   return {
     model: source.model,
-    upstream: source.upstream,
     // 保留显式提交值（含非数组）：校验层需要拒绝 `mappings: 'alias'` 而不是静默忽略。
     // endpoints 显式空数组合法：表示未配置、按有效类型默认端点。
     mappings: source.mappings,
@@ -262,12 +257,7 @@ function normalizeModelRow(
   const effectiveType = type || shape.modelType;
   const mappings = rowMappings(raw.mappings, model, index, shape.submitted, addError);
   const endpoints = normalizeRowEndpoints(raw.endpoints, index, effectiveType, shape, addError);
-  let pricing = normalizeRowPricing(raw, index, effectiveType, shape, addError);
-  // 旧客户端单模型保存：行内没有已启用计费时复制资源级已配置价格（01 §3.4）。
-  if (!pricing && shape.copyLegacyPricing && shape.legacyPricing) {
-    const legacy = aiStoredRowPricing(shape.legacyPricing);
-    if (legacy?.configured === true) pricing = legacy;
-  }
+  const pricing = normalizeRowPricing(raw, index, effectiveType, shape, addError);
   const row: NormalizedModelRow = {
     model,
     mappings,

@@ -32,7 +32,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'team-main',
     name: '团队主订阅',
     kind: 'substore',
-    collection: 'default',
     config: {},
     ruleIds: [],
     rulePolicies: {},
@@ -217,17 +216,13 @@ describe('节点骤降通知回读（4.9.0）', () => {
 });
 
 describe('AI 聚合载荷（phase 2）', () => {
-  it('只写 mode/targets/budget，不写旧键与旧 scene', () => {
+  it('只写 mode/targets/budget', () => {
     const ai = createAggregateForm(
       aggregate({
         kind: 'ai',
         config: {
           mode: 'regular',
           targets: [{ resourceId: 10, model: 'gpt-x', type: 'chat', priority: 20, weight: 30 }],
-          scene: 'chat',
-          modelIds: [10],
-          modelWeights: { 10: 20 },
-          strategy: 'weighted',
         },
       }),
     );
@@ -248,12 +243,8 @@ describe('AI 聚合载荷（phase 2）', () => {
         weight: 30,
       },
     ]);
-    expect(config.scene).toBeUndefined();
+    expect(Object.keys(config).sort()).toEqual(['budget', 'mode', 'targets']);
     expect(config.budget).toMatchObject({ enabled: true, dailyTokens: 1000 });
-    expect(config).not.toHaveProperty('modelIds');
-    expect(config).not.toHaveProperty('modelWeights');
-    expect(config).not.toHaveProperty('strategy');
-    expect(config).not.toHaveProperty('failover');
   });
 });
 
@@ -690,7 +681,7 @@ describe('AI 多模型聚合派生', () => {
 });
 
 describe('AI 聚合表单（phase 2）', () => {
-  it('读取新 config 的 mode/targets；旧键与旧 scene 不进入表单', () => {
+  it('读取 config 的 mode/targets', () => {
     const form = createAggregateForm(
       aggregate({
         kind: 'ai',
@@ -700,16 +691,10 @@ describe('AI 聚合表单（phase 2）', () => {
             { resourceId: 61, model: 'chat-a', type: 'chat', priority: 30, weight: 40 },
             { resourceId: 62, model: 'emb-a', type: 'embedding', priority: 10, weight: 10 },
           ],
-          scene: 'speech',
-          modelIds: [61],
-          strategy: 'first',
-          failover: false,
-          modelWeights: { 61: 50 },
         },
       }),
     );
     expect(form.aiMode).toBe('regular');
-    expect(form).not.toHaveProperty('aiScene');
     expect(form.aiTargets).toEqual([
       { resourceId: 61, model: 'chat-a', type: 'chat', mapping: '', priority: '30', weight: '40' },
       {
@@ -723,16 +708,12 @@ describe('AI 聚合表单（phase 2）', () => {
     ]);
   });
 
-  it('缺失/非法 mode 回退 primary_backup；新聚合默认主备且没有 scene', () => {
-    const legacy = createAggregateForm(
-      aggregate({ kind: 'ai', config: { modelIds: [61], strategy: 'first', scene: 'speech' } }),
-    );
-    expect(legacy.aiMode).toBe('primary_backup');
-    expect(legacy).not.toHaveProperty('aiScene');
-    expect(legacy.aiTargets).toEqual([]);
+  it('缺失/非法 mode 回退 primary_backup；新聚合默认主备', () => {
+    const invalid = createAggregateForm(aggregate({ kind: 'ai', config: { mode: 'bogus' } }));
+    expect(invalid.aiMode).toBe('primary_backup');
+    expect(invalid.aiTargets).toEqual([]);
     const created = createAggregateForm(null, 'ai');
     expect(created.aiMode).toBe('primary_backup');
-    expect(created).not.toHaveProperty('aiScene');
     expect(created.aiTargets).toEqual([]);
   });
 });

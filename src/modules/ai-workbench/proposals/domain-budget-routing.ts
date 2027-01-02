@@ -43,7 +43,7 @@ function routingDryRun(
   }
   if (body.targets.length > 100) return failureDryRun(BUDGET_WRITE_REJECT.routingTooMany);
   const lookup = lookupResource(db);
-  const before = routingState(loaded.config, lookup);
+  const before = routingState(loaded.config);
   if (before.targets.length > 100) return failureDryRun(BUDGET_WRITE_REJECT.routingTooMany);
   const normalized = normalizeRouting(loaded.config, body, lookup);
   if (normalized.errors.length > 0) {
@@ -91,7 +91,7 @@ function routingCheckTarget(
     return { ok: false, code: 'target_changed' };
   }
   if (expectedFingerprint !== null) {
-    const current = routingState(loaded.config, lookupResource(db));
+    const current = routingState(loaded.config);
     if (routingFingerprint(current) !== expectedFingerprint)
       return { ok: false, code: 'target_changed' };
   }
@@ -114,8 +114,7 @@ async function executeRouting(
   if (isAggregateExpired(loaded.expiresAt, now)) {
     return { ok: false, message: BUDGET_WRITE_REJECT.aggregateExpired };
   }
-  const lookup = lookupResource(db);
-  const current = routingState(loaded.config, lookup);
+  const current = routingState(loaded.config);
   const expectedRevision = args.expectedRevision;
   const expectedFingerprint = args.expectedFingerprint;
   const revisionMismatch =

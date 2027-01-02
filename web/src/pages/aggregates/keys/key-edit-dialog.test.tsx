@@ -12,7 +12,6 @@ function keyView(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     remark: '客厅',
     mask: 'sk-…abcd',
     enabled: true,
-    isLegacy: false,
     lastUsedAt: null,
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',

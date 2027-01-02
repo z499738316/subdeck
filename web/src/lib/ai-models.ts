@@ -82,17 +82,6 @@ export const AI_MODEL_TYPE_LABEL: Record<string, string> = {
   moderation: '内容审核',
 };
 
-/** 场景 → 接受的模型类型；与后端 AI_SCENE_INFO 保持一致。 */
-export const AI_SCENE_MODEL_TYPES: Record<string, string[]> = {
-  chat: ['chat'],
-  embedding: ['embedding'],
-  rerank: ['rerank'],
-  speech: ['tts', 'asr'],
-  image: ['image'],
-  video: ['video'],
-  moderation: ['moderation'],
-};
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -295,26 +284,6 @@ export function typeSummaryOf(
   const names = types.map((type) => (mode === 'raw' ? type : AI_MODEL_TYPE_SHORT[type] || type));
   if (names.length > 3) return mode === 'raw' ? names.join(' / ') : `多类型（${names.length}）`;
   return names.join(' / ');
-}
-
-/** 该场景类型的行（含停用）。 */
-export function sceneRowsOf(
-  resource: ResourceSummary | null | undefined,
-  scene: string,
-): AiModelRowView[] {
-  const accepted = new Set(AI_SCENE_MODEL_TYPES[scene] || []);
-  if (!accepted.size) return [];
-  return aiModelRows(resource?.ai).filter((row) => accepted.has(row.effectiveType));
-}
-
-/** none=没有该场景类型的行；disabled=有但全停用；ready=至少 1 个启用行。 */
-export function sceneStateOf(
-  resource: ResourceSummary | null | undefined,
-  scene: string,
-): 'none' | 'disabled' | 'ready' {
-  const rows = sceneRowsOf(resource, scene);
-  if (!rows.length) return 'none';
-  return rows.some((row) => row.enabled) ? 'ready' : 'disabled';
 }
 
 /** 启用行数（含所有类型）。 */

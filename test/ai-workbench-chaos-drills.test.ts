@@ -63,7 +63,6 @@ function insertAggregate(
     enabled?: number;
     hidden?: number;
     expiresAt?: string | null;
-    collection?: string;
     config?: unknown;
     suffix?: string;
   } = {},
@@ -71,13 +70,12 @@ function insertAggregate(
   const slug = `${PREFIX}agg-${overrides.suffix ?? Math.random().toString(36).slice(2, 8)}`;
   const row = db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, config, enabled, revision, expires_at, created_at, updated_at, kind, hidden)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+      `INSERT INTO aggregates (slug, name, config, enabled, revision, expires_at, created_at, updated_at, kind, hidden)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
     )
     .run(
       slug,
       overrides.name ?? `${PREFIX}聚合`,
-      overrides.collection ?? '',
       typeof overrides.config === 'string'
         ? overrides.config
         : JSON.stringify(overrides.config ?? {}),
@@ -190,13 +188,11 @@ function seedSub(
   options: {
     snapshot?: 'present' | 'absent';
     recentFailure?: boolean;
-    collection?: string;
     hidden?: number;
   } = {},
 ): number {
   const id = insertAggregate(db, {
     kind: 'substore',
-    collection: options.collection ?? '',
     hidden: options.hidden ?? 0,
     config: { subscriptions: members.map((item) => item[0]) },
   });
@@ -281,7 +277,7 @@ function seedCore(db: PlatformDatabase): SeedCore {
 function seedSubExtras(db: PlatformDatabase, ids: Record<string, number>): void {
   ids.subNoSnapshot = seedSub(db, [[`${PREFIX}ns-m`, 1]], { snapshot: 'absent' });
   ids.subRecentFail = seedSub(db, [[`${PREFIX}rf-m`, 1]], { recentFailure: true });
-  ids.subNoMembers = seedSub(db, [], { collection: '' });
+  ids.subNoMembers = seedSub(db, []);
   ids.subAllDisabled = seedSub(db, [
     [`${PREFIX}ad-a`, 0],
     [`${PREFIX}ad-b`, 0],

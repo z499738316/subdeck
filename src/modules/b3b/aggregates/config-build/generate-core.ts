@@ -10,7 +10,6 @@ import { resolveAggregateCollectionWithDeps } from './collection-core.js';
 interface AggregateConfigInput {
   id?: unknown;
   name?: unknown;
-  collection?: string;
   revision?: unknown;
   options?: Record<string, unknown> | null;
 }
@@ -47,7 +46,6 @@ interface GeneratedConfig {
 }
 
 interface ConfigHeaderInput {
-  aggregate: AggregateConfigInput;
   nodes: ProxyNode[];
   subscriptions: string[];
   options: Record<string, unknown>;
@@ -92,12 +90,10 @@ function pushDnsSection(lines: string[]): void {
 
 function pushConfigHeader(
   lines: string[],
-  { aggregate, nodes, subscriptions, options }: ConfigHeaderInput,
+  { nodes, subscriptions, options }: ConfigHeaderInput,
 ): void {
   lines.push('# Sub-Deck 聚合配置');
-  const sourceLabel = subscriptions.length
-    ? `代理订阅 ${subscriptions.map((name) => `「${comment(name)}」`).join('、')}`
-    : `组合订阅「${comment(aggregate.collection)}」`;
+  const sourceLabel = `代理订阅 ${subscriptions.map((name) => `「${comment(name)}」`).join('、')}`;
   lines.push(`# 节点来源：${sourceLabel}`);
   lines.push(`# 节点数量：${nodes.length}`);
   lines.push('# 由 Sub-Deck 自动生成，请勿手动修改');
@@ -163,7 +159,7 @@ export async function buildAggregateConfigWithDeps(
   };
   const lines: string[] = [];
   const subscriptions = deps.aggregateSubscriptionNames(aggregate);
-  pushConfigHeader(lines, { aggregate, nodes, subscriptions, options });
+  pushConfigHeader(lines, { nodes, subscriptions, options });
   pushProxyGroups(lines, nodeNames);
   appendRuleSection(lines);
 

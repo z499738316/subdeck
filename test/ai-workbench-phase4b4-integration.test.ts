@@ -721,14 +721,10 @@ function seedGatewayWorld(pat: PatCtx): GatewayWorld {
         { resourceId, model: 'm1', type: 'chat', mapping: 'pub1', priority: 10, weight: 10 },
       ],
       budget: ROUTE_BUDGET,
-      failover: true,
     },
   });
   const slug = `${BUDGET_PREFIX}gw`;
-  db.prepare('UPDATE aggregates SET slug = ?, access_keys_migrated = 1 WHERE id = ?').run(
-    slug,
-    aggregateId,
-  );
+  db.prepare('UPDATE aggregates SET slug = ? WHERE id = ?').run(slug, aggregateId);
   const secret = inspectSecretKeyFile(path.join(pat.dataDir, 'secret.key'));
   if (!secret.present) throw new Error('临时 secret.key 缺失');
   const token = 'aiwb-p4b4-gw-token';
@@ -864,7 +860,7 @@ test('AC-11/AC-12 真实服务：密钥限额与启停批准执行、列级保�
 function aggregateRowOf(db: PlatformDatabase, aggregateId: number): Row {
   return db
     .prepare(
-      'SELECT name, slug, enabled, config, access_token, hidden, expires_at, revision FROM aggregates WHERE id = ?',
+      'SELECT name, slug, enabled, config, hidden, expires_at, revision FROM aggregates WHERE id = ?',
     )
     .get(aggregateId) as Row;
 }
@@ -891,26 +887,21 @@ function seedRoutingWorld(db: PlatformDatabase): {
         { resourceId: r1, model: 'm1', type: 'chat', mapping: 'pub1', priority: 10, weight: 10 },
       ],
       budget: ROUTE_BUDGET,
-      failover: true,
     },
   });
   const slug = `${BUDGET_PREFIX}route`;
-  db.prepare('UPDATE aggregates SET slug = ?, access_keys_migrated = 1 WHERE id = ?').run(
-    slug,
-    aggregateId,
-  );
+  db.prepare('UPDATE aggregates SET slug = ? WHERE id = ?').run(slug, aggregateId);
   return { aggregateId, slug, r1, r2 };
 }
 
 function assertRoutingPreserved(before: Row, after: Row, slug: string): void {
-  for (const col of ['name', 'slug', 'enabled', 'access_token', 'hidden', 'expires_at'])
+  for (const col of ['name', 'slug', 'enabled', 'hidden', 'expires_at'])
     assert.equal(after[col], before[col], col);
   assert.equal(after.slug, slug);
   assert.equal(Number(after.revision), Number(before.revision) + 1);
   const beforeConfig = JSON.parse(String(before.config)) as Row;
   const afterConfig = JSON.parse(String(after.config)) as Row;
   assert.deepEqual(afterConfig.budget, beforeConfig.budget, '聚合预算逐字段保留');
-  assert.equal(afterConfig.failover, true, '已知旧配置键保留');
   assert.equal(afterConfig.mode, 'regular');
   const targets = afterConfig.targets as Row[];
   assert.equal(targets.length, 1);
@@ -920,7 +911,7 @@ function assertRoutingPreserved(before: Row, after: Row, slug: string): void {
   assert.equal(targets[0].weight, 30);
 }
 
-test('AC-13 真实服务：路由提案批准后仅替换 mode/targets 并保留预算/旧键/slug，审计无 slug', async (t) => {
+test('AC-13 真实服务：路由提案批准后仅替换 mode/targets 并保留预算/slug，审计无 slug', async (t) => {
   const pat = await createPatContext(t);
   const db = dbOf(pat);
   syncManifest(pat);
@@ -1267,13 +1258,12 @@ async function createRoutingProposalHttp(
 }
 
 function assertRoutingChangedApplied(before: Row, after: Row, world: { r1: number }): void {
-  for (const col of ['name', 'slug', 'enabled', 'access_token', 'hidden', 'expires_at'])
+  for (const col of ['name', 'slug', 'enabled', 'hidden', 'expires_at'])
     assert.equal(after[col], before[col], col);
   assert.equal(Number(after.revision), Number(before.revision) + 1);
   const beforeConfig = JSON.parse(String(before.config)) as Row;
   const afterConfig = JSON.parse(String(after.config)) as Row;
   assert.deepEqual(afterConfig.budget, beforeConfig.budget, '聚合预算逐字段保留');
-  assert.equal(afterConfig.failover, true, '已知旧配置键保留');
   assert.equal(afterConfig.mode, 'primary_backup');
   const targets = afterConfig.targets as Row[];
   assert.equal(targets.length, 1);

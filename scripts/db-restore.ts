@@ -8,7 +8,7 @@
  * --force 会先创建 pre-restore 备份，再清理陈旧 -wal/-shm 并原子替换。
  * --recover-rollback 从极端回滚失败保留的 .rollback-<stamp>-* 副本（含 DB/secret.key/-wal/-shm/-journal）人工恢复（必须显式 --force；覆盖前创建 backups/pre-restore-recover-*，校验含 WAL，失败自动回滚目标）。
  * 默认拒绝 /data 与仓库 data/；容器内恢复默认布局时加 --allow-data-root，并以 node 用户执行。
- * 退出码：0 成功；1 校验/key/完整性失败；2 用法/路径错误或目标非空且未 --force。
+ * 退出码：0 成功；1 校验/key/完整性/锁占用失败；2 用法/路径错误或目标非空且未 --force。
  */
 import fs from 'node:fs';
 import path from 'node:path';

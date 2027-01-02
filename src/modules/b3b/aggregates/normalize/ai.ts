@@ -1,22 +1,17 @@
 /*
  * AI 聚合归一化分支（2.6.0，目标到模型行；2026-12-22 方案 B 加 mapping 维度）。
  *
- * 新写入只接受/产出 `{ mode, targets, budget? }`：
+ * 只接受/产出 `{ mode, targets, budget? }`：
  * - 目标身份 resourceId + 上游 model + type + mapping（对外名）在聚合内唯一，
  *   必须唯一定位模型行且 mapping 命中该行 mappings（422 指明目标序号与原因，
  *   不自动补全、不自动展开）；
- * - 目标池覆盖全部模型类型；旧 scene 只按旧键读取并忽略，不参与校验/路由/展示；
- * - 旧 payload（无 targets、有 modelIds）按 §4 一次性派生 targets（每个对外名
- *   一条），只写新键；已有聚合保存时旧键原值原样保留（只读、不更新）；
- * - 旧聚合零目标 → `请至少添加一个目标`，需人工添加。
+ * - 目标池覆盖全部模型类型；零目标 → `请至少添加一个目标`。
  * 资源对象只在局部读取 name / kind / enabled / ai.auth / ai.hasKey，不进入返回值。
  */
 import { normalizeAiBudget } from '../../../../shared/ai/budget-config.js';
 import { isPlainObject } from '../../../../shared/object.js';
 import {
-  deriveTargetsFromLegacyConfig,
   isAiAggregateMode,
-  legacyAiConfigKeys,
   normalizeAiAggregateMode,
   normalizeTarget,
   resolveTargetRow,
@@ -45,15 +40,7 @@ function targetResourceOf(resource: ResourceLike | null | undefined) {
   };
 }
 
-const AI_CONFIG_KEYS = [
-  'mode',
-  'targets',
-  'budget',
-  'modelIds',
-  'strategy',
-  'failover',
-  'modelWeights',
-] as const;
+const AI_CONFIG_KEYS = ['mode', 'targets', 'budget'] as const;
 const AI_TARGET_KEYS = ['resourceId', 'model', 'type', 'mapping', 'priority', 'weight'];
 
 function safeTargetField(key: string): string {
@@ -101,19 +88,6 @@ function readAiSourceConfig(
     return merged;
   }
   return existingConfig;
-}
-
-function legacyIdsOf(
-  input: AggregateNormalizeInputLike,
-  sourceConfig: Record<string, unknown>,
-  existing: ExistingAggregateLike | null,
-): { invalid: boolean; ids: unknown[] } {
-  const rawIds =
-    input.modelIds ??
-    sourceConfig.modelIds ??
-    (existing?.kind === 'ai' ? existing.config?.modelIds : []);
-  if (rawIds !== undefined && !Array.isArray(rawIds)) return { invalid: true, ids: [] };
-  return { invalid: false, ids: Array.isArray(rawIds) ? rawIds : [] };
 }
 
 const TARGET_REASON_LABELS: Readonly<Record<string, string>> = {
@@ -246,27 +220,6 @@ function resolveAiBudget(
   return budget;
 }
 
-function legacyTargetsPath(
-  input: AggregateNormalizeInputLike,
-  existing: ExistingAggregateLike | null,
-  sourceConfig: Record<string, unknown>,
-  errors: string[],
-  warnings: string[],
-  deps: NormalizeDeps,
-): { mode: string; targets: AiTarget[] } {
-  const ids = legacyIdsOf(input, sourceConfig, existing);
-  const derived = deriveTargetsFromLegacyConfig(
-    { ...sourceConfig, modelIds: ids.ids },
-    (id: number) => targetResourceOf(deps.findResourceById(id)),
-  );
-  if (!derived.targets.length) {
-    errors.push('请至少添加一个目标');
-    return { mode: derived.mode, targets: [] };
-  }
-  collectTargetWarnings(derived.targets, warnings, deps);
-  return { mode: derived.mode, targets: derived.targets };
-}
-
 export function normalizeAi(
   input: AggregateNormalizeInputLike,
   existing: ExistingAggregateLike | null,
@@ -289,24 +242,18 @@ export function normalizeAi(
     validateSubmittedTargets(explicitTargets, targetsPrefix, errors, fieldErrors);
   }
   const submittedTargets = input.targets ?? sourceConfig.targets;
-  let mode: unknown;
-  let targets: AiTarget[];
+  const mode: unknown = resolveMode(input, sourceConfig, 'primary_backup', errors);
+  let targets: AiTarget[] = [];
   if (Array.isArray(submittedTargets)) {
-    mode = resolveMode(input, sourceConfig, 'primary_backup', errors);
     if (!submittedTargets.length) {
       errors.push('请至少添加一个目标');
-      targets = [];
     } else {
       targets = normalizeNewTargets(submittedTargets, mode, errors, warnings, deps);
     }
   } else {
-    // 旧 payload（无 targets、有 modelIds）：一次性派生；零目标必须人工添加。
-    const legacy = legacyTargetsPath(input, existing, sourceConfig, errors, warnings, deps);
-    mode = legacy.mode;
-    targets = legacy.targets;
+    errors.push('请至少添加一个目标');
   }
   const budget = resolveAiBudget(existing, sourceConfig, errors);
-  ctx.collection = '';
   ctx.ruleIds = [];
   ctx.rulePolicies = {};
   ctx.options = {};
@@ -314,11 +261,9 @@ export function normalizeAi(
     mode: normalizeAiAggregateMode(mode),
     targets,
     ...(budget ? { budget } : {}),
-    // 已有聚合的旧键原值保留（只读、不更新）；新建聚合不写旧键。
-    ...(existing?.kind === 'ai' ? legacyAiConfigKeys(existing.config) : {}),
   };
-  // 访问密钥与上游 API Key 分开；AI 聚合必须鉴权，未填写时自动生成。
-  if (!ctx.accessToken) {
+  // 访问密钥与上游 API Key 分开；AI 聚合新建时必须鉴权，未填写时自动生成。
+  if (!ctx.accessToken && !existing) {
     ctx.accessToken = deps.generateAccessToken();
     warnings.push('AI 聚合必须启用访问密钥，已自动生成');
   }

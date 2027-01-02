@@ -28,7 +28,6 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'demo-quality',
     name: '演示质量聚合',
     kind: 'substore',
-    collection: 'default',
     config: {},
     ruleIds: [],
     rulePolicies: {},

@@ -443,9 +443,9 @@ function seedRetentionAggregate(db: PlatformDatabase, id: number, slug: string) 
   const updatedAt = isoNowMinus(RETENTION_DAY);
   db.prepare(
     `INSERT INTO aggregates
-       (id, slug, name, collection, kind, config, access_token, created_at, updated_at)
-     VALUES (?, ?, ?, 'rules', 'substore', '{}', ?, ?, ?)`,
-  ).run(id, slug, `Retention ${slug}`, `token-${id}`, createdAt, updatedAt);
+       (id, slug, name, kind, config, created_at, updated_at)
+     VALUES (?, ?, ?, 'substore', '{}', ?, ?)`,
+  ).run(id, slug, `Retention ${slug}`, createdAt, updatedAt);
   return { createdAt, updatedAt };
 }
 
@@ -545,11 +545,10 @@ async function assertRetentionCountCleanup(
   assert.equal(resourceRow.revision, 3);
   assert.equal(resourceRow.updated_at, resource.updatedAt);
   const aggregateRow = db
-    .prepare('SELECT slug, config, access_token, updated_at FROM aggregates WHERE id = 201')
-    .get() as { slug: string; config: string; access_token: string; updated_at: string };
+    .prepare('SELECT slug, config, updated_at FROM aggregates WHERE id = 201')
+    .get() as { slug: string; config: string; updated_at: string };
   assert.equal(aggregateRow.slug, 'ret-agg-a');
   assert.equal(aggregateRow.config, '{}');
-  assert.equal(aggregateRow.access_token, 'token-201');
   assert.equal(aggregateRow.updated_at, aggregate.updatedAt);
   const audit = latestSettingsAudit(db);
   assert.ok(audit.fields.includes('versionRetentionCount'));

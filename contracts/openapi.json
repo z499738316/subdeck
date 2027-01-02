@@ -3,8 +3,16 @@
   "info": {
     "title": "Subdeck API (v1)",
     "version": "4.42.0",
-    "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
+    "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。各操作以 security 声明认证要求：公开认证端点无认证（security: []），Cookie-only 路由仅 sessionCookie，其余路由允许 sessionCookie 或 patBearer。"
   },
+  "security": [
+    {
+      "sessionCookie": []
+    },
+    {
+      "patBearer": []
+    }
+  ],
   "x-ai-non-route-capabilities": [
     {
       "operationId": "aiWorkbenchToolTriggerCreate",
@@ -1355,6 +1363,7 @@
       "post": {
         "operationId": "authSetup",
         "summary": "首次初始化管理员账号",
+        "security": [],
         "responses": {
           "201": {
             "description": "已创建",
@@ -1465,6 +1474,7 @@
       "post": {
         "operationId": "authLogin",
         "summary": "管理员登录（启用两步验证时返回挑战）",
+        "security": [],
         "responses": {
           "200": {
             "description": "成功",
@@ -1585,6 +1595,7 @@
       "post": {
         "operationId": "authLoginTwoFactor",
         "summary": "两步验证登录",
+        "security": [],
         "responses": {
           "200": {
             "description": "成功",
@@ -1715,6 +1726,7 @@
       "post": {
         "operationId": "authLogout",
         "summary": "管理员登出（幂等）",
+        "security": [],
         "responses": {
           "204": {
             "description": "成功"
@@ -1788,6 +1800,7 @@
       "get": {
         "operationId": "authMe",
         "summary": "当前会话与初始化状态",
+        "security": [],
         "responses": {
           "200": {
             "description": "成功",
@@ -1848,6 +1861,14 @@
       "get": {
         "operationId": "settingsGet",
         "summary": "读取系统设置与公开地址",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -1916,6 +1937,14 @@
       "put": {
         "operationId": "settingsUpdate",
         "summary": "更新系统设置（整单校验）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2026,6 +2055,11 @@
       "put": {
         "operationId": "settingsAutomationUpdate",
         "summary": "更新自动运行总开关与单触发器日上限（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2136,6 +2170,11 @@
       "get": {
         "operationId": "settingsBackupAutoGet",
         "summary": "读取自动备份配置（Cookie-only，凭据只返回布尔）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2204,6 +2243,11 @@
       "put": {
         "operationId": "settingsBackupAutoUpdate",
         "summary": "保存自动备份配置（Cookie-only，凭据加密存储）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2314,6 +2358,11 @@
       "get": {
         "operationId": "settingsBackupAutoStatus",
         "summary": "读取备份运行状态与最近 5 条摘要（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2384,6 +2433,11 @@
       "post": {
         "operationId": "settingsBackupAutoRun",
         "summary": "立即执行一次备份（Cookie-only，3 次/10 分钟）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "202": {
             "description": "已接受",
@@ -2514,6 +2568,11 @@
       "post": {
         "operationId": "settingsBackupExport",
         "summary": "下载数据备份（数据库 + 密钥，需二次确认）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2614,6 +2673,11 @@
       "put": {
         "operationId": "settingsUpdatePassword",
         "summary": "修改管理员账号或密码",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2734,6 +2798,11 @@
       "get": {
         "operationId": "settingsTwoFactorStatus",
         "summary": "读取两步验证状态",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2804,6 +2873,11 @@
       "post": {
         "operationId": "settingsTwoFactorSetup",
         "summary": "生成两步验证密钥（临时，不落明文）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -2924,6 +2998,11 @@
       "post": {
         "operationId": "settingsTwoFactorEnable",
         "summary": "确认验证码并启用两步验证",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3054,6 +3133,11 @@
       "post": {
         "operationId": "settingsTwoFactorDisable",
         "summary": "关闭两步验证",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3184,6 +3268,14 @@
       "post": {
         "operationId": "aiPricingPreview",
         "summary": "计费表达式试算",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3294,6 +3386,14 @@
       "get": {
         "operationId": "holidaysGet",
         "summary": "读取节假日日历",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3362,6 +3462,14 @@
       "put": {
         "operationId": "holidaysSave",
         "summary": "保存节假日覆盖",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3472,6 +3580,14 @@
       "post": {
         "operationId": "holidaysReset",
         "summary": "重置节假日覆盖",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3572,6 +3688,14 @@
       "post": {
         "operationId": "holidaysRefresh",
         "summary": "手动刷新远程节假日",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3702,6 +3826,14 @@
       "put": {
         "operationId": "holidaysSource",
         "summary": "更新节假日远程源配置",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -3812,6 +3944,14 @@
       "delete": {
         "operationId": "holidaysClearCache",
         "summary": "清空节假日远程缓存（幂等）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -3875,6 +4015,14 @@
       "get": {
         "operationId": "logsAccess",
         "summary": "访问日志查询",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4109,6 +4257,14 @@
       "get": {
         "operationId": "accessLogSummary",
         "summary": "访问日志汇总（按路由形状与状态码类别）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4205,6 +4361,14 @@
       "get": {
         "operationId": "accessLogAttribution",
         "summary": "AI 访问日志失败链路归因",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4313,6 +4477,14 @@
       "get": {
         "operationId": "logsAudit",
         "summary": "操作日志查询",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4456,6 +4628,14 @@
       "get": {
         "operationId": "logsAuditExport",
         "summary": "操作日志导出 CSV",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4556,6 +4736,14 @@
       "get": {
         "operationId": "statsTraffic",
         "summary": "流量统计",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4668,6 +4856,11 @@
       "get": {
         "operationId": "accessTokensList",
         "summary": "访问令牌列表（固定掩码，不含明文/哈希）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -4736,6 +4929,11 @@
       "post": {
         "operationId": "accessTokensCreate",
         "summary": "创建访问令牌（完整令牌只返回一次）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -4856,6 +5054,11 @@
       "delete": {
         "operationId": "accessTokensRevoke",
         "summary": "吊销访问令牌（204，幂等）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -4940,6 +5143,11 @@
       "post": {
         "operationId": "accessTokensPurge",
         "summary": "删除已吊销访问令牌（物理删除，不可恢复）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -5064,6 +5272,14 @@
       "get": {
         "operationId": "resourcesList",
         "summary": "资源列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -5249,6 +5465,14 @@
       "post": {
         "operationId": "resourcesCreate",
         "summary": "创建资源",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -5411,6 +5635,14 @@
       "get": {
         "operationId": "resourcesValidation",
         "summary": "资源校验",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -5535,6 +5767,14 @@
       "get": {
         "operationId": "resourcesRulesAudit",
         "summary": "规则审计",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -5634,6 +5874,14 @@
       "post": {
         "operationId": "resourcesImport",
         "summary": "导入资源预览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -5764,6 +6012,14 @@
       "get": {
         "operationId": "resourcesRuleFormatPreview",
         "summary": "规则格式预览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -5900,6 +6156,14 @@
       "get": {
         "operationId": "resourcesGet",
         "summary": "资源详情",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6006,6 +6270,14 @@
       "put": {
         "operationId": "resourcesUpdate",
         "summary": "更新资源",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6189,6 +6461,14 @@
       "delete": {
         "operationId": "resourcesDelete",
         "summary": "删除资源",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -6303,6 +6583,14 @@
       "post": {
         "operationId": "resourcesDuplicate",
         "summary": "复制资源",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -6424,6 +6712,11 @@
       "get": {
         "operationId": "resourcesAvailability",
         "summary": "AI 模型可用性",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6543,6 +6836,11 @@
       "post": {
         "operationId": "resourcesSync",
         "summary": "从来源同步",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6714,6 +7012,14 @@
       "get": {
         "operationId": "resourcesVersions",
         "summary": "资源版本列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6825,6 +7131,14 @@
       "get": {
         "operationId": "resourcesVersionDiff",
         "summary": "资源版本差异",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -6934,6 +7248,14 @@
       "post": {
         "operationId": "resourcesVersionRestore",
         "summary": "恢复资源版本",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -7084,6 +7406,11 @@
       "post": {
         "operationId": "resourcesRevealAiKey",
         "summary": "读取 AI Key（审计）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -7215,6 +7542,14 @@
       "get": {
         "operationId": "resourcesUpstreamKeys",
         "summary": "上游密钥列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -7314,6 +7649,14 @@
       "post": {
         "operationId": "resourcesUpstreamKeyCreate",
         "summary": "新增上游密钥",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -7455,6 +7798,14 @@
       "put": {
         "operationId": "resourcesUpstreamKeyUpdate",
         "summary": "更新上游密钥",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -7603,6 +7954,14 @@
       "delete": {
         "operationId": "resourcesUpstreamKeyDelete",
         "summary": "删除上游密钥",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -7716,6 +8075,14 @@
       "put": {
         "operationId": "resourcesUpstreamKeyOrder",
         "summary": "上游密钥排序",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -7847,6 +8214,11 @@
       "post": {
         "operationId": "resourcesUpstreamKeyTest",
         "summary": "测试上游密钥",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8007,6 +8379,14 @@
       "put": {
         "operationId": "resourcesTvboxTemplatesUpdate",
         "summary": "更新 TVBox 模板",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8148,6 +8528,14 @@
       "post": {
         "operationId": "resourcesTvboxTemplatesPreview",
         "summary": "预览 TVBox 模板",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8289,6 +8677,14 @@
       "get": {
         "operationId": "aggregatesList",
         "summary": "聚合列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8443,6 +8839,14 @@
       "post": {
         "operationId": "aggregatesCreate",
         "summary": "创建聚合",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -8553,6 +8957,14 @@
       "post": {
         "operationId": "aggregatesPreview",
         "summary": "预览聚合输出",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8683,6 +9095,14 @@
       "get": {
         "operationId": "aggregateGet",
         "summary": "聚合详情",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8789,6 +9209,14 @@
       "put": {
         "operationId": "aggregateUpdate",
         "summary": "更新聚合（If-Match）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -8928,6 +9356,14 @@
       "delete": {
         "operationId": "aggregateDelete",
         "summary": "删除聚合（If-Match）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -9042,6 +9478,14 @@
       "get": {
         "operationId": "aggregateProfilePreview",
         "summary": "整包预览（只读）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9143,6 +9587,11 @@
       "get": {
         "operationId": "aggregateProfileDownload",
         "summary": "整包下载（只读）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9254,6 +9703,14 @@
       "post": {
         "operationId": "aggregatePrepareLinks",
         "summary": "准备隐藏订阅链接",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9405,6 +9862,14 @@
       "get": {
         "operationId": "aggregateVersionsList",
         "summary": "聚合版本列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9516,6 +9981,14 @@
       "get": {
         "operationId": "aggregateVersionGet",
         "summary": "聚合版本详情（脱敏配置文本）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9616,6 +10089,14 @@
       "get": {
         "operationId": "aggregateVersionDiff",
         "summary": "聚合版本差异",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9725,6 +10206,14 @@
       "post": {
         "operationId": "aggregateVersionRestore",
         "summary": "恢复聚合版本（If-Match）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9875,6 +10364,14 @@
       "get": {
         "operationId": "aggregateAiBudgetGet",
         "summary": "聚合 AI 预算（只读）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -9974,6 +10471,14 @@
       "put": {
         "operationId": "aggregateAiBudgetUpdate",
         "summary": "更新聚合 AI 预算",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -10168,6 +10673,14 @@
       "put": {
         "operationId": "aggregateSetEnabled",
         "summary": "启停聚合（If-Match）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -10343,6 +10856,14 @@
       "post": {
         "operationId": "aggregateSpeedtestTrigger",
         "summary": "触发聚合节点测速（后台作业）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "202": {
             "description": "已接受",
@@ -10462,6 +10983,14 @@
       "get": {
         "operationId": "aggregateSpeedtestView",
         "summary": "查询测速状态与每节点最近结果",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -10553,6 +11082,14 @@
       "post": {
         "operationId": "aggregateSpeedtestRetest",
         "summary": "重测单个节点",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "202": {
             "description": "已接受",
@@ -10674,6 +11211,14 @@
       "get": {
         "operationId": "aggregateSpeedtestHistory",
         "summary": "查询单节点最近测速记录",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -10774,6 +11319,14 @@
       "delete": {
         "operationId": "aggregateClearContentCache",
         "summary": "清除订阅内容快照",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -10868,6 +11421,11 @@
       "post": {
         "operationId": "aggregateLink",
         "summary": "生成完整公开链接",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -11009,6 +11567,14 @@
       "get": {
         "operationId": "aggregateKeysList",
         "summary": "聚合访问密钥列表（掩码）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -11108,6 +11674,11 @@
       "post": {
         "operationId": "aggregateKeyCreate",
         "summary": "新建访问密钥（明文只返回一次）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -11259,6 +11830,14 @@
       "patch": {
         "operationId": "aggregateKeyUpdate",
         "summary": "编辑密钥名称/备注/配额",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -11407,6 +11986,11 @@
       "delete": {
         "operationId": "aggregateKeyDelete",
         "summary": "删除访问密钥",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -11510,6 +12094,14 @@
       "patch": {
         "operationId": "aggregateKeySetEnabled",
         "summary": "启停访问密钥",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -11660,6 +12252,11 @@
       "post": {
         "operationId": "aggregateKeyRotate",
         "summary": "轮换访问密钥（旧值立即失效）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -11820,6 +12417,11 @@
       "post": {
         "operationId": "aggregateKeyLink",
         "summary": "复制密钥专属受保护链接（写审计）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -11970,6 +12572,14 @@
       "get": {
         "operationId": "subscriptionsOverview",
         "summary": "订阅引擎总览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -12050,6 +12660,14 @@
       "get": {
         "operationId": "subscriptionsList",
         "summary": "订阅列表（分页）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -12169,6 +12787,14 @@
       "post": {
         "operationId": "subscriptionsCreate",
         "summary": "创建订阅",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -12309,6 +12935,14 @@
       "post": {
         "operationId": "subscriptionsPreview",
         "summary": "预览订阅处理结果",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -12459,6 +13093,14 @@
       "get": {
         "operationId": "subscriptionsGet",
         "summary": "订阅详情（含编辑字段，no-store）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -12586,6 +13228,14 @@
       "put": {
         "operationId": "subscriptionsUpdate",
         "summary": "局部更新订阅（name 不可改）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -12781,6 +13431,14 @@
       "delete": {
         "operationId": "subscriptionsDelete",
         "summary": "删除订阅并清理本地联动数据",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -12892,6 +13550,14 @@
       "put": {
         "operationId": "subscriptionsSetEnabled",
         "summary": "启用/停用订阅",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -13064,6 +13730,11 @@
       "post": {
         "operationId": "subscriptionsCreateLink",
         "summary": "创建/读取订阅独立公开链接",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -13225,6 +13896,14 @@
       "get": {
         "operationId": "notificationChannelsList",
         "summary": "通知渠道列表（不分页，上限 10）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -13293,6 +13972,14 @@
       "post": {
         "operationId": "notificationChannelsCreate",
         "summary": "创建通知渠道",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -13403,6 +14090,11 @@
       "post": {
         "operationId": "notificationChannelsTestDraft",
         "summary": "测试草稿渠道（不落库配置）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -13533,6 +14225,14 @@
       "put": {
         "operationId": "notificationChannelUpdate",
         "summary": "更新通知渠道（局部更新）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -13662,6 +14362,14 @@
       "delete": {
         "operationId": "notificationChannelDelete",
         "summary": "删除通知渠道（投递历史保留）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -13746,6 +14454,14 @@
       "put": {
         "operationId": "notificationChannelSetEnabled",
         "summary": "启用/停用通知渠道",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -13877,6 +14593,11 @@
       "post": {
         "operationId": "notificationChannelTest",
         "summary": "测试已保存渠道（单次尝试）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14018,6 +14739,14 @@
       "get": {
         "operationId": "notificationDeliveriesList",
         "summary": "通知投递记录分页",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14110,6 +14839,14 @@
       "post": {
         "operationId": "checkRunCreate",
         "summary": "创建体检作业（三类型统一）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "202": {
             "description": "已接受",
@@ -14238,6 +14975,14 @@
       "get": {
         "operationId": "checkRunList",
         "summary": "体检作业列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14379,6 +15124,14 @@
       "get": {
         "operationId": "checkRunGet",
         "summary": "体检作业详情",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14460,6 +15213,14 @@
       "post": {
         "operationId": "checkRunCancel",
         "summary": "取消体检作业（cancelled 幂等）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14591,6 +15352,14 @@
       "get": {
         "operationId": "checkRunExport",
         "summary": "导出书源体检 CSV",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14700,6 +15469,14 @@
       "get": {
         "operationId": "subscriptionCheckOverview",
         "summary": "订阅体检概览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14810,6 +15587,14 @@
       "get": {
         "operationId": "subscriptionCheckDetail",
         "summary": "订阅体检详情（sub_ ID）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -14891,6 +15676,14 @@
       "get": {
         "operationId": "bookSourceCheckList",
         "summary": "书源体检概览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15010,6 +15803,14 @@
       "get": {
         "operationId": "bookSourceCheckEstimate",
         "summary": "书源体检范围预估",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15104,6 +15905,14 @@
       "get": {
         "operationId": "bookSourceCheckAggregatePreview",
         "summary": "书源聚合健康预览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15207,6 +16016,14 @@
       "get": {
         "operationId": "bookSourceCheckDetail",
         "summary": "书源体检详情与历史",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15288,6 +16105,11 @@
       "post": {
         "operationId": "bookSourceCheckSingle",
         "summary": "单条书源同步复检",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15419,6 +16241,14 @@
       "get": {
         "operationId": "tvboxCheckSummary",
         "summary": "TVBox 体检汇总",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15489,6 +16319,14 @@
       "post": {
         "operationId": "tvboxPreview",
         "summary": "TVBox 多仓预览（只构建）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15599,6 +16437,14 @@
       "get": {
         "operationId": "aiUsage",
         "summary": "AI 预算用量报表（只读）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15750,6 +16596,11 @@
       "post": {
         "operationId": "aiModelTest",
         "summary": "AI 模型连通性测试",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -15890,6 +16741,14 @@
       "get": {
         "operationId": "aiUsageKeys",
         "summary": "AI 按访问密钥用量报表（只读）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16021,6 +16880,14 @@
       "get": {
         "operationId": "aiUsageExport",
         "summary": "导出 AI 用量聚合报表 CSV",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16187,6 +17054,11 @@
       "post": {
         "operationId": "aiModelFetch",
         "summary": "拉取上游模型列表",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16327,6 +17199,11 @@
       "get": {
         "operationId": "aiSamplingConfigGet",
         "summary": "AI 采样配置（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16395,6 +17272,11 @@
       "put": {
         "operationId": "aiSamplingConfigUpdate",
         "summary": "保存 AI 采样配置（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16495,6 +17377,11 @@
       "get": {
         "operationId": "aiSamplingSampleList",
         "summary": "AI 采样列表（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16649,6 +17536,11 @@
       "get": {
         "operationId": "aiSamplingSampleGet",
         "summary": "AI 采样详情（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16740,6 +17632,11 @@
       "post": {
         "operationId": "aiSamplingClear",
         "summary": "清空 AI 采样数据（Cookie-only）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -16840,6 +17737,14 @@
       "get": {
         "operationId": "hostsList",
         "summary": "主机列表（分页 + 搜索/筛选/排序 + 汇总）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -17048,6 +17953,14 @@
       "post": {
         "operationId": "hostsCreate",
         "summary": "创建主机",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -17178,6 +18091,14 @@
       "get": {
         "operationId": "hostsGet",
         "summary": "主机详情",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -17277,6 +18198,14 @@
       "put": {
         "operationId": "hostsUpdate",
         "summary": "更新主机",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -17406,6 +18335,14 @@
       "delete": {
         "operationId": "hostsDelete",
         "summary": "删除主机（confirmName）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -17529,6 +18466,11 @@
       "post": {
         "operationId": "hostsRotateToken",
         "summary": "轮换主机 token",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -17660,6 +18602,11 @@
       "post": {
         "operationId": "hostsRevealToken",
         "summary": "读取主机 token 明文（审计 + no-store）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -17791,6 +18738,11 @@
       "post": {
         "operationId": "hostsInstallCommand",
         "summary": "生成主机安装命令",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -17922,6 +18874,11 @@
       "post": {
         "operationId": "hostsInstallLink",
         "summary": "生成一次性安装短链",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18053,6 +19010,11 @@
       "get": {
         "operationId": "hostsInstallScript",
         "summary": "下载主机安装脚本",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18154,6 +19116,11 @@
       "get": {
         "operationId": "hostsOfflinePackage",
         "summary": "下载主机离线安装包",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18255,6 +19222,14 @@
       "get": {
         "operationId": "hostsMetrics",
         "summary": "主机长期指标",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18365,6 +19340,14 @@
       "get": {
         "operationId": "monitorsList",
         "summary": "服务监控列表（分页 + 汇总）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18498,6 +19481,14 @@
       "post": {
         "operationId": "monitorsCreate",
         "summary": "创建服务监控",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -18688,6 +19679,14 @@
       "get": {
         "operationId": "monitorsGet",
         "summary": "服务监控详情（chart + lastNotification）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18787,6 +19786,14 @@
       "put": {
         "operationId": "monitorsUpdate",
         "summary": "更新服务监控（目标变更需确认）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -18981,6 +19988,14 @@
       "delete": {
         "operationId": "monitorsDelete",
         "summary": "删除服务监控（confirmName）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -19104,6 +20119,14 @@
       "put": {
         "operationId": "monitorsEnabled",
         "summary": "启用/暂停服务监控（严格布尔）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19245,6 +20268,11 @@
       "post": {
         "operationId": "monitorsRevealTarget",
         "summary": "读取监控目标明文（审计 + no-store）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19376,6 +20404,14 @@
       "get": {
         "operationId": "monitorsMetrics",
         "summary": "服务监控长期指标",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19486,6 +20522,14 @@
       "get": {
         "operationId": "statusPagesGet",
         "summary": "读取状态页设置（不含 token）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19574,6 +20618,11 @@
       "put": {
         "operationId": "statusPagesUpdate",
         "summary": "更新状态页设置（严格布尔）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19694,6 +20743,11 @@
       "post": {
         "operationId": "statusPagesRevealToken",
         "summary": "读取状态页 token 明文（审计 + no-store）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19824,6 +20878,11 @@
       "post": {
         "operationId": "statusPagesRotateToken",
         "summary": "轮换状态页 token（slug 不变）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -19944,6 +21003,11 @@
       "post": {
         "operationId": "statusPagesResetSlug",
         "summary": "重置状态页 slug（旧链接立即 404）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -20064,6 +21128,14 @@
       "get": {
         "operationId": "maintenanceList",
         "summary": "维护窗口列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -20162,6 +21234,14 @@
       "post": {
         "operationId": "maintenanceCreate",
         "summary": "创建维护窗口",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -20323,6 +21403,14 @@
       "put": {
         "operationId": "maintenanceUpdate",
         "summary": "编辑维护窗口",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -20452,6 +21540,14 @@
       "delete": {
         "operationId": "maintenanceDelete",
         "summary": "删除维护窗口（confirmTitle）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -20565,6 +21661,14 @@
       "post": {
         "operationId": "maintenanceEnd",
         "summary": "提前结束维护窗口（confirmTitle）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -20696,6 +21800,14 @@
       "get": {
         "operationId": "statusEventsList",
         "summary": "状态页事件列表（分页）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -20829,6 +21941,14 @@
       "post": {
         "operationId": "statusEventsCreate",
         "summary": "创建状态页事件",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -20982,6 +22102,14 @@
       "get": {
         "operationId": "statusEventsGet",
         "summary": "状态页事件详情（时间线）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -21081,6 +22209,14 @@
       "put": {
         "operationId": "statusEventsUpdate",
         "summary": "编辑未恢复事件标题/范围",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -21210,6 +22346,14 @@
       "delete": {
         "operationId": "statusEventsDelete",
         "summary": "删除状态页事件（confirmTitle）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -21323,6 +22467,14 @@
       "post": {
         "operationId": "statusEventsProgress",
         "summary": "推进事件状态或追加说明",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -21454,6 +22606,14 @@
       "get": {
         "operationId": "mcpServersList",
         "summary": "MCP 服务器列表（内置项置顶）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -21563,6 +22723,11 @@
       "post": {
         "operationId": "mcpServersCreate",
         "summary": "创建 MCP 服务器",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -21693,6 +22858,14 @@
       "get": {
         "operationId": "mcpServersGet",
         "summary": "读取 MCP 服务器（id=0 为内置）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -21782,6 +22955,11 @@
       "put": {
         "operationId": "mcpServersUpdate",
         "summary": "更新 MCP 服务器（id=0 只允许 enabled）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -21921,6 +23099,11 @@
       "delete": {
         "operationId": "mcpServersDelete",
         "summary": "删除 MCP 服务器（204，撤销其 Token）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -22025,6 +23208,11 @@
       "post": {
         "operationId": "mcpServersCheck",
         "summary": "检查 MCP 服务器",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -22166,6 +23354,11 @@
       "post": {
         "operationId": "mcpServersTestCall",
         "summary": "管理员试调用资源服务器工具",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -22307,6 +23500,11 @@
       "get": {
         "operationId": "mcpServersToolsGet",
         "summary": "读取资源服务器工具开关",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -22396,6 +23594,11 @@
       "put": {
         "operationId": "mcpServersToolsUpdate",
         "summary": "更新资源服务器工具开关",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -22537,6 +23740,14 @@
       "get": {
         "operationId": "mcpServersTokensList",
         "summary": "资源服务器 Token 列表（掩码）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -22665,6 +23876,11 @@
       "post": {
         "operationId": "mcpServersTokensCreate",
         "summary": "创建资源服务器 Token（明文只返回一次）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -22806,6 +24022,14 @@
       "get": {
         "operationId": "mcpExport",
         "summary": "导出 MCP 客户端配置（JSON，无文件名）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -22952,6 +24176,14 @@
       "get": {
         "operationId": "mcpPublicUrl",
         "summary": "MCP 公开地址信息",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23032,6 +24264,14 @@
       "get": {
         "operationId": "mcpAggregationsList",
         "summary": "MCP 聚合列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23141,6 +24381,11 @@
       "post": {
         "operationId": "mcpAggregationsCreate",
         "summary": "创建 MCP 聚合",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -23271,6 +24516,14 @@
       "get": {
         "operationId": "mcpAggregationsGet",
         "summary": "读取 MCP 聚合",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23360,6 +24613,11 @@
       "put": {
         "operationId": "mcpAggregationsUpdate",
         "summary": "更新 MCP 聚合",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23499,6 +24757,11 @@
       "delete": {
         "operationId": "mcpAggregationsDelete",
         "summary": "删除 MCP 聚合（必须 confirm=true）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -23611,6 +24874,11 @@
       "get": {
         "operationId": "mcpAggregationsVersionsList",
         "summary": "MCP 聚合版本列表",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23722,6 +24990,11 @@
       "get": {
         "operationId": "mcpAggregationsVersionGet",
         "summary": "MCP 聚合版本详情（脱敏配置文本）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23822,6 +25095,11 @@
       "get": {
         "operationId": "mcpAggregationsVersionDiff",
         "summary": "MCP 聚合版本差异",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -23931,6 +25209,11 @@
       "post": {
         "operationId": "mcpAggregationsVersionRestore",
         "summary": "恢复 MCP 聚合版本（If-Match）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -24091,6 +25374,11 @@
       "get": {
         "operationId": "mcpAggregationsToolsGet",
         "summary": "读取聚合成员工具开关（refresh 触发上游刷新）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -24188,6 +25476,11 @@
       "put": {
         "operationId": "mcpAggregationsToolsUpdate",
         "summary": "更新聚合成员工具开关",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -24329,6 +25622,14 @@
       "get": {
         "operationId": "mcpAggregationsTokensList",
         "summary": "聚合 Token 列表（掩码）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -24457,6 +25758,11 @@
       "post": {
         "operationId": "mcpAggregationsTokensCreate",
         "summary": "创建聚合 Token（明文只返回一次）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -24598,6 +25904,11 @@
       "post": {
         "operationId": "mcpAggregationsCheck",
         "summary": "检查聚合全部成员",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -24739,6 +26050,11 @@
       "post": {
         "operationId": "mcpAggregationsMembersCreate",
         "summary": "创建聚合成员",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -24880,6 +26196,11 @@
       "put": {
         "operationId": "mcpAggregationsMembersUpdate",
         "summary": "更新聚合成员",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25028,6 +26349,11 @@
       "delete": {
         "operationId": "mcpAggregationsMembersDelete",
         "summary": "删除聚合成员（204）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -25131,6 +26457,11 @@
       "post": {
         "operationId": "mcpAggregationsMembersCheck",
         "summary": "检查单个聚合成员",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25281,6 +26612,11 @@
       "get": {
         "operationId": "mcpToolsGet",
         "summary": "内置 MCP 工具开关配置",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25359,6 +26695,11 @@
       "put": {
         "operationId": "mcpToolsUpdate",
         "summary": "更新内置 MCP 工具开关",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25489,6 +26830,11 @@
       "post": {
         "operationId": "mcpToolsReset",
         "summary": "重置内置工具开关",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25609,6 +26955,14 @@
       "get": {
         "operationId": "mcpProfilesList",
         "summary": "内置 MCP Profile 列表",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25720,6 +27074,14 @@
       "get": {
         "operationId": "mcpTokensList",
         "summary": "内置端点 Token 列表（固定 resource/0）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -25829,6 +27191,11 @@
       "post": {
         "operationId": "mcpTokensCreate",
         "summary": "创建内置端点 Token（明文只返回一次）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -25959,6 +27326,11 @@
       "delete": {
         "operationId": "mcpTokensRevoke",
         "summary": "吊销 Token（204，幂等）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -26053,6 +27425,14 @@
       "get": {
         "operationId": "mcpTokensTools",
         "summary": "Token 可见工具预览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -26173,6 +27553,11 @@
       "post": {
         "operationId": "mcpTokensRotate",
         "summary": "轮换 Token（新明文只返回一次）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -26314,6 +27699,14 @@
       "get": {
         "operationId": "mcpPreview",
         "summary": "Profile 工具预览",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -26415,6 +27808,11 @@
       "get": {
         "operationId": "pluginHostList",
         "summary": "插件列表与统计（仅管理员 Cookie 会话）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -26483,6 +27881,11 @@
       "post": {
         "operationId": "pluginHostInstall",
         "summary": "安装插件（Git JSON 或 multipart 上传，需风险确认）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -26633,6 +28036,11 @@
       "post": {
         "operationId": "pluginHostPreview",
         "summary": "预览插件（Git JSON 或 multipart 上传，无副作用）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -26783,6 +28191,11 @@
       "post": {
         "operationId": "pluginHostCheckUpdates",
         "summary": "检查 Git 来源插件更新（可选 autoApply）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -26943,6 +28356,11 @@
       "get": {
         "operationId": "pluginHostGet",
         "summary": "插件详情（不含密钥值）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -27034,6 +28452,11 @@
       "delete": {
         "operationId": "pluginHostUninstall",
         "summary": "卸载插件（需输入插件名称确认；默认保留数据）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -27180,6 +28603,11 @@
       "post": {
         "operationId": "pluginHostStart",
         "summary": "启动插件",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -27333,6 +28761,11 @@
       "post": {
         "operationId": "pluginHostStop",
         "summary": "停止插件（保留配置与数据）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -27486,6 +28919,11 @@
       "post": {
         "operationId": "pluginHostRestart",
         "summary": "重启插件",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -27639,6 +29077,11 @@
       "post": {
         "operationId": "pluginHostEnable",
         "summary": "启用插件（不自动启动）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -27792,6 +29235,11 @@
       "post": {
         "operationId": "pluginHostDisable",
         "summary": "禁用插件（先优雅停止；保留配置与数据）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -27945,6 +29393,11 @@
       "get": {
         "operationId": "pluginHostConfigGet",
         "summary": "读取配置（密码只返回是否已设置）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28036,6 +29489,11 @@
       "put": {
         "operationId": "pluginHostConfigUpdate",
         "summary": "保存配置（密码省略保留、null 清除；可选重启）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28189,6 +29647,11 @@
       "post": {
         "operationId": "pluginHostUpgrade",
         "summary": "升级插件（Git JSON 或 multipart 上传；失败自动回滚）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28352,6 +29815,11 @@
       "post": {
         "operationId": "pluginHostRollback",
         "summary": "回滚到上一版本（数据版本降低需确认）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28505,6 +29973,11 @@
       "put": {
         "operationId": "pluginHostSettingsUpdate",
         "summary": "更新自动更新/自动重启开关",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28658,6 +30131,14 @@
       "put": {
         "operationId": "pluginHostDisplayNameUpdate",
         "summary": "设置插件自定义显示名（null 或空串清空恢复默认；不改 id/路由）",
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "patBearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28811,6 +30292,11 @@
       "get": {
         "operationId": "pluginHostLogs",
         "summary": "查询插件日志（脱敏；默认 200 上限 1000）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -28932,6 +30418,11 @@
       "get": {
         "operationId": "pluginHostLogsDownload",
         "summary": "下载当前日志（附件，已脱敏，≤5 MiB）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29025,6 +30516,11 @@
       "get": {
         "operationId": "pluginHostUiToken",
         "summary": "签发插件页面短期 token（TTL 300 秒）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29118,6 +30614,11 @@
       "get": {
         "operationId": "aiWorkbenchCapabilities",
         "summary": "AI 能力注册表只读列表",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29188,6 +30689,11 @@
       "post": {
         "operationId": "aiWorkbenchConversationCreate",
         "summary": "新建工作台会话",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -29286,6 +30792,11 @@
       "get": {
         "operationId": "aiWorkbenchConversationList",
         "summary": "工作台会话列表（游标分页）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29385,6 +30896,11 @@
       "get": {
         "operationId": "aiWorkbenchConversationGet",
         "summary": "工作台会话详情（含消息时间线）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29474,6 +30990,11 @@
       "delete": {
         "operationId": "aiWorkbenchConversationDelete",
         "summary": "删除工作台会话（级联消息并中止在途运行）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -29558,6 +31079,11 @@
       "get": {
         "operationId": "aiWorkbenchConversationExport",
         "summary": "导出会话为脱敏 Markdown（服务端清洗链、1 MiB 上限、成功写审计）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29669,6 +31195,11 @@
       "post": {
         "operationId": "aiWorkbenchMessageCreate",
         "summary": "发送消息并创建运行（202 返回运行视图）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "202": {
             "description": "已接受",
@@ -29810,6 +31341,11 @@
       "get": {
         "operationId": "aiWorkbenchRunList",
         "summary": "运行历史列表（按会话与状态过滤，游标分页）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -29928,6 +31464,11 @@
       "get": {
         "operationId": "aiWorkbenchRunGet",
         "summary": "运行详情（含输入原文、诊断结论与预算用量）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30019,6 +31560,11 @@
       "get": {
         "operationId": "aiWorkbenchRunEvents",
         "summary": "运行事件流（SSE，Last-Event-ID 或 after 断线续传）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30139,6 +31685,11 @@
       "get": {
         "operationId": "aiWorkbenchToolCallList",
         "summary": "工具调用分批读取（游标分页）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30249,6 +31800,11 @@
       "post": {
         "operationId": "aiWorkbenchRunStop",
         "summary": "中止运行（立即返回，不等待在途调用）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30390,6 +31946,11 @@
       "get": {
         "operationId": "aiWorkbenchKnowledgeSearch",
         "summary": "知识块只读检索（工具与管理调试共用同一检索函数）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30489,6 +32050,11 @@
       "get": {
         "operationId": "aiWorkbenchProposalList",
         "summary": "提案列表（摘要投影，不含快照正文）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30615,6 +32181,11 @@
       "get": {
         "operationId": "aiWorkbenchProposalGet",
         "summary": "提案详情（不回传快照正文）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30696,6 +32267,11 @@
       "post": {
         "operationId": "aiWorkbenchProposalApprove",
         "summary": "批准提案并同步执行（高危提案需严格布尔 confirm）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30827,6 +32403,11 @@
       "post": {
         "operationId": "aiWorkbenchProposalReject",
         "summary": "拒绝待审批提案",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -30958,6 +32539,11 @@
       "post": {
         "operationId": "aiWorkbenchProposalCancel",
         "summary": "取消待确认提案",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31089,6 +32675,11 @@
       "patch": {
         "operationId": "aiWorkbenchCapabilityOverride",
         "summary": "管理员能力覆盖（启停 / 描述覆盖 / 角色可见性；写能力显式启用入口）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31212,6 +32803,11 @@
       "get": {
         "operationId": "aiWorkbenchTriggerList",
         "summary": "触发器列表（全部行，编号倒序；不含模板与配置正文）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31282,6 +32878,11 @@
       "get": {
         "operationId": "aiWorkbenchTriggerGet",
         "summary": "触发器详情（含提示词模板与投递 / 去重 / 过滤配置；修改一律经提案）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31373,6 +32974,11 @@
       "get": {
         "operationId": "aiWorkbenchOutputList",
         "summary": "产出列表（全部行，编号倒序；不含定义正文与投递配置）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31443,6 +33049,11 @@
       "get": {
         "operationId": "aiWorkbenchOutputGet",
         "summary": "产出详情（含定义、投递配置与最近生成物；写操作一律经提案）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31534,6 +33145,11 @@
       "get": {
         "operationId": "aiWorkbenchOutputReadings",
         "summary": "看板组件只读读数（受控指标键与时间窗，不接受查询参数）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31625,6 +33241,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicDiagnose",
         "summary": "确定性全链路诊断（时间线 / 判定 / 根因 / 修复步骤）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31795,6 +33416,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicAccessErrors",
         "summary": "访问错误与回退命中取证（按时间窗）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -31891,6 +33517,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicSubscriptionChecks",
         "summary": "订阅拉取与体检记录取证（按时间窗）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32006,6 +33637,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicAiFailures",
         "summary": "AI 网关失败序列与聚合×模型熔断状态取证",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32136,6 +33772,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicMcpChecks",
         "summary": "MCP 服务器与聚合成员最近检查状态",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32253,6 +33894,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicObjectHistory",
         "summary": "对象变更历史（版本记录 + 审计轨迹）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32398,6 +34044,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicStatusEvent",
         "summary": "状态页事件详情（字段 / 更新 / 监控状态变化）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32498,6 +34149,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicConfigChanges",
         "summary": "配置变更时间线（按时间窗，含对象 / 动作 / 操作者 / 来源）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32675,6 +34331,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicConfigDiff",
         "summary": "配置版本对比（资源行级差异 / 聚合字段类别与前后字节数）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32822,6 +34483,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicConfigImpact",
         "summary": "配置影响分析（引用聚合 / 公开链接 / 缓存 / 绑定令牌计数）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -32935,6 +34601,11 @@
       "get": {
         "operationId": "aiWorkbenchClientMihomo",
         "summary": "mihomo 客户端视角模拟（profile 整包状态 / 格式 / 计数）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33035,6 +34706,11 @@
       "get": {
         "operationId": "aiWorkbenchClientTvbox",
         "summary": "TVBox 客户端视角模拟（多仓与单仓状态 / 格式 / 计数 / 快照提示）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33135,6 +34811,11 @@
       "get": {
         "operationId": "aiWorkbenchClientLegado",
         "summary": "Legado 书源客户端视角模拟（状态 / 格式 / 书源计数与响应头核对）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33235,6 +34916,11 @@
       "get": {
         "operationId": "aiWorkbenchClientAiGateway",
         "summary": "AI 网关兼容客户端视角模拟（OpenAI / Anthropic 模型清单）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33335,6 +35021,11 @@
       "get": {
         "operationId": "aiWorkbenchClientMcp",
         "summary": "MCP 客户端视角模拟（匿名探针 / 初始化 / 工具清单分页计数）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33448,6 +35139,11 @@
       "get": {
         "operationId": "aiWorkbenchChaosSubscription",
         "summary": "订阅快照回退混沌自检（5 场景沙箱演练 / 只读评估）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33548,6 +35244,11 @@
       "get": {
         "operationId": "aiWorkbenchChaosAiFailover",
         "summary": "AI 故障转移混沌自检（4 场景沙箱演练 / 只读评估）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33648,6 +35349,11 @@
       "get": {
         "operationId": "aiWorkbenchChaosNotificationRetry",
         "summary": "通知重试混沌自检（4 场景沙箱演练 / 只读评估）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33748,6 +35454,11 @@
       "get": {
         "operationId": "aiWorkbenchBudgetUsageAnalysis",
         "summary": "AI 用量趋势与调用质量分析（窗口 / 构成 / 质量 / 固定码建议）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33863,6 +35574,11 @@
       "get": {
         "operationId": "aiWorkbenchBudgetSpendAnomaly",
         "summary": "异常消费探测（基线对比 / 固定阈值 / 只读）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -33961,6 +35677,11 @@
       "get": {
         "operationId": "aiWorkbenchBudgetStatus",
         "summary": "按角色与用途的预算状态（聚合 / 密钥计数 / 模型 / 角色）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34057,6 +35778,11 @@
       "get": {
         "operationId": "aiWorkbenchForensicsNotificationChannels",
         "summary": "通知渠道只读窄投影（编号 / 名称 / 类型 / 启用 / 可发送）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34137,6 +35863,11 @@
       "get": {
         "operationId": "aiWorkbenchRunPlanGet",
         "summary": "运行的计划视图（有序步骤、派生状态与可否整体确认）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34228,6 +35959,11 @@
       "post": {
         "operationId": "aiWorkbenchRunPlanApprove",
         "summary": "整体确认计划并同步按顺序执行待处理步骤（confirm 严格布尔）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34369,6 +36105,11 @@
       "get": {
         "operationId": "aiWorkbenchConfigGet",
         "summary": "读取工作台模型配置（只回地址、模型、密钥布尔与掩码）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34437,6 +36178,11 @@
       "put": {
         "operationId": "aiWorkbenchConfigUpdate",
         "summary": "保存工作台模型配置（改地址须重填密钥；审计不含密钥值）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34547,6 +36293,11 @@
       "post": {
         "operationId": "aiWorkbenchConfigTest",
         "summary": "测试已保存的工作台模型连接（空请求体，只测已存配置）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34687,6 +36438,11 @@
       "get": {
         "operationId": "aiWorkbenchRoleList",
         "summary": "角色管理列表（全字段、含停用角色、按 id 升序）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -34755,6 +36511,11 @@
       "post": {
         "operationId": "aiWorkbenchRoleCreate",
         "summary": "创建自定义角色（字段校验、可见性残留检查与审计）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "201": {
             "description": "已创建",
@@ -34875,6 +36636,11 @@
       "patch": {
         "operationId": "aiWorkbenchRoleUpdate",
         "summary": "更新角色（部分更新、改名级联可见性、expectedRevision 乐观锁）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -35014,6 +36780,11 @@
       "delete": {
         "operationId": "aiWorkbenchRoleDelete",
         "summary": "删除自定义角色（内置保护、被触发器引用拒绝、不触碰可见性名单）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -35118,6 +36889,11 @@
       "get": {
         "operationId": "aiWorkbenchExternalToolsList",
         "summary": "列出外部 MCP 工具候选与角色授权状态（安全窄投影、零外呼/零解密/零写库）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -35237,6 +37013,11 @@
       "put": {
         "operationId": "aiWorkbenchExternalToolsGrantsUpdate",
         "summary": "全量替换角色的外部 MCP 工具授权（封闭体、单事务原子、幂等、写审计）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -35347,6 +37128,11 @@
       "put": {
         "operationId": "aiWorkbenchMessageFeedbackSet",
         "summary": "提交或覆盖助手回答反馈（赞 / 踩 + 原因码 + 备注）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -35476,6 +37262,11 @@
       "delete": {
         "operationId": "aiWorkbenchMessageFeedbackClear",
         "summary": "清除助手回答反馈（无反馈仍 204）",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "204": {
             "description": "成功"
@@ -35560,6 +37351,11 @@
       "get": {
         "operationId": "aiWorkbenchFeedbackList",
         "summary": "反馈列表（按消息编号倒序游标分页）与全局汇总",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "成功",
@@ -41548,7 +43344,6 @@
           "remark",
           "mask",
           "enabled",
-          "isLegacy",
           "lastUsedAt",
           "requestCount",
           "createdAt",
@@ -41569,9 +43364,6 @@
             "type": "string"
           },
           "enabled": {
-            "type": "boolean"
-          },
-          "isLegacy": {
             "type": "boolean"
           },
           "lastUsedAt": {
@@ -41694,7 +43486,6 @@
                 "remark",
                 "mask",
                 "enabled",
-                "isLegacy",
                 "lastUsedAt",
                 "requestCount",
                 "createdAt",
@@ -41715,9 +43506,6 @@
                   "type": "string"
                 },
                 "enabled": {
-                  "type": "boolean"
-                },
-                "isLegacy": {
                   "type": "boolean"
                 },
                 "lastUsedAt": {
@@ -41928,7 +43716,6 @@
                   "remark",
                   "mask",
                   "enabled",
-                  "isLegacy",
                   "lastUsedAt",
                   "requestCount",
                   "createdAt",
@@ -41949,9 +43736,6 @@
                     "type": "string"
                   },
                   "enabled": {
-                    "type": "boolean"
-                  },
-                  "isLegacy": {
                     "type": "boolean"
                   },
                   "lastUsedAt": {
@@ -42041,7 +43825,6 @@
                   "remark",
                   "mask",
                   "enabled",
-                  "isLegacy",
                   "lastUsedAt",
                   "requestCount",
                   "createdAt",
@@ -42062,9 +43845,6 @@
                     "type": "string"
                   },
                   "enabled": {
-                    "type": "boolean"
-                  },
-                  "isLegacy": {
                     "type": "boolean"
                   },
                   "lastUsedAt": {
@@ -42154,7 +43934,6 @@
           "slug",
           "name",
           "kind",
-          "collection",
           "config",
           "ruleIds",
           "rulePolicies",
@@ -42186,9 +43965,6 @@
           "kind": {
             "type": "string",
             "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
-          },
-          "collection": {
-            "type": "string"
           },
           "config": {},
           "ruleIds": {
@@ -42454,7 +44230,6 @@
                 "slug",
                 "name",
                 "kind",
-                "collection",
                 "config",
                 "ruleIds",
                 "rulePolicies",
@@ -42486,9 +44261,6 @@
                 "kind": {
                   "type": "string",
                   "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
-                },
-                "collection": {
-                  "type": "string"
                 },
                 "config": {},
                 "ruleIds": {
@@ -42868,7 +44640,6 @@
               "slug",
               "name",
               "kind",
-              "collection",
               "config",
               "ruleIds",
               "rulePolicies",
@@ -42900,9 +44671,6 @@
               "kind": {
                 "type": "string",
                 "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
-              },
-              "collection": {
-                "type": "string"
               },
               "config": {},
               "ruleIds": {
@@ -43173,7 +44941,6 @@
                   "slug",
                   "name",
                   "kind",
-                  "collection",
                   "config",
                   "ruleIds",
                   "rulePolicies",
@@ -43205,9 +44972,6 @@
                   "kind": {
                     "type": "string",
                     "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
-                  },
-                  "collection": {
-                    "type": "string"
                   },
                   "config": {},
                   "ruleIds": {
@@ -43918,7 +45682,6 @@
                   "slug",
                   "name",
                   "kind",
-                  "collection",
                   "config",
                   "ruleIds",
                   "rulePolicies",
@@ -43950,9 +45713,6 @@
                   "kind": {
                     "type": "string",
                     "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
-                  },
-                  "collection": {
-                    "type": "string"
                   },
                   "config": {},
                   "ruleIds": {
@@ -44279,7 +46039,6 @@
                   "slug",
                   "name",
                   "kind",
-                  "collection",
                   "config",
                   "ruleIds",
                   "rulePolicies",
@@ -44311,9 +46070,6 @@
                   "kind": {
                     "type": "string",
                     "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
-                  },
-                  "collection": {
-                    "type": "string"
                   },
                   "config": {},
                   "ruleIds": {
@@ -44769,19 +46525,6 @@
                 "type": "array",
                 "items": {}
               },
-              "modelIds": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                }
-              },
-              "strategy": {
-                "type": "string"
-              },
-              "failover": {
-                "type": "boolean"
-              },
-              "modelWeights": {},
               "budget": {},
               "resourceIds": {
                 "type": "array",
@@ -44888,19 +46631,6 @@
                 "type": "array",
                 "items": {}
               },
-              "modelIds": {
-                "type": "array",
-                "items": {
-                  "type": "integer"
-                }
-              },
-              "strategy": {
-                "type": "string"
-              },
-              "failover": {
-                "type": "boolean"
-              },
-              "modelWeights": {},
               "budget": {},
               "resourceIds": {
                 "type": "array",
@@ -44938,9 +46668,6 @@
                 "type": "integer"
               }
             }
-          },
-          "accessToken": {
-            "type": ["string", "null"]
           },
           "subscriptions": {
             "type": "array",
@@ -78838,8 +80565,6 @@
           "data": {
             "type": "object",
             "required": [
-              "available",
-              "reason",
               "request",
               "candidates",
               "attempts",
@@ -78850,12 +80575,6 @@
             ],
             "additionalProperties": false,
             "properties": {
-              "available": {
-                "type": "boolean"
-              },
-              "reason": {
-                "type": "string"
-              },
               "request": {
                 "type": "object",
                 "required": [

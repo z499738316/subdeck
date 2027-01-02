@@ -44,7 +44,7 @@ The published image supports `linux/amd64` and `linux/arm64`.
 
 Open `http://127.0.0.1:8787/`. There is no default password: the first visit shows a setup page where you create the administrator account and password. The data directory is `/data` inside the container: `data/` holds `subdeck.db`, the embedded subscription engine data and VictoriaMetrics data, plus `secret.key` only when it has been provisioned or restored (`secret.key` is never generated automatically for an empty database; see [docs/en/deployment.md](docs/en/deployment.md)); `substore-data/` is the optional host mount for the subscription engine.
 
-`ADMIN_PASSWORD` is optional. When set, it synchronizes the administrator password on every container start and is therefore visible to anyone who can run `docker inspect`. Remove it after the initial setup or password recovery. The image embeds VictoriaMetrics (loopback only, `127.0.0.1:8428`); set `VM_ENABLED=0` to disable it.
+`ADMIN_PASSWORD` is optional. When set, it synchronizes the administrator password on every container start (invalidating all existing sessions when the value changes) and is therefore visible to anyone who can run `docker inspect`. Remove it after the initial setup or password recovery. The image embeds VictoriaMetrics (loopback only, `127.0.0.1:8428`); set `VM_ENABLED=0` to disable it.
 
 ### Local development
 
@@ -71,7 +71,7 @@ npm run dev:web
 | `PORT` | `8787` | HTTP port for the admin UI, API and public endpoints. |
 | `HOST` | `0.0.0.0` | Listen address. |
 | `DATA_DIR` | repository `./data` (rejected at runtime in 3.0) | Data root for the database, `secret.key`, subscription engine data and VictoriaMetrics data. Must be outside the repository for local runs; `/data` in the container. |
-| `ADMIN_PASSWORD` | empty | When set, synchronizes the administrator password on every start. Visible through `docker inspect`; remove after setup or recovery. |
+| `ADMIN_PASSWORD` | empty | When set, synchronizes the administrator password on every start (invalidating existing sessions when it changes). Visible through `docker inspect`; remove after setup or recovery. |
 | `PROXY_SOCKET` | empty | Unix socket reserved for a reverse proxy. Only connections on this socket trust `X-Forwarded-For`. |
 | `TRUST_PROXY` | empty | Comma-separated trusted proxy IPs/CIDRs/hostnames used to resolve the real client IP. `X-Forwarded-For` is not trusted by default. |
 | `PROXY_SECRET` | empty | Shared secret for reverse proxies. Requests are trusted only when `X-Subdeck-Proxy-Token` matches. |

@@ -17,18 +17,9 @@ export interface CardShellProps {
   kind: string;
   className?: string;
   style?: CSSProperties;
-  container?: boolean;
 }
 
-export function CardShell({
-  children,
-  label,
-  testId,
-  kind,
-  className,
-  style,
-  /* container 保留在 props 以兼容调用；卡片始终作为容器查询容器（数据格窄容器降 padding）。 */
-}: CardShellProps) {
+export function CardShell({ children, label, testId, kind, className, style }: CardShellProps) {
   return (
     <article
       aria-label={label}

@@ -72,7 +72,7 @@ async function makeApp(t: TestContext): Promise<B3cContext> {
   return ctx as B3cContext;
 }
 
-test('registry：226 操作/175 路径，B3c 恰 18，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+test('registry：操作/路径总数与结构基线一致，B3c 子集，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
   assert.equal(API_ROUTES.length, API_ROUTES_COUNT);
   const b3c = API_ROUTES.filter((route) => isB3c(route.path));
   assert.equal(b3c.length, routeSubset('b3c').operations);
@@ -234,7 +234,7 @@ function assertApiErrorDetailKeys(doc: {
   ]);
 }
 
-test('OpenAPI：175 路径/226 操作（B3c 18 路径/19 操作）、无 /deck、CSV content、pricing 恰一条', () => {
+test('OpenAPI：路径/操作数与结构基线一致（B3c 子集）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.keys(doc.paths).reduce(

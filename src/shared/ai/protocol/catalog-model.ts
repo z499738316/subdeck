@@ -1,17 +1,9 @@
 import { aiEndpointInfo, aiEndpointSemantic } from './catalog-endpoint-info.js';
-import { normalizeAiModelType } from './catalog-model-info.js';
 import type { AiModelResource } from '../../../types/ai.js';
 
 interface AiCapabilityInfoEntry {
   label: string;
   group: string;
-}
-
-interface AiSceneInfoEntry {
-  label: string;
-  short: string;
-  modelTypes: string[];
-  endpoints: string[];
 }
 
 /*
@@ -44,91 +36,9 @@ export const AI_MULTIMODAL_CAPABILITIES: string[] = [
   'video_out',
 ];
 
-/**
- * 聚合网关场景：一个场景只接受一组模型类型；语音场景同时接受 TTS 与 ASR，
- * 由入站路径决定命中哪种模型（/v1/audio/speech 只命中 TTS）。
- */
-export const AI_AGGREGATE_SCENES: string[] = [
-  'chat',
-  'embedding',
-  'rerank',
-  'speech',
-  'image',
-  'video',
-  'moderation',
-];
-
-export const AI_SCENE_INFO: Record<string, AiSceneInfoEntry> = {
-  chat: {
-    label: '对话网关',
-    short: '对话',
-    modelTypes: ['chat'],
-    endpoints: ['/v1/messages', '/v1/chat/completions', '/v1/responses'],
-  },
-  embedding: {
-    label: '向量网关',
-    short: '向量',
-    modelTypes: ['embedding'],
-    endpoints: ['/v1/embeddings'],
-  },
-  rerank: {
-    label: '重排网关',
-    short: '重排',
-    modelTypes: ['rerank'],
-    endpoints: ['/v1/rerank'],
-  },
-  speech: {
-    label: '语音网关',
-    short: '语音',
-    modelTypes: ['tts', 'asr'],
-    endpoints: ['/v1/audio/speech', '/v1/audio/transcriptions'],
-  },
-  image: {
-    label: '图像网关',
-    short: '图像',
-    modelTypes: ['image'],
-    endpoints: ['/v1/images/generations'],
-  },
-  video: {
-    label: '视频网关',
-    short: '视频',
-    modelTypes: ['video'],
-    endpoints: ['/v1/videos'],
-  },
-  moderation: {
-    label: '审核网关',
-    short: '审核',
-    modelTypes: ['moderation'],
-    endpoints: ['/v1/moderations'],
-  },
-};
-
 /** 取能力标签信息；未知能力返回 null。 */
 export function aiCapabilityInfo(key: string) {
   return Object.hasOwn(AI_CAPABILITY_INFO, key) ? AI_CAPABILITY_INFO[key] : null;
-}
-
-/** 取聚合场景元数据；未知场景返回 null。 */
-export function aiSceneInfo(scene: unknown) {
-  const value = String(scene ?? '')
-    .trim()
-    .toLowerCase();
-  return Object.hasOwn(AI_SCENE_INFO, value) ? AI_SCENE_INFO[value] : null;
-}
-
-/** 归一聚合场景：旧聚合缺失/未知场景按 chat 处理。 */
-export function normalizeAiScene(value: unknown, fallback = 'chat') {
-  const scene = String(value ?? '')
-    .trim()
-    .toLowerCase();
-  return AI_AGGREGATE_SCENES.includes(scene) ? scene : fallback;
-}
-
-/** 场景是否接受某个模型类型；语音场景同时接受 TTS 与 ASR。 */
-export function aiSceneAcceptsModelType(scene: unknown, modelType: unknown) {
-  const info = aiSceneInfo(scene);
-  if (!info) return false;
-  return info.modelTypes.includes(normalizeAiModelType(modelType));
 }
 
 /**

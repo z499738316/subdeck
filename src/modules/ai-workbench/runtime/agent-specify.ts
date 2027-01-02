@@ -44,7 +44,7 @@ const ROLE_SUFFIXES = Object.freeze([
   '处理',
   '审一下',
   '过一遍',
-  // AC-03 正例「让翻译助手翻译这段话」需要动作后缀（冻结词表外的补充，见 03-dev.md）。
+  // AC-03 正例「让翻译助手翻译这段话」需要动作后缀（冻结词表外的补充）。
   '翻译',
 ]);
 const SPAN_SUFFIXES = Object.freeze(['视角', '身份']);

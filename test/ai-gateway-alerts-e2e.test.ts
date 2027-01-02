@@ -319,7 +319,17 @@ async function createAlertsAggregate(resourceIds: number[]) {
       kind: 'ai',
       enabled: true,
       accessToken: TOKEN,
-      config: { modelIds: resourceIds, strategy: 'first', failover: false },
+      config: {
+        mode: 'primary_backup',
+        targets: resourceIds.map((resourceId) => ({
+          resourceId,
+          model: 'mock-model',
+          type: 'chat',
+          mapping: 'mock-model',
+          priority: 10,
+          weight: 10,
+        })),
+      },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);

@@ -11,10 +11,10 @@ import type { PlatformDatabase, SqlRow } from '../../../../types/db.js';
 import type { AccessKeyRow, QuotaValue } from './model.js';
 
 const KEY_COLUMNS = `id, aggregate_id, name, remark, key_cipher, key_hint, key_digest,
-  enabled, is_legacy, last_used_at, request_count,
+  enabled, last_used_at, request_count,
   quota_enabled, quota_rpm, quota_tpm, quota_concurrency, budget_json, created_at, updated_at`;
 
-const KEY_ORDER = 'is_legacy DESC, created_at ASC, id ASC';
+const KEY_ORDER = 'created_at ASC, id ASC';
 
 export interface KeyInsertRow {
   aggregateId: number;
@@ -24,7 +24,6 @@ export interface KeyInsertRow {
   keyHint?: string;
   keyDigest: string;
   enabled?: boolean;
-  isLegacy?: boolean;
   quotaEnabled?: boolean;
   quotaRpm?: number | null;
   quotaTpm?: number | null;
@@ -55,9 +54,7 @@ export interface AggregateKeyRow extends SqlRow {
   slug: string;
   name: string;
   kind: string;
-  access_token: string | null;
   hidden: number;
-  access_keys_migrated: number;
 }
 
 export interface AggregateLinkRow extends SqlRow {
@@ -66,20 +63,11 @@ export interface AggregateLinkRow extends SqlRow {
   name: string;
   kind: string;
   config: string | null;
-  access_token: string | null;
   enabled: number;
   hidden: number;
   expires_at: string | null;
   revision: number;
   updated_at: string;
-}
-
-export interface MigrationRow {
-  hidden?: number;
-  id: number;
-  kind: string;
-  access_token: string | null;
-  access_keys_migrated: number;
 }
 
 export interface AggregateKeyCountRow extends SqlRow {
@@ -114,12 +102,8 @@ export interface AccessKeyRepository {
   firstEnabledRow(aggregateId: unknown): AccessKeyRow | null;
   /** 启用密钥中编号最大者（Phase 4 批 2 虚拟客户端模拟确定性选择；只读）。 */
   maxEnabledRow(aggregateId: unknown): AccessKeyRow | null;
-  clearLegacyToken(aggregateId: unknown): void;
-  clearMigratedLegacyTokens(): number;
-  setMigrated(aggregateId: unknown, migrated: unknown): void;
   findAggregateRow(aggregateId: unknown): AggregateKeyRow | null;
   findLinkRow(aggregateId: unknown): AggregateLinkRow | null;
-  listRowsToMigrate(): MigrationRow[];
   countKeysForAggregates(): AggregateKeyCountRow[];
   touchUsage(keyId: unknown, nowMs: number): unknown;
   syncKeyBudgetState(keyId: unknown, budget: unknown, current: number): void;
@@ -222,10 +206,10 @@ function insertRow(db: PlatformDatabase, row: KeyInsertRow): number {
   const result = db
     .prepare(
       `INSERT INTO aggregate_access_keys
-        (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+        (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
          last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
          budget_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       Number(row.aggregateId),
@@ -235,7 +219,6 @@ function insertRow(db: PlatformDatabase, row: KeyInsertRow): number {
       String(row.keyHint || ''),
       String(row.keyDigest),
       row.enabled ? 1 : 0,
-      row.isLegacy ? 1 : 0,
       row.quotaEnabled ? 1 : 0,
       row.quotaRpm ?? null,
       row.quotaTpm ?? null,
@@ -350,41 +333,10 @@ function maxEnabledRow(db: PlatformDatabase, aggregateId: unknown): AccessKeyRow
   );
 }
 
-function clearLegacyToken(db: PlatformDatabase, aggregateId: unknown): void {
-  db.prepare(
-    'UPDATE aggregates SET access_token = NULL WHERE id = ? AND access_token IS NOT NULL',
-  ).run(Number(aggregateId));
-}
-
-function clearMigratedLegacyTokens(db: PlatformDatabase): number {
-  return Number(
-    db
-      .prepare(
-        'UPDATE aggregates SET access_token = NULL WHERE access_keys_migrated = 1 AND access_token IS NOT NULL',
-      )
-      .run().changes,
-  );
-}
-
-function setMigrated(db: PlatformDatabase, aggregateId: unknown, migrated: unknown): void {
-  if (migrated) {
-    // 迁移完成/清空令牌后同步清掉旧列明文；旧列仅保留 schema 兼容，不再写入/鉴权读取。
-    db.prepare(
-      'UPDATE aggregates SET access_keys_migrated = 1, access_token = NULL WHERE id = ?',
-    ).run(Number(aggregateId));
-    return;
-  }
-  db.prepare('UPDATE aggregates SET access_keys_migrated = 0 WHERE id = ?').run(
-    Number(aggregateId),
-  );
-}
-
 function findAggregateRow(db: PlatformDatabase, aggregateId: unknown): AggregateKeyRow | null {
   return (
     (db
-      .prepare(
-        'SELECT id, slug, name, kind, access_token, hidden, access_keys_migrated FROM aggregates WHERE id = ?',
-      )
+      .prepare('SELECT id, slug, name, kind, hidden FROM aggregates WHERE id = ?')
       .get(Number(aggregateId)) as AggregateKeyRow) || null
   );
 }
@@ -393,26 +345,12 @@ function findLinkRow(db: PlatformDatabase, aggregateId: unknown): AggregateLinkR
   return (
     (db
       .prepare(
-        `SELECT id, slug, name, kind, config, access_token, enabled, hidden, expires_at,
+        `SELECT id, slug, name, kind, config, enabled, hidden, expires_at,
                 revision, updated_at
            FROM aggregates WHERE id = ?`,
       )
       .get(Number(aggregateId)) as AggregateLinkRow) || null
   );
-}
-
-function listRowsToMigrate(db: PlatformDatabase): MigrationRow[] {
-  return db
-    .prepare(
-      `SELECT id, kind, access_token, access_keys_migrated, hidden FROM aggregates
-        WHERE access_keys_migrated = 0 ORDER BY id ASC`,
-    )
-    .all() as Array<{
-    id: number;
-    kind: string;
-    access_token: string | null;
-    access_keys_migrated: number;
-  }>;
 }
 
 function countKeysForAggregates(db: PlatformDatabase): AggregateKeyCountRow[] {
@@ -459,12 +397,8 @@ export function createAccessKeyRepository(db: PlatformDatabase): AccessKeyReposi
     deleteForAggregate: (aggregateId) => deleteForAggregate(db, aggregateId),
     firstEnabledRow: (aggregateId) => firstEnabledRow(db, aggregateId),
     maxEnabledRow: (aggregateId) => maxEnabledRow(db, aggregateId),
-    clearLegacyToken: (aggregateId) => clearLegacyToken(db, aggregateId),
-    clearMigratedLegacyTokens: () => clearMigratedLegacyTokens(db),
-    setMigrated: (aggregateId, migrated) => setMigrated(db, aggregateId, migrated),
     findAggregateRow: (aggregateId) => findAggregateRow(db, aggregateId),
     findLinkRow: (aggregateId) => findLinkRow(db, aggregateId),
-    listRowsToMigrate: () => listRowsToMigrate(db),
     countKeysForAggregates: () => countKeysForAggregates(db),
     touchUsage: (keyId, nowMs) => touchUsage(db, keyId, nowMs),
     syncKeyBudgetState: (keyId, budget, current) =>

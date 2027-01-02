@@ -379,6 +379,27 @@ test('G3 恢复失败原子回滚：第二根失败时回滚已放置目录', as
   assert.equal(fs.existsSync(path.join(target, '.plugins.restore-stamp')), false);
 });
 
+test('插件回滚结果可感知失败：缺少原目录副本时返回 ok=false 与保留项', (t) => {
+  const target = path.join(tempDir(t, 'subdeck-restore-plug-'), 'data');
+  fs.mkdirSync(path.join(target, 'plugins'), { recursive: true, mode: 0o700 });
+  const record = {
+    placed: true,
+    targetDir: target,
+    roots: [
+      {
+        name: 'plugins',
+        staged: path.join(target, '.plugins.restore-stamp'),
+        rollback: path.join(target, '.rollback-stamp-plugins'),
+        hadOriginal: true,
+      },
+    ],
+  };
+  const result = rollbackPluginDirs(record);
+  assert.equal(result.ok, false, '原目录副本缺失必须判回滚失败');
+  assert.deepEqual(result.retained, ['plugins']);
+  assert.equal(fs.existsSync(path.join(target, 'plugins')), false);
+});
+
 test('S-14 复制树：符号链接文件/目录跳过，普通文件分块复制 0600', async (t) => {
   const src = path.join(tempDir(t, 'subdeck-copy-src-'), 'src');
   const dst = path.join(tempDir(t, 'subdeck-copy-dst-'), 'dst');

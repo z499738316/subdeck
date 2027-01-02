@@ -20,7 +20,7 @@ import { AGGREGATE_FORMAT_LIST } from '../src/modules/b3b/aggregates/links.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { initDb } from '../src/platform/db.js';
 import { rawRequest } from './helpers/b4-raw-http.ts';
-import { seedAggregate } from './helpers/b3b-seed.ts';
+import { registerSeedSecretKey, seedAggregate } from './helpers/b3b-seed.ts';
 
 type RawOptions = { method?: string; headers?: Record<string, string>; body?: string };
 type RawResponse = {
@@ -51,10 +51,11 @@ let port = 0;
 test.before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b6a-public-err-'));
   fs.chmodSync(dataDir, 0o700);
-  generateSecretKey(path.join(dataDir, 'secret.key'));
+  const seedKey = generateSecretKey(path.join(dataDir, 'secret.key'));
   staticRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b6a-static-'));
   fs.writeFileSync(path.join(staticRoot, 'index.html'), '<!doctype html><title>fixture</title>');
   ({ db } = initDb({ dataDir }));
+  registerSeedSecretKey(db, seedKey);
   seedAggregate(db, {
     slug: SUB_SLUG,
     name: 'B6a 公开错误夹具',

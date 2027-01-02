@@ -54,7 +54,7 @@ function assertAiTopLevelScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：531 个 modules .ts 必须全部进入扫描集合（不写 Cookie）。
+  // 各模块目录 .ts 计数随结构基线同步（新增文件时更新此处并运行 baseline:sync）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -64,17 +64,17 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['holidays', 14],
     ['b4', 21],
     // 批次 6：新增 rules-audit.ts（+1）。
-    ['b3b', 155],
+    ['b3b', 154],
     ['b3c', 53],
     ['b5a', 8],
     ['b5b/mcp', 57],
     // 终审返工五：+tasks-runtime.ts。
     // 测试返工：+trigger-scheduler-seams.ts（三缝迁出）。
-    ['b6a', 38],
+    ['b6a', 37],
     // 66：ai-workbench 批次 2 新增 usage/workbench-usage.ts（服务端口用量记录）。
     ['ai-gateway', 66],
     ['ai-tools', 42],
-    ['backup', 19],
+    ['backup', 20],
     ['tvbox', 17],
     ['vm-metrics', 9],
     ['monitor-services', 9],

@@ -158,9 +158,10 @@ test('指纹：base 归一化为解析后的 commit（GATE_BASE_REF 写法不影
   assert.equal(full, fp(repo, { GATE_BASE_REF: repo.first }));
   const bad = (computeGateFingerprint as ComputeGateFingerprint)({
     cwd: repo.cwd,
-    env: { GATE_BASE_REF: 'nope-ref' },
+    env: { GATE_BASE_REF: 'nope-ref', SECRET_TOKEN: 'do-not-leak-value' },
   });
   assert.equal(bad.ok, false);
+  assert.equal(String(bad.error).includes('do-not-leak-value'), false);
 });
 
 test('记录：写入字段齐全且无多余字段，explain 判定复用', () => {

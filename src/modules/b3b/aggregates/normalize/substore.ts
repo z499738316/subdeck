@@ -1,6 +1,6 @@
 /*
  * 订阅聚合（substore）归一化分支（S4-3 从 src/aggregates.js 搬移）：
- * 订阅列表 / 旧版 collection 二选一，options 回落 existing.options。
+ * 订阅列表直存 config，options 回落 existing.options。
  */
 import { normalizeNodeDropConfig } from '../../../../shared/aggregate-node-drop.js';
 import { DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
@@ -12,17 +12,10 @@ import type {
 } from './common.js';
 
 function applySubstoreSource(ctx: NormalizeContext): void {
-  const { errors, subscriptions, collectionInput } = ctx;
+  const { errors, subscriptions } = ctx;
   if (subscriptions !== null) {
     if (!subscriptions.length) errors.push('请至少选择一个代理订阅');
-    // 新流程把订阅列表直接保存在聚合配置中，不再依赖用户维护的组合订阅。
-    ctx.collection = '';
     ctx.config = { subscriptions };
-  } else if (collectionInput) {
-    // 兼容旧版 API：仍允许直接引用已有组合订阅，但界面不再提供该入口。
-    ctx.collection = collectionInput;
-    if (ctx.collection.length > 200) errors.push('组合订阅名称过长');
-    ctx.config = {};
   } else {
     errors.push('请至少选择一个代理订阅');
   }

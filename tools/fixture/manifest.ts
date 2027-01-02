@@ -13,7 +13,6 @@ import {
 const REQUIRED_CLASSES = [
   'password_hash',
   'v1_ciphertext',
-  'plaintext_token',
   'url',
   'host',
   'ip',

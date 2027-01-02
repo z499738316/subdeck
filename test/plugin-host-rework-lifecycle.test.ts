@@ -230,8 +230,8 @@ function makeTriggerSubstore(calls: string[]) {
 function seedTriggerAggregate(db: ReturnType<typeof initDb>['db'], name: string): number {
   const agg = db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
-       VALUES ('zz-trig-agg', '触发聚合', '', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'substore', ?, 0)`,
+      `INSERT INTO aggregates (slug, name, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
+       VALUES ('zz-trig-agg', '触发聚合', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'substore', ?, 0)`,
     )
     .run(JSON.stringify({ subscriptions: [name] }));
   const aggregateId = Number(agg.lastInsertRowid);

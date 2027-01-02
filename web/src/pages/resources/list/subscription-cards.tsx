@@ -82,7 +82,6 @@ function SubscriptionBadges({ item }: { item: SubscriptionCheckView }) {
       <TypeBadge
         code={sourceKindTitle(kind, item.mergeSources)}
         label={sourceKindLabel(kind)}
-        mono={false}
         className="shrink-0 overflow-hidden"
       />
       {item.attention.any ? (
@@ -214,7 +213,6 @@ export function SubscriptionCard({
         testId={`subscription-card-${item.name}`}
         kind="subscription"
         style={style}
-        container
       >
         <CardHead
           left={<SubscriptionBadges item={item} />}

@@ -1,14 +1,13 @@
 /*
  * 聚合内部组合订阅解析（纯实现）：deps 提供
  * aggregateSubscriptionNames / isSubscriptionEnabled / ensureAggregateCollection /
- * aggregateCollectionName。旧 wrapper（./collection.js）注入旧 db/substore 实现。
+ * aggregateCollectionName。
  */
 import { HttpError } from '../../../../infra/errors.js';
 
 interface AggregateCollectionInput {
   id?: unknown;
   name?: unknown;
-  collection?: string;
   revision?: unknown;
 }
 
@@ -53,6 +52,5 @@ export async function resolveAggregateCollectionWithDeps(
       code: ALL_MEMBERS_DISABLED_CODE,
     });
   }
-  if (aggregate.collection) return aggregate.collection;
   throw new HttpError(400, '请至少选择一个代理订阅');
 }

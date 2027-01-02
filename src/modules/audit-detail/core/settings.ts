@@ -30,26 +30,6 @@ export function createSettingsAudit(deps: SettingsAuditDeps) {
   return { settingsUpdateAudit, credentialsUpdateAudit, setupAudit };
 }
 
-/*
- * 订阅体检：getSettingsForClient() 为兼容 1.25.0 前端，读取端仍返回
- * autoEnabled/intervalHours/flowThreshold/expireDays（无 check 前缀）；
- * 审计字段矩阵使用 checkAutoEnabled 等规范键名。这里只做审计侧只读归一化，
- * 不改变对外返回键名。规范键优先，缺失时回落到短键。
- */
-const SETTINGS_FIELD_ALIASES: Record<string, string> = {
-  checkAutoEnabled: 'autoEnabled',
-  checkIntervalHours: 'intervalHours',
-  checkFlowThreshold: 'flowThreshold',
-  checkExpireDays: 'expireDays',
-};
-
-function settingValue(settings: Record<string, unknown>, field: string): unknown {
-  const value = settings[field];
-  if (value !== undefined) return value;
-  const alias = SETTINGS_FIELD_ALIASES[field];
-  return alias ? settings[alias] : undefined;
-}
-
 const SETTINGS_FIELDS = [
   ['aiBaseUrl', 'AI 接口地址', 'url'],
   ['aiModel', 'AI 模型', 'text'],
@@ -60,10 +40,10 @@ const SETTINGS_FIELDS = [
   ['aiThinkingMode', '思考模式', 'enum'],
   ['aiThinkingMinMaxTokens', '思考阈值', 'number'],
   ['logRetentionDays', '访问日志保留天数', 'number'],
-  ['checkAutoEnabled', '订阅自动体检', 'bool'],
-  ['checkIntervalHours', '订阅体检间隔', 'number'],
-  ['checkFlowThreshold', '订阅流量阈值', 'number'],
-  ['checkExpireDays', '订阅到期提醒天数', 'number'],
+  ['autoEnabled', '订阅自动体检', 'bool'],
+  ['intervalHours', '订阅体检间隔', 'number'],
+  ['flowThreshold', '订阅流量阈值', 'number'],
+  ['expireDays', '订阅到期提醒天数', 'number'],
   ['bookSourceCheckAutoEnabled', '书源自动体检', 'bool'],
   ['bookSourceCheckIntervalHours', '书源体检间隔', 'number'],
   ['notificationDedupeMinutes', '通知去重分钟数', 'number'],
@@ -80,31 +60,17 @@ const SETTINGS_FIELDS = [
 ];
 
 const SETTINGS_REQUEST_FIELDS = new Set([...SETTINGS_FIELDS.map(([field]) => field), 'aiApiKey']);
-/*
- * 3.0 SettingsUpdate 使用与响应一致的短字段名（autoEnabled/…）；旧 HTTP 仍用
- * check* 规范键与旧字段摘要。由 3.0 路由显式 opt-in，避免改变旧审计快照。
- */
-const SETTINGS_REQUEST_FIELDS_B3A = new Set([
-  ...SETTINGS_REQUEST_FIELDS,
-  ...Object.values(SETTINGS_FIELD_ALIASES),
-]);
 
 interface SettingsAuditInput {
   input?: Record<string, unknown>;
   beforeApiKey?: unknown;
   afterApiKey?: unknown;
-  acceptShortFieldNames?: boolean;
 }
 
 function settingsUpdateAudit(
   beforeSettings: unknown,
   afterSettings: unknown,
-  {
-    input = {},
-    beforeApiKey = '',
-    afterApiKey = '',
-    acceptShortFieldNames = false,
-  }: SettingsAuditInput = {},
+  { input = {}, beforeApiKey = '', afterApiKey = '' }: SettingsAuditInput = {},
 ) {
   const before: Record<string, unknown> =
     beforeSettings && typeof beforeSettings === 'object'
@@ -120,8 +86,8 @@ function settingsUpdateAudit(
       pushUrlChange(changes, {
         field,
         label,
-        beforeRaw: settingValue(before, field),
-        afterRaw: settingValue(after, field),
+        beforeRaw: before[field],
+        afterRaw: after[field],
       });
       continue;
     }
@@ -129,8 +95,8 @@ function settingsUpdateAudit(
       field,
       label,
       type,
-      from: settingValue(before, field),
-      to: settingValue(after, field),
+      from: before[field],
+      to: after[field],
     });
   }
 
@@ -139,17 +105,13 @@ function settingsUpdateAudit(
     pushSecret(changes, { field: 'aiApiKey', label: 'AI 密钥', change: aiKeyChange });
   }
 
-  const allowedFields = acceptShortFieldNames
-    ? SETTINGS_REQUEST_FIELDS_B3A
-    : SETTINGS_REQUEST_FIELDS;
   const fields = Object.keys(input && typeof input === 'object' ? input : {}).filter((key) =>
-    allowedFields.has(key),
+    SETTINGS_REQUEST_FIELDS.has(key),
   );
   return buildAuditDetail({
     changes,
     extra: {
       fields,
-      // 旧版语义：只要请求里带了 aiApiKey 字段就为 true。
       aiKeyChanged: typeof input.aiApiKey === 'string',
     },
   });

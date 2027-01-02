@@ -37,8 +37,8 @@ const atOf = (start: number) => (minutes: number) => iso(start + minutes * 60_00
 function seedFaultsCore(db: PlatformDatabase, start: number): void {
   const at = atOf(start);
   db.prepare(
-    `INSERT INTO aggregates (id, slug, name, collection, config, created_at, updated_at)
-     VALUES (1, 'agg-one', '聚合甲', 'subscription', ?, '2026-01-01', '2026-01-01')`,
+    `INSERT INTO aggregates (id, slug, name, config, created_at, updated_at)
+     VALUES (1, 'agg-one', '聚合甲', ?, '2026-01-01', '2026-01-01')`,
   ).run(JSON.stringify({ subscriptions: ['sub-a'] }));
   db.prepare(
     `INSERT INTO subscription_checks (subscription_name, display_name, status, error_kind, host, checked_at, created_at)
@@ -380,8 +380,8 @@ test('AC-10 反例：订阅回退命中早于拉取失败（顺序不成立）�
   const db = makeDb(t);
   const at = atOf(BASE);
   db.prepare(
-    `INSERT INTO aggregates (id, slug, name, collection, config, created_at, updated_at)
-     VALUES (1, 'agg-reverse', '聚合逆序', 'subscription', ?, '2026-01-01', '2026-01-01')`,
+    `INSERT INTO aggregates (id, slug, name, config, created_at, updated_at)
+     VALUES (1, 'agg-reverse', '聚合逆序', ?, '2026-01-01', '2026-01-01')`,
   ).run(JSON.stringify({ subscriptions: ['sub-a'] }));
   db.prepare(
     `INSERT INTO subscription_checks (subscription_name, display_name, status, error_kind, host, checked_at, created_at)

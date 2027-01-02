@@ -686,7 +686,6 @@ const TRIGGER_TABLE_REFERENCE_WHITELIST: readonly string[] = Object.freeze([
   'src/modules/ai-workbench/triggers/render.ts',
   'src/modules/ai-workbench/triggers/scheduler.ts',
   'src/modules/ai-workbench/triggers/launch.ts',
-  'src/modules/ai-workbench/triggers/bootstrap.ts',
   'src/modules/ai-workbench/triggers/notify.ts',
   'src/modules/ai-workbench/triggers/audit.ts',
   'src/modules/ai-workbench/triggers/cron-schedule.ts',

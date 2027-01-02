@@ -114,7 +114,7 @@ test('迁移 023：空库全链首启——表 72 / AI 工作台 12 表、列/�
   const first = initDb({ dataDir: tempDataDir(t) });
   try {
     assert.equal(first.applied.at(-1)?.version, MIGRATION_LATEST);
-    assert.equal(MIGRATION_LATEST, '023', '当前最大迁移号 023');
+    assert.equal(MIGRATION_LATEST, '024', '当前最大迁移号 024');
     assert.equal(first.applied.length, MIGRATION_COUNT);
     const tables = tableNames(first.db);
     assert.ok(tables.includes(NEW_TABLE));
@@ -364,5 +364,5 @@ test('迁移 023：文件卫生——注释三要素与回滚口径、无 IF NOT
     .filter((name) => name.endsWith('.sql'))
     .sort();
   assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数');
-  assert.equal(files.at(-1), '023_ai_workbench_external_mcp_grants.sql', '迁移目录末位 023');
+  assert.equal(files.at(-1), '024_drop_legacy_columns.sql', '迁移目录末位 024');
 });

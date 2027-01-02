@@ -63,12 +63,11 @@ function insertResource(
 
 function insertAggregate(db: Database, id: number, config: unknown, kind = 'ai'): void {
   db.prepare(
-    'INSERT INTO aggregates (id, slug, name, collection, kind, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO aggregates (id, slug, name, kind, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id,
     `agg-${id}`,
     `聚合${id}`,
-    '',
     kind,
     JSON.stringify(config),
     '2026-01-01T00:00:00Z',
@@ -278,10 +277,10 @@ test('迁移 014：幂等、非 AI 聚合与坏 config 不动、已有 mapping �
       ],
     });
     db.prepare(
-      "INSERT INTO aggregates (id, slug, name, collection, kind, config, created_at, updated_at) VALUES (7, 'rules', 'R', '', 'rules', ?, ?, ?)",
+      "INSERT INTO aggregates (id, slug, name, kind, config, created_at, updated_at) VALUES (7, 'rules', 'R', 'rules', ?, ?, ?)",
     ).run('{"ruleType":"proxy"}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
     db.prepare(
-      "INSERT INTO aggregates (id, slug, name, collection, kind, config, created_at, updated_at) VALUES (8, 'broken', 'B', '', 'ai', 'not-json', ?, ?)",
+      "INSERT INTO aggregates (id, slug, name, kind, config, created_at, updated_at) VALUES (8, 'broken', 'B', 'ai', 'not-json', ?, ?)",
     ).run('2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
     db.exec(MIGRATION_SQL);
     const first = db.prepare('SELECT config FROM aggregates WHERE id = 4').get() as {

@@ -57,7 +57,17 @@ async function createGatewayFixtures(request: APIRequestContext) {
     name: `${PREFIX}聚合`,
     slug: `${PREFIX}agg`,
     kind: 'ai',
-    config: { modelIds: [resource.id] },
+    config: {
+      mode: 'primary_backup',
+      targets: [
+        {
+          resourceId: resource.id,
+          model: 'mock-agg-model',
+          type: 'chat',
+          mapping: 'mock-agg-model',
+        },
+      ],
+    },
     accessToken: `agv-e-${uniqueSuffix()}`,
   });
   return { resource, aggregate: created };

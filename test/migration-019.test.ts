@@ -412,8 +412,8 @@ test('迁移 019：文件卫生——注释口径齐全、无 IF NOT EXISTS / CA
     .filter((name) => name.endsWith('.sql'))
     .sort();
   assert.equal(files.length, MIGRATION_COUNT, '迁移目录文件数 = 基线迁移数（022 已入基线）');
-  // Phase 4 批 7 翻转：末位 023 外部 MCP 授权表。
-  assert.equal(files.at(-1), '023_ai_workbench_external_mcp_grants.sql');
+  // 2027-01-02 清理：末位 024 破坏性删旧列。
+  assert.equal(files.at(-1), '024_drop_legacy_columns.sql');
   for (const name of [
     '016_ai_workbench_capabilities.sql',
     '017_ai_workbench_runtime.sql',
@@ -423,6 +423,7 @@ test('迁移 019：文件卫生——注释口径齐全、无 IF NOT EXISTS / CA
     '021_ai_trigger_digest_preset.sql',
     '022_ai_workbench_outputs.sql',
     '023_ai_workbench_external_mcp_grants.sql',
+    '024_drop_legacy_columns.sql',
   ]) {
     const status = fs.statSync(path.join(dir, name));
     assert.ok(status.isFile(), `${name} 存在且未被改动（checksum 由迁移记录校验）`);

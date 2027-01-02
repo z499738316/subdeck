@@ -19,12 +19,9 @@ export interface AggregateRow extends SqlRow {
   id: number;
   slug: string;
   name: string;
-  collection: string;
   rule_ids: string;
   rule_policies: string;
   options: string;
-  access_token: string | null;
-  access_keys_migrated: number;
   enabled: number;
   revision: number;
   expires_at: string | null;
@@ -39,7 +36,6 @@ export interface AggregateWriteValue {
   slug: string;
   name: string;
   kind?: string;
-  collection?: string;
   ruleIds?: unknown[];
   rulePolicies?: Record<string, unknown> | null;
   options?: Record<string, unknown> | null;
@@ -259,9 +255,6 @@ function collectAiNeeds(config: Record<string, unknown>, needs: ListPageNeeds): 
       addPositiveId(needs.resourceIds, (target as Record<string, unknown>).resourceId);
     }
   }
-  for (const id of Array.isArray(config.modelIds) ? config.modelIds : []) {
-    addPositiveId(needs.resourceIds, id);
-  }
 }
 
 export function collectRowNeeds(
@@ -329,15 +322,14 @@ function insertAggregate(db: PlatformDatabase, value: AggregateInsertValue): num
   const result = db
     .prepare(
       `INSERT INTO aggregates
-        (slug, name, kind, collection, rule_ids, rule_policies, options, config,
+        (slug, name, kind, rule_ids, rule_policies, options, config,
          enabled, hidden, revision, expires_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
     .run(
       value.slug,
       value.name,
       value.kind || 'substore',
-      value.collection || '',
       JSON.stringify(value.ruleIds || []),
       JSON.stringify(value.rulePolicies || {}),
       JSON.stringify(value.options || {}),
@@ -361,7 +353,7 @@ function updateAggregateCas(
   return db
     .prepare(
       `UPDATE aggregates SET
-        slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?,
+        slug = ?, name = ?, kind = ?, rule_ids = ?, rule_policies = ?,
         options = ?, config = ?, enabled = ?, hidden = ?,
         revision = revision + 1, expires_at = ?, updated_at = ?
        WHERE id = ? AND revision = ?`,
@@ -370,7 +362,6 @@ function updateAggregateCas(
       value.slug,
       value.name,
       value.kind || 'substore',
-      value.collection || '',
       JSON.stringify(value.ruleIds || []),
       JSON.stringify(value.rulePolicies || {}),
       JSON.stringify(value.options || {}),

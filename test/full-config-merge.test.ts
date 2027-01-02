@@ -770,7 +770,6 @@ const GUARD_AGGREGATE = {
   id: 41,
   slug: 'guard-full-config',
   kind: 'substore',
-  collection: 'default',
   config: { subscriptions: ['节点'] },
   enabled: true,
   revision: 1,

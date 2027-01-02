@@ -158,8 +158,7 @@ function accessKeyHint(value: string): string {
  *   临时 DATA_DIR 的测试库写入夹具（唯一前缀、测试内/afterAll 经 API 删除，读接口
  *   仍走真实服务），不会触发引擎请求；
  * - 访问密钥按当前数据结构写入 `aggregate_access_keys`（AES-256-GCM 密文 + HMAC
- *   摘要 + 掩码，`access_keys_migrated=1`），不依赖已废弃的 `aggregates.access_token`
- *   明文旧列；受保护徽标与链接按启用密钥表计算。
+ *   摘要 + 掩码）；受保护徽标与链接按启用密钥表计算。
  */
 export async function seedSubstoreAggregate(
   request: APIRequestContext,
@@ -183,10 +182,9 @@ export async function seedSubstoreAggregate(
     const result = db
       .prepare(
         `INSERT INTO aggregates
-           (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-            access_token, enabled, hidden, revision, expires_at, access_keys_migrated,
-            created_at, updated_at)
-         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', '{}', NULL, 1, 0, 1, NULL, 1, ?, ?)`,
+           (slug, name, kind, rule_ids, rule_policies, options, config,
+            enabled, hidden, revision, expires_at, created_at, updated_at)
+         VALUES (?, ?, 'substore', '[]', '{}', '{}', '{}', 1, 0, 1, NULL, ?, ?)`,
       )
       .run(input.slug, input.name, now, now);
     id = Number(result.lastInsertRowid);
@@ -194,10 +192,10 @@ export async function seedSubstoreAggregate(
       const digest = crypto.createHmac('sha256', secretKey).update(accessToken).digest('hex');
       db.prepare(
         `INSERT INTO aggregate_access_keys
-           (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+           (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
             last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
             created_at, updated_at)
-         VALUES (?, '默认密钥', '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
+         VALUES (?, '默认密钥', '', ?, ?, ?, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
       ).run(
         id,
         encryptAccessKey(secretKey, accessToken),
@@ -357,7 +355,17 @@ async function seedRuleAggregates(
     name: `${prefix}AI聚合`,
     slug: `${prefix.toLowerCase()}agg-ai`,
     kind: 'ai',
-    config: { modelIds: [resources.aiModel.id] },
+    config: {
+      mode: 'primary_backup',
+      targets: [
+        {
+          resourceId: resources.aiModel.id,
+          model: 'r1-test-model',
+          type: 'chat',
+          mapping: 'r1-test-model',
+        },
+      ],
+    },
     accessToken: token('agg-ai'),
   });
   secrets.push(aggAi.accessToken);

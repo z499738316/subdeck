@@ -76,6 +76,9 @@ function rollbackCronArbitration(
   row: CronTriggerRowLite,
   fireMs: number,
   prev: number | null,
+  now: number,
+  prevGlobal: number,
+  state: { globalLastFire: number },
 ): void {
   try {
     deps.db
@@ -83,6 +86,9 @@ function rollbackCronArbitration(
         'UPDATE ai_workbench_triggers SET last_fired_at = ? WHERE id = ? AND last_fired_at = ?',
       )
       .run(prev ?? null, row.id, fireMs);
+    // 被闸门拒绝不算触发：还原全局最小间隔时钟（仅当未被后续真实触发推进）。
+    if (state.globalLastFire === now) state.globalLastFire = prevGlobal;
+    if (deps.lastGlobalFire?.at === now) deps.lastGlobalFire.at = prevGlobal;
   } catch {
     deps.warn('触发器仲裁回滚失败（留痕待查）', { triggerId: row.id });
   }
@@ -133,6 +139,7 @@ function launchCronIfAllowed(
     )
     .run(fireMs, row.id, fireMs);
   if (Number(claimed.changes) !== 1) return { fired: false };
+  const prevGlobal = state.globalLastFire;
   state.globalLastFire = now;
   if (deps.lastGlobalFire) deps.lastGlobalFire.at = now;
   const launchOutcome = launchSafe(
@@ -155,7 +162,7 @@ function launchCronIfAllowed(
   if (launchOutcome) {
     void launchOutcome.then((outcome: unknown) => {
       if (outcome === null || outcome === undefined)
-        rollbackCronArbitration(deps, row, fireMs, prev);
+        rollbackCronArbitration(deps, row, fireMs, prev, now, prevGlobal, state);
     });
   }
   return { fired: true };

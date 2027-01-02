@@ -170,7 +170,7 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
     .run('node_stats_probe', 'keep-me');
   before.db
     .prepare(
-      "INSERT INTO aggregates (slug, name, kind, collection, config, created_at, updated_at) VALUES ('nqs-upgrade', '升级聚合', 'substore', '', '{\"subscriptions\":[\"nqs-source\"]}', datetime('now'), datetime('now'))",
+      "INSERT INTO aggregates (slug, name, collection, kind, config, created_at, updated_at) VALUES ('nqs-upgrade', '升级聚合', '', 'substore', '{\"subscriptions\":[\"nqs-source\"]}', datetime('now'), datetime('now'))",
     )
     .run();
   before.db
@@ -227,7 +227,7 @@ test('M-06 备份/恢复含新表：恢复后统计保留且可继续启动', (t
   const source = initDb({ dataDir });
   source.db
     .prepare(
-      "INSERT INTO aggregates (slug, name, kind, collection, config, created_at, updated_at) VALUES ('nqs-backup', '备份聚合', 'substore', '', '{}', datetime('now'), datetime('now'))",
+      "INSERT INTO aggregates (slug, name, kind, config, created_at, updated_at) VALUES ('nqs-backup', '备份聚合', 'substore', '{}', datetime('now'), datetime('now'))",
     )
     .run();
   source.db

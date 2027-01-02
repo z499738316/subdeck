@@ -102,7 +102,6 @@ const AGGREGATE_LIST_FIXTURE: unknown = {
       slug: 'agg-secret-slug',
       name: '主聚合（含 https://agg.example.com 地址语义）',
       kind: 'substore',
-      collection: 'col-3',
       config: {
         subscriptions: ['机场A', { name: '机场B' }],
         accessTokenHint: 'pat_should_not_leak',
@@ -133,7 +132,6 @@ const AGGREGATE_GET_FIXTURE: unknown = {
     slug: 'agg-secret-slug',
     name: '主聚合',
     kind: 'substore',
-    collection: 'col-3',
     config: {
       subscriptions: ['机场A', '机场B'],
       resourceIds: [11],
@@ -617,16 +615,12 @@ function seedResource(db: PlatformDatabase): void {
 function seedCoreWorld(db: PlatformDatabase): void {
   seedResource(db);
   db.prepare(
-    `INSERT INTO aggregates (id, slug, name, collection, enabled, revision, created_at, updated_at,
-       kind, config, hidden, expires_at)
-     VALUES (3, 'agg-secret-slug', '主聚合', 'col-3', 1, 4, ?, ?, 'substore',
-       '{"subscriptions":["机场A","机场B"],"resourceIds":[11]}', 0, ?)`,
+    `INSERT INTO aggregates (id, slug, name, enabled, revision, created_at, updated_at, kind, config, hidden, expires_at)
+     VALUES (3, 'agg-secret-slug', '主聚合', 1, 4, ?, ?, 'substore', '{"subscriptions":["机场A","机场B"],"resourceIds":[11]}', 0, ?)`,
   ).run(ISO(NOW - 1000), ISO(NOW - 500), ISO(NOW + 86_400_000));
   db.prepare(
-    `INSERT INTO aggregates (id, slug, name, collection, enabled, revision, created_at, updated_at,
-       kind, config, hidden)
-     VALUES (4, 'ai-agg-slug', 'AI 聚合', 'col-4', 1, 1, ?, ?, 'ai',
-       '{"budget":{"enabled":true,"tokens":100000}}', 0)`,
+    `INSERT INTO aggregates (id, slug, name, enabled, revision, created_at, updated_at, kind, config, hidden)
+     VALUES (4, 'ai-agg-slug', 'AI 聚合', 1, 1, ?, ?, 'ai', '{"budget":{"enabled":true,"tokens":100000}}', 0)`,
   ).run(ISO(NOW - 900), ISO(NOW - 800));
   db.prepare('INSERT INTO subscription_states (name, enabled, updated_at) VALUES (?, 1, ?)').run(
     '机场A',

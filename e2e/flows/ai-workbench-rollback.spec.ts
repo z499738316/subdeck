@@ -6,13 +6,14 @@ import {
   rollbackCompletedFixture903,
   rollbackConflictFixture904,
   rollbackResourceFixture901,
+  rollbackTimeoutFixture905,
   rollbackRunFixture7,
   uninstallConversationRoutes,
 } from '../helpers/ai-workbench-fixtures';
 
 /*
  * AI 工作台 Phase 4 批 1 回滚提案走查（02-ui §9.3 / AC-20）：
- * - 390/1440 × 深/浅：待审批、执行完成、冲突态无横向溢出；两个分批按钮点到全部展开再断言；
+ * - 390/1440 × 深/浅：待审批、执行完成、冲突失败、超时失败（结果未确认/禁用重试）态无横向溢出；两个分批按钮点到全部展开再断言；
  * - 键盘路径：拒绝 → 查看改动与影响 → 批准并执行；Enter 展开焦点不动；主按钮弹窗焦点落取消；
  * Tab 到确认；Esc 回主按钮；
  * - 受控 POST /proposals/:id/approve 返回完成态：要点与警告可见，「查看结果」落 #/r/7；
@@ -188,6 +189,15 @@ async function checkAllStates(page: Page, combo: Combo, fixturesRef: null): Prom
   await expect(page.getByRole('button', { name: '重新生成' })).toBeVisible();
   await expect(page.getByTestId('proposal-primary')).toHaveCount(0);
   await checkStateOverflow(page, `${combo.label} 冲突`);
+  await uninstallConversationRoutes(page);
+  await openTimelineWithProposal(page, [timelineProposal(rollbackTimeoutFixture905)]);
+  await expect(
+    page.getByText('执行超时，结果未确认；请先核对对象现状，不要直接重试'),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: '重新生成' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '重试执行' })).toHaveCount(0);
+  await expect(page.getByTestId('proposal-primary')).toHaveCount(0);
+  await checkStateOverflow(page, `${combo.label} 超时`);
   await uninstallConversationRoutes(page);
 }
 

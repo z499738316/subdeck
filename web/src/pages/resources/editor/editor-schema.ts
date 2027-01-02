@@ -100,11 +100,8 @@ export function buildUpdatePayload({
   form,
   content,
 }: {
-  /** 3.0 兼容保留：修订号通过 ETag/If-Match 传递，不再写入请求体。 */
-  resource?: ResourceView;
   form: EditorForm;
   content: string;
-  force?: boolean;
 }): JsonObject {
   const payload: JsonObject = {
     name: form.name.trim(),

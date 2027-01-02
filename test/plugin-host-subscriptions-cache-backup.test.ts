@@ -538,6 +538,17 @@ test('AC-15 页面与宿主订阅互操作、旧 revision 冲突、删除后页�
   );
 });
 
+function seedLegacyColumns(db: { exec(sql: string): unknown }): void {
+  db.exec(`
+    ALTER TABLE aggregates ADD COLUMN collection TEXT NOT NULL DEFAULT '';
+    ALTER TABLE aggregates ADD COLUMN access_token TEXT;
+    ALTER TABLE aggregates ADD COLUMN access_keys_migrated INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE aggregate_access_keys ADD COLUMN is_legacy INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE resources ADD COLUMN ai_budget TEXT NOT NULL DEFAULT '';
+    ALTER TABLE resources ADD COLUMN ai_capabilities TEXT NOT NULL DEFAULT '[]';
+  `);
+}
+
 test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t) => {
   const dataDir = tempDir(t, 'zz-ps-old4-src-');
   generateSecretKey(path.join(dataDir, 'secret.key'));
@@ -556,6 +567,7 @@ test('AC-14 旧 4 条目备份恢复兼容且无新增 schema 迁移', async (t)
       ' DROP TABLE IF EXISTS ai_workbench_agents;' +
       " DELETE FROM schema_migrations WHERE version >= '011';",
   );
+  seedLegacyColumns(source.db);
   source.db.close();
   const backupRoot = tempDir(t, 'zz-ps-old4-bak-');
   const backupDir = path.join(backupRoot, 'bundle');

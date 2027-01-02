@@ -1,7 +1,7 @@
 /*
  * S4-24 C2：Legado / 阅读 3.x 文本规则（replace / toc）解析、归一化与 ID 唯一化
  * 域（自 src/legado-rules.js 纯搬移，owner 为 src/legado-rules.js 门面）。
- * 校验防线与 BASE 逐项一致：必填与旧字段别名、包装字段解包、5000 条上限、
+ * 校验防线：必填与当前字段、包装字段解包、5000 条上限、
  * isRegex 未转义竖线结尾拒绝、timeoutMillisecond clamp、按规则内容去重保首、
  * 9e12 保留段 ID 唯一化。Sub-Deck 只负责 JSON 结构校验、去重和 ID 唯一化，
  * 不执行规则本身。
@@ -34,10 +34,10 @@ const REQUIRED_FIELD = {
   [LEGADO_RULE_TYPE_TOC]: 'rule',
 };
 
-/* 兼容旧版字段名：替换规则早期用 regex，目录规则新版用 chapterRule。 */
-const REQUIRED_FIELD_ALIASES = {
-  [LEGADO_RULE_TYPE_REPLACE]: ['pattern', 'regex'],
-  [LEGADO_RULE_TYPE_TOC]: ['chapterRule', 'volumeRule', 'rule'],
+/* 单条规则判定字段：替换用 pattern，目录用 rule / chapterRule（卷规则可仅有 volumeRule）。 */
+const REQUIRED_FIELD_ALIASES: Record<LegadoRuleType, string[]> = {
+  [LEGADO_RULE_TYPE_REPLACE]: ['pattern'],
+  [LEGADO_RULE_TYPE_TOC]: ['chapterRule', 'rule'],
 };
 
 type LegadoRuleType = typeof LEGADO_RULE_TYPE_REPLACE | typeof LEGADO_RULE_TYPE_TOC;
@@ -138,7 +138,10 @@ function extractRuleList(parsed: unknown, ruleType: LegadoRuleType, label: strin
     (REQUIRED_FIELD_ALIASES[ruleType] || [required]).some((key) => {
       const value = parsed[key];
       return typeof value === 'string' && value.trim();
-    })
+    }) ||
+    (ruleType === LEGADO_RULE_TYPE_TOC &&
+      typeof parsed.volumeRule === 'string' &&
+      parsed.volumeRule.trim())
   ) {
     return [parsed];
   }
@@ -149,24 +152,21 @@ function extractRuleList(parsed: unknown, ruleType: LegadoRuleType, label: strin
 }
 
 function normalizeReplaceRule(raw: Record<string, unknown>): NormalizedReplaceRule {
-  const modernPattern = asString(raw.pattern).trim();
-  const pattern = modernPattern || asString(raw.regex).trim();
-  // 旧版 regex 字段未声明 isRegex 时，Legado 按字面量处理；新版 pattern 默认按正则处理。
-  const isRegex = asBoolean(raw.isRegex ?? raw.isregex, Boolean(modernPattern));
+  const pattern = asString(raw.pattern).trim();
   return {
     id: asInteger(raw.id, 0),
-    name: asString(raw.name ?? raw.replaceSummary).trim(),
+    name: asString(raw.name).trim(),
     group: asString(raw.group).trim(),
     pattern,
     replacement: asString(raw.replacement),
-    scope: asString(raw.scope ?? raw.useTo).trim(),
+    scope: asString(raw.scope).trim(),
     scopeTitle: asBoolean(raw.scopeTitle, false),
     scopeContent: asBoolean(raw.scopeContent, true),
     excludeScope: asString(raw.excludeScope).trim(),
-    isEnabled: asBoolean(raw.isEnabled ?? raw.enable, true),
-    isRegex,
+    isEnabled: asBoolean(raw.isEnabled, true),
+    isRegex: asBoolean(raw.isRegex, Boolean(pattern)),
     timeoutMillisecond: Math.min(60000, Math.max(0, asInteger(raw.timeoutMillisecond, 3000))),
-    order: asInteger(raw.order ?? raw.sortOrder ?? raw.serialNumber, 0),
+    order: asInteger(raw.order, 0),
   };
 }
 
@@ -174,12 +174,12 @@ function normalizeTocRule(raw: Record<string, unknown>): NormalizedTocRule {
   return {
     id: asInteger(raw.id, 0),
     name: asString(raw.name).trim(),
-    // 新版 Legado 使用 chapterRule，旧版使用 rule；输出统一为旧版也能识别的 rule。
+    // 新版 Legado 使用 chapterRule，旧版使用 rule；两种当前字段都接受，输出统一为 rule。
     rule: asString(raw.chapterRule).trim() || asString(raw.rule).trim(),
     volumeRule: asString(raw.volumeRule).trim(),
     example: asString(raw.example),
-    serialNumber: asInteger(raw.serialNumber ?? raw.order, -1),
-    enable: asBoolean(raw.enable ?? raw.isEnabled, true),
+    serialNumber: asInteger(raw.serialNumber, -1),
+    enable: asBoolean(raw.enable, true),
   };
 }
 

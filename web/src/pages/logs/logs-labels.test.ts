@@ -145,8 +145,8 @@ describe('既有工作台审计动作标签与 tone（D）', () => {
     expect(auditActionTone('ai.conversation.deleted')).toBe('warn');
   });
 
-  it('ai.chat / ai.key_reveal 与产出十动作标签不变', () => {
-    expect(auditActionLabel('ai.chat')).toBe('旧版 AI 对话');
+  it('ai.key_reveal 与产出十动作标签不变；旧 ai.chat 回退原始动作名', () => {
+    expect(auditActionLabel('ai.chat')).toBe('ai.chat');
     expect(auditActionLabel('ai.key_reveal')).toBe('查看 AI 密钥');
     expect(auditActionTone('ai.chat')).toBe('neutral');
     expect(auditActionTone('ai.key_reveal')).toBe('neutral');

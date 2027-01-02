@@ -6,8 +6,6 @@
  */
 import type { PlatformDatabase } from '../../types/db.js';
 
-import { bootstrapLegacyTriggers } from '../ai-workbench/triggers/bootstrap.js';
-import { bootstrapLegacyOutputs } from '../ai-workbench/outputs/bootstrap.js';
 import {
   evaluateOutputs,
   evaluateOutputsForEvent,
@@ -84,18 +82,8 @@ export function hasTriggerRunSlot(): boolean {
   return hasTriggerSlot();
 }
 
-/** 启动：处置 → 事件馈线 → 周期评估（unref 定时器）。 */
+/** 启动：事件馈线 → 周期评估（unref 定时器）。 */
 export function startTriggerScheduler(ctx: TriggerSchedulerContext): TriggerSchedulerHandle {
-  // T-L-01：处置先于调度与事件监听，标记与 UPDATE 同一事务，只执行一次。
-  const disposal = bootstrapLegacyTriggers(ctx.db, ctx.clock, ctx.audit, ctx.warn);
-  if (disposal.executed) {
-    ctx.warn('触发器存量处置完成（全部停用待逐个启用）', { disabled: disposal.disabled });
-  }
-  // Phase 3 批 2（R2）：产出存量启用一次性处置（先于引擎评估与事件入口；环境变量关闭时仍执行）。
-  const outputDisposal = bootstrapLegacyOutputs(ctx.db, ctx.clock, ctx.audit, ctx.warn);
-  if (outputDisposal.executed) {
-    ctx.warn('产出存量处置完成（全部停用待逐个启用）', { disabled: outputDisposal.disabled });
-  }
   // T-R-05：环境变量显式关闭时（e2e / 夹具实例）不注册定时器、不接事件馈线。
   if (ctx.enabledByEnv === false) {
     return {

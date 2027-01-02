@@ -253,7 +253,7 @@ function assertDailyLimitAuditLabel(): void {
   const limitDetail = settingsUpdateAudit(
     { aiTriggerSchedulerEnabled: true, aiTriggerDailyRunLimit: 10 },
     { aiTriggerSchedulerEnabled: true, aiTriggerDailyRunLimit: 25 },
-    { input: { aiTriggerDailyRunLimit: 25 }, acceptShortFieldNames: true },
+    { input: { aiTriggerDailyRunLimit: 25 } },
   );
   assert.ok(
     JSON.stringify(limitDetail).includes('单触发器 / 单产出日上限'),
@@ -304,7 +304,7 @@ test('自动运行设置（B-1 修复后口径）：专用校验 1–200 越界 
   const detail = settingsUpdateAudit(
     { aiTriggerSchedulerEnabled: false, aiTriggerDailyRunLimit: 10 },
     { aiTriggerSchedulerEnabled: true, aiTriggerDailyRunLimit: 10 },
-    { input: { aiTriggerSchedulerEnabled: true }, acceptShortFieldNames: true },
+    { input: { aiTriggerSchedulerEnabled: true } },
   );
   const details = Array.isArray((detail as { changes?: unknown }).changes)
     ? (detail as { changes: Array<Record<string, unknown>> }).changes

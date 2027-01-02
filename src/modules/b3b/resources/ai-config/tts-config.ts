@@ -3,7 +3,7 @@
  * - 只保存本次提交的合法 provider 与对该 provider 适用的白名单字段；
  *   未提交或空值/空白字段一律清空回默认，不再沿用旧值；
  * - 未知键、废弃键与不适用字段不写入/不持久化；
- * - 读取侧过滤旧键；一次性启动整理把旧配置收敛为白名单并把 sse 改为 http-chunked；
+ * - 读取侧过滤旧键；未知/不适用字段不返回；
  * - 所有错误定位到 ai.typeConfig.<field>，不回显密钥或未知字段值。
  */
 import { isPlainObject } from './common.js';
@@ -306,51 +306,6 @@ export function sanitizeTtsTypeConfigForRead(raw: unknown): Record<string, unkno
     out[key] = raw[key];
   }
   return out;
-}
-
-/**
- * 一次性迁移用：收敛旧 TTS typeConfig 为当前白名单；合法 provider 的 sse 改为
- * http-chunked，不适用/废弃/未知键清除；缺/非法 provider 只保留可展示的原值。
- */
-export function migrateLegacyTtsTypeConfig(raw: unknown): {
-  validProvider: boolean;
-  provider: string;
-  legacyStructure: boolean;
-  config: Record<string, unknown>;
-} {
-  if (!isPlainObject(raw)) {
-    return { validProvider: false, provider: '', legacyStructure: false, config: {} };
-  }
-  const provider = typeof raw.provider === 'string' ? raw.provider.trim().toLowerCase() : '';
-  const legacyStructure =
-    Object.hasOwn(raw, 'speaker') &&
-    raw.speaker !== undefined &&
-    raw.speaker !== null &&
-    raw.speaker !== '';
-  if (!TTS_PROVIDER_SET.has(provider)) {
-    const keep: Record<string, unknown> = {};
-    if (typeof raw.provider === 'string' && raw.provider.trim())
-      keep.provider = raw.provider.trim();
-    return { validProvider: false, provider: '', legacyStructure, config: keep };
-  }
-  const cleanSource: Record<string, unknown> = {};
-  for (const key of TTS_WHITELIST_KEYS) {
-    if (Object.hasOwn(raw, key)) cleanSource[key] = raw[key];
-  }
-  if (
-    provider === 'volcengine-v3' &&
-    typeof cleanSource.protocol === 'string' &&
-    cleanSource.protocol.trim().toLowerCase() === 'sse'
-  ) {
-    cleanSource.protocol = 'http-chunked';
-  }
-  const normalized = normalizeTtsTypeConfig({}, cleanSource);
-  return {
-    validProvider: true,
-    provider,
-    legacyStructure,
-    config: normalized.value,
-  };
 }
 
 function fieldAppliesToProvider(key: string, provider: string): boolean {

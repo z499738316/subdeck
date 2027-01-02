@@ -35,8 +35,8 @@ function setupRepo(t: TestContext, files: Record<string, string>) {
   return { dir, base: git(dir, ['rev-parse', 'HEAD']).trim() };
 }
 
-function runLint(dir: string, base: string, env: NodeJS.ProcessEnv = {}) {
-  const result = spawnSync(process.execPath, ['--no-warnings', SCRIPT], {
+function runLint(dir: string, base: string, env: NodeJS.ProcessEnv = {}, args: string[] = []) {
+  const result = spawnSync(process.execPath, ['--no-warnings', SCRIPT, ...args], {
     cwd: dir,
     encoding: 'utf8',
     env: { ...process.env, GATE_BASE_REF: base, ...env },
@@ -114,4 +114,23 @@ test('web/src 下未改动的禁用注释违规仍拦截，且先于变更集 ES
   assert.ok(result.output.includes('禁用注释检查未通过'), result.output);
   assert.ok(!result.output.includes('no-unused-vars'), result.output);
   assert.ok(!result.output.includes('lint 未通过'), result.output);
+});
+
+test('--no-eslint：跳过变更集 ESLint，但禁用注释全图检查仍拦截', (t) => {
+  const { dir, base } = setupRepo(t, {
+    'eslint.config.js': ESLINT_CONFIG,
+    'src/legacy.js': CLEAN_SOURCE,
+  });
+  write(dir, 'src/legacy.js', `${CLEAN_SOURCE}const unusedValue = 1;\n`);
+  const skipped = runLint(dir, base, {}, ['--no-eslint']);
+  assert.equal(skipped.status, 0, skipped.output);
+  assert.ok(skipped.output.includes('lint 辅助检查通过'), skipped.output);
+  write(
+    dir,
+    'web/src/bad.tsx',
+    'export const value = 1;\n// eslint-disable-next-line "no-console"\nconsole.log(value);\n',
+  );
+  const blocked = runLint(dir, base, {}, ['--no-eslint']);
+  assert.equal(blocked.status, 1, blocked.output);
+  assert.ok(blocked.output.includes('禁用注释检查未通过'), blocked.output);
 });

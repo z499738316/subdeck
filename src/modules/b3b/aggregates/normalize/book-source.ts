@@ -97,7 +97,6 @@ export function normalizeBookSource(
   const resourceIds = collectBookSources(mode, input, existing, sourceConfig, ctx);
   const healthFilter = resolveHealthFilter(input, existing, sourceConfig, warnings);
 
-  ctx.collection = '';
   ctx.ruleIds = [];
   ctx.rulePolicies = {};
   ctx.options = {};

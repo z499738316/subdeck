@@ -69,7 +69,7 @@ export function isGitRepo(cwd: string): boolean {
 }
 
 // base 解析唯一实现，顺序：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD。
-// - env 可注入，便于单测；gate 运行时传 process.env，与 legacy resolveGateBase 结论一致。
+// - env 可注入，便于单测；gate 运行时传 process.env。
 // - 非 git / 无效 ref / HEAD 不可解析均 fail closed（返回 { ok: false }）。
 // - 拒绝以 '-' 开头的 ref，防止 git 选项注入；git 参数一律数组传入。
 // - 错误只回显 ref 本身，不包含其他环境变量值。

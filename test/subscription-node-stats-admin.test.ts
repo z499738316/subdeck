@@ -43,8 +43,8 @@ function createAggregate(ctx: PatContext, body: AggregateInput = {}) {
   };
   const result = ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
-       VALUES (?, ?, ?, '', '[]', '{}', ?, 1, 0, 1, datetime('now'), datetime('now'))`,
+      `INSERT INTO aggregates (slug, name, kind, rule_ids, options, config, enabled, hidden, revision, created_at, updated_at)
+       VALUES (?, ?, ?, '[]', '{}', ?, 1, 0, 1, datetime('now'), datetime('now'))`,
     )
     .run(`nqs-admin-${seq}`, `nqs-agg-${seq}`, kind, JSON.stringify(config));
   return { id: Number(result.lastInsertRowid), name: `nqs-agg-${seq}`, revision: 1 };

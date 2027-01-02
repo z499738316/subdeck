@@ -19,7 +19,6 @@ function profileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'profile-main',
     name: '整包配置',
     kind: 'profile',
-    collection: 'default',
     config: {},
     ruleIds: [],
     rulePolicies: {},

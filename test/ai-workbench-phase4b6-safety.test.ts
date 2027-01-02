@@ -1,6 +1,6 @@
 /*
  * Phase 4 批 6 安全 / 契约 / 计数 / 文档守卫：
- * - 计数 43/33/23/21/71、OpenAPI 229/286、迁移 023 / 表 72 不变；
+ * - 计数 43/33/23/21/71、OpenAPI 229/286、迁移 024 / 表 72 不变；
  * - 新写工具默认停用且无角色可达；通知渠道仅预置配置师；
  * - 6 个新错误码固定文案、3 个审计动作标签/tone/detail、PAT +3 Cookie-only；
  * - 新文件静态负面断言（无 env/请求头/query/出站/子进程/解密/SELECT *）；
@@ -51,17 +51,17 @@ function dbOf(pat: Awaited<ReturnType<typeof createPatContext>>): PlatformDataba
   return pat.db as unknown as PlatformDatabase;
 }
 
-test('AC-20/AC-21 计数与契约：43/33/23/21/71、229 路径/286 操作、迁移 023/表 72 不变', () => {
+test('AC-20/AC-21 计数与契约：43/33/23/21/71、229 路径/286 操作、迁移 024/表 72 不变', () => {
   assert.equal(TOOL_NAMES.length, 43);
   assert.equal(WRITE_TOOL_NAMES.length, 33);
   assert.equal(AI_WORKBENCH_CAPABILITY_EXCEPTIONS.length, 23);
   assert.equal(nonRouteDeclaredCapabilities().length, 21);
   assert.equal(OPENAPI_PATHS, 229);
   assert.equal(OPENAPI_OPERATIONS, 286);
-  assert.equal(MIGRATION_LATEST, '023');
+  assert.equal(MIGRATION_LATEST, '024');
   assert.equal(FULL_CHAIN_TABLE_COUNT, 72);
   assert.equal(tablesAt('022'), 71);
-  assert.equal(tablesAt('023'), 72);
+  assert.equal(tablesAt('024'), 72);
   const openapi = JSON.parse(read('contracts/openapi.json')) as { paths: Record<string, unknown> };
   assert.equal(Object.keys(openapi.paths).length, 229);
   for (const p of [

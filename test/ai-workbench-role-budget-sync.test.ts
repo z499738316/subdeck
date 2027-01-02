@@ -244,7 +244,7 @@ test('AC-09：幂等（二次 updated=0 零变化）、零迁移/表 72 与启�
   const migrationFiles = fs.readdirSync(
     path.resolve(import.meta.dirname, '../src/platform/migrations/sql'),
   );
-  assert.equal(migrationFiles.filter((name) => /^\d{3}_.*\.sql$/.test(name)).length, 23);
+  assert.equal(migrationFiles.filter((name) => /^\d{3}_.*\.sql$/.test(name)).length, 24);
   const tables = db
     .prepare(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",

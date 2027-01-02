@@ -99,6 +99,14 @@ function rewindTo012(db: ReturnType<typeof initDb>['db']): void {
   db.exec('DROP TABLE IF EXISTS ai_trigger_delivery_records');
   db.exec('DROP TABLE IF EXISTS ai_workbench_outputs');
   db.exec('DROP TABLE IF EXISTS ai_workbench_external_mcp_grants');
+  db.exec(`
+    ALTER TABLE aggregates ADD COLUMN collection TEXT NOT NULL DEFAULT '';
+    ALTER TABLE aggregates ADD COLUMN access_token TEXT;
+    ALTER TABLE aggregates ADD COLUMN access_keys_migrated INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE aggregate_access_keys ADD COLUMN is_legacy INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE resources ADD COLUMN ai_budget TEXT NOT NULL DEFAULT '';
+    ALTER TABLE resources ADD COLUMN ai_capabilities TEXT NOT NULL DEFAULT '[]';
+  `);
 }
 
 test('迁移 013：存量库（001–012 + 已有行）只应用 013–015，既有行 display_name 为空', (t) => {

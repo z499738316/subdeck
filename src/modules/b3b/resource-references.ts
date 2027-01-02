@@ -74,7 +74,6 @@ function matchesAggregateRule(config: Record<string, unknown>, id: number): bool
 }
 
 function matchesAiConfig(config: Record<string, unknown>, id: number): boolean {
-  if (Array.isArray(config.modelIds) && positiveIds(config.modelIds).includes(id)) return true;
   const targets = Array.isArray(config.targets) ? config.targets : [];
   for (const target of targets) {
     if (

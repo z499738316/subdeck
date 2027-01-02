@@ -159,8 +159,8 @@ function prepareSave(form: EditorForm, options: EditorSaveOptions) {
   return { nextForm, fieldErrors, error };
 }
 
-function conflictPayload(resource: ResourceView, form: EditorForm, content: string) {
-  return buildUpdatePayload({ resource, form, content });
+function conflictPayload(form: EditorForm, content: string) {
+  return buildUpdatePayload({ form, content });
 }
 
 function useConflictServerLoader(
@@ -296,7 +296,7 @@ function useSaveRunner(
       try {
         const response = await api.updateResource(
           resource.id,
-          conflictPayload(resource, prepared.nextForm, prepared.content),
+          conflictPayload(prepared.nextForm, prepared.content),
           baseRevision,
         );
         await finishSaveSuccess(request, commitSaved, reload, response);
@@ -435,7 +435,7 @@ function useOverwriteHandler(options: OverwriteHandlerOptions) {
     try {
       const response = await api.updateResource(
         resource.id,
-        conflictPayload(resource, prepared.nextForm, state.content),
+        conflictPayload(prepared.nextForm, state.content),
         server.revision,
       );
       await finishOverwriteSuccess(ctx, response.data.resource, response.data.warnings);

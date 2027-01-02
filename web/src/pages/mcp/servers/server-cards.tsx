@@ -164,7 +164,6 @@ export function McpServerCard({
       testId={`mcp-server-card-${server.id}`}
       kind="mcp"
       style={style}
-      container
     >
       <ServerCardHead server={server} actions={actions} updating={updating} />
       <ServerIdentity server={server} />
@@ -200,7 +199,6 @@ export function BuiltinServerCard({
       testId="mcp-builtin-card"
       kind="mcp"
       style={style}
-      container
     >
       <ServerCardHead server={server} actions={actions} updating={updating} />
       <ServerIdentity server={server} />

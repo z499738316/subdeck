@@ -1,6 +1,6 @@
 /*
  * 聚合访问密钥管理服务：列表/创建/编辑/启停/轮换/删除/复制链接与统计。
- * 迁移回填在 migrate.js；加密/掩码/链接等小工具在 support.js。
+ * 初始/隐藏默认密钥写入在 default-key.js；加密/掩码/链接等小工具在 support.js。
  *
  * 安全口径：新值只以 AES-256-GCM 密文落库；列表只回显掩码；完整值只出现在
  * 创建/轮换响应与显式复制链接的 URL；审计只给 id/名称与变更字段。
@@ -37,15 +37,8 @@ import type {
 } from './support.js';
 import type { KeyBudgetInput } from './budget.js';
 import { keyBudgetText, parseKeyBudget, sameKeyBudget, validateKeyBudget } from './budget.js';
-import {
-  assertLegacyTokenUsable,
-  bootstrapAggregate,
-  createInitialKey,
-  ensureMigrated,
-  migrateAll,
-  syncLegacyToken,
-} from './migrate.js';
-import type { AccessKeyRepository, AggregateKeyRow } from './repository.js';
+import { createInitialKey } from './default-key.js';
+import type { AccessKeyRepository } from './repository.js';
 import type { B3bCrypto } from '../../crypto.js';
 import type { LinkOptionsInput } from '../links.js';
 
@@ -122,12 +115,7 @@ export interface AccessKeyService {
   ): { deleted: boolean; audit: Record<string, unknown> };
   link(aggregateId: unknown, keyId: unknown, options?: KeyMutationOptions): KeyLinkResult;
   keyAvailable(): boolean;
-  assertLegacyTokenUsable(aggregateId: unknown, token: unknown): void;
-  migrateAll(): { migrated: number; failed: number };
-  ensureMigrated(aggregateId: unknown): AggregateKeyRow | null;
-  bootstrapAggregate(aggregateId: unknown): AggregateKeyRow | null;
   createInitialKey(aggregateId: unknown, token: unknown): void;
-  syncLegacyToken(aggregateId: unknown, token: unknown): void;
   defaultSecret(aggregateId: unknown): string;
   /** 启用密钥中编号最大者解密（失败不合试下一枚、不降级匿名；只用于模拟器单次请求）。 */
   latestEnabledSecret(aggregateId: unknown): AggregateCredentialSecret;
@@ -137,7 +125,6 @@ export interface AccessKeyService {
 
 function listKeys(ctx: AccessKeyContext, aggregateId: unknown): KeyListResult {
   const aggregate = requireAggregate(ctx, aggregateId);
-  ensureMigrated(ctx, aggregate.id);
   const rows = ctx.repository.listRows(aggregate.id);
   return {
     items: rows.map((row) => keyView(row, aggregate.kind)),
@@ -172,7 +159,6 @@ function insertNewKeyRow(ctx: AccessKeyContext, aggregateId: number, fields: New
         remark: fields.remark,
         ...fields.encrypted,
         enabled: true,
-        isLegacy: false,
         quotaEnabled: fields.quota.enabled,
         quotaRpm: fields.quota.rpm,
         quotaTpm: fields.quota.tpm,
@@ -212,7 +198,6 @@ function createKey(
   { baseUrl = '' }: KeyMutationOptions = {},
 ): KeyCreateResult {
   const aggregate = requireAggregate(ctx, aggregateId);
-  ensureMigrated(ctx, aggregate.id);
   const budget = validateKeyBudget(input.budget, { aggregateKind: aggregate.kind });
   const name = validateName(input.name);
   const remark = validateRemark(input.remark);
@@ -458,10 +443,7 @@ function latestEnabledSecret(
   } catch {
     return { kind: 'unavailable' };
   }
-  // 未迁移访问密钥的聚合公开端点 fail-closed 404，凭据端口不得报 no_keys 以免与匿名可读提示矛盾。
-  if (!aggregate || Number(aggregate.access_keys_migrated) !== 1) {
-    return { kind: 'unavailable' };
-  }
+  if (!aggregate) return { kind: 'unavailable' };
   let total: number;
   try {
     total = ctx.repository.countRows(aggregateId);
@@ -535,13 +517,7 @@ export function createAccessKeyService({
     remove: (aggregateId, keyId) => remove(ctx, aggregateId, keyId),
     link: (aggregateId, keyId, options) => link(ctx, aggregateId, keyId, options),
     keyAvailable: () => Boolean(ctx.crypto.keyPresent),
-    assertLegacyTokenUsable: (aggregateId, token) =>
-      assertLegacyTokenUsable(ctx, aggregateId, token),
-    migrateAll: () => migrateAll(ctx),
-    ensureMigrated: (aggregateId) => ensureMigrated(ctx, aggregateId),
-    bootstrapAggregate: (aggregateId) => bootstrapAggregate(ctx, aggregateId),
     createInitialKey: (aggregateId, token) => createInitialKey(ctx, aggregateId, token),
-    syncLegacyToken: (aggregateId, token) => syncLegacyToken(ctx, aggregateId, token),
     defaultSecret: (aggregateId) => defaultSecret(ctx, aggregateId),
     latestEnabledSecret: (aggregateId) => latestEnabledSecret(ctx, aggregateId),
     countsForAggregates: () => countsForAggregates(ctx),

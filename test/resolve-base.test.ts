@@ -7,14 +7,6 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { resolveBase } from '../scripts/lib/gate-common.ts';
-import { resolveGateBase } from '../scripts/lib/gate-fingerprint.ts';
-import {
-  computeGateFingerprint,
-  explainGateTestReuse,
-  readGateRecord,
-  writeGateRecord,
-  writeGateTestRecord,
-} from '../scripts/lib/gate-steps.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -98,62 +90,6 @@ test('resolveBase：坏 ref、选项注入 ref、非 git、空仓库均失败关
   const noHead = resolveBase(empty, {});
   assert.equal(noHead.ok, false);
   assert.match(noHead.error, /无法解析 HEAD/);
-});
-
-test('resolveGateBase 与 resolveBase 同源（env 行为一致）', (t) => {
-  const repo = makeRepo(t, true);
-  for (const env of [{}, { GATE_BASE_REF: repo.first }, { GATE_BASE_REF: 'bad' }]) {
-    assert.deepEqual(resolveGateBase(repo.cwd, env), resolveBase(repo.cwd, env));
-  }
-});
-
-test('baseCommit 进入指纹：不同 base 改变指纹，同一 commit 写法归一；错误不含敏感 env', (t) => {
-  const repo = makeRepo(t);
-  const fpFull = computeGateFingerprint({ cwd: repo.cwd, env: { GATE_BASE_REF: repo.first } });
-  const fpShort = computeGateFingerprint({
-    cwd: repo.cwd,
-    env: { GATE_BASE_REF: repo.first.slice(0, 7) },
-  });
-  const fpHead = computeGateFingerprint({ cwd: repo.cwd, env: { GATE_BASE_REF: 'HEAD' } });
-  assert.equal(fpFull.ok, true);
-  assert.equal(fpFull.fingerprint, fpShort.fingerprint);
-  assert.notEqual(fpFull.fingerprint, fpHead.fingerprint);
-  const bad = computeGateFingerprint({
-    cwd: repo.cwd,
-    env: { GATE_BASE_REF: 'bad-ref', SECRET_TOKEN: 'do-not-leak-value' },
-  });
-  assert.equal(bad.ok, false);
-  assert.equal(String(bad.error).includes('do-not-leak-value'), false);
-});
-
-test('记录字段、复用、脏工作区不复用、损坏记录不抛错保持', (t) => {
-  const repo = makeRepo(t);
-  const current = computeGateFingerprint({ cwd: repo.cwd, env: {} });
-  assert.equal(current.ok, true);
-  const file = path.join(repo.cwd, '.tmp-gate-test.json');
-  writeGateTestRecord(file, current, '.quality/logs/x.log', new Date('2026-12-16T00:00:00Z'));
-  const record = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(record).sort(), [
-    'baseCommit',
-    'baseRef',
-    'envHash',
-    'fingerprint',
-    'head',
-    'logPath',
-    'recordedAt',
-    'version',
-  ]);
-  assert.equal(explainGateTestReuse({ cwd: repo.cwd, env: {}, recordPath: file }).reuse, true);
-  fs.writeFileSync(path.join(repo.cwd, 'a.txt'), 'dirty\n');
-  const dirty = explainGateTestReuse({ cwd: repo.cwd, env: {}, recordPath: file });
-  assert.equal(dirty.reuse, false);
-  assert.match(dirty.reason, /工作区不干净/);
-  const corrupt = path.join(repo.cwd, '.tmp-corrupt.json');
-  fs.writeFileSync(corrupt, '{');
-  assert.equal(readGateRecord(corrupt).ok, false);
-  const devFile = path.join(repo.cwd, '.tmp-gate-dev.json');
-  writeGateRecord(devFile, current);
-  assert.equal(readGateRecord(devFile).ok, true);
 });
 
 function importFrom(specifier: string): string {

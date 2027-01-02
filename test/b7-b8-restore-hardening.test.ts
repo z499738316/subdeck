@@ -9,9 +9,14 @@ import type { TestContext } from 'node:test';
 import { Database } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PlatformError } from '../src/platform/errors.js';
-import { initDb, recoverFromRollbackCopies } from '../src/platform/db.js';
+import { acquireDataDirLock } from '../src/platform/data-dir-lock.js';
+import { initDb } from '../src/platform/db.js';
 import { createBackup } from '../src/platform/backup.js';
-import { RESTORE_FOREIGN_KEY_CONFLICT_MESSAGE, restoreBackup } from '../src/platform/restore.js';
+import {
+  RESTORE_FOREIGN_KEY_CONFLICT_MESSAGE,
+  recoverFromRollbackCopies,
+  restoreBackup,
+} from '../src/platform/restore.js';
 import type { RestoreFsOps } from '../src/platform/restore.js';
 import { decryptCiphertext, encryptCiphertext, sha256File } from '../src/platform/crypto.js';
 
@@ -731,6 +736,191 @@ test('目标旧库外键冲突：--force 展开前 fail-closed，权限/字节�
   assert.equal(dirMode(scenario.old.dataDir), 0o755);
   assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before);
   assert.equal(fs.existsSync(path.join(scenario.old.dataDir, 'backups')), false);
+});
+
+test('恢复与运行中服务互斥：持有生命周期锁时 restoreBackup/CLI 拒绝恢复且目标不变', (t) => {
+  const scenario = setupScenario(t);
+  const lock = acquireDataDirLock(scenario.old.dataDir, { role: 'service' });
+  try {
+    const before = topLevelSnapshot(scenario.old.dataDir);
+    expectPlatformError(
+      () =>
+        restoreBackup({
+          backupDir: scenario.backupDir,
+          dataDir: scenario.old.dataDir,
+          force: true,
+        }),
+      'DATA_DIR_BUSY',
+    );
+    assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before, '拒绝时目标逐字节不变');
+    const cli = runCli(RESTORE_CLI, [
+      '--backup',
+      scenario.backupDir,
+      '--data-dir',
+      scenario.old.dataDir,
+      '--force',
+    ]);
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /数据目录正被服务或其他进程占用/);
+    assert.equal(cli.stderr.includes(scenario.old.dataDir), false);
+    assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before);
+  } finally {
+    lock.release();
+  }
+  const result = restoreBackup({
+    backupDir: scenario.backupDir,
+    dataDir: scenario.old.dataDir,
+    force: true,
+  });
+  assert.equal(result.restored, true);
+  assert.equal(fs.existsSync(path.join(scenario.old.dataDir, '.subdeck.lock')), false);
+});
+
+test('人工恢复与运行中服务互斥：拒绝前不改目标权限/文件，释锁后可恢复', (t) => {
+  const scenario = setupScenario(t);
+  const rollbackDir = makeTempDir(t, 'subdeck-rollback-lock-');
+  for (const [suffix, source] of [
+    ['subdeck.db', scenario.old.dbPath],
+    ['secret.key', scenario.old.keyPath],
+  ] as const) {
+    const target = path.join(rollbackDir, `.rollback-lockstamp-${suffix}`);
+    fs.copyFileSync(source, target);
+    fs.chmodSync(target, 0o600);
+  }
+  fs.chmodSync(scenario.old.dataDir, 0o750);
+  const lock = acquireDataDirLock(scenario.old.dataDir, { role: 'service' });
+  try {
+    const before = topLevelSnapshot(scenario.old.dataDir);
+    expectPlatformError(
+      () =>
+        recoverFromRollbackCopies({
+          rollbackDir,
+          dataDir: scenario.old.dataDir,
+          force: true,
+          stamp: 'lockstamp',
+        }),
+      'DATA_DIR_BUSY',
+    );
+    assert.equal(dirMode(scenario.old.dataDir), 0o750, '拒绝时不得改动目标目录权限');
+    assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before, '拒绝时目标逐字节不变');
+    const cli = runCli(RESTORE_CLI, [
+      '--recover-rollback',
+      rollbackDir,
+      '--data-dir',
+      scenario.old.dataDir,
+      '--force',
+      '--rollback-stamp',
+      'lockstamp',
+    ]);
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /数据目录正被服务或其他进程占用/);
+    assert.equal(dirMode(scenario.old.dataDir), 0o750);
+    assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before);
+  } finally {
+    lock.release();
+  }
+  const summary = recoverFromRollbackCopies({
+    rollbackDir,
+    dataDir: scenario.old.dataDir,
+    force: true,
+    stamp: 'lockstamp',
+  });
+  assert.equal(summary.restored, true);
+  assert.equal(fs.existsSync(path.join(scenario.old.dataDir, '.subdeck.lock')), false);
+});
+
+function makePluginRestoreScenario(t: TestContext): { old: LiveFixture; backupDir: string } {
+  const old = createLive(t, 'plugin-fail-old');
+  const fresh = createLive(t, 'plugin-fail-new');
+  fs.mkdirSync(path.join(fresh.dataDir, 'plugins', 'zz-p', 'versions', '1.0.0'), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(fresh.dataDir, 'plugins', 'zz-p', 'versions', '1.0.0', 'index.mjs'),
+    'export default 1;',
+  );
+  fs.mkdirSync(path.join(fresh.dataDir, 'plugins-data', 'zz-p'), { recursive: true });
+  fs.writeFileSync(path.join(fresh.dataDir, 'plugins-data', 'zz-p', 'data.txt'), 'new');
+  const backupDir = path.join(makeTempDir(t), 'bundle');
+  createBackup({ dataDir: fresh.dataDir, backupDir, appVersion: '4.42.0' });
+  fs.mkdirSync(path.join(old.dataDir, 'plugins', 'zz-old'), { recursive: true });
+  fs.writeFileSync(path.join(old.dataDir, 'plugins', 'zz-old', 'x.txt'), 'old');
+  fs.mkdirSync(path.join(old.dataDir, 'plugins-data', 'zz-old'), { recursive: true });
+  fs.writeFileSync(path.join(old.dataDir, 'plugins-data', 'zz-old', 'y.txt'), 'old');
+  return { old, backupDir };
+}
+
+function installPluginRenameFailures(dataDir: string): {
+  injected(): number;
+  restore(): void;
+} {
+  const mutableFs = fs as unknown as { renameSync: typeof fs.renameSync };
+  const originalRename = fs.renameSync;
+  let count = 0;
+  mutableFs.renameSync = (from, to) => {
+    const source = String(from);
+    const target = String(to);
+    if (
+      source === path.join(dataDir, 'plugins-data') &&
+      path.basename(target).startsWith('.rollback-')
+    ) {
+      count += 1;
+      throw new Error('injected plugin stage failure');
+    }
+    if (
+      source.includes('.rollback-') &&
+      source.endsWith('-plugins') &&
+      target === path.join(dataDir, 'plugins')
+    ) {
+      count += 1;
+      throw new Error('injected plugin rollback failure');
+    }
+    originalRename(from, to);
+  };
+  return {
+    injected: () => count,
+    restore: () => {
+      mutableFs.renameSync = originalRename;
+    },
+  };
+}
+
+test('插件目录回滚失败：保留 DB/预恢复/插件副本标识并统一报需人工处理', (t) => {
+  const { old, backupDir } = makePluginRestoreScenario(t);
+  const renameFailures = installPluginRenameFailures(old.dataDir);
+  try {
+    let caught: unknown;
+    try {
+      restoreBackup({ backupDir, dataDir: old.dataDir, force: true, appVersion: '4.42.0' });
+    } catch (err) {
+      caught = err;
+    }
+    assert.equal(renameFailures.injected(), 2, '应依次触发插件放置失败与插件回滚失败');
+    assert.ok(caught instanceof PlatformError, `应抛 PlatformError: ${String(caught)}`);
+    assert.equal(caught.code, 'RESTORE_ROLLBACK_FAILED');
+    assert.match(caught.message, /恢复未完成，需人工处理；已保留可恢复副本：/);
+    assert.match(caught.message, /\.rollback-[^,]+-plugins/);
+    assert.match(caught.message, /pre-restore-/);
+    assert.equal(caught.message.includes(old.dataDir), false);
+    assert.equal(caught.message.includes(old.token), false);
+    const names = fs.readdirSync(old.dataDir);
+    for (const suffix of ['-plugins', '-subdeck.db', '-secret.key']) {
+      assert.ok(
+        names.some((name) => name.startsWith('.rollback-') && name.endsWith(suffix)),
+        `${suffix} 回滚副本保留`,
+      );
+    }
+    assert.equal(
+      names.some(
+        (name) =>
+          name.startsWith('.subdeck.db.restore-') || name.startsWith('.secret.key.restore-'),
+      ),
+      false,
+      '未入位临时文件已清理',
+    );
+  } finally {
+    renameFailures.restore();
+  }
 });
 
 test('B8 自动回滚失败：保留 .rollback-* 与 pre-restore 副本，错误明确需人工处理并可恢复', (t) => {

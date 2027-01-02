@@ -58,8 +58,8 @@ function renderOneTimeToken({
   if (!oneTime) return null;
   return (
     <OneTimeSecret
-      value={oneTime.value}
-      label={`${oneTime.name} 的新 Token`}
+      title={`${oneTime.name} 的新 Token`}
+      items={[{ label: `${oneTime.name} 的新 Token`, value: oneTime.value }]}
       description="旧值已立即失效；关闭此面板后无法再次查看。"
       onClose={onDismissOneTime}
     />

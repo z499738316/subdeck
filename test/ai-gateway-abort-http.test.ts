@@ -274,7 +274,19 @@ async function setupAggregate() {
       kind: 'ai',
       enabled: true,
       accessToken: ACCESS_TOKEN,
-      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId: resource.json.data.resource.id,
+            model: `mock-model-${RUN}`,
+            type: 'chat',
+            mapping: 'client-model',
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(aggregate.response.status, 201, aggregate.text);

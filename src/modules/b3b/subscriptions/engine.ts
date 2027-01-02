@@ -1,13 +1,7 @@
 /* B3b 订阅引擎操作层：只通过注入的 substore 客户端（每 app 实例）访问引擎，不 import 旧 src/substore.js。 */
 import { HttpError } from '../../../infra/errors.js';
 import type { SubstoreClient, UpstreamRecord } from '../substore-client.js';
-import {
-  PENDING_CLEANUP_META_KEY,
-  sanitizePendingIds,
-  sanitizePendingNames,
-} from './repository.js';
 import type { PendingCleanupState, SubscriptionRepository } from './repository.js';
-import type { PlatformDatabase } from '../../../types/db.js';
 import { SUBSCRIPTION_ID_PATTERN, resolveSubscriptionName } from '../subscription-id.js';
 import {
   assertEngineDeadline,
@@ -562,37 +556,4 @@ export async function reconcileGhostSubscriptions(
   const hiddenIds = deleteGhostLocalRecords(repo, ghosts);
   await cleanupGhostHiddenCollections(repo, engine, hiddenIds);
   return { reachable: true, removed: ghosts.length, skipped: false };
-}
-/** 一次性启动整理：旧格式/损坏待清理元数据直接清空或归一化，可重复执行且不阻塞启动。 */
-export function normalizePendingCleanupMetadata(db: PlatformDatabase, now: string): boolean {
-  void now;
-  const row = db
-    .prepare('SELECT value FROM app_meta WHERE key = ?')
-    .get(PENDING_CLEANUP_META_KEY) as { value?: string } | undefined;
-  if (!row || row.value === undefined) return false;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.value);
-  } catch {
-    db.prepare('DELETE FROM app_meta WHERE key = ?').run(PENDING_CLEANUP_META_KEY);
-    return true;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    db.prepare('DELETE FROM app_meta WHERE key = ?').run(PENDING_CLEANUP_META_KEY);
-    return true;
-  }
-  const record = parsed as Record<string, unknown>;
-  const clean = {
-    names: sanitizePendingNames(record.names),
-    hiddenIds: sanitizePendingIds(record.hiddenIds),
-  };
-  // 只原样保留当前精确格式；旧格式/含额外键/重复/非法条目直接清空，避免误删引擎中的有效订阅，
-  // 后续由幽灵对账按本地残留与引擎权威列表重算。
-  const canonical =
-    Object.keys(record).every((key) => key === 'names' || key === 'hiddenIds') &&
-    JSON.stringify(record.names) === JSON.stringify(clean.names) &&
-    JSON.stringify(record.hiddenIds) === JSON.stringify(clean.hiddenIds);
-  if (canonical) return false;
-  db.prepare('DELETE FROM app_meta WHERE key = ?').run(PENDING_CLEANUP_META_KEY);
-  return true;
 }

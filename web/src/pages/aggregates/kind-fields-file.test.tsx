@@ -261,7 +261,6 @@ function fileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
     slug: 'file-7k2m9q1x',
     name: '演示文件',
     kind: 'file',
-    collection: 'default',
     config: { format: 'opml', resourceIds: [1] },
     ruleIds: [],
     rulePolicies: {},

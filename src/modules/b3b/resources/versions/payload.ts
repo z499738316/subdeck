@@ -5,16 +5,13 @@
 import crypto from 'node:crypto';
 import { normalizeAiAuthMode, normalizeAiModelType } from '../../../../shared/ai/protocol/index.js';
 import {
-  aiModelRows,
   aiStoredRowPricing,
   normalizeAiModelBudgetValue,
   normalizeAiModelEndpoints,
+  normalizeAiModelEntry,
 } from '../../../../shared/ai/models.js';
 import { stableStringify, VERSION_PAYLOAD_VERSION } from './shared.js';
-import {
-  migrateLegacyTtsTypeConfig,
-  sanitizeTtsTypeConfigForRead,
-} from '../ai-config/tts-config.js';
+import { sanitizeTtsTypeConfigForRead } from '../ai-config/tts-config.js';
 import type {
   AiBudgetValue,
   AiJsonObject,
@@ -117,7 +114,6 @@ export function clonePlainObject(value: unknown): Record<string, unknown> {
 /*
  * 版本快照的模型列表：只保留模型行字段（model=上游名、mappings=对外名、enabled、
  * type、行端点、行 pricing），不含 effective* 派生值/回退端点/密钥。
- * 旧快照/旧资源没有 models 时按 ai.model 单条生成（mappings=[model]）。
  */
 function payloadIsTts(ai: PayloadAi): boolean {
   const modelType = normalizeAiModelType(ai.modelType);
@@ -137,7 +133,9 @@ function sanitizePayloadTtsTypeConfig(ai: PayloadAi): Record<string, unknown> {
 }
 
 function modelsForPayload(ai: PayloadAi = {}): PayloadModelRow[] {
-  return aiModelRows(ai).map((row) => {
+  const rows = Array.isArray(ai.models) ? ai.models : [];
+  return rows.map((raw) => {
+    const row = normalizeAiModelEntry(raw);
     const entry: PayloadModelRow = {
       model: row.model,
       mappings: [...row.mappings],
@@ -175,8 +173,7 @@ function normalizeAiForPayload(ai: PayloadAi = {}): PayloadAi {
         : Number(pricing.multiplier) || 0,
     configured: Boolean(pricing.configured),
   };
-  // P2 的按单位计费字段（unit / unitSize / unitPrice）：旧快照没有时按缺省处理，
-  // 新快照只在资源实际带值时才写，避免给旧资源制造无意义 diff。
+  // P2 的按单位计费字段（unit / unitSize / unitPrice）：资源实际带值时才写。
   if (typeof pricing.unit === 'string' && pricing.unit) payloadPricing.unit = pricing.unit;
   if (Number.isFinite(Number(pricing.unitSize))) payloadPricing.unitSize = Number(pricing.unitSize);
   if (Number.isFinite(Number(pricing.unitPrice)))
@@ -197,7 +194,7 @@ function normalizeAiForPayload(ai: PayloadAi = {}): PayloadAi {
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
     models: modelsForPayload(ai),
-    // 新快照只写 auto / none；历史旧值在写入前归一，旧版本行保持原样。
+    // 快照只写 auto / none。
     auth: normalizeAiAuthMode(ai.auth),
     thinkingPolicy: String(ai.thinkingPolicy || 'auto'),
     allowPrivate: Boolean(ai.allowPrivate),
@@ -220,31 +217,6 @@ export function buildVersionPayload(resource: VersionResource): VersionPayload {
   }
   payload.content = String(resource.content ?? '');
   return payload;
-}
-
-/** 旧版本快照停止读回旧字段：剥离资源级 capabilities/budget 与废弃 TTS 键。 */
-export function sanitizeLegacyVersionPayload(payload: VersionPayload): VersionPayload {
-  if (payload.kind !== 'ai_model' || !payload.ai) return payload;
-  const ai = payload.ai;
-  const legacy = ai as Record<string, unknown>;
-  const nextAi: PayloadAi = { ...ai };
-  let changed = false;
-  if (Object.hasOwn(legacy, 'capabilities')) {
-    delete nextAi.capabilities;
-    changed = true;
-  }
-  if (Object.hasOwn(legacy, 'budget')) {
-    delete (nextAi as Record<string, unknown>).budget;
-    changed = true;
-  }
-  if (payloadIsTts(ai)) {
-    const cleaned = migrateLegacyTtsTypeConfig(ai.typeConfig).config;
-    if (JSON.stringify(cleaned) !== JSON.stringify(ai.typeConfig || {})) {
-      nextAi.typeConfig = cleaned;
-      changed = true;
-    }
-  }
-  return changed ? { ...payload, ai: nextAi } : payload;
 }
 
 export function versionPayloadHash(payload: VersionPayload | null | undefined): string {
@@ -274,8 +246,7 @@ export function aiFlagsForPayload(
 /*
  * 版本 diff 的计费字段拆分：
  * - mode / expression 单独成行，方便看懂“计费方式/计费表达式”的变化；
- * - 其余价格字段仍合成一行“计费”，保持 1.27 的展示习惯；
- * - 旧快照缺少 mode/expression 时按 usage/空串比较，避免无意义的默认值 diff。
+ * - 其余价格字段合成一行“计费”。
  */
 function pricingRemainder(pricing: Record<string, unknown> | null | undefined) {
   if (!pricing || typeof pricing !== 'object') return {};
@@ -288,27 +259,15 @@ export function payloadFieldValue(payload: VersionPayload | null | undefined, ke
   if (payload?.kind !== 'ai_model') return payload?.[key];
   const ai = payload.ai || {};
   if (key === 'pricing') return pricingRemainder(ai.pricing);
-  if (key === 'pricing.mode') {
-    return ai.pricing?.mode === 'per_request' ||
-      ai.pricing?.mode === 'per_unit' ||
-      ai.pricing?.mode === 'expression'
-      ? ai.pricing.mode
-      : 'usage';
-  }
-  if (key === 'pricing.expression') {
-    return typeof ai.pricing?.expression === 'string' ? ai.pricing.expression : '';
-  }
-  // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置比较，
-  // 避免与新版默认值产生无意义 diff，恢复时也沿用同样的默认值。
-  if (key === 'modelType') return normalizeAiModelType(ai.modelType);
+  if (key === 'pricing.mode') return ai.pricing?.mode;
+  if (key === 'pricing.expression') return ai.pricing?.expression;
   if (key === 'typeConfig') return sanitizePayloadTtsTypeConfig(ai);
   if (key === 'limits') return clonePlainObject(ai.limits);
-  // 旧快照没有 models：按 model 单条比较/展示，单模型资源的 diff 结果与改造前一致。
   if (key === 'models') return modelsForPayload(ai);
   return ai[key];
 }
 
-/** 快照原始 ai.models 是否非空：新版快照才有 models 字段，旧快照没有。 */
+/** 快照 ai.models 是否非空。 */
 function payloadHasModelRows(payload: VersionPayload | null | undefined) {
   const models = payload?.ai?.models;
   return Array.isArray(models) && models.length > 0;
@@ -334,7 +293,7 @@ export function changedFieldKeys(
       : toPayload.kind === 'rules'
         ? RULE_FIELD_KEYS
         : [];
-  // 行端点是真源：两侧快照都有模型列表时，顶层 endpoints 只是兼容镜像，
+  // 行端点是真源：两侧快照都有模型列表时，顶层 endpoints 只是镜像，
   // 端点变化已由「模型列表」摘要（含端点类型）表达，不再重复输出「端点」行。
   const skipEndpointMirror = payloadHasModelRows(fromPayload) && payloadHasModelRows(toPayload);
   const changed: string[] = [];

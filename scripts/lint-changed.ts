@@ -3,6 +3,7 @@
 // 全仓 0 error 由 gate:dev 的 lint:all（eslint .）兜底；S3-5b 起不再有 lint 基线豁免。
 // 导入环检查不受变更集限制：每次先对全图检查，任何环即失败（替代 import-x/no-cycle）。
 // S3-6c 起同样全图生效：分层检查（.quality/layer-allowlist.json 只减不增）与关键规则禁用注释拦截。
+// --no-eslint：只跑上述全图辅助检查（gate:dev 用，避开与 lint:all 重复扫描变更文件）。
 import path from 'node:path';
 import { ESLint } from 'eslint';
 import { isExcludedPath, listChangedFiles, resolveBase } from './lib/gate-common.ts';
@@ -94,6 +95,10 @@ async function main(): Promise<void> {
   }
   checkLayerRules(context.cwd, context.base);
   checkDisableComments(context.cwd);
+  if (process.argv.includes('--no-eslint')) {
+    console.log('lint 辅助检查通过：导入环/分层/禁用注释 0 违规（ESLint 由 lint:all 全仓执行）。');
+    return;
+  }
   if (!context.files.length) {
     console.log(`无变更文件（无需 lint，base ${context.base.slice(0, 12)}）`);
     process.exit(0);

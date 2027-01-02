@@ -95,7 +95,7 @@ function sendMembershipBlock(
     sendPublicText(reply, 503, 'All Subscriptions Disabled');
     return true;
   }
-  if (!membership.enabled.length && !membership.hasCollection) {
+  if (!membership.enabled.length) {
     sendPublicText(reply, 502, 'Format Unavailable');
     return true;
   }

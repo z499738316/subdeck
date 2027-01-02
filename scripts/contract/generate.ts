@@ -19,6 +19,8 @@ const { API_ROUTES, API_SCHEMAS } = await loadContractRegistry(REPO_ROOT);
 // 非路由能力声明（N1）：在 .js→.ts 解析钩子注册之后动态加载（静态 import 会先于钩子解析）。
 const { nonRouteCapabilityInputs } =
   await import('../../src/modules/ai-workbench/declaration-non-route.js');
+// PAT 策略模块（src/**，单一实现）：Cookie-only 等路由级认证要求与运行期共用同一判定。
+const { isCookieOnlyRoute } = await import('../../src/modules/auth/pat/policy.js');
 const OPENAPI_REL_PATH = 'contracts/openapi.json';
 const TYPES_REL_PATH = 'web/src/lib/contracts/generated.ts';
 const API_TITLE = 'Subdeck API (v1)';
@@ -64,9 +66,12 @@ type ResponseSpec = {
   headers?: unknown;
 };
 
+type SecurityRequirement = Record<string, string[]>;
+
 type OperationSpec = {
   operationId: string;
   summary: string;
+  security: SecurityRequirement[];
   responses: Record<string, ResponseSpec>;
   parameters?: ParameterSpec[];
   requestBody?: { required: boolean; content: Record<string, unknown> };
@@ -74,6 +79,12 @@ type OperationSpec = {
   'x-ai'?: unknown;
   'x-ai-reason'?: string;
 };
+
+function buildSecurity(route: ContractRoute): SecurityRequirement[] {
+  if (route.auth === false) return [];
+  if (isCookieOnlyRoute(route.path, route.method)) return [{ sessionCookie: [] }];
+  return [{ sessionCookie: [] }, { patBearer: [] }];
+}
 
 type OpenApiDocument = {
   paths?: Record<string, Record<string, OperationSpec | undefined>>;
@@ -149,6 +160,7 @@ function buildOperation(route: ContractRoute): OperationSpec {
   const operation: OperationSpec = {
     operationId: route.operationId,
     summary: route.summary,
+    security: buildSecurity(route),
     responses: buildResponses(route),
   };
   const parameters = buildParameters(route);
@@ -192,8 +204,9 @@ function buildOpenApiDocument() {
       title: API_TITLE,
       version: readPackageVersion(),
       description:
-        '管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。',
+        '管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。各操作以 security 声明认证要求：公开认证端点无认证（security: []），Cookie-only 路由仅 sessionCookie，其余路由允许 sessionCookie 或 patBearer。',
     },
+    security: [{ sessionCookie: [] }, { patBearer: [] }],
     // 非路由能力声明扩展（Phase 2 批 1，N1 甲方案）：无路由承载、只经提案执行链的写
     // 提案工具声明随契约进入公开树——门禁数据源仍是已提交契约（compareCommitted 逐字节
     // 比对 + scanGenerated 密钥扫描 + scanAiExposure 同一规则校验）。

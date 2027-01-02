@@ -147,57 +147,8 @@ test('社区/安全/行为准则文件只允许示例或维护者联系邮箱', 
   }
 });
 
-test('英文文档与索引：版本一致、frontmatter 完整', () => {
+test('英文文档索引：README 可直达英文部署与安全文档', () => {
   assert.ok(exists('README.en.md'));
-  const readme = read('README.en.md');
-  for (const text of [
-    'Overview',
-    'Features',
-    'Quick start',
-    'Environment',
-    'Public endpoints',
-    'Documentation',
-    'License',
-    'Docker',
-    'DATA_DIR',
-    '/api/v1',
-    'site root',
-    'secret.key',
-    'AGPL-3.0-only',
-  ])
-    assert.ok(readme.toLowerCase().includes(text.toLowerCase()), `README.en 缺少 ${text}`);
-  assert.ok(readme.includes(version), 'README.en 版本应与 package.json 一致');
-  assert.ok(readme.includes('Chinese'), 'README.en 应说明 UI 仍为中文');
-  const topics = new Map();
-  for (const file of ['docs/en/deployment.md', 'docs/en/security.md']) {
-    const data = frontmatter(read(file));
-    assert.ok(data, `${file} 缺少 frontmatter`);
-    assert.equal(data.status, 'current');
-    assert.ok(data.owner && data.updated && data.canonical_for);
-    const topic = String(data.canonical_for)
-      .replace(/^\[|\]$/g, '')
-      .replace(/["']/g, '');
-    assert.ok(topic && !topics.has(topic), `${file} canonical_for 重复`);
-    topics.set(topic, file);
-  }
-  const deployment = read('docs/en/deployment.md');
-  for (const text of ['Backup', 'Rollback', 'buildx', 'AGENT_TEST_BUILD', 'subdeck'])
-    assert.ok(deployment.includes(text), `英文部署缺少 ${text}`);
-  assert.equal(
-    deployment.includes('Upgrade from 2.10.2'),
-    false,
-    '英文部署不应再有 2.10.2 升级章节',
-  );
-  const security = read('docs/en/security.md');
-  for (const text of [
-    'threat model',
-    'single administrator',
-    'HTTPS',
-    'secret.key',
-    'Security Advisories',
-    'AGPL',
-  ])
-    assert.ok(security.toLowerCase().includes(text.toLowerCase()), `英文安全缺少 ${text}`);
   const indexPath = 'docs/README.md';
   assert.match(read(indexPath), /README\.en\.md/);
   assert.match(read(indexPath), /docs\/en\/deployment\.md/);

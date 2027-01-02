@@ -18,7 +18,6 @@ export {
   gateTestRecordPath,
   readGateRecord,
   readGateTestRecord,
-  resolveGateBase,
   worktreeStatus,
   writeGateRecord,
   writeGateTestRecord,
@@ -58,7 +57,7 @@ const TEE_HELPER = fileURLToPath(new URL('./gate-tee.ts', import.meta.url));
 const step = (name: string, cmd: string, args: readonly string[], when?: string): GateStep =>
   Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
 
-// git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check
+// git diff --check HEAD → docs:check → lint（全图辅助：导入环/分层/禁用注释）→ lint:all（全量 eslint . 0 error）→ format:check
 // → baseline:check（结构基线与当前代码一致，秒级）→ contract:check → check:no-new-js（冻结期：新增业务 JS 阻断；固定基线 `79df9c73` 放行既有路径）
 // → typecheck:backend（TS-only：src/** 全 .ts，0 传递加载 JS；计数以 backend-typecheck-pilot 为准）
 // → typecheck:test（`test/**/*.ts` 全部纳入，`allowJs:false`）
@@ -68,7 +67,7 @@ const step = (name: string, cmd: string, args: readonly string[], when?: string)
 export const GATE_DEV_STEPS: readonly GateStep[] = Object.freeze([
   step('diff-check', 'git', ['diff', '--check', 'HEAD']),
   step('docs:check', 'npm', ['run', 'docs:check']),
-  step('lint', 'npm', ['run', 'lint']),
+  step('lint', 'npm', ['run', 'lint', '--', '--no-eslint']),
   step('lint:all', 'npm', ['run', 'lint:all']),
   step('format:check', 'npm', ['run', 'format:check']),
   step('baseline:check', 'npm', ['run', 'baseline:check']),

@@ -31,7 +31,6 @@ export interface PublicAggregate {
   slug?: string;
   name?: string;
   kind?: string;
-  collection?: string;
   config?: PublicAggregateConfig | null;
   ruleIds?: number[];
   enabled?: unknown;

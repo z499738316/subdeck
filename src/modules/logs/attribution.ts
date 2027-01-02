@@ -2,7 +2,7 @@
  * 访问日志失败链路归因查询（AC-14）：只读 access_logs 单行并按白名单构造响应。
  *
  * 不返回原始 detail、请求/响应正文、头、URL 或密钥明文；历史行（无 attribution）
- * 返回 available:false + reason:'legacy'，不回填、不重建；归因随日志保留期清理。
+ * 不回填、不重建，按「无归因数据」422 拒绝；归因随日志保留期清理。
  */
 import { HttpError } from '../../infra/errors.js';
 import { parseDetail } from '../../infra/access-log-detail.js';
@@ -84,8 +84,6 @@ export interface AttributionRequestSummary {
 }
 
 export interface AccessLogAttribution {
-  available: boolean;
-  reason: string;
   request: AttributionRequestSummary;
   candidates: AttributionCandidate[];
   attempts: AttributionAttempt[];
@@ -227,7 +225,7 @@ function detailErrorCategory(value: unknown): string | null {
   return null;
 }
 
-function legacyErrorCategory(status: number, detail: Record<string, unknown>): string {
+function fallbackErrorCategory(status: number, detail: Record<string, unknown>): string {
   if (status === 499) return 'client_abort';
   if (detail.stream_error === true || detail.stream_error === 1) return 'stream_mid_error';
   const mapped = detailErrorCategory(detail.error);
@@ -280,7 +278,7 @@ function buildRequestSummary(
     accessKeyName: String(detail.access_key_name ?? ''),
     accessKeyMask: String(detail.access_key_mask ?? ''),
     status,
-    errorCategory: trace ? trace.errorCategory : legacyErrorCategory(status, detail),
+    errorCategory: trace ? trace.errorCategory : fallbackErrorCategory(status, detail),
     durationMs: nonNegInt(row.duration_ms),
     responseType: trace?.final.responseType || '',
     inputTokens: nonNegInt(row.input_tokens),
@@ -297,8 +295,6 @@ function traceResult(
   request: AttributionRequestSummary,
 ): AccessLogAttribution {
   return {
-    available: true,
-    reason: '',
     request,
     candidates: trace.candidates,
     attempts: trace.attempts,
@@ -309,21 +305,7 @@ function traceResult(
   };
 }
 
-function legacyResult(request: AttributionRequestSummary): AccessLogAttribution {
-  return {
-    available: false,
-    reason: 'legacy',
-    request,
-    candidates: [],
-    attempts: [],
-    final: null,
-    truncated: false,
-    candidatesTotal: 0,
-    attemptsTotal: 0,
-  };
-}
-
-/** 读取单条访问日志归因；不存在/超保留期 404、非 AI 422、历史 200 legacy。 */
+/** 读取单条访问日志归因；不存在/超保留期 404、非 AI 或无归因数据的 422。 */
 export function getAccessLogAttribution({
   db,
   id,
@@ -334,6 +316,8 @@ export function getAccessLogAttribution({
   const row = requireVisibleRow(loadRow(db, logId), readRetentionDays, now);
   const detail = parseDetail(row.detail) as Record<string, unknown>;
   const trace = decodeAttribution(detail.attribution);
+  if (!trace)
+    throw new HttpError(422, '该日志没有失败链路归因数据', { code: 'attribution_unavailable' });
   const request = buildRequestSummary(row, detail, trace);
-  return trace ? traceResult(trace, request) : legacyResult(request);
+  return traceResult(trace, request);
 }

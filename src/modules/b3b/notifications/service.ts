@@ -30,7 +30,6 @@ import type { TestDelivery, TestNotificationResult } from './delivery.js';
 import type { NotificationChannel } from './delivery/request.js';
 import { createNotificationRepository } from './repository.js';
 import type { DeliveryRow, NotificationRepository } from './repository.js';
-export { cleanupLegacyNotificationData } from './repository.js';
 
 interface ServiceContext {
   db: PlatformDatabase;

@@ -538,7 +538,13 @@ async function startTtsStub(): Promise<Stub> {
   });
 }
 
-async function createAiAggregate(ctx: Context, slug: string, resourceId: number, token: string) {
+async function createAiAggregate(
+  ctx: Context,
+  slug: string,
+  resourceId: number,
+  token: string,
+  model = 'tts-model',
+) {
   const res = await ctx.request('POST', '/api/v1/aggregates', {
     body: {
       name: slug,
@@ -546,7 +552,19 @@ async function createAiAggregate(ctx: Context, slug: string, resourceId: number,
       kind: 'ai',
       enabled: true,
       accessToken: token,
-      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId,
+            model,
+            type: 'tts',
+            mapping: model,
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(res.statusCode, 201, res.payload);
@@ -625,7 +643,7 @@ async function runV3SpeechFlow(ctx: Context, stub: Stub) {
   assert.equal(testReq.headers['x-api-key'], 'v3-new-console-key');
   assert.equal(testReq.headers['x-api-resource-id'], 'seed-tts-2.0');
   assert.equal(JSON.parse(testReq.body).req_params.speaker, 'zh_female_xiaohe_uranus_bigtts');
-  await createAiAggregate(ctx, 'tts-speech-v3', created.id, 'tts-speech-token-v3');
+  await createAiAggregate(ctx, 'tts-speech-v3', created.id, 'tts-speech-token-v3', 'v3-model');
   const speech = await callSpeech(ctx, 'tts-speech-v3', 'tts-speech-token-v3', 'v3-model');
   assert.equal(speech.statusCode, 200, speech.payload);
   assert.equal(speech.headers['content-type'], 'audio/mpeg');
@@ -707,7 +725,13 @@ test('C1-A28 TTS：遗留 protocol=sse 资源运行拒绝且不触达上游', as
   ctx.db
     .prepare('UPDATE resources SET ai_type_config = ? WHERE id = ?')
     .run(JSON.stringify({ provider: 'volcengine-v3', protocol: 'sse' }), created.id);
-  await createAiAggregate(ctx, 'tts-speech-legacy-sse', created.id, 'tts-legacy-sse-token');
+  await createAiAggregate(
+    ctx,
+    'tts-speech-legacy-sse',
+    created.id,
+    'tts-legacy-sse-token',
+    'sse-model',
+  );
   const baseline = stub.requests.length;
   const speech = await callSpeech(
     ctx,

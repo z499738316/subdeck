@@ -14,7 +14,6 @@ import {
   makeAttributionAttempt,
   makeAttributionCandidate,
   makeAttributionFinal,
-  makeAttributionLegacy,
   makeAttributionRequest,
   makeAttributionTruncated,
 } from './logs-fixtures';
@@ -275,27 +274,6 @@ describe('归因区块加载 · 错误态', () => {
     expect(alert).toHaveTextContent('归因读取失败');
     expect(alert).toHaveTextContent('该日志不是 AI 请求');
     expect(within(alert).getByRole('button', { name: '重试' })).toBeInTheDocument();
-  });
-});
-
-describe('归因区块加载 · 历史无轨迹', () => {
-  it('历史无轨迹显示 legacy 空态且不显示候选/尝试空提示', async () => {
-    apiMocks.accessLogAttribution.mockResolvedValueOnce(makeAttributionLegacy());
-    renderDetail(makeAiLog({ id: 106 }));
-    const sheet = await screen.findByTestId('sheet-access-log');
-    const legacy = await within(sheet).findByTestId('attribution-legacy');
-    expect(legacy).toHaveTextContent('历史日志无归因轨迹');
-    expect(legacy).toHaveTextContent('该请求记录较早，没有候选与尝试数据；下方日志字段仍可查看。');
-    expect(within(sheet).queryByText('没有候选记录：请求未进入候选路由。')).not.toBeInTheDocument();
-    expect(within(sheet).getByText('诊断聚合 · diag-ai')).toBeInTheDocument();
-  });
-
-  it('非 legacy 原因使用无可用归因数据说明', async () => {
-    apiMocks.accessLogAttribution.mockResolvedValueOnce(makeAttributionLegacy('unsupported'));
-    renderDetail(makeAiLog({ id: 107 }));
-    const sheet = await screen.findByTestId('sheet-access-log');
-    const legacy = await within(sheet).findByTestId('attribution-legacy');
-    expect(legacy).toHaveTextContent('没有可用的归因数据。');
   });
 });
 
@@ -626,7 +604,6 @@ describe('归因脱敏', () => {
 describe('归因解析与枚举标签', () => {
   it('解析缺失/坏数据回退默认且不抛错', () => {
     const empty = parseAccessLogAttribution({});
-    expect(empty.available).toBe(false);
     expect(empty.request.requestId).toBe('');
     expect(empty.candidates).toEqual([]);
     expect(empty.attempts).toEqual([]);
@@ -634,7 +611,6 @@ describe('归因解析与枚举标签', () => {
     expect(empty.candidatesTotal).toBe(0);
     const bad = parseAccessLogAttribution({
       data: {
-        available: true,
         candidates: [null, 'x', { index: 2 }],
         attempts: [{ index: 1 }],
         final: null,

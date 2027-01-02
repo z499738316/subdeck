@@ -74,9 +74,14 @@ function seedOldSchema(t: TestContext) {
       ].includes(name),
   );
   const resourcesColumns = tableColumns(before.db, 'resources').filter(
-    (name) => !['ai_allow_private', 'ai_key_strategy'].includes(String(name)),
+    (name) =>
+      !['ai_allow_private', 'ai_key_strategy', 'ai_budget', 'ai_capabilities'].includes(
+        String(name),
+      ),
   );
-  const aggregatesColumns = tableColumns(before.db, 'aggregates');
+  const aggregatesColumns = tableColumns(before.db, 'aggregates').filter(
+    (name) => !['collection', 'access_token', 'access_keys_migrated'].includes(String(name)),
+  );
   before.db
     .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
     .run('pat_migration_probe', 'keep-me');

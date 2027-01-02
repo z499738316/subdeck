@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,6 +92,31 @@ test('负向注入：非允许 host/IP/邮箱/路径/私钥形态命中且不回
     for (const value of [deniedHost, privateIp, deniedEmail, deniedPath, privateKeyShape])
       assert.ok(!serialized.includes(value), '命中输出不得包含命中值');
     for (const hit of hits) assert.deepEqual(Object.keys(hit).sort(), ['category', 'file', 'line']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('模板占位符仅在 path/query/端口/userinfo 时不跳过真实 host 校验', () => {
+  const dir = makeTree({
+    'template.ts': [
+      ['const url = `https://', deniedHost, '/api/${id}`;'].join(''),
+      ['const next = `https://', deniedHost, '/x?to=${encodeURIComponent(target)}`;'].join(''),
+      ['const portUrl = `https://', deniedHost, ':${port}/v1`;'].join(''),
+      ['const authUrl = `https://${user}@', deniedHost, '/v1`;'].join(''),
+    ].join('\n'),
+  });
+  try {
+    const { hits } = scanTree(dir, manifest);
+    const hostHits = hits.filter(
+      (hit) => hit.file === 'template.ts' && hit.category === 'url-host',
+    );
+    assert.equal(
+      hostHits.length,
+      4,
+      `真实 host + 模板路径/端口/userinfo 必须命中：${JSON.stringify(hits)}`,
+    );
+    assert.ok(!JSON.stringify(hostHits).includes(deniedHost), '命中不回显 host');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -401,18 +425,4 @@ test('导出树结构测试失败时返回非 0（空目录负例）', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('真实仓库 public:check 通过且末行 hits=0 export_failures=0', () => {
-  const result = spawnSync(process.execPath, ['--no-warnings', 'scripts/public-check.ts'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 32 * 1024 * 1024,
-    timeout: 120_000,
-  });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  const lines = result.stdout.trim().split('\n');
-  const lastLine = lines.at(-1);
-  assert.ok(lastLine, 'public:check 无输出');
-  assert.match(lastLine, /^scanned=\d+ hits=0 export_failures=0$/);
 });

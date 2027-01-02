@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-19
+updated: 2027-01-02
 canonical_for: ["dependency-decisions"]
 supersedes: []
 ---
@@ -73,7 +73,7 @@ supersedes: []
 
 ## 3. A2 P1 逐项裁决（2026-12-19 实测/核验）
 
-所有替换项保留既有安全/行为测试并新增库适配负向测试（详见各测试文件与本任务 `03-dev.md`）；新增运行时直接依赖共 9 个，全部精确版本、纯 JS/WASM 类、无安装脚本、无原生 `.node`，许可证均在 `licenses/` 与 `THIRD_PARTY_NOTICES.md` 覆盖范围。
+所有替换项保留既有安全/行为测试并新增库适配负向测试（详见各测试文件）；新增运行时直接依赖共 9 个，全部精确版本、纯 JS/WASM 类、无安装脚本、无原生 `.node`，许可证均在 `licenses/` 与 `THIRD_PARTY_NOTICES.md` 覆盖范围。
 
 ### 3.1 替换项
 
@@ -119,15 +119,15 @@ supersedes: []
 - **审计重评触发（2027-01-01）**：升级 `@fastify/static` 或 `tar` 时重新执行 `npm audit --omit=dev --audit-level=high` 并更新本条；本批不改既有裁决、不改审计门禁口径。
 - **原生/安装脚本**：生产闭包以同一组命令复算：`npm ls --omit=dev --all --parseable` 154 行（含仓库根 1 行）= 153 个安装目录（与 Docker deps 阶段 `npm ci --omit=dev` 的 `added 153 packages, and audited 154 packages` 一致）；`npm ls --omit=dev --all --json` 按依赖路径展开 209 条、去重后 139 个唯一 `name@version`（`package-lock.json` 非 dev 条目同为 153 目录 / 139 唯一，无 optional）；`gypfile` 0、无原生 `.node`；lock 中唯一 `hasInstallScript` 为 dev optional `fsevents@2.3.3`；新增依赖无安装脚本/远程下载。
 - **运行时依赖治理**：`test/fastify-runtime-deps.test.ts` 保留声明/lock 一致、运行时 import 仅声明依赖或 `node:` 内置、负向自测；`src/shared/ai/protocol` 18 文件规则等价迁移为允许相对模块、`node:crypto` 与已声明的 `eventsource-parser`（仍禁止未声明依赖与其他内置）；`src/shared` 顶层 34→35（新增 `tar-ustar.ts`）、受检 TS 861→862、include/listFiles 867→868、test TS 504→520，均在冻结测试中同步。
-- **Docker 多架构**：按测试计划尝试本地 buildx `linux/amd64,linux/arm64`（cacheonly、不推送、临时 Ed25519 测试密钥）；实际执行结果与环境限制记录在本任务 `04-test.md`（测试阶段）与 `03-dev.md`。生产镜像依赖阶段仍 `npm ci --omit=dev`、运行阶段仅复制生产 `node_modules`（`test/dockerfile-*.test.ts` 与 `test/fastify-runtime-deps.test.ts` 覆盖）。
-- **门禁**：`gate:dev`/`gate:test`、`docs:check`、`contract:check`、`api-reference:check`、`public:check`（0 命中）、`check:no-new-js` 在最终工作区真实执行并记录于 `03-dev.md`/`04-test.md`；`public:check` 因新增依赖的 npm funding 公开域名与 GitHub 公开对象主机 `objects.githubusercontent.com`（插件 Git 白名单）在 `scripts/open-source-manifest.json` 增补 allowlist 条目（均带理由），最终 `files=2883 scanned=2883 hits=0`。
+- **Docker 多架构**：按测试计划尝试本地 buildx `linux/amd64,linux/arm64`（cacheonly、不推送、临时 Ed25519 测试密钥）；实际执行结果与环境限制见对应发布记录。生产镜像依赖阶段仍 `npm ci --omit=dev`、运行阶段仅复制生产 `node_modules`（`test/dockerfile-*.test.ts` 与 `test/fastify-runtime-deps.test.ts` 覆盖）。
+- **门禁**：`gate:dev`/`gate:test`、`docs:check`、`contract:check`、`api-reference:check`、`public:check`（0 命中）、`check:no-new-js` 在最终工作区真实执行并留档；`public:check` 因新增依赖的 npm funding 公开域名与 GitHub 公开对象主机 `objects.githubusercontent.com`（插件 Git 白名单）在 `scripts/open-source-manifest.json` 增补 allowlist 条目（均带理由），最终 `files=2883 scanned=2883 hits=0`。
 
 ## 5. 兼容、行为说明与回滚
 
 - **对外契约默认不变**：`/api/v1` 路由/错误体/权限/认证；公开链接与 slug；配置项；DB schema/迁移（001–011 无新增）；备份包格式（ustar+gzip、四文件 + 插件目录条目）、加密头/参数、`backup-decrypt` CLI 离线解密、离线安装包 4 文件；计费表达式语法/变量/错误/历史定格；插件 manifest/包/权限；OPML/CSV 输出口径。
 - **备份解密 CLI 口径更正**：实际实现允许 `BUNDLE_ENTRIES` 四文件 + 插件备份白名单条目、嵌套路径、`maxEntries: 200_000`、`maxTotalBytes: 4 GiB`；旧文档写“固定 `maxEntries=4`”与实际不符，已随本轮同步为本页与 CLI 注释口径，行为/限制未收紧或放宽。
 - **内部实现/依赖变化**：9 个新增运行时依赖（上表）；`src/shared/tar-ustar.ts` 新共享封装（备份/离线包/插件包统一）；`parse-yaml.ts`、`webdav/client.ts`、`ai-tools/tools/{html,text}.ts`、`sse.ts`/`messages.ts`、`audio-duration.ts`/`transcription.ts`、`totp.ts`、`csv.ts`、`opml.ts`、`base62.ts`/`token-format.ts` 由自写通用逻辑改为库驱动 + 薄策略层；旧通用解析代码已删除/收敛，保留自研项未改。
-- **已知行为差异（详见 `03-dev.md` 旧→新）**：YAML 校验扩大到整个文档并固定错误文案；WebDAV 畸形/截断/多根/尾随文本 fail-closed、CDATA 按标准文本/注释忽略、大写 `&#X` 被 XML 1.0 校验拒绝；HTML/正文改用真实 HTML 解析语义（boolean/void/未闭合/属性实体保留/实体表为 HTML5、非法数字实体为 U+FFFD 不再抛错、NBSP 规范、单次解码）；SSE 裸 `data` 行/前导 BOM/`Cc` id 按规范与库口径；音频导出函数改为 async、若干畸形 WAV/非 PCM-like 0xfffe/MP3 非 CBR 或第二帧不合法更严格但合法 CBR/WAV 计费数字不变；TOTP 非规范 Base32 拒绝、空/非法密钥 `totpCode` fail-closed、`stepMs` 需整秒 1–3600；tar 共享名称校验拒绝 NUL 尾随污染、`buildTarHeader` 固定 uid/gid 0；CSV `csvNumber` 非有限数沿用既有 `String(Number())` 输出（未改为空串）；OPML 空 body 输出保持 `<body>\n  </body>`。以上未弱化安全/计费/加密边界，外部 API/公开链接/备份旧包兼容未变；无法保持旧备份兼容时已按要求停止并回退（未发生）。
+- **已知行为差异（旧 → 新）**：YAML 校验扩大到整个文档并固定错误文案；WebDAV 畸形/截断/多根/尾随文本 fail-closed、CDATA 按标准文本/注释忽略、大写 `&#X` 被 XML 1.0 校验拒绝；HTML/正文改用真实 HTML 解析语义（boolean/void/未闭合/属性实体保留/实体表为 HTML5、非法数字实体为 U+FFFD 不再抛错、NBSP 规范、单次解码）；SSE 裸 `data` 行/前导 BOM/`Cc` id 按规范与库口径；音频导出函数改为 async、若干畸形 WAV/非 PCM-like 0xfffe/MP3 非 CBR 或第二帧不合法更严格但合法 CBR/WAV 计费数字不变；TOTP 非规范 Base32 拒绝、空/非法密钥 `totpCode` fail-closed、`stepMs` 需整秒 1–3600；tar 共享名称校验拒绝 NUL 尾随污染、`buildTarHeader` 固定 uid/gid 0；CSV `csvNumber` 非有限数沿用既有 `String(Number())` 输出（未改为空串）；OPML 空 body 输出保持 `<body>\n  </body>`。以上未弱化安全/计费/加密边界，外部 API/公开链接/备份旧包兼容未变；无法保持旧备份兼容时已按要求停止并回退（未发生）。
 - **回滚**：本任务不发布、不部署、不升版本（保持 4.24.0），无生产数据迁移。回滚整体 DEP-P1 增量（保留 L2+A0/A1 既有成果）：同步回退 `package.json`/`package-lock.json`/`THIRD_PARTY_NOTICES.md`/`licenses/`（若新增文本）与被替换源码/测试/文档即可恢复；旧备份、历史表达式、既有 slug 与插件包格式不受影响。发布前仍需用户确认并完成成对备份（`subdeck.db` + `secret.key`）。
 
 ## 6. P2 官方优先二次适配逐项结论（DEP-P2，2026-12-19 实测）

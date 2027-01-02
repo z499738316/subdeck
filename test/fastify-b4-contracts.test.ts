@@ -1,26 +1,14 @@
 /*
- * B4-AC-09 通用契约：管理面 registry/OpenAPI/类型、分页/包裹/错误/
- * requestId/no-store/CSRF，以及外部面不进 OpenAPI、不被 B1 横切改写。
+ * B4-AC-09 通用契约：管理面 registry、分页/包裹/错误/requestId/no-store/CSRF，
+ * 以及外部面不被 B1 横切改写（OpenAPI 路径/操作/类型由 fastify-contract-generation 统一覆盖）。
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { closeB4, createB4App, json } from './helpers/b4-app.ts';
-import {
-  API_ROUTES_COUNT,
-  OPENAPI_OPERATIONS,
-  OPENAPI_PATHS,
-  routeSubset,
-} from './helpers/structure-baseline.ts';
+import { API_ROUTES_COUNT, routeSubset } from './helpers/structure-baseline.ts';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const B4_PATHS = [
   '/api/v1/hosts',
   '/api/v1/hosts/:id',
@@ -103,18 +91,7 @@ function b4Routes() {
   return API_ROUTES.filter((route) => B4_PATHS.includes(route.path));
 }
 
-function sha256(text: string) {
-  return createHash('sha256').update(text).digest('hex');
-}
-
-function generate(outDir: string) {
-  return spawnSync(process.execPath, ['scripts/contract/generate.ts', '--out', outDir], {
-    cwd: ROOT,
-    encoding: 'utf8',
-  });
-}
-
-test('registry：226 操作/175 路径，B4 恰 36 操作/24 路径，全部受保护', async (t) => {
+test('registry：操作/路径总数与结构基线一致，B4 子集，全部受保护', async (t) => {
   assert.equal(API_ROUTES.length, API_ROUTES_COUNT);
   const b4 = b4Routes();
   assert.equal(b4.length, routeSubset('b4').operations);
@@ -146,73 +123,6 @@ test('registry：226 操作/175 路径，B4 恰 36 操作/24 路径，全部受�
     'B4MetricsResponse',
   ]) {
     assert.ok(API_SCHEMAS[name as keyof typeof API_SCHEMAS], name);
-  }
-});
-
-test('OpenAPI 3.1 只含管理面：175 路径/226 操作，无 /deck、外部路径、旧内部路径', () => {
-  const doc: { openapi: string; paths: Record<string, Record<string, unknown>> } = JSON.parse(
-    fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'),
-  );
-  assert.match(doc.openapi, /^3\.1/);
-  assert.equal(Object.keys(doc.paths).length, OPENAPI_PATHS);
-  const operations = Object.values(doc.paths).reduce(
-    (sum, item) => sum + Object.keys(item).length,
-    0,
-  );
-  assert.equal(operations, OPENAPI_OPERATIONS);
-  assert.equal(
-    Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
-    false,
-  );
-  for (const external of [
-    '/health',
-    '/api/v1/host/report',
-    '/api/v1/host/agent/3.0.0/install.sh',
-    '/api/v1/host/agent/{version}/{file}',
-    '/install/{id}',
-    '/ai/{slug}',
-    '/status/{slug}',
-    '/i/{id}',
-    '/status-page/{slug}',
-    // B5b MCP 外部面（协议入口，不进 OpenAPI）
-    '/mcp',
-    '/mcp/s/{slug}',
-    '/mcp/g/{slug}',
-  ]) {
-    assert.equal(doc.paths[external], undefined, `外部路径不得进入 OpenAPI：${external}`);
-  }
-  for (const legacy of ['/api/hosts', '/api/monitors', '/api/monitors/status-page']) {
-    assert.equal(doc.paths[legacy], undefined, `旧内部路径不得进入 OpenAPI：${legacy}`);
-  }
-  const types = fs.readFileSync(path.join(ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8');
-  for (const name of ['B4HostView', 'B4MonitorView', 'B4StatusPageView']) {
-    assert.ok(types.includes(`export type ${name} `), `generated.ts 缺少 ${name}`);
-  }
-});
-
-test('契约生成：连续两次逐字节一致且与 committed 产物一致', () => {
-  const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b4-contract-')));
-  try {
-    const runs = dirs.map((dir) => {
-      const result = generate(dir);
-      assert.equal(result.status, 0, result.stderr);
-      return {
-        openapi: fs.readFileSync(path.join(dir, 'openapi.json'), 'utf8'),
-        types: fs.readFileSync(path.join(dir, 'generated.ts'), 'utf8'),
-      };
-    });
-    assert.equal(sha256(runs[0].openapi), sha256(runs[1].openapi));
-    assert.equal(sha256(runs[0].types), sha256(runs[1].types));
-    assert.equal(
-      runs[0].openapi,
-      fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'),
-    );
-    assert.equal(
-      runs[0].types,
-      fs.readFileSync(path.join(ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8'),
-    );
-  } finally {
-    for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

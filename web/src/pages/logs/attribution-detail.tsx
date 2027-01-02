@@ -1,4 +1,3 @@
-import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { TruncationNote } from '@/components/common/truncation-note';
@@ -24,21 +23,6 @@ function AttributionErrorState({ error, onRetry }: { error: unknown; onRetry: ()
 }
 
 export function AttributionContent({ data }: { data: AttributionData }) {
-  if (!data.available) {
-    const legacy = data.reason === 'legacy';
-    return (
-      <EmptyState
-        compact
-        testId="attribution-legacy"
-        title="历史日志无归因轨迹"
-        description={
-          legacy
-            ? '该请求记录较早，没有候选与尝试数据；下方日志字段仍可查看。'
-            : '没有可用的归因数据。'
-        }
-      />
-    );
-  }
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {data.truncated ? (

@@ -53,10 +53,10 @@ const BASE_COLUMNS =
 const TVBOX_COLUMNS = 'tvbox_epg_template, tvbox_logo_template';
 const AI_COLUMNS =
   'ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models, ai_model_type, ' +
-  'ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_thinking_policy, ' +
+  'ai_type_config, ai_limits, ai_auth, ai_thinking_policy, ' +
   'ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ' +
   'ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ' +
-  'ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget';
+  'ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price';
 
 function list(value: unknown) {
   return JSON.stringify(Array.isArray(value) ? value : []);
@@ -75,7 +75,6 @@ function aiModelValues(kind: string | undefined, ai: ResourceWriteAi, models: Ai
     model,
     kind === 'ai_model' ? JSON.stringify(models) : '[]',
     kind === 'ai_model' ? normalizeAiModelType(ai.modelType) : '',
-    '[]',
     kind === 'ai_model' ? object(ai.typeConfig) : '{}',
     kind === 'ai_model' ? object(ai.limits) : '{}',
     kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
@@ -98,7 +97,6 @@ function aiPricingValues(kind: string | undefined, ai: ResourceWriteAi) {
     String(pricing.unit || ''),
     Number(pricing.unitSize) || 0,
     Number(pricing.unitPrice) || 0,
-    '',
   ];
 }
 
@@ -162,8 +160,6 @@ export function updateResourceRow(
   expectedRevision: unknown,
   { now }: WriteClock,
 ): boolean {
-  // 资源级 ai_budget / ai_capabilities 已废弃：保存固定写空值/空数组，启动整理清空旧列，
-  // 读取路径不再回读/返回（模型行预算与聚合预算不受影响）。
   const aiColumns = AI_COLUMNS.split(', ');
   const aiValuesForUpdate = aiValues(value.kind, value.ai || {});
   const assignments = [

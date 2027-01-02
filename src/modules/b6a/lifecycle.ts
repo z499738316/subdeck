@@ -64,6 +64,7 @@ interface ShutdownContext {
   proxySocketServer?: ProxySocketServerSeam | null;
   proxySocket?: string | null;
   db?: PlatformDatabase | null;
+  lifecycleLock?: { release(): void } | null;
   tasks?: ShutdownTasksPort | null;
   services?: ShutdownServicePort | null;
   notifier?: {
@@ -299,6 +300,7 @@ export function forceCleanupResources({
   proxySocketServer,
   proxySocket,
   db,
+  lifecycleLock,
   tasks,
   services,
   stopEmbedded = forceStopEmbeddedSubStore,
@@ -306,6 +308,7 @@ export function forceCleanupResources({
   proxySocketServer?: ProxySocketServerSeam | null;
   proxySocket?: string | null;
   db?: PlatformDatabase | null;
+  lifecycleLock?: { release(): void } | null;
   tasks?: ShutdownTasksPort | null;
   services?: ShutdownServicePort | null;
   stopEmbedded?: (() => unknown) | null;
@@ -336,6 +339,11 @@ export function forceCleanupResources({
     /* ignore */
   }
   closeDb(db);
+  try {
+    lifecycleLock?.release();
+  } catch {
+    /* ignore */
+  }
 }
 
 function shutdownNotifier(notifier: ShutdownContext['notifier'], timeoutMs: number): unknown {
@@ -356,6 +364,7 @@ export async function cleanupResources(
     proxySocketServer,
     proxySocket,
     db,
+    lifecycleLock,
     tasks,
     services,
     notifier,
@@ -397,6 +406,11 @@ export async function cleanupResources(
   );
   closeProxySocket(proxySocketServer, proxySocket);
   closeDb(db);
+  try {
+    lifecycleLock?.release();
+  } catch {
+    /* ignore */
+  }
 }
 
 /** 关闭控制器：cleanupResources + 同一预算的 force 定时器，保证只 exit 一次。 */
@@ -432,6 +446,7 @@ export function setupFastifyShutdown({
   proxySocketServer,
   proxySocket,
   db,
+  lifecycleLock = null,
   tasks,
   services,
   notifier = null,
@@ -449,6 +464,7 @@ export function setupFastifyShutdown({
     proxySocketServer,
     proxySocket,
     db,
+    lifecycleLock,
     tasks,
     services,
     notifier,

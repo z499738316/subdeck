@@ -45,7 +45,7 @@ type AggregateResult = Record<string, unknown>;
 /** 规则标签表按字符串索引读取（表本身只有具名键）。 */
 const RULE_TYPE_LABEL_INDEX: Record<string, string> = RULE_TYPE_LABELS;
 
-function aggregateSummary(aggregate: AggregateRowView, data: ToolDataView): AggregateSummaryItem {
+function aggregateSummary(aggregate: AggregateRowView): AggregateSummaryItem {
   const config: AggregateConfig = aggregate.config || {};
   const item: AggregateSummaryItem = {
     id: aggregate.id,
@@ -82,7 +82,7 @@ function aggregateSummary(aggregate: AggregateRowView, data: ToolDataView): Aggr
   } else if (aggregate.kind === 'book_source') {
     item.resourceCount = Array.isArray(config.resourceIds) ? config.resourceIds.length : 0;
   } else if (aggregate.kind === 'ai') {
-    const resolved = resolveAggregateTargets(config, data.findResourceById);
+    const resolved = resolveAggregateTargets(config);
     item.modelCount = resolved.targets.length;
     item.mode = resolved.mode;
     // 兼容旧工具字段：first ≈ 主备，weighted ≈ 常规；两种模式都内含故障转移。
@@ -97,7 +97,7 @@ export function toolListAggregates(args: unknown, ctx: unknown) {
   const aggregates = data.listAggregates();
   const items = aggregates
     .slice(0, MAX_LISTED_AGGREGATES)
-    .map((aggregate) => aggregateSummary(aggregate, data));
+    .map((aggregate) => aggregateSummary(aggregate));
   return {
     ok: true,
     total: aggregates.length,
@@ -276,7 +276,7 @@ function appendAi(
   warnings: string[],
   data: ToolDataView,
 ) {
-  const resolved = resolveAggregateTargets(config, data.findResourceById);
+  const resolved = resolveAggregateTargets(config);
   const modelsTruncated = resolved.targets.length > MAX_RESOURCE_REFS;
   result.modelsTruncated = modelsTruncated;
   if (modelsTruncated) {

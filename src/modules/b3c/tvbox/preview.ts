@@ -298,7 +298,7 @@ function addIndexResource(ctx: PreviewContext, id: unknown): void {
   else addSingleResource(ctx, resource, parsed, bytes);
 }
 
-function addLegacySources(ctx: PreviewContext): void {
+function addRemoteSources(ctx: PreviewContext): void {
   for (const source of ctx.value.sources) {
     if (!source.enabled) continue;
     if (
@@ -415,7 +415,7 @@ export function previewTvboxAggregate(
     aggregate,
   };
   for (const id of ctx.value.customResourceIds) addIndexResource(ctx, id);
-  addLegacySources(ctx);
+  addRemoteSources(ctx);
   if (ctx.value.custom) ctx.warnings.push('内联自定义配置无法转换为多仓地址，已跳过');
   for (const error of ctx.sourceErrors) {
     ctx.warnings.push(`${sanitizeMessage(error.name)}：${sanitizeMessage(error.message)}`);

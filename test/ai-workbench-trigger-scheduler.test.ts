@@ -1,8 +1,8 @@
 /*
  * 触发器调度器与事件评估单测（Phase 2 批 2，AC-02 / T-S-01~04 / R6 / R8 / Q3 Q5）：
  * 注入时钟、不真实 sleep；游标单调、跨多触发点只触发一次、条件更新仲裁、
- * nextFireTime fail-closed、总开关、事件评估（过滤/白名单/逐层限制/仲裁）、
- * bootstrap 一次性处置（T-L-01）。一律临时 DATA_DIR，不碰仓库 data/。
+ * nextFireTime fail-closed、总开关、事件评估（过滤/白名单/逐层限制/仲裁）。
+ * 一律临时 DATA_DIR，不碰仓库 data/。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,11 +21,6 @@ import {
   resetSchedulerEvalState,
   SCHEDULER_ENABLED_SETTING_KEY,
 } from '../src/modules/ai-workbench/triggers/scheduler.js';
-import {
-  bootstrapLegacyTriggers,
-  BOOTSTRAP_AUDIT_ACTION,
-  BOOTSTRAP_SETTING_KEY,
-} from '../src/modules/ai-workbench/triggers/bootstrap.js';
 import { insertTrigger } from '../src/modules/ai-workbench/triggers/store.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
@@ -243,6 +238,65 @@ test('T-E 事件评估：目录键 + 过滤匹配 + 仲裁；未知键 / 过滤�
   );
 });
 
+test('事件触发推进全局最小间隔：30 秒内不同对象事件不连续触发，间隔后可再触发', () => {
+  const f = makeFixture({ after: () => undefined });
+  addEventTrigger(f.db, '{"cooldownSeconds":0,"suppressDuplicate":false}');
+  const shared = depsOf(f);
+  shared.lastGlobalFire = { at: 0 };
+  const t0 = f.now.value;
+  assert.equal(evaluateEvent(shared, serviceDownEvent(t0, 7)).fired, true, '首事件触发');
+  assert.equal(shared.lastGlobalFire.at, t0, '触发后推进全局时钟');
+  const blocked = evaluateEvent(shared, serviceDownEvent(t0 + 1_000, 8));
+  assert.deepEqual(blocked, { fired: false, reason: 'global_min_interval' }, '30 秒内拦截');
+  assert.equal(f.launched.length, 1);
+  assert.equal(evaluateEvent(shared, serviceDownEvent(t0 + 31_000, 9)).fired, true, '间隔过后恢复');
+  assert.equal(shared.lastGlobalFire.at, t0 + 31_000);
+  assert.equal(f.launched.length, 2);
+});
+
+test('事件闸门拒绝回滚全局最小间隔时钟：被拒事件不阻塞后续真实触发', async () => {
+  const f = makeFixture({ after: () => undefined });
+  addEventTrigger(f.db, '{"cooldownSeconds":0,"suppressDuplicate":false}');
+  const shared = depsOf(f, { launch: () => Promise.resolve(null) });
+  shared.lastGlobalFire = { at: f.now.value - 60_000 };
+  const prev = shared.lastGlobalFire.at;
+  const t0 = f.now.value;
+  assert.equal(evaluateEvent(shared, serviceDownEvent(t0, 7)).fired, true);
+  assert.equal(shared.lastGlobalFire.at, t0, '仲裁成立先推进时钟');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(shared.lastGlobalFire.at, prev, '闸门拒绝后回滚全局时钟');
+  shared.launch = (input: { triggerId: number; eventKey: string | null }) => {
+    f.launched.push({ triggerId: input.triggerId, eventKey: input.eventKey });
+    return Promise.resolve({ id: 1 });
+  };
+  assert.equal(
+    evaluateEvent(shared, serviceDownEvent(t0 + 1_000, 8)).fired,
+    true,
+    '回滚后 1 秒内后续事件不被拦截',
+  );
+  assert.equal(shared.lastGlobalFire.at, t0 + 1_000);
+});
+
+test('cron 闸门拒绝回滚全局最小间隔时钟：被拒到点不影响后续真实触发', async () => {
+  const f = makeFixture({ after: () => undefined });
+  const id = addCronTrigger(f.db, '* * * * *');
+  f.now.value = new Date('2026-06-01T10:01:00').getTime();
+  const shared = depsOf(f, { launch: () => Promise.resolve(null) });
+  shared.lastGlobalFire = { at: f.now.value - 60_000 };
+  const prev = shared.lastGlobalFire.at;
+  assert.equal(evaluateSchedule(shared).fired, 1);
+  assert.equal(shared.lastGlobalFire.at, f.now.value, '仲裁成立先推进时钟');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(shared.lastGlobalFire.at, prev, '闸门拒绝后回滚全局时钟');
+  assert.equal(lastFiredAt(f.db, id), null, 'last_fired_at 同步回滚');
+  shared.launch = () => Promise.resolve({ id: 1 });
+  shared.lastGlobalFire = { at: f.now.value - 1_000 };
+  const next = new Date('2026-06-01T10:02:00').getTime();
+  f.now.value = next;
+  assert.equal(evaluateSchedule(shared).fired, 1, '后续到点正常触发');
+  assert.equal(shared.lastGlobalFire.at, next);
+});
+
 test('R6 条件更新仲裁：同刻并发同触发器只允许一次更新成功（单线程模拟重复主张）', () => {
   const f = makeFixture({ after: () => undefined });
   const id = addCronTrigger(f.db, '* * * * *');
@@ -258,64 +312,6 @@ test('R6 条件更新仲裁：同刻并发同触发器只允许一次更新成�
     );
   assert.equal(claim(f.now.value), 1, '首次主张成功');
   assert.equal(claim(f.now.value), 0, '同刻重复主张失败（游标未前进）');
-});
-
-test('T-L-01 bootstrap：存量启用触发器停用 + 标记 + 汇总审计恰 1 条；幂等跳过', () => {
-  const f = makeFixture({ after: () => undefined });
-  addCronTrigger(f.db, '0 9 * * 1-5', 1);
-  addCronTrigger(f.db, '0 10 * * 1-5', 1);
-  const audits: Array<Record<string, unknown>> = [];
-  const first = bootstrapLegacyTriggers(
-    f.db,
-    () => f.now.value,
-    { write: (e) => audits.push(e) },
-    () => undefined,
-  );
-  assert.equal(first.executed, true);
-  assert.equal(first.disabled, 2);
-  assert.equal(
-    (
-      f.db.prepare('SELECT COUNT(*) AS n FROM ai_workbench_triggers WHERE enabled = 1').get() as {
-        n: number;
-      }
-    ).n,
-    0,
-  );
-  assert.equal(
-    (
-      f.db
-        .prepare('SELECT COUNT(*) AS n FROM settings WHERE key = ?')
-        .get(BOOTSTRAP_SETTING_KEY) as { n: number }
-    ).n,
-    1,
-  );
-  assert.equal(
-    audits.filter((entry) => entry.action === BOOTSTRAP_AUDIT_ACTION).length,
-    1,
-    '汇总审计恰 1 条',
-  );
-  // 管理员重新启用一行后重启：不再被停用（幂等）。
-  f.db
-    .prepare(
-      'UPDATE ai_workbench_triggers SET enabled = 1 WHERE rowid = (SELECT MIN(rowid) FROM ai_workbench_triggers)',
-    )
-    .run();
-  const second = bootstrapLegacyTriggers(
-    f.db,
-    () => f.now.value,
-    { write: (e) => audits.push(e) },
-    () => undefined,
-  );
-  assert.equal(second.executed, false);
-  assert.equal(
-    (
-      f.db.prepare('SELECT COUNT(*) AS n FROM ai_workbench_triggers WHERE enabled = 1').get() as {
-        n: number;
-      }
-    ).n,
-    1,
-    '重新启用的行不被二次停用',
-  );
 });
 
 // ---- 返工四-2/3/4：dedupe 配置消费（AC-05）、单触发器日上限（AC-06）、提醒管理员恰一次（AC-06-5）----
@@ -690,12 +686,6 @@ function makeChainCtx(
     onTick?: (tick: () => void) => void;
   },
 ): Parameters<typeof startRealScheduler>[0] {
-  if (options.template) {
-    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(
-      'ai_trigger_bootstrap_disabled_done',
-      JSON.stringify({ done: true, at: now() }),
-    );
-  }
   return {
     db,
     clock: now,

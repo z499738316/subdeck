@@ -77,9 +77,9 @@ function insertAccessKeyRow(
   const info = db
     .prepare(
       `INSERT INTO aggregate_access_keys
-         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
           budget_json, created_at, updated_at)
-       VALUES (?, ?, '', 'cipher', ?, ?, ?, 0, ?, ?, ?)`,
+       VALUES (?, ?, '', 'cipher', ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.aggregateId,
@@ -491,10 +491,7 @@ async function seedBudgetWorld(ctx: Awaited<ReturnType<typeof createB3cApp>>) {
     periodKey: budgetPeriodKey('day'),
     values: { tokensIn: 100, tokensOut: 50, requests: 3, billableRequests: 2, cost: 0.5 },
   });
-  const modelId = seedAiModel(ctx.db, {
-    name: '模型 "引号"',
-    budget: { enabled: true, dailyCost: 5, hardAction: 'warn', softPercent: 50 },
-  });
+  const modelId = seedAiModel(ctx.db, { name: '模型 "引号"' });
   seedUsageCounter(ctx.db, {
     scopeType: 'model',
     scopeId: modelId,
@@ -712,8 +709,8 @@ test('路由级 20,000 行截断：X-Export-Rows/Truncated 与完整行', async 
   const ctx = await createB3cApp();
   t.after(() => closeB3c(ctx));
   const insert = ctx.db.prepare(
-    `INSERT INTO aggregates (slug, name, collection, kind, config, created_at, updated_at)
-     VALUES (?, ?, 'x', 'ai', ?, datetime('now'), datetime('now'))`,
+    `INSERT INTO aggregates (slug, name, kind, config, created_at, updated_at)
+     VALUES (?, ?, 'ai', ?, datetime('now'), datetime('now'))`,
   );
   ctx.db.exec('BEGIN');
   for (let index = 0; index < EXPORT_ROW_LIMIT + 1; index += 1) {

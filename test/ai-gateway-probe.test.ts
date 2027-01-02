@@ -267,11 +267,7 @@ async function flushViaAdminApi() {
   assert.equal(result.response.status, 200, result.text);
 }
 
-async function createProbeAggregates(config: {
-  modelIds: number[];
-  strategy: string;
-  failover: boolean;
-}) {
+async function createProbeAggregates(config: Record<string, unknown>) {
   const specs = [
     { name: 'Probe On', slug: 'probe-on', enabled: true },
     { name: 'Probe Off', slug: 'probe-off', enabled: false },
@@ -302,11 +298,6 @@ async function createProbeAggregates(config: {
 function seedBudgetCounter(budgetId: number) {
   const database = openDb();
   try {
-    database
-      .prepare(
-        "UPDATE aggregates SET access_token = '', access_keys_migrated = 1 WHERE slug = 'probe-nokey'",
-      )
-      .run();
     database
       .prepare(
         "DELETE FROM aggregate_access_keys WHERE aggregate_id = (SELECT id FROM aggregates WHERE slug = 'probe-nokey')",
@@ -370,7 +361,19 @@ test.before(async () => {
     .join('; ');
 
   const resource = await createResource();
-  const config = { modelIds: [resource.id], strategy: 'first', failover: false };
+  const config = {
+    mode: 'primary_backup',
+    targets: [
+      {
+        resourceId: resource.id,
+        model: 'probe-model',
+        type: 'chat',
+        mapping: 'client-model',
+        priority: 10,
+        weight: 10,
+      },
+    ],
+  };
   const budget = await createProbeAggregates(config);
   budgetAggregateId = budget.id;
   seedBudgetCounter(budget.id);

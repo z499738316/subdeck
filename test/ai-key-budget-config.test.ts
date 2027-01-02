@@ -64,7 +64,6 @@ type KeyView = {
   remark: string;
   mask: string;
   enabled: boolean;
-  isLegacy: boolean;
   requestCount: number;
   quota: {
     enabled: boolean;
@@ -117,7 +116,19 @@ async function createAiAggregate(context: Context) {
       name: 'KB AI 聚合',
       kind: 'ai',
       accessToken: TOKEN,
-      config: { modelIds: [json(resource).data.resource.id], failover: true },
+      config: {
+        mode: 'primary_backup',
+        targets: [
+          {
+            resourceId: json(resource).data.resource.id,
+            model: 'kb-model',
+            type: 'chat',
+            mapping: 'kb-model',
+            priority: 10,
+            weight: 10,
+          },
+        ],
+      },
     },
   });
   assert.equal(response.statusCode, 201, response.payload);
@@ -176,7 +187,6 @@ function expectStatus(response: HttpResult, status: number) {
 
 async function assertKb01FullBudget(context: Context, url: string, aiId: number) {
   const initial = await listKeys(context, aiId);
-  assert.equal(initial[0].isLegacy, false);
   assert.equal(initial[0].budget, null, '初始密钥无 budget_json 返回 null');
   assert.equal(Object.hasOwn(initial[0], 'budget'), true);
 
@@ -760,7 +770,6 @@ async function setupKb06Identity(
   assert.deepEqual(identity.budget, budget);
   assert.equal(identity.mask, row.key_hint);
   assert.equal(identity.name, '身份对象');
-  assert.equal(identity.isLegacy, false);
   assert.equal(JSON.stringify(identity).includes(createdData.secret), false);
   return { keyId, keyCipher: row.key_cipher, budget };
 }

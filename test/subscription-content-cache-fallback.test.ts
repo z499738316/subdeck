@@ -420,7 +420,6 @@ function createPrecheckAggregates(): PrecheckCases {
     slug: cases.noMembersSlug,
     name: cases.noMembersSlug,
     config: {},
-    collection: '',
   });
   cases.kindId = insertLegacyAggregateRow(getInstance(), {
     slug: cases.kindSlug,

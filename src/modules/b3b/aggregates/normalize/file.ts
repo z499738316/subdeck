@@ -120,7 +120,6 @@ export function normalizeFile(
   const format = resolveFormat(input, existing, ctx);
   const rawIds = readIds(input, existing);
   const resourceIds = collectResourceIds(rawIds, format, ctx);
-  ctx.collection = '';
   ctx.ruleIds = [];
   ctx.rulePolicies = {};
   ctx.options = {};

@@ -83,9 +83,9 @@ function insertKey(
   const info = db
     .prepare(
       `INSERT INTO aggregate_access_keys
-         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled,
           budget_json, created_at, updated_at)
-       VALUES (?, ?, '', 'cipher', ?, ?, ?, 0, ?, ?, ?)`,
+       VALUES (?, ?, '', 'cipher', ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.aggregateId,

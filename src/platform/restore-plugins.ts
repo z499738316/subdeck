@@ -114,14 +114,16 @@ function makeTreeWritable(root: string): void {
   }
 }
 
-function removeTreeQuietly(target: string): void {
+function removeTreeQuietly(target: string): boolean {
   try {
-    if (!fs.existsSync(target)) return;
+    if (!fs.existsSync(target)) return true;
     const stat = fs.lstatSync(target);
     if (stat.isDirectory() && !stat.isSymbolicLink()) makeTreeWritable(target);
     fs.rmSync(target, { recursive: true, force: true });
+    return !fs.existsSync(target);
   } catch {
     /* 回滚清理失败保留副本 */
+    return false;
   }
 }
 
@@ -238,22 +240,53 @@ export function placePluginDirsSafe(
     }
     return record;
   } catch (err) {
-    rollbackPluginDirs(record);
+    const rollback = rollbackPluginDirs(record);
+    if (!rollback.ok) {
+      const retained = rollback.retained.length
+        ? `；已保留可恢复副本/残留项：${rollback.retained.join(', ')}`
+        : '';
+      throw new PlatformError(
+        'RESTORE_ROLLBACK_FAILED',
+        `恢复未完成，需人工处理：插件目录回滚失败${retained}。请停止服务并按恢复文档人工恢复。`,
+        { cause: err, detail: { retained: rollback.retained } },
+      );
+    }
     throw err;
   }
 }
 
-export function rollbackPluginDirs(record: PluginRestoreRecord): void {
+export interface PluginRollbackResult {
+  ok: boolean;
+  retained: string[];
+}
+
+export function rollbackPluginDirs(record: PluginRestoreRecord): PluginRollbackResult {
+  const retained: string[] = [];
+  let ok = true;
+  const keep = (root: PluginRestoreRecord['roots'][number]): void => {
+    const label =
+      root.hadOriginal && fs.existsSync(root.rollback) ? path.basename(root.rollback) : root.name;
+    if (!retained.includes(label)) retained.push(label);
+  };
   for (const root of [...record.roots].reverse()) {
     const target = path.join(record.targetDir, root.name);
-    removeTreeQuietly(target);
-    try {
-      if (root.hadOriginal && fs.existsSync(root.rollback)) fs.renameSync(root.rollback, target);
-    } catch {
-      /* 回滚失败保留副本 */
+    if (!removeTreeQuietly(target)) {
+      ok = false;
+      keep(root);
+      continue;
+    }
+    if (root.hadOriginal) {
+      try {
+        if (!fs.existsSync(root.rollback)) throw new Error('缺少插件回滚副本');
+        fs.renameSync(root.rollback, target);
+      } catch {
+        ok = false;
+        keep(root);
+      }
     }
     removeTreeQuietly(root.staged);
   }
+  return { ok, retained };
 }
 
 export function commitPluginDirs(record: PluginRestoreRecord): void {

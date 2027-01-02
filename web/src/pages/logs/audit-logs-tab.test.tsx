@@ -317,33 +317,6 @@ describe('操作日志详情', () => {
     expect(within(sheet).getByText('v2 → v3')).toBeInTheDocument();
   });
 
-  it('旧版日志只显示摘要', async () => {
-    const user = userEvent.setup();
-    apiMocks.auditLogs.mockResolvedValue(
-      makeAuditPage({
-        items: [
-          makeAuditLog({
-            id: 202,
-            action: 'resource.update',
-            targetType: 'resource',
-            targetName: '旧资源',
-            detail: { summary: '旧版摘要内容' },
-          }),
-        ],
-      }),
-    );
-    renderWithProviders(<AuditLogsTab />, { route: '/logs?tab=audit' });
-    const openButtons = await screen.findAllByRole('button', { name: '查看操作日志 #202' });
-    await user.click(openButtons[0]);
-
-    const sheet = await screen.findByTestId('sheet-audit-log');
-    expect(within(sheet).getByText('操作详情')).toBeInTheDocument();
-    expect(within(sheet).getByText('旧版摘要内容')).toBeInTheDocument();
-    expect(within(sheet).queryByText('字段变更')).not.toBeInTheDocument();
-  });
-});
-
-describe('操作日志空状态与错误', () => {
   it('空列表和加载失败状态', async () => {
     apiMocks.auditLogs.mockResolvedValueOnce(makeAuditPage({ items: [], total: 0 }));
     const { unmount } = renderWithProviders(<AuditLogsTab />, { route: '/logs?tab=audit' });

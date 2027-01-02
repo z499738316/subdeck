@@ -19,7 +19,7 @@ supersedes: []
 
 ## 1. 认证
 
-管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。
+管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。各操作以 security 声明认证要求：公开认证端点无认证（security: []），Cookie-only 路由仅 sessionCookie，其余路由允许 sessionCookie 或 patBearer。
 
 ### 方案：`patBearer`
 
@@ -4631,7 +4631,7 @@ supersedes: []
 
 共 475 个组件 schema（`*` 表示必填字段）：
 
-- `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
+- `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, candidates, candidatesTotal, final, request, truncated}
 - `AccessLogIdParams`（object{id}）：`id*`: string
 - `AccessLogQuery`（object{accessKeyId, channel, errorCategory, failover, kind, model, page, pageSize, …}）：`accessKeyId`: integer；`channel`: string；`errorCategory`: enum("none" | "client_abort" | "stream_mid_error" | "upstream_rate_limited" | "upstream_auth" | "upstream_rejected" | "upstream_unavailable" | "upstream_timeout" | "upstream_network" | "upstream_blocked" | "gateway_quota" | "gateway_budget" | "gateway_invalid" | "gateway_unavailable" | "gateway_internal")；`failover`: boolean；`kind`: enum("subscription" | "rules" | "replacerule" | "tocrule" | "tvbox" | "booksource" | "raw" | "ai" | "family")；`model`: string；`page`: integer；`pageSize`: integer；`q`: string；`range`: enum("24h" | "7d" | "30d" | "90d" | "180d" | "365d")；`resourceId`: integer；`resourceSlug`: string；…共 15 个字段
 - `AccessLogsResponse`（object{data, meta, pagination}）：`data*`: array<object{accessKeyId, accessKeyMask, accessKeyName, bytes, channelName, createdAt, detail, durationMs, …}>；`meta`: object{accessKeys}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
@@ -4639,8 +4639,8 @@ supersedes: []
 - `AccessSummaryResponse`（object{buckets, byKind, byRoute, byStatusClass, errorFirstAt, errors, range, total, …}）：`buckets*`: array<object{at, count, errors}>；`byKind*`: array<object{count, errors, kind}>；`byRoute*`: array<object{count, errors, lastErrorAt, method, route}>；`byStatusClass*`: array<object{count, statusClass}>；`errorFirstAt*`: integer；`errors*`: integer；`range*`: object{from, label, to}；`total*`: integer；`truncated*`: boolean
 - `AggregateBudgetResponse`（object{data}）：`data*`: object{budget, usage}
 - `AggregateBudgetUpdate`（object{budget}）：`budget*`: unknown
-- `AggregateCreate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, fullConfig, …}；`enabled`: boolean；`expiresAt`: string；`kind*`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
-- `AggregateDetailResponse`（object{data}）：`data*`: object{cache, collection, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, …}
+- `AggregateCreate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, final, format, fullConfig, groups, …}；`enabled`: boolean；`expiresAt`: string；`kind*`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
+- `AggregateDetailResponse`（object{data}）：`data*`: object{cache, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, hasAccessToken, …}
 - `AggregateDiffQuery`（object{from, to}）：`from`: integer；`to`: integer
 - `AggregateDiffResponse`（object{data}）：`data*`: object{from, fromText, identical, note, redaction, summary, to, toText, …}
 - `AggregateEmptyBody`（object{}）：object{}
@@ -4659,12 +4659,12 @@ supersedes: []
 - `AggregateKeySecretResponse`（object{data}）：`data*`: object{key, secret, url}
 - `AggregateKeyUpdate`（object{budget, name, quota, remark}）：`budget`: unknown；`name`: string；`quota`: object{concurrency, enabled, rpm, tpm}；`remark`: string
 - `AggregateKeyUpdateResponse`（object{data}）：`data*`: object{key}
-- `AggregateKeyView`（object{budget, createdAt, enabled, id, isLegacy, lastUsedAt, mask, name, …}）：`budget*`: object{dailyCost, dailyTokens, enabled, hardAction, monthlyCost, monthlyTokens, softPercent}；`createdAt*`: string；`enabled*`: boolean；`id*`: integer；`isLegacy*`: boolean；`lastUsedAt*`: string；`mask*`: string；`name*`: string；`quota*`: object{concurrency, enabled, rpm, tpm}；`remark*`: string；`requestCount*`: integer
-- `AggregateKeysResponse`（object{data, meta}）：`data*`: array<object{budget, createdAt, enabled, id, isLegacy, lastUsedAt, mask, name, …}>；`meta*`: object{enabledKeyCount, keyCount, max}
+- `AggregateKeyView`（object{budget, createdAt, enabled, id, lastUsedAt, mask, name, quota, …}）：`budget*`: object{dailyCost, dailyTokens, enabled, hardAction, monthlyCost, monthlyTokens, softPercent}；`createdAt*`: string；`enabled*`: boolean；`id*`: integer；`lastUsedAt*`: string；`mask*`: string；`name*`: string；`quota*`: object{concurrency, enabled, rpm, tpm}；`remark*`: string；`requestCount*`: integer
+- `AggregateKeysResponse`（object{data, meta}）：`data*`: array<object{budget, createdAt, enabled, id, lastUsedAt, mask, name, quota, …}>；`meta*`: object{enabledKeyCount, keyCount, max}
 - `AggregateLinkRequest`（object{format, full, includeUnsupportedProxy, noFlow, prettyYaml}）：`format`: string；`full`: enum("mihomo" | "loon" | "surge" | "singbox" | "shadowrocket" | "quantumultx")；`includeUnsupportedProxy`: boolean；`noFlow`: boolean；`prettyYaml`: boolean
 - `AggregateLinkResponse`（object{data}）：`data*`: object{format, hasAccessToken, kind, publicPath, url}
 - `AggregateListQuery`（object{enabled, kind, page, pageSize, q}）：`enabled`: enum("all" | "on" | "off")；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`page`: integer；`pageSize`: integer；`q`: string
-- `AggregateListResponse`（object{data, meta, pagination}）：`data*`: array<object{cache, collection, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, …}>；`meta*`: object{formats, stats}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
+- `AggregateListResponse`（object{data, meta, pagination}）：`data*`: array<object{cache, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, hasAccessToken, …}>；`meta*`: object{formats, stats}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `AggregateMutationResponse`（object{data}）：`data*`: object{aggregate, warnings}
 - `AggregatePageQuery`（object{page, pageSize}）：`page`: integer；`pageSize`: integer
 - `AggregatePaginationQuery`（object{page, pageSize}）：`page`: integer；`pageSize`: integer
@@ -4680,12 +4680,12 @@ supersedes: []
 - `AggregateSpeedtestTriggerResponse`（object{data}）：`data*`: object{jobId, total}
 - `AggregateSpeedtestViewResponse`（object{data}）：`data*`: object{availability, lastMeasuredAt, lastRunSeq, nodes, status}
 - `AggregateStateResponse`（object{data}）：`data*`: object{aggregate}
-- `AggregateUpdate`（object{accessToken, config, enabled, expiresAt, kind, name, options, ruleIds, …}）：`accessToken`: string；`config`: object{behavior, budget, custom, customResourceIds, failover, final, format, fullConfig, …}；`enabled`: boolean；`expiresAt`: string；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
+- `AggregateUpdate`（object{config, enabled, expiresAt, kind, name, options, ruleIds, slug, …}）：`config`: object{behavior, budget, custom, customResourceIds, final, format, fullConfig, groups, …}；`enabled`: boolean；`expiresAt`: string；`kind`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；`name*`: string；`options`: unknown；`ruleIds`: array<integer>；`slug`: string；`subscriptions`: array<unknown>
 - `AggregateVersionDetailResponse`（object{data}）：`data*`: object{actor, content, contentBytes, contentFormat, contentHash, createdAt, id, isCurrent, …}
 - `AggregateVersionListResponse`（object{data, meta, pagination}）：`data*`: array<object{actor, contentBytes, contentHash, createdAt, id, isCurrent, restoredFromVersionNo, source, …}>；`meta*`: object{currentVersionId, currentVersionNo, note, retention}；`pagination*`: object{hasMore, page, pageSize, total, totalPages}
 - `AggregateVersionMeta`（object{actor, contentBytes, contentHash, createdAt, id, isCurrent, restoredFromVersionNo, source, …}）：`actor`: string；`contentBytes`: integer；`contentHash`: string；`createdAt`: string；`id`: integer；`isCurrent`: boolean；`restoredFromVersionNo`: integer；`source`: string；`sourceLabel`: string；`summary`: unknown；`versionNo`: integer
 - `AggregateVersionParams`（object{id, versionId}）：`id*`: string；`versionId*`: string
-- `AggregateView`（object{cache, collection, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, …}）：`cache`: object{bytes, cachedAt, lastError}；`collection*`: string；`config*`: unknown；`contentCache`: array<object{bytes, cachedAt, formatId, lastError, lastFailedAt}>；`createdAt*`: string；`enabled*`: boolean；`enabledKeyCount*`: integer；`expiresAt*`: string；`hasAccessToken*`: boolean；`hidden*`: boolean；`id*`: integer；`keyCount*`: integer；…共 25 个字段
+- `AggregateView`（object{cache, config, contentCache, createdAt, enabled, enabledKeyCount, expiresAt, hasAccessToken, …}）：`cache`: object{bytes, cachedAt, lastError}；`config*`: unknown；`contentCache`: array<object{bytes, cachedAt, formatId, lastError, lastFailedAt}>；`createdAt*`: string；`enabled*`: boolean；`enabledKeyCount*`: integer；`expiresAt*`: string；`hasAccessToken*`: boolean；`hidden*`: boolean；`id*`: integer；`keyCount*`: integer；`kind*`: enum("substore" | "rules" | "tvbox" | "ai" | "book_source" | "profile" | "file")；…共 24 个字段
 - `AiGatewayQuotaError`（object{code, retryAfter}）：`code*`: enum("ai_rpm_exceeded" | "ai_tpm_exceeded" | "ai_concurrency_exceeded")；`retryAfter*`: integer
 - `AiModelFetchRequest`（object{apiKey, auth, baseUrl, resourceId}）：`apiKey`: string；`auth`: enum("auto" | "bearer" | "x-api-key" | "none")；`baseUrl*`: string；`resourceId`: integer
 - `AiModelFetchResponse`（object{data}）：`data*`: object{baseUrl, count, emptyMessage, models, ok, truncated}
@@ -5335,8 +5335,10 @@ POST /api/v1/aggregates
       "slug": "<string>",
       "name": "<string>",
       "kind": "substore",
-      "collection": "<string>",
-      "config": {}
+      "config": {},
+      "ruleIds": [
+        1
+      ]
     },
     "warnings": [
       "<string>"

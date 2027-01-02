@@ -85,14 +85,14 @@ async function ac01Harness(t: { after(fn: () => unknown): unknown }) {
     .run();
   h.ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
-       VALUES ('zz-agg-sub', '订阅聚合', '', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'substore', '{}', 0)`,
+      `INSERT INTO aggregates (slug, name, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
+       VALUES ('zz-agg-sub', '订阅聚合', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'substore', '{}', 0)`,
     )
     .run();
   h.ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
-       VALUES ('zz-agg-hidden', '隐藏聚合', '', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'substore', '{"subscriptions":["sub-a"]}', 1)`,
+      `INSERT INTO aggregates (slug, name, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
+       VALUES ('zz-agg-hidden', '隐藏聚合', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'substore', '{"subscriptions":["sub-a"]}', 1)`,
     )
     .run();
   const aggId = Number(
@@ -1034,8 +1034,8 @@ function insertAggregateRow(
 ): number {
   const result = h.ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
-       VALUES (?, ?, '', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?, ?, ?)`,
+      `INSERT INTO aggregates (slug, name, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
+       VALUES (?, ?, '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', ?, ?, ?)`,
     )
     .run(
       input.slug,

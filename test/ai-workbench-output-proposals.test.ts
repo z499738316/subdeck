@@ -1500,11 +1500,10 @@ test('AC-10-6 重启不生效：重建服务实例不报错、产出仍在、con
 // AC-11：审计五动作恰一条、不记值、写入失败容忍
 // ---------------------------------------------------------------------------
 
-test('AC-11 / AC-13 审计动作常量单一来源恰十项（批1五动作 + 批2五动作）；审计写入失败保留业务结果并告警', async (t) => {
+test('AC-11 / AC-13 审计动作常量单一来源恰九项（批1五动作 + 批2四动作）；审计写入失败保留业务结果并告警', async (t) => {
   assert.deepEqual(
     Object.keys(OUTPUT_AUDIT_ACTIONS).sort(),
     [
-      'bootstrapDisabled',
       'created',
       'deleted',
       'deliverFailed',
@@ -1515,12 +1514,11 @@ test('AC-11 / AC-13 审计动作常量单一来源恰十项（批1五动作 + �
       'generated',
       'updated',
     ],
-    '常量键恰十项',
+    '常量键恰九项',
   );
   assert.deepEqual(
     Object.values(OUTPUT_AUDIT_ACTIONS).sort(),
     [
-      'ai.output.bootstrap_disabled',
       'ai.output.created',
       'ai.output.deliver_failed',
       'ai.output.delivered',

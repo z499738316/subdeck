@@ -16,7 +16,6 @@ import {
   aiEndpointInfo,
   aiEndpointTypeFromPath,
   aiEndpointsOf,
-  aiSceneAcceptsModelType,
   defaultAiEndpointsForModelType,
   normalizeAiModelType,
 } from './protocol/index.js';
@@ -133,8 +132,7 @@ export function normalizeAiModelEndpoints(value: unknown): AiModelEndpoint[] {
  * 读取容错：把任意 JSON 值归一为条目形状（不校验业务规则，不抛错）。
  * 未知字段被丢弃；mappings 缺失/为空且 model 非空时默认 [model]；
  * 缺省值 enabled=true、type=''、endpoints=[]；行 pricing 只在存储存在时保留原始 12 键。
- * 旧字段 upstream/capabilities/typeConfig 仅用于旧数据转换：有 upstream 时
- * model = upstream，mappings 默认 [旧 model]（由调用方迁移/保存时写入）。
+ * 未知字段（含旧字段 upstream/capabilities/typeConfig）被丢弃。
  */
 /** 模型行预算（只保存/回读/版本，不执行）：非对象/空配置丢弃；归一后保留 7 键。 */
 export function normalizeAiModelBudgetValue(value: unknown): AiBudgetValue | null {
@@ -146,18 +144,14 @@ export function normalizeAiModelBudgetValue(value: unknown): AiBudgetValue | nul
 export function normalizeAiModelEntry(raw: unknown): AiModelEntry {
   const source: Record<string, unknown> = isPlainObject(raw) ? raw : {};
   const model = trimText(source.model);
-  const upstream = trimText(source.upstream);
   const entry: AiModelEntry = {
-    model: upstream || model,
+    model,
     mappings: stringList(source.mappings),
     enabled: source.enabled !== false,
     type: trimText(source.type).toLowerCase(),
     endpoints: normalizeAiModelEndpoints(source.endpoints),
   };
-  if (!entry.mappings.length) {
-    const legacyName = upstream ? model : entry.model;
-    if (legacyName) entry.mappings = [legacyName];
-  }
+  if (!entry.mappings.length && entry.model) entry.mappings = [entry.model];
   const pricing = aiStoredRowPricing(source.pricing);
   if (pricing) entry.pricing = pricing;
   const budget = normalizeAiModelBudgetValue(source.budget);
@@ -358,13 +352,6 @@ export function resolveAiModelRow(
   const fallback = ofType(rows);
   if (fallback.length) return { row: fallback[0], matched: false, compatible: true };
   return null;
-}
-
-/** 场景状态：none=没有该场景类型的行；disabled=有但全停用；ready=至少 1 个启用行。 */
-export function aiSceneState(ai: AiModelResource | null | undefined, scene: unknown) {
-  const rows = aiModelRows(ai).filter((row) => aiSceneAcceptsModelType(scene, row.effectiveType));
-  if (!rows.length) return 'none';
-  return rows.some((row) => row.enabled) ? 'ready' : 'disabled';
 }
 
 /** 端点是否兼容某个有效类型（供网关按命中条目过滤端点）。 */

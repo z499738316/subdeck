@@ -171,8 +171,8 @@ test('全权限插件：真实代理订阅 CRUD/CAS/triggerSync、聚合/资源/
     .run();
   ctx.db
     .prepare(
-      `INSERT INTO aggregates (slug, name, collection, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
-       VALUES ('zz-agg-one', '聚合一', '', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'rules', '{}', 0)`,
+      `INSERT INTO aggregates (slug, name, rule_ids, rule_policies, options, enabled, revision, created_at, updated_at, kind, config, hidden)
+       VALUES ('zz-agg-one', '聚合一', '[]', '{}', '{}', 1, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'rules', '{}', 0)`,
     )
     .run();
   const manifest = baseManifest({

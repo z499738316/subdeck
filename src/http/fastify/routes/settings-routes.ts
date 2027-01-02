@@ -192,7 +192,6 @@ function registerPutSettings(app: RouteApp, context: RouteContext) {
       const username = await adminUsername(context);
       const detail = settingsUpdateAudit(before, after, {
         input: request.body || {},
-        acceptShortFieldNames: true,
         ...apiKeyAuditValues(before, after, request.body || {}),
       });
       writeAudit(
@@ -360,7 +359,6 @@ function registerAutomationRoutes(app: RouteApp, context: RouteContext) {
       const username = await adminUsername(context);
       const detail = settingsUpdateAudit(before, after, {
         input: body,
-        acceptShortFieldNames: true,
       });
       writeAudit(
         context,

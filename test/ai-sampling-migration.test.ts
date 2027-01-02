@@ -120,7 +120,7 @@ test('4.10.0 等价库升级：只应用 007–009，既有数据逐行不变、
   const now = new Date().toISOString();
   before.db
     .prepare(
-      "INSERT INTO aggregates (slug, name, kind, collection, config, created_at, updated_at) VALUES ('up-agg', '升级聚合', 'ai', '', '{\"budget\":{\"enabled\":true}}', ?, ?)",
+      "INSERT INTO aggregates (slug, name, collection, kind, config, created_at, updated_at) VALUES ('up-agg', '升级聚合', '', 'ai', '{\"budget\":{\"enabled\":true}}', ?, ?)",
     )
     .run(now, now);
   before.db.prepare("INSERT INTO settings (key, value) VALUES ('keep-me', '1')").run();
@@ -134,7 +134,11 @@ test('4.10.0 等价库升级：只应用 007–009，既有数据逐行不变、
                '/v1/chat/completions', 200, 1, 1, '127.0.0.1', 'UA', '{}', 'm', 'm', 1, 1, 0, 1, 'r')`,
     )
     .run(now);
-  const aggregates = before.db.prepare('SELECT * FROM aggregates ORDER BY id').all();
+  const aggregateColumns =
+    'id, slug, name, rule_ids, rule_policies, options, enabled, revision, expires_at, created_at, updated_at, kind, config, hidden';
+  const aggregates = before.db
+    .prepare(`SELECT ${aggregateColumns} FROM aggregates ORDER BY id`)
+    .all();
   const settings = before.db.prepare('SELECT * FROM settings ORDER BY key').all();
   const access = before.db.prepare('SELECT * FROM access_logs ORDER BY id').all();
   before.db.close();
@@ -145,7 +149,10 @@ test('4.10.0 等价库升级：只应用 007–009，既有数据逐行不变、
       upgraded.applied.map((item) => item.version),
       MIGRATION_VERSIONS.slice(MIGRATION_VERSIONS.indexOf('007')), // 现行链尾自动跟随
     );
-    assert.deepEqual(upgraded.db.prepare('SELECT * FROM aggregates ORDER BY id').all(), aggregates);
+    assert.deepEqual(
+      upgraded.db.prepare(`SELECT ${aggregateColumns} FROM aggregates ORDER BY id`).all(),
+      aggregates,
+    );
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM settings ORDER BY key').all(), settings);
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM access_logs ORDER BY id').all(), access);
     const upgradedCount = upgraded.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get();

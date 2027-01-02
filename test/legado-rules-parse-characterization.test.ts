@@ -18,6 +18,7 @@ interface ParsedRuleItem {
   pattern?: string;
   rule?: string;
   volumeRule?: string;
+  serialNumber?: number;
   timeoutMillisecond?: number;
   enable?: boolean;
 }
@@ -135,11 +136,11 @@ test('wrapper 键族：replace 5 键 / toc 6 键逐个解包，双键对象按�
   );
 });
 
-test('必填别名单条判定：pattern 空串 + regex 非空仍是单条；单条优先于 wrapper 数组', () => {
-  const viaRegex = parseLegadoRuleDocument(JSON.stringify({ pattern: '', regex: 'x' }), 'replace');
-  assert.deepEqual(viaRegex.errors, []);
-  assert.equal(viaRegex.items.length, 1);
-  assert.equal(viaRegex.items[0].pattern, 'x');
+test('单条判定：pattern 为空时不再回退 regex；单条优先于 wrapper 数组', () => {
+  assert.throws(
+    () => parseLegadoRuleDocument(JSON.stringify({ pattern: '', regex: 'x' }), 'replace'),
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源净化规则中找不到规则数组',
+  );
 
   const singleFirst = parseLegadoRuleDocument(
     JSON.stringify({ pattern: 'single', rules: [{ pattern: 'wrapper' }] }),
@@ -307,19 +308,18 @@ test('parse 内 ID 唯一化：重复 id、id=0/负数/非数字串按 9e12 保�
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test('normalizeReplaceRule：13 键序快照与全别名字段映射', () => {
+test('normalizeReplaceRule：13 键序快照与当前字段（不再接受旧别名）', () => {
   const parsed = parseLegadoRuleDocument(
     JSON.stringify({
       id: 101,
-      replaceSummary: '去掉广告',
+      name: '去掉广告',
       group: ' 默认 ',
-      regex: '\\s+广告\\s+',
+      pattern: '\\s+广告\\s+',
       replacement: '',
-      useTo: '正文',
-      isregex: false,
-      enable: false,
-      sortOrder: 3,
-      serialNumber: 7,
+      scope: '正文',
+      isRegex: false,
+      isEnabled: false,
+      order: 3,
       timeoutMillisecond: 999999,
     }),
     'replace',
@@ -339,9 +339,26 @@ test('normalizeReplaceRule：13 键序快照与全别名字段映射', () => {
     isEnabled: false,
     isRegex: false,
     timeoutMillisecond: 60000,
-    // order 别名链 order ?? sortOrder ?? serialNumber：order 缺省时 sortOrder 先于 serialNumber。
     order: 3,
   });
+
+  // 旧字段名不再生效：regex / replaceSummary / useTo / isregex / enable / sortOrder / serialNumber 全部忽略。
+  assert.throws(
+    () =>
+      parseLegadoRuleDocument(
+        JSON.stringify({
+          regex: 'x',
+          replaceSummary: '旧名',
+          useTo: '正文',
+          isregex: false,
+          enable: false,
+          sortOrder: 3,
+          serialNumber: 7,
+        }),
+        'replace',
+      ),
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源净化规则中找不到规则数组',
+  );
 });
 
 test('timeoutMillisecond clamp：999999→60000、-5→0、缺省→3000、非数字→3000', () => {
@@ -361,7 +378,7 @@ test('timeoutMillisecond clamp：999999→60000、-5→0、缺省→3000、非�
   );
 });
 
-test('normalizeTocRule：7 键序快照、chapterRule/rule 合并、serialNumber 缺省 -1 与别名、enable 别名、asString 采样', () => {
+test('normalizeTocRule：7 键序快照、chapterRule/rule 合并、serialNumber 缺省 -1、asString 采样', () => {
   const parsed = parseLegadoRuleDocument(
     JSON.stringify({
       id: 12,
@@ -370,8 +387,8 @@ test('normalizeTocRule：7 键序快照、chapterRule/rule 合并、serialNumber
       rule: '^旧版章',
       volumeRule: '^卷',
       example: 123,
-      order: 5,
-      isEnabled: false,
+      serialNumber: 5,
+      enable: false,
     }),
     'toc',
   );
@@ -386,6 +403,15 @@ test('normalizeTocRule：7 键序快照、chapterRule/rule 合并、serialNumber
     serialNumber: 5,
     enable: false,
   });
+
+  // 旧别名 isEnabled / order 不再读取（serialNumber/enable 保持缺省）。
+  const aliasIgnored = parseLegadoRuleDocument(
+    JSON.stringify({ rule: 'r', order: 5, isEnabled: false }),
+    'toc',
+  );
+  assert.deepEqual(parsed.items.length, 1);
+  assert.equal(aliasIgnored.items[0].serialNumber, -1);
+  assert.equal(aliasIgnored.items[0].enable, true);
 
   const defaults = parseLegadoRuleDocument(JSON.stringify({ rule: 'r' }), 'toc');
   assert.deepEqual(Object.keys(defaults.items[0]), TOC_KEYS);
